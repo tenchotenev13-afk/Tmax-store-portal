@@ -41,3 +41,33 @@ PUBLIC/anon/authenticated (миграция `rls_server_only`, 20261128115146,
 и стъпка (б). Триенето на `warranty_cards` — отделно
 (`28-11-warranty-cards-delete.md`); 500-ките на `product_catalog` — преди
 нейната миграция (`28-11-product-catalog-500.md`).
+
+**28.11 (сесия rls-spravochnici-razliki): миграции 2 и 3 — приложени.**
+`rls_spravochnici` (20261128140321, `rls-spravochnici-schema.sql`, 8
+справочника) и `rls_razliki` (20261128141134, `rls-razliki-schema.sql`,
+differences_reports / stock_differences / stock_diff_swaps): RLS on,
+политики `portal_<команда>` using (true) само за командите с grant,
+`mirror_reader_select`, revoke TRUNCATE / REFERENCES / TRIGGER. Поведението
+на портала — непроменено (проверки като anon / mirror_reader и edge_logs —
+в хедъра на двата файла). Advisor 14:21 UTC: `rls_disabled_in_public` —
+празно. Очаквано (не дефект): `rls_policy_always_true` за тези 11 — политиките
+са умишлено `true`, докато стъпка (б) не мине; към 14:21 Advisor не го
+показва. 500-ките на product_catalog — statement_timeout, не RLS
+(`28-11-product-catalog-500.md`). MAINTAIN — отделно
+(`28-11-anon-maintain-grant.md`).
+
+**Остава само:**
+- **стъпка (б)** — истинското затваряне: записът в справочниците и Разлики
+  през функция (по роля), после revoke на INSERT / UPDATE / DELETE от anon;
+- **`users`** — решение: включване на RLS „за чистота“ (Advisor:
+  `policy_exists_rls_disabled` — политики `anon_select_users` /
+  `anon_update_users` при изключено RLS; правата вече са колонни, без запис);
+- непровереното от миграция 1 горе (първият запис в `notification_log`);
+- **непроверено на живо: първият реален запис от браузъра след миграция 3.**
+  До 14:22:48 UTC на 28.11 — 0 POST / PATCH / DELETE към
+  differences_reports / stock_differences / stock_diff_swaps (и 0 към осемте
+  справочника след 14:03:21); всички 611 заявки — 200, 0 × 401/403/500.
+  Записът е проверен само в SQL като anon (отменено). Проверка: edge_logs
+  `request.method in ('POST','PATCH','DELETE')` към трите след
+  `2026-11-28 14:11:34` UTC → 201 / 204, без 401 / 403 (и съответният ред в
+  таблицата). Първият подаден отчет за Разлики в понеделник го дава.

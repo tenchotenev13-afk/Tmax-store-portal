@@ -23,6 +23,25 @@
 -- - Нови колони / таблици / стойности на статус — няма; нов ред за Живко няма.
 --
 -- Advisor след прилагане: rls_policy_always_true за трите — очаквано.
+--
+-- Миграция rls_razliki, версия 20261128141134, приложена 28.11.2026
+-- (≈16:11 София, работно време). Резултат (в транзакция, отменена с
+-- изключение):
+-- - ACL anon / authenticated = arwdm; RLS on; политики: differences_reports —
+--   portal_* + mirror_reader_select; stock_differences / stock_diff_swaps —
+--   anon_all_* + portal_* (authenticated) + mirror_reader_select.
+-- - като anon SELECT = postgres (1422 / 2857 / 17); INSERT отчет + 2 реда +
+--   размяна, UPDATE (row_count 1 на всяка), DELETE (1 / 2 / 1) — тригерите
+--   stock_diff_sync_* (DEFINER) минаха без грешка.
+-- - checklist_portal_values(2026, 48) като anon — 162 реда, md5 = като
+--   postgres.
+-- - TRUNCATE като anon → 42501; authenticated SELECT stock_differences = 2857.
+-- - като mirror_reader броевете = postgres.
+-- - edge_logs 10 мин след (14:11:34–14:21 UTC, на ~2 мин): 348 заявки към
+--   трите (GET + OPTIONS), всички 200; нито един 401 / 403 / 500. POST /
+--   PATCH от браузъра в прозореца — нямаше.
+-- - Advisor 14:21 UTC: rls_disabled_in_public — няма нито една таблица;
+--   rls_policy_always_true — не се показва (към този час).
 
 revoke truncate, references, trigger on public.differences_reports from anon, authenticated;
 revoke truncate, references, trigger on public.stock_differences   from anon, authenticated;

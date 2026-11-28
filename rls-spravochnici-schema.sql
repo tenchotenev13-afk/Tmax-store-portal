@@ -32,6 +32,24 @@
 --
 -- Advisor след прилагане: rls_disabled_in_public изчезва за осемте, идва
 -- rls_policy_always_true — очаквано (поведението е умишлено като днес).
+--
+-- Миграция rls_spravochnici, версия 20261128140321, приложена 28.11.2026
+-- (≈16:03 София). Резултат (28.11.2026, в транзакция, отменена с изключение):
+-- - ACL anon / authenticated: arwdm (5-те с DELETE), arwm (3-те без) — без
+--   D / x / t; RLS on; политики 5 / 4 на таблица.
+-- - като anon SELECT = броят като postgres на всичките осем (128 / 1070 /
+--   128 / 23 / 12 / 101 / 1 / 107 812).
+-- - като anon INSERT / UPDATE (row_count 1) / DELETE (row_count 1) — brands,
+--   subcategories, entries, order_restrictions, product_catalog; INSERT +
+--   UPDATE — service_locations, templates (UPDATE на 12 реда), promotions;
+--   DELETE там без grant → 42501 (както преди).
+-- - product_catalog upsert × 2 (on conflict do update) → вторият текст;
+--   rpc catalog_set_sale_prices('[]', now()) → {"unknown": [], "updated": 0}.
+-- - TRUNCATE като anon → 42501.
+-- - като mirror_reader броевете = postgres; INSERT → 42501.
+-- - Тестовите редове — 0 след rollback-а.
+-- - Advisor 14:04 UTC: rls_disabled_in_public — само трите на Разлики;
+--   rls_policy_always_true за осемте не се показва (към този час).
 
 revoke truncate, references, trigger on public.warranty_brands            from anon, authenticated;
 revoke truncate, references, trigger on public.warranty_subcategories     from anon, authenticated;
