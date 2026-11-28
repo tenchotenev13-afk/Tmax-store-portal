@@ -638,6 +638,29 @@
     return { month: M, rows: rows, totals: tot, upTo: upTo || 0 };
   };
 
+  /* ── СИГНАЛ ЗА НОРМАТА (пакет 2Б, т.1, решение на Тенчо 28.11.2026) ─────────
+     Същото изчисление като „Проверка — реално“ (presence за целия месец): изминалите дни — реално,
+     оставащите — по график, тоест прогноза за месеца. По човек:
+       diff     — реално − норма (realDiff; Д и А не намаляват нормата — чака ТРЗ);
+       warnings — само нарушенията по ВТР чл. 19, които ги НЯМА в подадения график (идват от промените);
+       planned  — тези, които са били и в плана (за „Проверка — реално“ — сиви);
+       da       — дни Д / А в месеца (бележката към сигнала).
+     Само предупреждение — нищо не спира записа. */
+  E.changeSignals = function (setup, ym, snapRows, changes) {
+    var real = E.presence(setup, ym, snapRows, changes, 0), plan = E.presence(setup, ym, snapRows, [], 0), out = {};
+    real.rows.forEach(function (r, i) {
+      var was = {};
+      plan.rows[i].warnings.forEach(function (w) { was[w.type + '|' + w.text] = true; });
+      out[r.staff_id] = {
+        diff: r.realDiff,
+        warnings: r.warnings.filter(function (w) { return !was[w.type + '|' + w.text]; }),
+        planned: r.warnings.filter(function (w) { return !!was[w.type + '|' + w.text]; }),
+        da: r['Д'] + r['А'], issues: r.issues
+      };
+    });
+    return out;
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = E;
   else root.GrafikEngine = E;
 })(this);

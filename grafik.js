@@ -1966,6 +1966,7 @@ function grChCanEdit(){ return grCanEditStaff(); }
 function grChCanTrz(){ return !!grMe && (grMe.kind === 'trz' || !!grMe.can_admin); }
 /* Пакет 2А, решение 2 (+ 28.11.2026: бъдещите дни — да, напр. планиран отпуск): обектът не пише в „Промени“ за дни
    преди днес − 2 (по датата на компютъра; истината е на сървъра — по София). Регионалният и admin — без ограничение. */
+var grChEditId = '';      // пакет 2Б: редактираната промяна в прозореца (за сигнала преди „Запиши“)
 function grChInWin(day){
   if(grMe && (grMe.kind === 'admin' || grMe.kind === 'regional')) return true;
   var t = new Date(), iso = function(x){ return x.getFullYear() + '-' + grPad(x.getMonth() + 1) + '-' + grPad(x.getDate()); };
@@ -2061,6 +2062,7 @@ function grChOpen(id){
   var M = grCalc.month, rows = grChSnapRows();
   /* Пакет 2А, решение 2: обектът — само днес и 2 дни назад; стара промяна — само основанието. Сървърът решава. */
   var lock = !!c && !grChInWin(c.day), win = [];
+  grChEditId = c ? c.id : '';
   for(var w = 1; w <= M.days; w++) if(grChInWin(w)) win.push(w);
   if(!c && !win.length){ toast('Обектът въвежда промени от днес − 2 дни нататък (и бъдещите дни) — по-старите прави регионалният.', '#dc2626'); return; }
   var tnow = new Date(), tday = grMonth === tnow.getFullYear() + '-' + grPad(tnow.getMonth() + 1) ? tnow.getDate() : 0;
@@ -2082,16 +2084,19 @@ function grChOpen(id){
     '<div id="gr-ch-trip-wrap" style="display:none;">' + f('Командирован в обект *', '<select id="gr-ch-trip" style="width:100%;"' + dis + '><option value="">— избери обект —</option>' +
       grChTripStores.map(function(n){ return '<option value="' + escAttrVal(n) + '"' + (c && c.trip_store === n ? ' selected' : '') + '>' + escVal(n) + '</option>'; }).join('') + '</select>') + '</div>' +
     f('Основание / документ № *', '<input id="gr-ch-reason" style="width:100%;" maxlength="300" value="' + escAttrVal(c ? c.reason : '') + '">') +
+    '<div id="gr-ch-sig"></div>' +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-ch-modal\')">Откажи</button><button class="btn btn-green" onclick="grChSave(\'' + escAttrVal(id || '') + '\')">Запиши</button></div></div></div>');
   grChPlannedShow(); grChTripShow();
 }
 function grChTripShow(){
   var w = document.getElementById('gr-ch-trip-wrap');
   if(w) w.style.display = v('gr-ch-actual') === 'К' ? '' : 'none';
+  grChSigShow();
 }
 function grChPlannedShow(){
   var el = document.getElementById('gr-ch-planned');
   if(el) el.textContent = grChPlanned(v('gr-ch-staff'), +v('gr-ch-day')).text;
+  grChSigShow();
 }
 function grChSave(id){
   var staffId = v('gr-ch-staff'), day = +v('gr-ch-day'), actual = v('gr-ch-actual'), reason = v('gr-ch-reason'), trip = actual === 'К' ? v('gr-ch-trip') : '';
@@ -2286,6 +2291,7 @@ function grAttHtml(){
       return '<option value="' + d + '"' + (d === grAtt.date ? ' selected' : '') + '>' + escVal(grAttDayLabel(d)) + (d === grAtt.today ? ' · днес' : '') + '</option>';
     }).join('') + '</select>' +
     '<button class="btn-sm gr-att-nav" onclick="grAttGo(1)"' + (i >= dates.length - 1 ? ' disabled' : '') + '>▶</button>' +
+    '<button class="btn-sm gr-att-b" id="gr-att-print" onclick="grAttPrintOpen()" title="Лист за подпис — ден или седмица">🖨 Лист</button>' +
     '<span style="flex:1"></span>' + grAttWhoHtml() + '</div>';
   if(!can){
     var why = grAtt.date > grAtt.today ? 'Бъдещ ден — отбелязва се в самия ден.'
@@ -2299,6 +2305,7 @@ function grAttHtml(){
   var ppl = grAtt.people || [];
   if(!ppl.length) return h + '<div class="card" style="color:#64748b;">Няма служители в графика за този ден.</div>';
   var on = ppl.filter(function(p){ return p.on_shift; }), off = ppl.filter(function(p){ return !p.on_shift; });
+  var sig = grAttSignals(), sigN = ppl.filter(function(p){ return grSigBad(sig[p.staff_id]); }).length;
   /* Ред: име (клик → сегашния прозорец) + вдясно ✓ / ✕ (само за хората на смяна — „?“ / „дошъл“ сървърът
      ги приема само за тях). ✕ показва на самия ред Б / О / ? / Друго…; „Друго…“ → сегашния прозорец. */
   var row = function(p){
@@ -2321,7 +2328,7 @@ function grAttHtml(){
     } else {
       h2 += '<span style="text-align:right;white-space:nowrap;">' + grAttChip(st, p) + resolve + '</span>';
     }
-    h2 += '</div>';
+    h2 += '</div>' + grSigHtml(sig[p.staff_id], 'gr-att-sig');
     if(no){
       var cur = st.state === 'unknown' ? '?' : st.state === 'absent' && (st.actual === 'Б' || st.actual === 'О') ? st.actual : st.state === 'present' ? '' : 'other';
       var qb = function(val, lbl, fn){ return '<button class="gr-att-b gr-att-q' + (cur === val ? ' gr-att-on' : '') + '" data-r="' + val + '" onclick="' + fn + '">' + lbl + '</button>'; };
@@ -2333,7 +2340,8 @@ function grAttHtml(){
     return h2 + '</div>';
   };
   var miss = grAttMissing();
-  h += '<div class="card" id="gr-att-count" style="font-size:17px;padding:8px 12px;"><b>' + on.length + '</b> на смяна · <b style="color:' + (miss ? '#dc2626' : '#166534') + ';">' + miss + '</b> ' + (miss === 1 ? 'липсва' : 'липсват') + '</div>';
+  h += '<div class="card" id="gr-att-count" style="font-size:17px;padding:8px 12px;"><b>' + on.length + '</b> на смяна · <b style="color:' + (miss ? '#dc2626' : '#166534') + ';">' + miss + '</b> ' + (miss === 1 ? 'липсва' : 'липсват') +
+    (sigN ? '<div id="gr-att-sig-sum" style="font-size:13px;color:#b45309;margin-top:2px;">⚠ ' + sigN + (sigN === 1 ? ' човек' : ' души') + ' извън нормата / ВТР чл. 19 (прогноза за месеца) — само предупреждение, записът минава</div>' : '') + '</div>';
   var bySec = {}, order = [];
   on.forEach(function(p){ if(!bySec[p.sector]){ bySec[p.sector] = []; order.push(p.sector); } bySec[p.sector].push(p); });
   h += '<div class="card" id="gr-att-on" style="padding:6px 10px;"><div style="font-weight:700;margin-bottom:2px;">На смяна по график — ' + on.length + '</div>';
@@ -2519,6 +2527,198 @@ function grAttResolve(id){
   });
 }
 
+/* ─── Сигнал за нормата и ВТР чл. 19 (пакет 2Б, т.1, решения на Тенчо 28.11.2026) ─────────
+   Изчислението е GrafikEngine.changeSignals (= presence, както „Проверка — реално“): прогноза за
+   месеца — изминалите дни реално, оставащите по график. Показва разликата спрямо нормата и само
+   нарушенията по ВТР, които идват от промените (тези от подадения план — не). Само предупреждение:
+   нищо не спира записа. Д и А не намаляват нормата (claude/open/28-11-grafik-d-a-norma.md). */
+function grSigBad(s){ return !!s && (s.diff !== 0 || s.warnings.length > 0); }
+function grSigHtml(s, cls){
+  if(!grSigBad(s)) return '';
+  var parts = [];
+  if(s.diff !== 0) parts.push('<span class="gr-sig-norm">месец: ' + (s.diff > 0 ? '+' : '−') + grHrsTxt(Math.abs(s.diff)) + ' ч. ' + (s.diff > 0 ? 'над' : 'под') + ' нормата</span>' +
+    (s.da ? ' <span class="gr-sig-da" style="color:#64748b;">(Д / А не намаляват нормата — чака ТРЗ)</span>' : ''));
+  s.warnings.forEach(function(w){ parts.push('<span class="gr-sig-vtr">ВТР чл. 19: ' + escVal(w.text) + '</span>'); });
+  return '<div class="' + cls + '" style="font-size:12px;color:#b45309;margin-top:3px;" title="Прогноза за месеца: изминалите дни — реално, оставащите — по график. Само предупреждение — записът минава.">⚠ ' + parts.join(' · ') + '</div>';
+}
+// „✅ Днес“: с незаписаните отметки — промените за деня са тези, които записът ще остави (както daily_save).
+function grAttSignals(){
+  var N = grAtt && grAtt.norm_ctx;
+  if(!N || !grAtt.date) return {};
+  var day = +String(grAtt.date).slice(8, 10);
+  var ch = (N.changes || []).filter(function(c){ return c.day !== day; });
+  (grAtt.people || []).forEach(function(p){
+    var a = grAttActual(grAttState(p), p.planned_letter);
+    if(a) ch.push({ staff_id: p.staff_id, day: day, actual: a });
+  });
+  try { return GrafikEngine.changeSignals(N.setup || {}, String(grAtt.date).slice(0, 7), N.rows || [], ch); } catch(e){ return {}; }
+}
+// „✎ Промени“ → прозорецът „Промяна“: какво става с човека след тази промяна, преди „Запиши“.
+function grChSigShow(){
+  var el = document.getElementById('gr-ch-sig');
+  if(!el) return;
+  var staffId = v('gr-ch-staff'), day = +v('gr-ch-day'), actual = v('gr-ch-actual');
+  if(!staffId || !day || !actual || !grData){ el.innerHTML = ''; return; }
+  var ch = (grChanges || []).filter(function(c){ return c.id !== grChEditId && !(c.staff_id === staffId && c.day === day); })
+    .map(function(c){ return { staff_id: c.staff_id, day: c.day, actual: c.actual }; });
+  if(!grChSame(actual, grChPlanned(staffId, day).letter)) ch.push({ staff_id: staffId, day: day, actual: actual });
+  var s = null;
+  try { s = GrafikEngine.changeSignals(grData.setup || {}, grMonth, grChSnapRows(), ch)[staffId] || null; } catch(e){ s = null; }
+  el.innerHTML = !s ? '' : grSigBad(s) ? '<div style="font-size:12px;font-weight:600;color:#b45309;margin-top:4px;">След тази промяна (само предупреждение — записът минава):</div>' + grSigHtml(s, 'gr-ch-sig-msg')
+    : '<div class="gr-ch-sig-ok" style="font-size:12px;color:#16a34a;margin-top:4px;">✓ След тази промяна — в нормата, без нови нарушения по ВТР чл. 19.</div>';
+}
+
+/* ─── Лист за подпис на дневната присъствена (пакет 2Б, т.2, решения на Тенчо 28.11.2026) ─────
+   Ден — A4 портрет: служител, смяна по график, реално, подпис; горе кой и кога е отбелязал.
+   Седмица (пон–нед около избрания ден, и през границата на месеца) — един лист A4 хоризонтално:
+   по ден две подколони — „реално“ (графикът под него, дребно и сиво) и „подпис“; долу кой е
+   отбелязал всеки ден. Данните — daily_range (всеки ден спрямо подадения график на своя месец). */
+function grIsoAdd(iso, n){ var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function grAttWeekFrom(iso){ var w = new Date(iso + 'T00:00:00Z').getUTCDay() || 7; return grIsoAdd(iso, 1 - w); }
+function grIsoTxt(iso){ return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); }
+function grAttPrintOpen(){
+  if(!grAtt || !grAtt.date) return;
+  var from = grAttWeekFrom(grAtt.date), to = grIsoAdd(from, 6);
+  var old = document.getElementById('gr-attp-modal');
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-attp-modal"><div class="modal"><h3>🖨 Лист за подпис</h3>' +
+    '<div style="font-size:13px;color:#64748b;margin-bottom:8px;">Дневна присъствена — ' + escVal(grStore) + '</div>' +
+    '<div style="display:flex;flex-direction:column;gap:8px;">' +
+      '<button class="btn gr-att-b" id="gr-attp-day" onclick="grAttPrint(false)">Ден — ' + escVal(grAttDayLabel(grAtt.date)) + '</button>' +
+      '<button class="btn gr-att-b" id="gr-attp-week" onclick="grAttPrint(true)">Седмица — ' + escVal(from.slice(8, 10) + '.' + from.slice(5, 7) + ' – ' + grIsoTxt(to)) + '</button>' +
+    '</div><div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-attp-modal\')">Откажи</button></div></div></div>');
+}
+function grAttPrint(week){
+  if(!grAtt || !grAtt.date) return Promise.resolve();
+  var from = week ? grAttWeekFrom(grAtt.date) : grAtt.date, days = week ? 7 : 1;
+  return grApi('daily_range', { store: grStore, month: from.slice(0, 7), from: from, days: days }).then(function(res){
+    if(!res.ok){ toast('Листът не се направи: ' + grErrText(res), '#dc2626'); return; }
+    closeModal('gr-attp-modal');
+    grAttPrintRender(res.data, week);
+  });
+}
+// „Реално“ за листа: отметката, ако е в съгласие с „Промени“, иначе промяната (grAttServerState).
+// Неотбелязан ден без промяна — празно (за попълване на ръка).
+function grAttRealText(p, daily, short){
+  if(!p.mark && !p.change){
+    if(!daily) return '';
+    return p.on_shift ? (short ? '✓' : 'дошъл') : (short ? '' : 'почивка');
+  }
+  var st = grAttServerState(p);
+  if(st.state === 'present') return short ? '✓' : 'дошъл';
+  if(st.state === 'off') return short ? '' : 'почивка';
+  if(st.state === 'unknown') return short ? '?' : '? неуточнено';
+  if(st.state === 'absent') return short ? (st.actual === 'Майч' ? 'М' : st.actual) : grAttAbsLabel(st.actual);
+  if(st.state === 'trip') return 'К → ' + (st.trip_store || '?');
+  if(st.state === 'other_shift') return short ? st.actual : st.actual + ' (вместо ' + p.planned_letter + ')';
+  if(st.state === 'extra') return short ? '+' + st.actual : '+ ' + st.actual + ' (без смяна)';
+  return '';
+}
+function grAttPlanText(p, short){
+  if(!p.planned_letter) return 'почивка';
+  return p.planned_letter + (short ? '' : p.planned_legend ? ' · ' + p.planned_legend : p.planned_code ? ' · ' + p.planned_code : '');
+}
+function grAttWhoText(x){
+  if(!x.filed) return 'няма подаден график';
+  var D = x.daily;
+  if(!D) return 'денят не е отбелязан';
+  var t = 'Отбелязано от ' + (D.marked_by_name || D.marked_by || '') + ' · ' + grFmtAt(D.marked_at) + (D.late ? ' (късно)' : '');
+  if(D.updated_at) t += '; променено от ' + (D.updated_by_name || D.updated_by || '') + ' · ' + grFmtAt(D.updated_at);
+  if(D.corrected_at) t += '; корекция от ' + (D.corrected_by_name || D.corrected_by || '') + ' · ' + grFmtAt(D.corrected_at) + ': ' + (D.correct_reason || '');
+  return t;
+}
+// Хората от всички дни — подредени по сектор и име (както на екрана); за всеки — данните по дата.
+function grAttPrintPeople(list){
+  var by = {}, out = [];
+  list.forEach(function(x){
+    (x.people || []).forEach(function(p){
+      if(!by[p.staff_id]){ by[p.staff_id] = { p: p, days: {} }; out.push(by[p.staff_id]); }
+      by[p.staff_id].days[x.date] = p;
+    });
+  });
+  out.sort(function(a, b){ return a.p.sector_order - b.p.sector_order || String(a.p.sector).localeCompare(String(b.p.sector), 'bg') || String(a.p.name).localeCompare(String(b.p.name), 'bg'); });
+  return out;
+}
+var GR_ATTP_DOW = ['Нд', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб'];
+function grAttPrintRender(data, week){
+  var wrap = document.getElementById('mod-print');
+  if(!wrap) return;
+  var list = data.list || [], ppl = grAttPrintPeople(list), ncol = week ? 2 + list.length * 2 : 5;
+  // Правило 12: глобалните правила за таблиците важат и тук — white-space, долната рамка и box-sizing са изрични.
+  var css = '@page{size:A4 ' + (week ? 'landscape' : 'portrait') + ';margin:' + (week ? '8mm 10mm' : '10mm') + ';}' +
+    '#gra-wrap{font-family:Arial,sans-serif;color:#000;}' +
+    '.gra-title{text-align:center;font-size:13px;font-weight:700;margin:1mm 0;}' +
+    '.gra-sub{text-align:center;font-size:10px;margin-bottom:2mm;}' +
+    '.gra-who{font-size:9px;margin-bottom:2mm;}' +
+    '.gra-tbl{width:' + (week ? '277mm' : '190mm') + ';border-collapse:collapse;table-layout:fixed;font-size:' + (week ? '8px' : '10px') + ';}' +
+    '.gra-tbl th,.gra-tbl td{box-sizing:border-box;border:1px solid #333;padding:1mm 0.8mm;white-space:normal;word-wrap:break-word;vertical-align:middle;}' +
+    '.gra-tbl tr:last-child td{border-bottom:1px solid #333;}' +
+    '.gra-tbl th{background:#f1f5f9;font-weight:700;text-align:center;}' +
+    '.gra-tbl tr{page-break-inside:avoid;break-inside:avoid;}' +
+    '.gra-tbl td.gra-sig{height:' + (week ? '7mm' : '9mm') + ';}' +
+    '.gra-sec td{background:#f8fafc;font-weight:700;font-size:8px;text-transform:uppercase;}' +
+    '.gra-real{font-weight:700;text-align:center;}' +
+    '.gra-plan{display:block;font-size:6.5px;color:#64748b;font-weight:400;}' +
+    '.gra-foot td{font-size:6.5px;vertical-align:top;}' +
+    '.gra-sign{display:flex;justify-content:space-between;gap:10mm;margin-top:6mm;font-size:9px;break-inside:avoid;}' +
+    '@media print{#gra-page{padding:0 !important;}}';
+  var sec = '', rows = '';
+  var secRow = function(p){
+    if(p.sector === sec) return '';
+    sec = p.sector;
+    return '<tr class="gra-sec"><td colspan="' + ncol + '">' + escVal(p.sector) + '</td></tr>';
+  };
+  var head, cols, foot = '', title, sub;
+  if(week){
+    var from = list.length ? list[0].date : data.from, to = list.length ? list[list.length - 1].date : data.from;
+    title = 'ДНЕВНА ПРИСЪСТВЕНА — ЛИСТ ЗА ПОДПИС ЗА СЕДМИЦАТА';
+    sub = 'Обект: <b>' + escVal(data.store) + '</b> · ' + escVal(from.slice(8, 10) + '.' + from.slice(5, 7) + ' – ' + grIsoTxt(to));
+    cols = '<col style="width:6mm;"><col style="width:47mm;">' + list.map(function(){ return '<col style="width:18mm;"><col style="width:14mm;">'; }).join('');
+    head = '<tr><th rowspan="2">№</th><th rowspan="2">Служител</th>' + list.map(function(x){
+      var w = GR_ATTP_DOW[new Date(x.date + 'T00:00:00Z').getUTCDay()];
+      return '<th colspan="2" class="gra-day">' + escVal(x.date.slice(8, 10) + '.' + x.date.slice(5, 7) + ' ' + w) + '</th>';
+    }).join('') + '</tr><tr>' + list.map(function(){ return '<th>реално</th><th>подпис</th>'; }).join('') + '</tr>';
+    ppl.forEach(function(e, i){
+      rows += secRow(e.p) + '<tr class="gra-row"><td style="text-align:center;">' + (i + 1) + '</td><td>' + escVal(e.p.name) + '</td>' + list.map(function(x){
+        var p = e.days[x.date];
+        if(!p) return '<td class="gra-real" style="color:#94a3b8;">—</td><td class="gra-sig"></td>';
+        return '<td class="gra-real">' + escVal(grAttRealText(p, x.daily, true)) + '<span class="gra-plan">' + escVal(grAttPlanText(p, true)) + '</span></td><td class="gra-sig"></td>';
+      }).join('') + '</tr>';
+    });
+    foot = '<tr class="gra-foot"><td colspan="2" style="font-weight:700;">Отбелязано</td>' + list.map(function(x){ return '<td colspan="2" class="gra-who-day">' + escVal(grAttWhoText(x)) + '</td>'; }).join('') + '</tr>';
+  } else {
+    var x = list[0] || { date: data.from, filed: false, daily: null, people: [] };
+    var w1 = GR_ATTP_DOW[new Date(x.date + 'T00:00:00Z').getUTCDay()];
+    title = 'ДНЕВНА ПРИСЪСТВЕНА — ЛИСТ ЗА ПОДПИС';
+    sub = 'Обект: <b>' + escVal(data.store) + '</b> · Дата: <b>' + escVal(grIsoTxt(x.date) + ' ' + w1) + '</b>';
+    cols = '<col style="width:8mm;"><col style="width:62mm;"><col style="width:40mm;"><col style="width:40mm;"><col style="width:40mm;">';
+    head = '<tr><th>№</th><th>Служител</th><th>Смяна по график</th><th>Реално</th><th>Подпис</th></tr>';
+    ppl.forEach(function(e, i){
+      var p = e.days[x.date];
+      rows += secRow(p) + '<tr class="gra-row"><td style="text-align:center;">' + (i + 1) + '</td><td>' + escVal(p.name) + '</td><td style="text-align:center;">' + escVal(grAttPlanText(p, false)) + '</td>' +
+        '<td class="gra-real">' + escVal(grAttRealText(p, x.daily, false)) + '</td><td class="gra-sig"></td></tr>';
+    });
+  }
+  if(!ppl.length) rows = '<tr><td colspan="' + ncol + '" style="text-align:center;color:#64748b;">' + (list.some(function(x){ return x.filed; }) ? 'Няма служители в графика.' : 'Няма подаден график за ' + (week ? 'тези дни' : 'този ден') + '.') + '</td></tr>';
+  wrap.innerHTML = '<style>' + css + '</style>' +
+    '<div id="gra-page" style="padding:12px 12px 30px;">' +
+      '<div class="no-print" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">' +
+        '<b style="font-size:16px;">🖨 Лист за подпис</b><span style="flex:1"></span>' +
+        '<button onclick="window.print()" style="border:none;border-radius:8px;padding:8px 16px;background:#16a34a;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">🖨 Принтирай / Запази PDF</button>' +
+        '<button onclick="showModule(\'grafik\')" style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 14px;background:#fff;font-size:13px;cursor:pointer;">← Назад</button>' +
+      '</div>' +
+      '<div id="gra-wrap" data-kind="' + (week ? 'week' : 'day') + '">' +
+        '<div class="gra-title" id="gra-title">' + title + '</div>' +
+        '<div class="gra-sub">' + sub + '</div>' +
+        (week ? '' : '<div class="gra-who" id="gra-who">' + escVal(grAttWhoText(list[0] || { filed: false })) + '</div>') +
+        '<table class="gra-tbl" id="gra-tbl"><colgroup>' + cols + '</colgroup><thead>' + head + '</thead><tbody>' + rows + foot + '</tbody></table>' +
+        '<div class="gra-sign"><div>Управител обект: ………………………… (подпис)</div><div>Проверил: ………………………… (регионален)</div></div>' +
+      '</div>' +
+    '</div>';
+  grLogOut('print_daily');
+  showModule('print');
+}
+
 /* ─── ПРИСЪСТВЕНА ФОРМА (П3, план одобрен 05.11.2026) ─────────────────
    = подаденият график (снимката) + „Промени“ — изчисленията са в GrafikEngine.presence.
    Печат (A4 хоризонтално, 1 лист до 43 реда — мерено в PDF) и Excel за ТРЗ по модела на графика.
@@ -2687,6 +2887,9 @@ function grPresenceCheckHtml(){
   var m = grPresenceModel();
   if(!m) return '';
   var bad = m.p.rows.filter(function(r){ return r.realDiff !== 0 || r.maxIn7 > 5 || r.warnings.length || r.issues.length; }).length;
+  // Пакет 2Б: кои нарушения идват от промените (⚠) и кои са били още в подадения план (сиви).
+  var sig = {};
+  try { sig = GrafikEngine.changeSignals(grData.setup || {}, grMonth, grData.month_row.snapshot.rows || [], grChanges || []); } catch(e){ sig = {}; }
   var h = '<details class="card" id="gr-real"' + (bad ? ' open' : '') + '><summary style="cursor:pointer;font-weight:600;">Проверка — реално (присъствената)' + (bad ? ' · <span style="color:#dc2626;">' + bad + ' за внимание</span>' : ' · всичко наред') + '</summary>' +
     '<div class="tbl-wrap"><table id="gr-real-tbl"><thead><tr><th style="text-align:left;">Служител</th><th>Реални часове</th><th>Реално − норма</th><th>Макс. дни в 7</th><th style="text-align:left;">ВТР чл. 19 (реално)</th></tr></thead><tbody>';
   m.p.rows.forEach(function(r){
@@ -2694,9 +2897,15 @@ function grPresenceCheckHtml(){
       '<td class="gr-real-diff" style="' + (r.realDiff !== 0 ? 'color:#dc2626;font-weight:700;' : 'color:#16a34a;') + '">' + (r.realDiff > 0 ? '+' : '') + grHrsTxt(r.realDiff) + '</td>' +
       '<td style="' + (r.maxIn7 > 5 ? 'color:#dc2626;font-weight:700;' : '') + '">' + r.maxIn7 + '</td>' +
       '<td style="text-align:left;font-size:11px;">' + (r.issues.length ? '<span class="gr-real-issue" style="color:#dc2626;font-weight:700;">' + escVal(r.issues.join('; ')) + '</span>' + (r.warnings.length ? '; ' : '') : '') +
-        escVal(r.warnings.map(function(w){ return w.text; }).join('; ')) + '</td></tr>';
+        grRealWarnHtml(r, sig[r.staff_id]) + '</td></tr>';
   });
   return h + '</tbody></table></div></details>';
+}
+
+function grRealWarnHtml(r, s){
+  if(!s) return escVal(r.warnings.map(function(w){ return w.text; }).join('; '));
+  return s.warnings.map(function(w){ return '<span class="gr-real-new" style="color:#b45309;font-weight:600;" title="Идва от промените">⚠ ' + escVal(w.text) + '</span>'; })
+    .concat(s.planned.map(function(w){ return '<span class="gr-real-plan" style="color:#94a3b8;" title="Било е и в подадения график">' + escVal(w.text) + ' (в плана)</span>'; })).join('; ');
 }
 
 /* ─── Персонал ─────────────────────────────────────────── */

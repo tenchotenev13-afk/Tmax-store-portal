@@ -623,14 +623,21 @@ type DailyPerson = {
   planned_letter: string; planned_code: string; planned_legend: string | null; on_shift: boolean;
   change: ChangeRow | null; mark: MarkRow | null;
 };
-async function dailyContext(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, date: string) {
-  const day = +date.slice(8, 10);
-  const [staff, rows, raw, changes, daily] = await Promise.all([
-    repo.listStaff(store), repo.listRows(month.id), repo.setupRaw(store), repo.listChanges(month.id), repo.getDaily(store, date),
-  ]);
-  const marks = daily ? await repo.listMarks(daily.id) : [];
-  const setup = resolveSetup(raw, m.start, m.end);
+// Пакет 2Б: месецът се чете веднъж (листът за седмица е до 7 дни от един-два месеца).
+type DailyBase = { staff: Staff[]; rows: RowRec[]; setup: ReturnType<typeof resolveSetup>; changes: ChangeRow[]; snap: Record<string, unknown>[] };
+async function dailyBase(repo: Repo, store: string, m: { start: string; end: string }, month: MonthRow): Promise<DailyBase> {
+  const [staff, rows, raw, changes] = await Promise.all([repo.listStaff(store), repo.listRows(month.id), repo.setupRaw(store), repo.listChanges(month.id)]);
   const snap = (isObj(month.snapshot) && Array.isArray(month.snapshot.rows) ? month.snapshot.rows : []) as Record<string, unknown>[];
+  return { staff, rows, setup: resolveSetup(raw, m.start, m.end), changes, snap };
+}
+async function dailyContext(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, date: string, pre?: DailyBase) {
+  const [base, daily] = await Promise.all([pre ? Promise.resolve(pre) : dailyBase(repo, store, m, month), repo.getDaily(store, date)]);
+  const marks = daily ? await repo.listMarks(daily.id) : [];
+  return dayPeople(base, date, daily, marks);
+}
+function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks: MarkRow[]) {
+  const day = +date.slice(8, 10);
+  const { staff, rows, setup, changes, snap } = base;
   const byStaff: Record<string, Staff> = {}; staff.forEach((s) => { byStaff[s.id] = s; });
   const letters: Record<string, string[]> = {}; rows.forEach((r) => { letters[r.staff_id] = r.letters || []; });
   const secs: Record<string, { name: string; sort_order: number }> = {}; setup.sectors.forEach((x) => { secs[x.id] = x; });
@@ -658,7 +665,19 @@ async function dailyContext(repo: Repo, store: string, m: { start: string; end: 
   people.sort((a, b) => a.sector_order - b.sector_order || a.sector.localeCompare(b.sector, "bg") || a.name.localeCompare(b.name, "bg"));
   // Решение 4: нов човек, който не е в подадения график, не се отбелязва — „върни графика“ (името на екрана).
   const missing = staff.filter((s) => !inSnap[s.id] && employed(s)).map((s) => String(s.full_name || s.short_name || ""));
-  return { day, daily, people, missing };
+  // Пакет 2Б, т.1 — сигнал за нормата и ВТР чл. 19 в „✅ Днес“: браузърът смята с GrafikEngine.presence
+  // (същото като „Проверка — реално“) — кодовете за месеца от снимката, нормата, промените за месеца.
+  // Само за хората на екрана; без имена (те са в people).
+  const shown: Record<string, boolean> = {}; people.forEach((p) => { shown[p.staff_id] = true; });
+  const norm_ctx = {
+    setup: { season: setup.season, codes: setup.codes, letter_map: setup.letter_map, extra_days: setup.extra_days },
+    rows: snap.filter((sr) => shown[String(sr.staff_id)]).map((sr) => ({
+      staff_id: String(sr.staff_id), hours_per_day: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
+      codes: Array.isArray(sr.codes) ? sr.codes : [], norm: typeof sr.norm === "number" ? sr.norm : null,
+    })),
+    changes: changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })),
+  };
+  return { day, daily, people, missing, norm_ctx };
 }
 // Какво вижда браузърът за деня; can_mark / needs_reason — по прозореца и правата.
 async function dailyView(repo: Repo, acc: Access, store: string, m: { start: string; end: string; days: number }, month: MonthRow | null, date: string, today: string) {
@@ -671,13 +690,13 @@ async function dailyView(repo: Repo, acc: Access, store: string, m: { start: str
     min_date: edit && !office ? (winFrom > m.start ? winFrom : m.start) : m.start, max_date: maxDate,
     window_from: winFrom, back_days: STORE_BACK_DAYS,
   };
-  if (!filed) return { ...base, people: [], missing: [], daily: null, can_mark: false, needs_reason: false, trip_stores: [] };
+  if (!filed) return { ...base, people: [], missing: [], daily: null, can_mark: false, needs_reason: false, trip_stores: [], norm_ctx: null };
   const ctx = await dailyContext(repo, store, m, month!, date);
   const inWin = inStoreWindow(date, today);
   const can = edit && date <= today && (inWin || office);
   const names = await repo.storeNames();
   return {
-    ...base, daily: ctx.daily, people: ctx.people, missing: ctx.missing,
+    ...base, daily: ctx.daily, people: ctx.people, missing: ctx.missing, norm_ctx: ctx.norm_ctx,
     can_mark: can, needs_reason: can && !inWin, late: date < today,
     // „Неуточнено“ се уточнява и след прозореца (решение 3) — от който пише в обекта.
     can_resolve: edit && date <= today,
@@ -817,7 +836,7 @@ async function notifyReturned(repo: Repo, acc: Access, store: string, start: str
 // се пише веднъж на 10 мин (dedup_key, unique в базата; повторът е „on conflict do nothing“).
 export const READ_EVENTS: Record<string, string> = {
   load_month: "grafik_view_month", overview: "grafik_view_overview", staff_list: "grafik_view_staff", changes_list: "grafik_view_changes",
-  daily_get: "grafik_view_daily",
+  daily_get: "grafik_view_daily", daily_range: "grafik_view_daily_range",
 };
 // Печат и файлове — браузърът казва какво е направил (log), сървърът пише кой и за кой обект.
 export const LOG_WHAT: Record<string, string> = {
@@ -825,6 +844,8 @@ export const LOG_WHAT: Record<string, string> = {
   export_trz: "grafik_export_trz", export_presence: "grafik_export_presence",
   // Пакет 1: ZIP с одобрените (по един ред на обект), обобщението и присъствената „към днес“.
   export_zip: "grafik_export_zip", export_summary: "grafik_export_summary", print_presence_today: "grafik_print_presence_today",
+  // Пакет 2Б, т.2: лист за подпис на дневната присъствена (ден / седмица).
+  print_daily: "grafik_print_daily",
 };
 export const DEDUP_SECONDS = 600;
 function monthKey(v: unknown): string | null { return parseMonth(v) ? String(v) : null; }
@@ -1404,6 +1425,31 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         changes_delete: !desired && p.change ? [p.change.id] : [], changes_upsert: up, marks });
       await audit(repo, acc, "grafik_daily_resolve", store, { month: m.start, date, staff_id: sid, actual, late: date < today });
       return await dailyView(repo, acc, store, m, month, date, today);
+    }
+
+    case "daily_range": {
+      // Пакет 2Б, т.2 — лист за подпис на дневната присъствена: ден или седмица (до 7 поредни дни,
+      // и през границата на месеца — всеки ден спрямо подадения график на своя месец). Само четене.
+      const store = await needStore(repo, acc, b.store, "read");
+      const from = typeof b.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.from) && parseMonth(b.from.slice(0, 7)) && shiftDate(b.from, 0) === b.from ? b.from : null;
+      if (!from) throw new HttpError(400, "bad_request", "Невалидна начална дата.");
+      const n = b.days;
+      if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 7) throw new HttpError(400, "bad_request", "Дните са от 1 до 7.");
+      const dates: string[] = [];
+      for (let i = 0; i < n; i++) dates.push(shiftDate(from, i));
+      const months: Record<string, Promise<{ month: MonthRow | null; base: DailyBase | null }>> = {};
+      const loadMonth = (ym: string) => months[ym] ||= (async () => {
+        const m = needMonth(ym), month = await repo.getMonth(store, m.start);
+        return { month, base: isFiled(month) ? await dailyBase(repo, store, m, month!) : null };
+      })();
+      const list = await Promise.all(dates.map(async (d) => {
+        const x = await loadMonth(d.slice(0, 7));
+        if (!x.base) return { date: d, filed: false, status: x.month ? x.month.status : null, daily: null, people: [], missing: [] };
+        const daily = await repo.getDaily(store, d);
+        const ctx = dayPeople(x.base, d, daily, daily ? await repo.listMarks(daily.id) : []);
+        return { date: d, filed: true, status: x.month!.status, daily, people: ctx.people, missing: ctx.missing };
+      }));
+      return { store, from, days: n, today: sofiaToday(nowS), list };
     }
 
     case "sector_save": {

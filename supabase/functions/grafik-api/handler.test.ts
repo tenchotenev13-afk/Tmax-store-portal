@@ -1856,3 +1856,55 @@ Deno.test("2А „Днес“ върху ръчна промяна: старот
   eq((await call(r, reg, { action: "changes_save", store: "Кърджали", month: "2026-11", id: r.changes[0].id, staff_id: ids[0], day: 3, actual: "Б", reason: "болничен № 9" }, { now: D3 })).status, 200, "ръчна редакция");
   eq(r.changes[0].source, "manual", "редът губи „дневна“");
 });
+
+// ── Пакет 2Б: сигнал за нормата („✅ Днес“ смята с GrafikEngine.presence) и лист за подпис ──────────
+Deno.test("2Б daily_get: norm_ctx — кодовете, договорът и нормата от снимката, промените за месеца; само хората на екрана", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  const sr = (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows;
+  sr[0].norm = 168; delete sr[1].norm;
+  const g = (await dget(r, U.mgrK, { date: "2026-11-03" })).body;
+  const nc = g.norm_ctx;
+  eq(nc.rows.map((x: { staff_id: string; hours_per_day: number; codes: string[]; norm: number | null }) => [x.staff_id === ids[0], x.hours_per_day, x.codes[1], x.norm]),
+    [[true, 8, "Д1/З", 168], [false, 8, "О", null]], "редовете: договор, кодове, норма (липсваща → null)");
+  assert(Array.isArray(nc.setup.codes) && Array.isArray(nc.setup.letter_map) && Array.isArray(nc.setup.extra_days) && "season" in nc.setup, "настройката за engine-а");
+  eq(nc.changes, [], "без промени");
+  eq((await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "absent", actual: "Б" }, { staff_id: ids[1], state: "off" }])).body.norm_ctx.changes,
+    [{ staff_id: ids[0], day: 3, actual: "Б" }], "daily_save връща norm_ctx с новата промяна");
+  r.staff.filter((s) => s.id === ids[1])[0].left_on = "2026-11-02";
+  const g2 = (await dget(r, U.mgrK, { date: "2026-11-03" })).body.norm_ctx;
+  eq([g2.rows.length, g2.changes.length], [1, 1], "напусналият — нито ред, нито промени");
+});
+
+Deno.test("2Б daily_get: чернова → norm_ctx null", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "П"]) }] });
+  eq((await dget(r, U.mgrK, { date: "2026-11-03" })).body.norm_ctx, null, "чернова");
+});
+
+Deno.test("2Б daily_range: седмица през границата на месеца; кой е отбелязал; проверки; права; одит", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "absent", actual: "Б", note: "лист" }, { staff_id: ids[1], state: "off" }]);
+  const rng = (who: User, f: Record<string, unknown>) => call(r, who, { action: "daily_range", store: "Кърджали", month: "2026-10", ...f }, { now: D3 });
+  const w = await rng(U.mgrK, { from: "2026-10-30", days: 7 });
+  eq(w.status, 200, "200");
+  eq(w.body.list.map((x: { date: string; filed: boolean }) => [x.date, x.filed]),
+    [["2026-10-30", false], ["2026-10-31", false], ["2026-11-01", true], ["2026-11-02", true], ["2026-11-03", true], ["2026-11-04", true], ["2026-11-05", true]], "7 дни, октомври без график");
+  const d3 = w.body.list[4];
+  eq([d3.daily.marked_by_name, d3.people.length, d3.people[0].planned_letter, d3.people[0].mark.state, d3.people[0].mark.actual, d3.people[0].change.actual],
+    ["Управител Кърджали", 2, "П", "absent", "Б", "Б"], "03.11: кой е отбелязал, смяната, реалното");
+  eq([w.body.list[5].daily, w.body.list[5].people[0].mark], [null, null], "неотбелязан ден");
+  eq(w.body.list[0].people, [], "без график — без хора");
+  eq((await rng(U.mgrK, { from: "2026-11-03", days: 1 })).body.list.length, 1, "един ден");
+  for (const [f, why] of [[{ from: "2026-11-31", days: 1 }, "няма 31.11"], [{ from: "03.11.2026", days: 1 }, "формат"], [{ from: "2026-11-03", days: 8 }, "над 7"],
+    [{ from: "2026-11-03", days: 0 }, "0"], [{ from: "2026-11-03", days: 1.5 }, "не е цяло"], [{ from: "2026-11-03" }, "без дни"]] as [Record<string, unknown>, string][]) {
+    eq((await rng(U.mgrK, f)).status, 400, "400 — " + why);
+  }
+  eq((await rng(U.regSh, { from: "2026-11-03", days: 1 })).status, 403, "чужд обект — 403");
+  eq((await rng(U.trz, { from: "2026-11-03", days: 1 })).status, 200, "ТРЗ чете");
+  assert(r.gaudits.some((e) => e.event === "grafik_view_daily_range" && e.store_name === "Кърджали" && e.success), "четенето — в одита");
+  eq((await call(r, U.mgrK, { action: "log", what: "print_daily", store: "Кърджали", month: "2026-11" }, { now: D3 })).status, 200, "log print_daily");
+  assert(r.gaudits.some((e) => e.event === "grafik_print_daily"), "печатът — в одита");
+});
