@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Преоценка — одобрение</title>
+<!-- Одобрение / връщане на бланка за преоценка от писмото, без вход в портала
+     (28.11.2026, етап 2). Самостоятелна страница: НЕ зарежда файловете на
+     портала, без localStorage. Токенът е в location.hash (#t=…; &a=return
+     слага фокуса на коментара) — хешът не стига до сървъри и логове.
+     Отварянето САМО чете (op view); запис има само при натиснат бутон —
+     пощенските програми, които отварят връзките сами, не одобряват нищо.
+     Сървърът: едж функцията revaluation-action. -->
+<style>
+  body{margin:0;background:#f1f5f9;color:#0f172a;font-family:Arial,Helvetica,sans-serif;}
+  .wrap{max-width:680px;margin:0 auto;padding:16px;}
+  h1{font-size:20px;margin:0 0 12px;}
+  .muted{color:#64748b;}
+  .kv{width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:12px;}
+  .kv td{padding:4px 8px;font-size:14px;vertical-align:top;}
+  .kv td.l{font-size:12px;color:#64748b;white-space:nowrap;width:1%;}
+  .card{display:flex;gap:8px;background:#fff;border:1px solid #cbd5e1;margin-bottom:8px;padding:6px;}
+  .card .ph{flex:0 0 auto;max-width:100px;}
+  .card .ph img{display:block;width:90px;height:auto;border:1px solid #e2e8f0;border-radius:4px;margin-bottom:4px;}
+  .card .bd{flex:1 1 auto;min-width:0;}
+  .code{font-family:Consolas,monospace;font-size:15px;font-weight:700;}
+  .rep{background:#ede9fe;color:#5b21b6;border-radius:10px;padding:1px 7px;font-size:11px;font-weight:700;font-family:Arial,sans-serif;}
+  .acts{background:#fff;border:1px solid #cbd5e1;padding:12px;margin:14px 0;}
+  .big{display:inline-block;border:0;border-radius:8px;color:#fff;font-size:17px;font-weight:700;padding:14px 26px;cursor:pointer;margin:0 8px 8px 0;}
+  .big[disabled]{opacity:.5;cursor:default;}
+  .ok{background:#16a34a;} .ret{background:#b45309;}
+  textarea{width:100%;box-sizing:border-box;min-height:70px;font-size:15px;padding:8px;border:1px solid #94a3b8;border-radius:6px;font-family:inherit;}
+  #od-msg{font-size:22px;font-weight:700;margin:12px 0;}
+  #od-msg.good{color:#15803d;} #od-msg.bad{color:#b91c1c;} #od-msg.warn{color:#b45309;}
+  #od-hint{font-size:14px;color:#b91c1c;min-height:18px;margin:6px 0;}
+  a{color:#1d4ed8;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>ТеМАХ — Преоценка</h1>
+  <div id="od-msg">Зареждане…</div>
+  <div id="od-body"></div>
+  <p id="od-portal"><a href="https://tenchotenev13-afk.github.io/Tmax-store-portal/" target="_blank" rel="noopener">Отвори портала →</a>
+    <span class="muted">(Ревизии и преоценка → Преоценка)</span></p>
+</div>
+<script>
+var OD_FN = 'https://xiwkdiqqplgdcrkewgtv.supabase.co/functions/v1/revaluation-action';
+/* Публичният ключ — същият като в shared.js (SB_KEY); функцията е с verify_jwt. */
+var OD_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA';
+var odToken = '', odWantReturn = false, odBusy = false, odData = null;
+
+function odEsc(s){
+  return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function odFmt(n){ return n == null || n === '' ? '' : Number(n).toFixed(2).replace('.', ','); }
+function odQty(n){ return n == null || n === '' ? '' : String(Number(n)).replace('.', ','); }
+function odDate(d){ var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? m[3] + '.' + m[2] + '.' + m[1] : ''; }
+function odParseHash(h){
+  var out = { t: '', a: '' };
+  String(h || '').replace(/^#/, '').split('&').forEach(function(p){
+    var i = p.indexOf('='); if(i < 0) return;
+    var k = p.slice(0, i), val = p.slice(i + 1);
+    try { val = decodeURIComponent(val); } catch(e){ val = ''; }
+    if(k === 't' || k === 'a') out[k] = val;
+  });
+  return out;
+}
+function odMsg(text, cls){
+  var el = document.getElementById('od-msg');
+  el.textContent = text; el.className = cls || '';
+}
+function odHint(text){ var el = document.getElementById('od-hint'); if(el) el.textContent = text || ''; }
+function odCall(body){
+  return fetch(OD_FN, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + OD_KEY, 'apikey': OD_KEY },
+    body: JSON.stringify(body)
+  }).then(function(r){
+    return r.json().catch(function(){ return null; }).then(function(d){ return { status: r.status, d: d || {} }; });
+  }).catch(function(){ return { status: 0, d: { reason: 'network' } }; });
+}
+/* Текстът за отказ / вече обработена бланка. null → не е краен отказ. */
+function odErrorText(res){
+  var d = res.d || {}, r = d.reason;
+  var who = function(){ return (d.by ? ' от ' + d.by : '') + (d.at_text ? ' на ' + d.at_text : ''); };
+  if(r === 'approved') return 'Вече е одобрена' + who();
+  if(r === 'returned') return 'Вече е върната на обекта' + who();
+  if(r === 'resubmitted') return 'Бланката е подадена отново — ползвай връзката от новото писмо';
+  if(r === 'changed') return 'Бланката е променена след писмото — отвори портала';
+  if(r === 'expired') return 'Връзката е изтекла — отвори портала';
+  if(r === 'bad_token') return 'Невалидна връзка — отвори портала';
+  if(r === 'not_approver') return 'Вече не си одобряващ за този обект — отвори портала';
+  if(r === 'not_found') return 'Бланката не е намерена — отвори портала';
+  if(r === 'network') return 'Няма връзка със сървъра — опитай пак';
+  return d.message || ('Грешка (' + res.status + ') — опитай пак или отвори портала');
+}
+
+function odRender(d){
+  odData = d;
+  var s = d.sub || {}, c = s.campaign, h = '';
+  var kv = function(k, v){ return '<tr><td class="l">' + odEsc(k) + '</td><td>' + v + '</td></tr>'; };
+  h += '<div style="font-size:18px;font-weight:700;margin:0 0 8px;">' + odEsc(s.store) + (s.store_no ? ' <span class="muted" style="font-weight:400;">№ ' + odEsc(s.store_no) + '</span>' : '') + '</div>';
+  h += '<table class="kv">';
+  if(c) h += kv('Кампания', odEsc(c.title) + (c.starts_on || c.ends_on ? ' · ' + odEsc(odDate(c.starts_on)) + ' – ' + odEsc(odDate(c.ends_on)) : ''));
+  h += kv('Подаде', odEsc(s.submitted_by) + (s.submitted_text ? ' · ' + odEsc(s.submitted_text) : ''));
+  if(s.default_pct != null) h += kv('% за бланката', odEsc(odQty(s.default_pct) + ' %'));
+  if(String(s.store_note || '').trim()) h += kv('Коментар на обекта', odEsc(String(s.store_note).trim()));
+  h += '</table>';
+  if(s.no_items){
+    h += '<p style="font-size:15px;"><b>Обектът няма артикули за преоценка.</b></p>';
+  } else {
+    (d.items || []).forEach(function(it){
+      var ph = (it.photos || []).length ? it.photos.map(function(u){
+        return '<a href="' + odEsc(u) + '" target="_blank" rel="noopener"><img src="' + odEsc(u) + '" alt="снимка"></a>';
+      }).join('') : '<span class="muted" style="font-size:11px;">без снимка</span>';
+      var pct = it.discount_pct == null || it.discount_pct === '' ? '' : odQty(it.discount_pct) + ' %';
+      h += '<div class="card"><div class="ph">' + ph + '</div><div class="bd">' +
+        '<div class="code">' + odEsc(it.sap_code) + (it.repeat ? ' <span class="rep">вече преоценен</span>' : '') + '</div>' +
+        '<div style="font-size:14px;margin:2px 0 6px;">' + odEsc(it.product_name) + '</div>' +
+        '<table class="kv" style="margin:0;background:none;border:0;">' +
+        kv('Количество', odEsc((odQty(it.qty) + ' ' + (it.unit || '')).trim())) + kv('Ст. цена', odEsc(odFmt(it.std_price))) +
+        kv('%', odEsc(pct)) + kv('Предложение', '<b>' + odEsc(odFmt(it.proposed_price)) + '</b>') +
+        (String(it.store_comment || '').trim() ? kv('Коментар', odEsc(String(it.store_comment).trim())) : '') +
+        '</table></div></div>';
+    });
+    var sm = d.sums || {};
+    h += '<table class="kv" style="background:#f1f5f9;border-color:#cbd5e1;">' + kv('Редове', odEsc(String(sm.rows || 0))) +
+      kv('Сбор по стара цена', odEsc(odFmt(sm.std))) + kv('Сбор по предложена цена', odEsc(odFmt(sm.proposed))) +
+      kv('Разлика', '<b>' + odEsc(odFmt(sm.diff)) + '</b>') + '</table>';
+    if(sm.no_price) h += '<p style="font-size:12px;color:#b45309;">' + odEsc(sm.no_price + ' ' + (sm.no_price === 1 ? 'ред без цена не е в сбора' : 'реда без цена не са в сбора')) + '</p>';
+  }
+  h += '<div class="acts"><div class="muted" style="font-size:13px;margin-bottom:8px;">Одобряваш като: <b>' + odEsc(d.approver) + '</b></div>' +
+    '<button id="od-approve" class="big ok" onclick="odApprove()">✅ Одобри</button>' +
+    '<div style="margin-top:8px;"><label for="od-note" style="font-size:14px;">Коментар (задължителен при връщане)</label>' +
+    '<textarea id="od-note" maxlength="2000"' + (d.can_return ? '' : ' disabled') + '></textarea>' +
+    '<button id="od-return" class="big ret" onclick="odReturn()"' + (d.can_return ? '' : ' disabled') + ' style="margin-top:8px;">↩ Върни на обекта</button>' +
+    (d.can_return ? '' : '<div class="muted" style="font-size:13px;">' + odEsc(d.return_no || '') + '</div>') +
+    '</div><div id="od-hint"></div></div>';
+  document.getElementById('od-body').innerHTML = h;
+  odMsg('Бланка за одобрение', '');
+  if(odWantReturn && d.can_return){ var n = document.getElementById('od-note'); if(n) n.focus(); }
+}
+
+function odFinal(text, cls){
+  odMsg(text, cls);
+  document.getElementById('od-body').innerHTML = '';
+}
+function odSetBusy(b){
+  odBusy = b;
+  ['od-approve', 'od-return'].forEach(function(id){
+    var el = document.getElementById(id);
+    if(el) el.disabled = b || (id === 'od-return' && !(odData && odData.can_return));
+  });
+}
+function odAfter(res, okText){
+  odSetBusy(false);
+  if(res.status === 200 && res.d && res.d.ok){ odFinal(okText, 'good'); return true; }
+  /* 400 (празен коментар) и 422 (връщане извън кампанията) — формата остава. */
+  if(res.status === 400 || res.status === 422){ odHint((res.d && res.d.message) || 'Грешка'); return false; }
+  if(res.d && res.d.reason === 'network'){ odHint(odErrorText(res)); return false; }
+  odFinal(odErrorText(res), res.status === 409 ? 'warn' : 'bad');
+  return false;
+}
+function odApprove(){
+  if(odBusy || !odToken) return Promise.resolve(false);
+  odHint(''); odSetBusy(true);
+  return odCall({ op: 'approve', t: odToken }).then(function(res){ return odAfter(res, 'Одобрена ✅'); });
+}
+function odReturn(){
+  if(odBusy || !odToken) return Promise.resolve(false);
+  var el = document.getElementById('od-note');
+  var note = el ? String(el.value || '').trim() : '';
+  if(!note){ odHint('Напиши защо връщаш бланката — коментарът е задължителен. Нищо не е върнато.'); if(el) el.focus(); return Promise.resolve(false); }
+  odHint(''); odSetBusy(true);
+  return odCall({ op: 'return', t: odToken, note: note }).then(function(res){ return odAfter(res, 'Върната на обекта ↩'); });
+}
+function odStart(){
+  var p = odParseHash(location.hash);
+  odToken = p.t; odWantReturn = p.a === 'return';
+  if(!odToken){ odFinal('Невалидна връзка — отвори портала', 'bad'); return Promise.resolve(false); }
+  return odCall({ op: 'view', t: odToken }).then(function(res){
+    if(res.status === 200 && res.d && res.d.ok){ odRender(res.d); return true; }
+    odFinal(odErrorText(res), res.status === 409 ? 'warn' : 'bad');
+    return false;
+  });
+}
+odStart();
+</script>
+</body>
+</html>

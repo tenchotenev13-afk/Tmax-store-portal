@@ -1624,8 +1624,17 @@ function rvEmails(rec){ return rec.map(function(u){ return u.email; }).filter(Bo
    програми режат <style>). Числата — с помощните функции на екрана (rvFmt,
    rvFmtQty, rvSapUnit). Сбор по стара / предложена цена = кол. × цена; ред без
    ст. цена или без предложение не влиза и се казва под сборовете. Адрес на
-   снимка извън http(s) не се показва. Етап 2 (бутони без вход) — отделно. */
+   снимка извън http(s) не се показва.
+   Етап 2 (28.11.2026, бутони без вход): при регионален писмото носи маркера
+   RV_ACTIONS_MARKER — едж функцията revaluation-action (send_submit) го сменя с
+   двата подписани бутона към odobri.html, отделно писмо за всеки получател.
+   Падне ли функцията, rvActionsFallback() връща текста от етап 1. */
 var RV_PORTAL_URL = 'https://tenchotenev13-afk.github.io/Tmax-store-portal/';
+var RV_ACTIONS_MARKER = '{{RV_ACTIONS}}';
+var RV_ACTIONS_HINT = '<p style="font-size:12px;color:#64748b;margin:4px 0 4px;">или в портала: Ревизии и преоценка → Преоценка</p>';
+var RV_ACTIONS_OLD = '<p style="font-size:14px;margin:12px 0 4px;">Одобри или върни бланката в портала: Ревизии и преоценка → Преоценка.</p>';
+var RV_ACTION_FN = 'revaluation-action';
+function rvActionsFallback(html){ return String(html).split(RV_ACTIONS_MARKER + RV_ACTIONS_HINT).join(RV_ACTIONS_OLD).split(RV_ACTIONS_MARKER).join(RV_ACTIONS_OLD); }
 function rvSubmitEmailHtml(ctx){
   ctx = ctx || {};
   var c = ctx.campaign || null, sub = ctx.sub || {}, items = ctx.items || [];
@@ -1650,7 +1659,10 @@ function rvSubmitEmailHtml(ctx){
       var photos = rvPhotoList(it).filter(function(u){ return /^https?:\/\//i.test(String(u)); });
       var left = photos.length ? photos.map(function(u){
         return '<a href="' + escAttr(u) + '" target="_blank" style="display:block;margin-bottom:4px;"><img src="' + escAttr(u) + '" alt="снимка" width="90" style="display:block;width:90px;max-width:90px;height:auto;border:1px solid #e2e8f0;border-radius:4px;"></a>';
-      }).join('') : '<span style="font-size:11px;color:#94a3b8;">без снимка</span>';
+      }).join('') : '<span style="font-size:11px;color:#94a3b8;white-space:nowrap;">без снимка</span>';
+      /* Без снимка — тясна колона (70 px), за да не взема половината каре на
+         телефон; дясната клетка е width:100% и поема остатъка (28.11.2026). */
+      var lw = photos.length ? '100' : '70';
       var su = rvSapUnit(it.unit);
       var pctTxt = it.discount_pct == null || it.discount_pct === '' ? '' : rvFmtQty(it.discount_pct) + ' %';
       var right = '<div style="font-family:Consolas,monospace;font-size:14px;font-weight:700;">' + esc(it.sap_code) +
@@ -1664,8 +1676,8 @@ function rvSubmitEmailHtml(ctx){
         (String(it.store_comment || '').trim() ? kv('Коментар', esc(String(it.store_comment).trim())) : '') +
         '</table>';
       h += '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;max-width:640px;border:1px solid #cbd5e1;margin-bottom:8px;"><tr>' +
-        '<td width="100" style="width:100px;padding:6px;vertical-align:top;background:#f8fafc;">' + left + '</td>' +
-        '<td style="padding:6px;vertical-align:top;">' + right + '</td></tr></table>';
+        '<td width="' + lw + '" style="width:' + lw + 'px;padding:6px;vertical-align:top;background:#f8fafc;">' + left + '</td>' +
+        '<td style="width:100%;padding:6px;vertical-align:top;">' + right + '</td></tr></table>';
       var std = it.std_price == null || it.std_price === '' ? null : Number(it.std_price);
       var nw = it.proposed_price == null || it.proposed_price === '' ? null : Number(it.proposed_price);
       if(std == null || nw == null || !isFinite(std) || !isFinite(nw)){ noPrice++; return; }
@@ -1681,7 +1693,7 @@ function rvSubmitEmailHtml(ctx){
     if(noPrice) h += '<p style="font-size:12px;color:#b45309;margin:0 0 12px;">' + esc(noPrice + ' ' + (noPrice === 1 ? 'ред без цена не е в сбора' : 'реда без цена не са в сбора')) + '</p>';
   }
   if(hasReg){
-    h += '<p style="font-size:14px;margin:12px 0 4px;">Одобри или върни бланката в портала: Ревизии и преоценка → Преоценка.</p>' +
+    h += RV_ACTIONS_MARKER + RV_ACTIONS_HINT +
       '<p style="margin:0 0 12px;"><a href="' + escAttr(RV_PORTAL_URL) + '" target="_blank" style="color:#1d4ed8;">Отвори портала →</a></p>';
   }
   return h + '</div>';
@@ -1694,9 +1706,34 @@ function rvNotify(what, route){
   var emails = rvEmails(rec);
   var html = rvSubmitEmailHtml({ store: rvStore, storeNo: rvStoreNo(rvStore), campaign: c, by: currentUser.display_name || currentUser.email,
     at: rvSub && rvSub.submitted_at, sub: rvSub, items: rvItems, regs: route ? route.regs : [] });
-  var jobs = rec.length ? [rvPush(rec, text),
-    typeof sendEmail === 'function' && emails.length ? sendEmail(emails, text, html) : Promise.resolve({ ok: false })] : [];
+  var mail = function(to, body){ return typeof sendEmail === 'function' && to.length ? sendEmail(to, text, body) : Promise.resolve({ ok: false }); };
+  /* При регионален писмата праща сървърът (бутоните се подписват там). Падне
+     ли — старото писмо от браузъра до същите получатели + жълт toast. */
+  var emailJob = route && route.regs.length && rvSub && rvSub.id
+    ? rvActionSend(rvSub.id, html, text).then(function(r){
+        if(r.ok && !r.failed.length) return { ok: true };
+        var to = r.ok ? r.failed : emails;
+        toast('Подадено, но известието тръгна без бутоните (' + (r.ok ? 'неизпратено до ' + r.failed.join(', ') : r.reason) + ')', '#d97706');
+        return mail(to, rvActionsFallback(html));
+      })
+    : mail(emails, html);
+  var jobs = rec.length ? [rvPush(rec, text), emailJob] : [];
   return rvNoticeResult(rec, jobs, warn).catch(function(e){ return warn('известието не тръгна (' + ((e && e.message) || e) + ')'); });
+}
+/* send_submit към revaluation-action → {ok, failed[], reason}. Получателите ги
+   смята функцията (същото правило като rvRegionalsOf); повторно извикване за
+   същото подаване не праща нищо (already). */
+function rvActionSend(sid, html, subject){
+  return fetch(SB_URL + '/functions/v1/' + RV_ACTION_FN, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + SB_KEY, 'apikey': SB_KEY },
+    body: JSON.stringify({ op: 'send_submit', submission_id: sid, html: html, subject: subject, store_no: String(rvStoreNo(rvStore) || '') })
+  }).then(function(r){
+    return r.json().catch(function(){ return null; }).then(function(d){
+      if(r.ok && d && d.ok) return { ok: true, failed: Array.isArray(d.failed) ? d.failed : [] };
+      return { ok: false, failed: [], reason: (d && d.message) || ('HTTP ' + r.status) };
+    });
+  }).catch(function(e){ return { ok: false, failed: [], reason: 'няма връзка' + (e && e.message ? ': ' + e.message : '') }; });
 }
 function rvNotifyApproved(){
   var c = rvCampaign(), store = rvStore;
