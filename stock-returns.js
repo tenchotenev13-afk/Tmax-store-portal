@@ -437,7 +437,7 @@ function renderStockReturns() {
 
   /* Важна бележка */
   if (srTab==='diff') {
-    h += '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#1e40af;">ℹ️ Записите тук се наливат автоматично, когато Цветелина маркира разлика като "Връщане" (излишък, получен в повече). Стоката се маркира като ВЗЕТА само след като е физически предадена на куриер/транспорт.</div>';
+    h += '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#1e40af;">ℹ️ Записите тук се наливат автоматично, когато Контролингът маркира разлика като "Връщане" (излишък, получен в повече). Стоката се маркира като ВЗЕТА само след като е физически предадена на куриер/транспорт.</div>';
   } else {
     h += '<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:#856404;">⚠️ Стоката се маркира като ВЗЕТА само след като е физически предадена на куриер или транспорт.</div>';
   }
@@ -735,7 +735,7 @@ function srModalHtml() {
     '<option value="taken"'+(r.status==='taken'?' selected':'')+'>✅ ВЗЕТА / ИЗПРАТЕНА</option>'+
     (canCompleteSR()?'<option value="completed"'+(r.status==='completed'?' selected':'')+'>🏁 ПРИКЛЮЧЕНА</option>':'')+
     '</select>'+
-    (!canCompleteSR()&&r.status==='completed'?'<div style="font-size:11px;color:#94a3b8;margin-top:-4px;margin-bottom:6px;">🏁 Записът е приключен от Цветелина - статусът може да се смени само от нея/admin.</div>':'')+
+    (!canCompleteSR()&&r.status==='completed'?'<div style="font-size:11px;color:#94a3b8;margin-top:-4px;margin-bottom:6px;">🏁 Записът е приключен от Контролинга - статусът може да се смени само от Контролинга/admin.</div>':'')+
 
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">'+
     '<div><label class="fl">Дата на изтегляне</label><input type="date" class="fi" id="sr-wdate" value="'+(r.withdrawal_date||'')+'"></div>'+
@@ -901,7 +901,7 @@ function updateSRPhotoHint(){
    човека, не защита. */
 function srCommentsLocked(tab){ return tab==='complaint' && !canCompleteSR(); }
 function srCmtRoAttr(tab){
-  return srCommentsLocked(tab) ? ' readonly title="Попълва се от Цвети" style="background:#f8fafc;color:#64748b;"' : '';
+  return srCommentsLocked(tab) ? ' readonly title="Попълва се от Контролинга" style="background:#f8fafc;color:#64748b;"' : '';
 }
 function srIsDiscard(text){
   return String(text||'').toLowerCase().indexOf('изхвърл')>=0;

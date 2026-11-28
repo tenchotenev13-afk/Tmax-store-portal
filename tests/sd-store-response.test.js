@@ -373,8 +373,8 @@ const OLD = '✅ Получено';
     const c = card(h.doc);
     const r = lineRow(c);
     const ths = Array.prototype.map.call(c.querySelectorAll('th'), x => x.textContent);
-    ok('междускладов: няма <th> „Коментар (Цвети)"', ths.indexOf('Коментар (Цвети)') < 0, ths.join('|'));
-    ok('междускладов: няма <th> „Решение (Цвети)"', ths.indexOf('Решение (Цвети)') < 0, ths.join('|'));
+    ok('междускладов: няма <th> „Коментар (Контролинг)"', ths.indexOf('Коментар (Контролинг)') < 0, ths.join('|'));
+    ok('междускладов: няма <th> „Решение (Контролинг)"', ths.indexOf('Решение (Контролинг)') < 0, ths.join('|'));
     ok('междускладов: броят <td> съвпада с броя <th>', r.cells.length === ths.length,
       'td=' + r.cells.length + ' th=' + ths.length);
     ok('междускладов: никъде не пише „чака преглед"', c.textContent.indexOf('чака преглед') < 0, c.textContent);
@@ -388,7 +388,7 @@ const OLD = '✅ Получено';
     const rs = lineRow(cs);
     const thsS = Array.prototype.map.call(cs.querySelectorAll('th'), x => x.textContent);
     ok('доставчик: двете колони са на място',
-      thsS.indexOf('Коментар (Цвети)') >= 0 && thsS.indexOf('Решение (Цвети)') >= 0, thsS.join('|'));
+      thsS.indexOf('Коментар (Контролинг)') >= 0 && thsS.indexOf('Решение (Контролинг)') >= 0, thsS.join('|'));
     /* Бланката към доставчик е без „Отговор на склада" — решението е последната клетка. */
     ok('доставчик: "чака преглед" остава', rs.cells[rs.cells.length - 1].textContent.indexOf('чака преглед') >= 0,
       rs.cells[rs.cells.length - 1].textContent);

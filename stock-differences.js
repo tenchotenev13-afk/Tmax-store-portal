@@ -2521,7 +2521,7 @@ function sdReturnMissingMark(l){
    опит тече, вторият се игнорира; после самата функция проверява diff_line_id. */
 var sdReturnAdding = {};
 function sdAddMissingReturn(id){
-  if(!canReviewDiff()){ toast('Само Цвети/admin добавят в „За връщане"','#dc2626'); return; }
+  if(!canReviewDiff()){ toast('Само Контролингът/admin добавят в „За връщане"','#dc2626'); return; }
   var line = sdData.find(function(x){ return String(x.id)===String(id); });
   if(!line || line.type!=='return' || sdReturnAdding[line.id]) return;
   sdReturnAdding[line.id] = true;
@@ -2663,7 +2663,7 @@ function sdToggleCreditNote(id){
   if(isLogisticsWarehouseUser()){ toast('Нямаш права за това действие','#dc2626'); return; }
   var line=sdData.find(function(x){return String(x.id)===String(id);});
   if(!line)return;
-  if(sdStoreLockedMissing(line)){ toast('Липсите се изписват от Цветелина','#dc2626'); return; }
+  if(sdStoreLockedMissing(line)){ toast('Липсите се изписват от Контролинга','#dc2626'); return; }
   var newVal=!line.credit_note_issued;
   sbPatch('stock_differences','id=eq.'+id,{credit_note_issued:newVal}).then(function(res){
     if(!res.ok){toast('Грешка при запис','#dc2626');return;}
@@ -2674,7 +2674,7 @@ function sdToggleCreditNote(id){
 }
 function sdMarkTaken(id) {
   var line=sdData.find(function(x){return String(x.id)===String(id);});
-  if (sdStoreLockedMissing(line)) { toast('Липсите се изписват от Цветелина','#dc2626'); return; }
+  if (sdStoreLockedMissing(line)) { toast('Липсите се изписват от Контролинга','#dc2626'); return; }
   if (sdReturnMarkElsewhere(line)) { toast('Отбележете връщането във „За връщане → По разлики“ — редът тук се обновява сам','#d97706'); return; }
   if (!confirm('Маркирай стоката като ВЗЕТА?')) return;
   sbPatch('stock_differences','id=eq.'+id,{status:'taken',completed_by:sdActor(),completed_at:new Date().toISOString()}).then(function(r){
@@ -3267,7 +3267,7 @@ function sdModalHtml() {
 
   if(storeLocked){
     h += '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:11.5px;color:#1e40af;">'+
-      'ℹ️ Цветелина вече е взела решение по този запис — детайлите вече не могат да се променят. Можеш само да обновиш статуса по-долу.</div>';
+      'ℹ️ Контролингът вече е взел решение по този запис — детайлите вече не могат да се променят. Можеш само да обновиш статуса по-долу.</div>';
   } else {
     h += '<div style="background:#fff3cd;border:1px solid #ffc107;border-radius:6px;padding:8px 12px;margin-bottom:12px;font-size:11px;font-weight:600;color:#856404;">'+
       '⚠️ ЗАПРИХОЖДАВАТЕ САМО АКО СТОКАТА Е ПРИ ВАС И Е В ДОБЪР ТЪРГОВСКИ ВИД!</div>';
@@ -3323,7 +3323,7 @@ function sdModalHtml() {
   } else {
     var typeLabels={writein:'📥 Заприхождаване',return:'↩️ Връщане',missing:'❓ Липса',not_invoiced:'🧾 Не са фактурирани',storno:'🧾 Сторнирано'};
     h += '<label class="fl">Тип на решение</label>'+
-      '<div class="fi" style="background:#f8fafc;color:#64748b;">'+(r.type?typeLabels[r.type]||r.type:'⏳ Още не е решено от Цветелина')+'</div>'+
+      '<div class="fi" style="background:#f8fafc;color:#64748b;">'+(r.type?typeLabels[r.type]||r.type:'⏳ Още не е решено от Контролинга')+'</div>'+
       '<input type="hidden" id="sd-type" value="'+escVal(r.type)+'">';
   }
 
@@ -3371,7 +3371,7 @@ function sdModalHtml() {
     (sdShowCompleted ? '<option value="completed"'+(sdIsCompleted(r)?' selected':'')+'>🏁 ПРИКЛЮЧЕНА</option>' : '')+
     '</select>'+
     (sdCompletedLocked
-      ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Приключен ред — статусът се сменя само от Цвети/admin.</div>'
+      ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Приключен ред — статусът се сменя само от Контролинга/admin.</div>'
       : '')+
     (sdNoTypeYet
       ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Статусът се отключва, след като бъде зададен тип на решение.</div>'
@@ -3380,7 +3380,7 @@ function sdModalHtml() {
       ? '<div data-return-locked="1" style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Връщането се отбелязва във „За връщане → По разлики“ — статусът тук се обновява сам.</div>'
       : '')+
     (sdMissingLocked && !sdCompletedLocked
-      ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Липсите се изписват от Цветелина.</div>'
+      ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Липсите се изписват от Контролинга.</div>'
       : '')+
 
     '<label class="fl">Коментар</label>'+
@@ -3404,7 +3404,7 @@ function sdModalHtml() {
 
   /* Коментар Контролер + прикачване на документ - само за Цвети/admin/logistics */
   if(canReview){
-    h += '<label class="fl">Коментар Контролер (Цветелина)</label>'+
+    h += '<label class="fl">Коментар на Контролинга</label>'+
       '<input class="fi" id="sd-ctrl-comment" value="'+escVal(r.resolution_comment)+'" placeholder="напр. Изчаква се кредитно от доставчика">';
     h += '<label class="fl">Прикачени документи</label>';
     var atts = normSDAttachments(r.attachments);
@@ -3752,7 +3752,7 @@ function submitSD(sync) {
   } else if(origRecord && sdIsCompleted(origRecord) && !canCompleteSR()){
     delete data.status;
   } else if(data.status==='completed'){
-    if(!canCompleteSR()){ toast('„Приключена" се задава само от Цвети/admin','#dc2626'); return; }
+    if(!canCompleteSR()){ toast('„Приключена" се задава само от Контролинга/admin','#dc2626'); return; }
     if(!sdTypeHasCompleted(data.type)){ toast('„Приключена" е само за тип „Връщане" и „Липса"','#dc2626'); return; }
   }
   /* Неизпратен статус = състоянието не се мени, тоест изпълнителят остава.
@@ -4877,7 +4877,7 @@ function renderDiffReportsSection(){
       var headRow='<tr style="color:#94a3b8;text-align:left;"><th style="padding:3px 6px;">SAP</th><th style="padding:3px 6px;">Артикул</th><th style="padding:3px 6px;">Категория</th><th style="padding:3px 6px;text-align:right;">'+repQty.docShort+'</th>'+
         (repIsSupplier?'<th style="padding:3px 6px;text-align:right;">По стокова</th>':'')+
         '<th style="padding:3px 6px;text-align:right;">'+repQty.realShort+'</th><th style="padding:3px 6px;">Коментар (магазин)</th><th style="padding:3px 6px;">Снимки</th>'+
-        (repShowResolve?'<th style="padding:3px 6px;">Коментар (Цвети)</th><th style="padding:3px 6px;">Решение (Цвети)</th>':'')+
+        (repShowResolve?'<th style="padding:3px 6px;">Коментар (Контролинг)</th><th style="padding:3px 6px;">Решение (Контролинг)</th>':'')+
         (repShowWh?'<th style="padding:3px 6px;">Отговор на склада</th>':'')+'</tr>';
       h+=headRow;
       /* Приключените редове се свиват, за да изпъкне това, по което още се
@@ -5090,7 +5090,7 @@ var SD_MOVE_CAT = {
 };
 function openSDMoveModal(rid){
   var rep = diffReports.find(function(x){ return String(x.id)===String(rid); });
-  if(!canReviewDiff()){ toast('Посоката на бланка се сменя само от Цвети/admin','#dc2626'); return; }
+  if(!canReviewDiff()){ toast('Посоката на бланка се сменя само от Контролинга/admin','#dc2626'); return; }
   if(!sdCanMoveReport(rep)){ toast('Бланката има решен ред — първо върни типа, после смени посоката','#dc2626'); return; }
   var target = sdMoveTarget(rep);
   var lines = sdData.filter(function(l){ return l.report_id===rep.id; });
@@ -5133,7 +5133,7 @@ function closeSDMoveModal(){ var el=document.getElementById('sdm-ov'); if(el) el
 function submitSDMove(rid){
   var rep = diffReports.find(function(x){ return String(x.id)===String(rid); });
   /* Втора ключалка - модалът може да е отворен преди някой да реши ред. */
-  if(!canReviewDiff()){ toast('Посоката на бланка се сменя само от Цвети/admin','#dc2626'); return; }
+  if(!canReviewDiff()){ toast('Посоката на бланка се сменя само от Контролинга/admin','#dc2626'); return; }
   if(!sdCanMoveReport(rep)){ toast('Бланката има решен ред — първо върни типа, после смени посоката','#dc2626'); return; }
   var from = rep.direction || 'supplier', target = sdMoveTarget(rep);
   var lines = sdData.filter(function(l){ return l.report_id===rep.id; });
@@ -5211,7 +5211,7 @@ function submitSDCorrection(){
     return;
   }
   if(current && current.type){
-    toast('⚠️ Цветелина вече е дала решение по този запис - корекция вече не е възможна.','#d97706');
+    toast('⚠️ Контролингът вече е дал решение по този запис - корекция вече не е възможна.','#d97706');
     var elLocked=document.getElementById('sdc-ov'); if(elLocked)elLocked.remove();
     loadStockDiff();
     return;
@@ -6702,7 +6702,7 @@ function sdRouteItemText(l){
    изречение в този ред. Без редове → като към склада. */
 function sdSubmitToastText(direction, counterpart, lines){
   var base = '✅ Бланката е подадена! ';
-  if(direction !== 'interstore') return base + 'Цветелина ще я прегледа.';
+  if(direction !== 'interstore') return base + 'Контролингът ще я прегледа.';
   var has = { warehouse: false, co: false, regional: false };
   (lines || []).forEach(function(l){
     var rt = sdLineRoute(l, { direction: 'interstore' });
@@ -7242,7 +7242,7 @@ function diffEmailModalHtml(rep,lines){
 }
 
 function openDiffEmailModal(reportId){
-  if(!canSendDiffEmail()){toast('Само Цветелина Тенева може да изпраща имейли до доставчици','#dc2626');return;}
+  if(!canSendDiffEmail()){toast('Само Контролингът/admin може да изпраща имейли до доставчици','#dc2626');return;}
   var rep=diffReports.find(function(r){return String(r.id)===String(reportId);});
   if(!rep){toast('Бланката не е намерена','#dc2626');return;}
   var lines=sdData.filter(function(x){return x.report_id===rep.id;});

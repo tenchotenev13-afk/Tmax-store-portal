@@ -11,7 +11,7 @@
 
    ТРИ неща, които се проверяват и в ОБРАТНАТА посока, за да не мине проверката
    срещу празен екран:
-     · доставчиковата бланка запазва двете колони — 2 <th> с „Цвети";
+     · доставчиковата бланка запазва двете колони — 2 <th> с „(Контролинг)";
      · броят <td> на реда съвпада с броя <th> и в двата случая (иначе редът се
        разминава с главата, без нищо да гръмне);
      · colspan на реда „✓ K приключени реда" следва същия брой — той се смята
@@ -88,7 +88,7 @@ function env(user, lines, reports, dirTab) {
 
 const card = (h, id) => h.doc.getElementById('diff-rep-' + (id || 'rep-i'));
 const ths = (h, id) => Array.prototype.map.call(card(h, id).querySelectorAll('th'), x => x.textContent);
-const cvetiThs = (h, id) => ths(h, id).filter(t => t.indexOf('Цвети') >= 0);
+const cvetiThs = (h, id) => ths(h, id).filter(t => t.indexOf('(Контролинг)') >= 0);
 /* Редовете с данни: по <td>, не по cells — cells съдържа и <th>. */
 const dataRows = (h, id) => Array.prototype.filter.call(card(h, id).querySelectorAll('tr'),
   tr => tr.querySelectorAll('td').length > 1 && !tr.classList.contains('sd-done-toggle'));
@@ -101,12 +101,12 @@ const correctBtns = (h, id) => Array.prototype.filter.call(card(h, id).querySele
 (async function run() {
 
   /* ── 1. Заглавният ред ──────────────────────────────────────────────────── */
-  section('1. Междускладова → 0 <th> с „Цвети"; доставчикова → 2');
+  section('1. Междускладова → 0 <th> с „(Контролинг)"; доставчикова → 2');
   {
     [['Цвети', CVETI], ['магазинът', PETRICH], ['складът', WAREHOUSE]].forEach(function (c) {
       const h = env(c[1], [line()], [REP_I], 'interstore');
       if (ok(c[0] + ': междускладовата карта е на екрана', !!card(h))) {
-        ok(c[0] + ': нула <th> с „Цвети"', cvetiThs(h).length === 0, ths(h).join(' | '));
+        ok(c[0] + ': нула <th> с „(Контролинг)"', cvetiThs(h).length === 0, ths(h).join(' | '));
         ok(c[0] + ': последната колона е „Отговор на склада"',
           ths(h)[ths(h).length - 1] === 'Отговор на склада', ths(h).join(' | '));
       }
@@ -117,9 +117,9 @@ const correctBtns = (h, id) => Array.prototype.filter.call(card(h, id).querySele
     /* Обратната посока — иначе „нула колони" не доказва нищо. */
     const h = env(CVETI, [line({ id: 'l-s', report_id: 'rep-s', supplier: 'ТЕСИ ООД' })], [REP_S], 'supplier');
     if (ok('доставчиковата карта е на екрана', !!card(h, 'rep-s'))) {
-      ok('доставчик: ТОЧНО 2 <th> с „Цвети"', cvetiThs(h, 'rep-s').length === 2, ths(h, 'rep-s').join(' | '));
-      ok('доставчик: това са „Коментар (Цвети)" и „Решение (Цвети)"',
-        cvetiThs(h, 'rep-s').join('|') === 'Коментар (Цвети)|Решение (Цвети)', cvetiThs(h, 'rep-s').join('|'));
+      ok('доставчик: ТОЧНО 2 <th> с „(Контролинг)"', cvetiThs(h, 'rep-s').length === 2, ths(h, 'rep-s').join(' | '));
+      ok('доставчик: това са „Коментар (Контролинг)" и „Решение (Контролинг)"',
+        cvetiThs(h, 'rep-s').join('|') === 'Коментар (Контролинг)|Решение (Контролинг)', cvetiThs(h, 'rep-s').join('|'));
     }
     h.close();
   }

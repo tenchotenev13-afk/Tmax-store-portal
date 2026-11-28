@@ -82,7 +82,7 @@ async function confirmMove(h) { realClick(h.w, btn(ov(h), h.w.sdMoveTarget(h.w.d
     const h = env(STORE);
     ok('магазин: няма бутон за преместване никъде', !h.doc.querySelector('button[onclick^="openSDMoveModal"]'));
     h.w.openSDMoveModal('rep-s');
-    ok('магазин: директно openSDMoveModal → отказ, без диалог', !ov(h) && /Цвети\/admin/.test(lastToast(h)), lastToast(h));
+    ok('магазин: директно openSDMoveModal → отказ, без диалог', !ov(h) && /Контролинга\/admin/.test(lastToast(h)), lastToast(h));
     h.w.submitSDMove('rep-s');
     await settle();
     ok('магазин: директно submitSDMove → без PATCH', h.calls.patch.length === 0);

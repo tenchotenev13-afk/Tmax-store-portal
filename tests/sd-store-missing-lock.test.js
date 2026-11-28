@@ -64,7 +64,7 @@ const row = (h, id) => { const b = mod(h).querySelector('[data-id="' + id + '"]'
 const btnOn = (h, id, fn) => Array.prototype.find.call(mod(h).querySelectorAll('button[data-id="' + id + '"]'),
   b => (b.getAttribute('onclick') || '').indexOf(fn + '(') >= 0);
 const sdPatches = (h, id) => h.calls.patch.filter(p => /stock_differences/.test(p.url) && p.url.indexOf('id=eq.' + id) >= 0);
-const red = h => h.calls.toast.filter(t => /Цветелина/.test(String(t)));
+const red = h => h.calls.toast.filter(t => /Контролинг/.test(String(t)));
 async function openEdit(h, id) { realClick(h.w, btnOn(h, id, 'openSDModal')); await settle(); }
 /* Етап 2: „Липса“ не е в таблицата на обекта — ✏️ се отваря пряко, защитата в
    модала и в submitSD се мери така. */
@@ -107,7 +107,7 @@ async function save(h) { realClick(h.w, btn(h.doc.getElementById('sd-ov'), 'За
     const ov = h.doc.getElementById('sd-ov');
     if (ok('модалът е отворен', !!ov && !!sel)) {
       ok('селектът „Статус" е disabled', sel.disabled);
-      ok('обяснение „Липсите се изписват от Цветелина."', ov.textContent.indexOf('Липсите се изписват от Цветелина.') >= 0);
+      ok('обяснение „Липсите се изписват от Контролинга."', ov.textContent.indexOf('Липсите се изписват от Контролинга.') >= 0);
       const c = h.doc.getElementById('sd-comment');
       ok('коментарът е скрито поле (само за четене)', c && c.type === 'hidden', c && c.type);
       ok('и се вижда като текст', ov.textContent.indexOf('коментар на Цвети') >= 0);

@@ -176,7 +176,7 @@ const sdPatch = (h, id) => h.calls.patch.find(p => /stock_differences/.test(p.ur
     realClick(h2.w, btn(h2.doc.getElementById('sd-ov'), 'Запази'));
     await settle();
     ok('подправено „completed" от магазина → няма PATCH', !sdPatch(h2, 'r-p'));
-    ok('toast „само от Цвети/admin"', h2.calls.toast.some(t => String(t).indexOf('само от Цвети/admin') >= 0), h2.calls.toast.join(' | '));
+    ok('toast „само от Контролинга/admin"', h2.calls.toast.some(t => String(t).indexOf('само от Контролинга/admin') >= 0), h2.calls.toast.join(' | '));
     h.close(); h2.close();
   }
 
