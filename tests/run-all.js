@@ -599,6 +599,7 @@ const TESTS = [
   'grafik-pin.test.js',
   'grafik-daily.test.js',
   'grafik-2b.test.js',
+  'grafik-att-print-list.test.js',
   'delete-tables-whitelist.test.js',
   'preocenka-buletin-vrazka.test.js',
   'preocenka-dovarshvane.test.js',

@@ -2569,10 +2569,15 @@ function grChSigShow(){
 }
 
 /* ─── Лист за подпис на дневната присъствена (пакет 2Б, т.2, решения на Тенчо 28.11.2026) ─────
-   Ден — A4 портрет: служител, смяна по график, реално, подпис; горе кой и кога е отбелязал.
+   Ден — A4 портрет: служител, смяна по график, реално, подпис; горе кой и кога е отбелязал. В таблицата —
+   само хората на смяна по график и тези с реално отклонение (дошъл без смяна, К, друга смяна…);
+   почиващите — един ред „Почивка: …“ под таблицата, без подпис (поправка 30.11.2026 — една страница).
    Седмица (пон–нед около избрания ден, и през границата на месеца) — един лист A4 хоризонтално:
    по ден две подколони — „реално“ (графикът под него, дребно и сиво) и „подпис“; долу кой е
-   отбелязал всеки ден. Данните — daily_range (всеки ден спрямо подадения график на своя месец). */
+   отбелязал всеки ден. Данните — daily_range (всеки ден спрямо подадения график на своя месец).
+   Ориентацията — от самия лист: size с !important, за да не я сменя друго @page в страницата
+   (седмицата излизаше „Портрет“ на 2 страници, 28.11.2026). Именувана страница (page: …) НЕ помага —
+   в DOM-а на портала първата страница не взема името ѝ (мерено в Edge 158, 30.11.2026). */
 function grIsoAdd(iso, n){ var d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
 function grAttWeekFrom(iso){ var w = new Date(iso + 'T00:00:00Z').getUTCDay() || 7; return grIsoAdd(iso, 1 - w); }
 function grIsoTxt(iso){ return iso.slice(8, 10) + '.' + iso.slice(5, 7) + '.' + iso.slice(0, 4); }
@@ -2645,7 +2650,7 @@ function grAttPrintRender(data, week){
   if(!wrap) return;
   var list = data.list || [], ppl = grAttPrintPeople(list), ncol = week ? 2 + list.length * 2 : 5;
   // Правило 12: глобалните правила за таблиците важат и тук — white-space, долната рамка и box-sizing са изрични.
-  var css = '@page{size:A4 ' + (week ? 'landscape' : 'portrait') + ';margin:' + (week ? '8mm 10mm' : '10mm') + ';}' +
+  var css = '@page{size:A4 ' + (week ? 'landscape' : 'portrait') + ' !important;margin:' + (week ? '8mm 10mm' : '10mm') + ' !important;}' +
     '#gra-wrap{font-family:Arial,sans-serif;color:#000;}' +
     '.gra-title{text-align:center;font-size:13px;font-weight:700;margin:1mm 0;}' +
     '.gra-sub{text-align:center;font-size:10px;margin-bottom:2mm;}' +
@@ -2660,15 +2665,18 @@ function grAttPrintRender(data, week){
     '.gra-real{font-weight:700;text-align:center;}' +
     '.gra-plan{display:block;font-size:6.5px;color:#64748b;font-weight:400;}' +
     '.gra-foot td{font-size:6.5px;vertical-align:top;}' +
+    '.gra-rest{font-size:10px;margin-top:2mm;line-height:1.4;}' +
     '.gra-sign{display:flex;justify-content:space-between;gap:10mm;margin-top:6mm;font-size:9px;break-inside:avoid;}' +
-    '@media print{#gra-page{padding:0 !important;}}';
+    // #s-app{min-height:100vh} (index.html) при печат = цял лист → с отместването отгоре прелива с няколко px
+    // в празна втора страница (мерено в Edge 158, 30.11.2026). Само за този печат, само в @media print.
+    '@media print{#gra-page{padding:0 !important;}#s-app{min-height:0 !important;}}';
   var sec = '', rows = '';
   var secRow = function(p){
     if(p.sector === sec) return '';
     sec = p.sector;
     return '<tr class="gra-sec"><td colspan="' + ncol + '">' + escVal(p.sector) + '</td></tr>';
   };
-  var head, cols, foot = '', title, sub;
+  var head, cols, foot = '', title, sub, rest = '';
   if(week){
     var from = list.length ? list[0].date : data.from, to = list.length ? list[list.length - 1].date : data.from;
     title = 'ДНЕВНА ПРИСЪСТВЕНА — ЛИСТ ЗА ПОДПИС ЗА СЕДМИЦАТА';
@@ -2693,11 +2701,17 @@ function grAttPrintRender(data, week){
     sub = 'Обект: <b>' + escVal(data.store) + '</b> · Дата: <b>' + escVal(grIsoTxt(x.date) + ' ' + w1) + '</b>';
     cols = '<col style="width:8mm;"><col style="width:62mm;"><col style="width:40mm;"><col style="width:40mm;"><col style="width:40mm;">';
     head = '<tr><th>№</th><th>Служител</th><th>Смяна по график</th><th>Реално</th><th>Подпис</th></tr>';
-    ppl.forEach(function(e, i){
+    // В таблицата: на смяна по график ИЛИ с отклонение (не „почивка“ по grAttServerState); почиващите — под нея.
+    var off = [], n = 0;
+    ppl.forEach(function(e){
       var p = e.days[x.date];
-      rows += secRow(p) + '<tr class="gra-row"><td style="text-align:center;">' + (i + 1) + '</td><td>' + escVal(p.name) + '</td><td style="text-align:center;">' + escVal(grAttPlanText(p, false)) + '</td>' +
+      if(!p.on_shift && grAttServerState(p).state === 'off'){ off.push(p.name + (p.planned_letter ? ' (' + p.planned_letter + ')' : '')); return; }
+      n++;
+      rows += secRow(p) + '<tr class="gra-row"><td style="text-align:center;">' + n + '</td><td>' + escVal(p.name) + '</td><td style="text-align:center;">' + escVal(grAttPlanText(p, false)) + '</td>' +
         '<td class="gra-real">' + escVal(grAttRealText(p, x.daily, false)) + '</td><td class="gra-sig"></td></tr>';
     });
+    if(ppl.length && !n) rows = '<tr><td colspan="5" style="text-align:center;color:#64748b;">Няма хора на смяна.</td></tr>';
+    if(off.length) rest = '<div class="gra-rest" id="gra-rest"><b>Почивка:</b> ' + escVal(off.join(', ')) + '</div>';
   }
   if(!ppl.length) rows = '<tr><td colspan="' + ncol + '" style="text-align:center;color:#64748b;">' + (list.some(function(x){ return x.filed; }) ? 'Няма служители в графика.' : 'Няма подаден график за ' + (week ? 'тези дни' : 'този ден') + '.') + '</td></tr>';
   wrap.innerHTML = '<style>' + css + '</style>' +
@@ -2711,7 +2725,7 @@ function grAttPrintRender(data, week){
         '<div class="gra-title" id="gra-title">' + title + '</div>' +
         '<div class="gra-sub">' + sub + '</div>' +
         (week ? '' : '<div class="gra-who" id="gra-who">' + escVal(grAttWhoText(list[0] || { filed: false })) + '</div>') +
-        '<table class="gra-tbl" id="gra-tbl"><colgroup>' + cols + '</colgroup><thead>' + head + '</thead><tbody>' + rows + foot + '</tbody></table>' +
+        '<table class="gra-tbl" id="gra-tbl"><colgroup>' + cols + '</colgroup><thead>' + head + '</thead><tbody>' + rows + foot + '</tbody></table>' + rest +
         '<div class="gra-sign"><div>Управител обект: ………………………… (подпис)</div><div>Проверил: ………………………… (регионален)</div></div>' +
       '</div>' +
     '</div>';
