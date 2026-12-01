@@ -105,7 +105,7 @@ function makeServer(opt) {
           // S.v11 — като grafik-api v11: предишният месец в същия отговор (при prev: true). Без него — както v10.
           ...(S.v11 && b.prev === true ? { prev_month: pm && (M.kind !== 'trz' || pm.status === 'submitted') ? { month_row: pm, rows: S.rows.filter(r => r.month_id === pm.id), setup: Object.assign({}, ET.setups['2026-10']) } : null } : {}),
           setup: Object.assign({}, b.month === '2026-11' || b.month === '2026-12' ? SETUP11 : ET.setups['2026-10'], { missing: S.missing, extra_days: [], company: S.company, store: S.store, approver: S.approver, season_label: b.month === '2026-10' ? 'Лято (до 20:00)' : 'Зима 1 (до 19:30)',
-            sectors: S.sectors.filter(x => x.store_name === b.store).sort((a, c) => a.sort_order - c.sort_order).map(x => Object.assign({ id: x.id, name: x.name, sort_order: x.sort_order }, x.track_coverage !== undefined ? { track_coverage: x.track_coverage } : {})) }) } };   // без поле — като сървър отпреди 24.11.2026
+            sectors: S.sectors.filter(x => x.store_name === b.store).sort((a, c) => a.sort_order - c.sort_order).map(x => Object.assign({ id: x.id, name: x.name, sort_order: x.sort_order }, x.track_coverage !== undefined ? { track_coverage: x.track_coverage } : {})) }, b.month === '2026-12' && S.dayCodes ? S.dayCodes : {}) } };   // без поле — като сървър отпреди 24.11.2026; S.dayCodes — празничните смени (01.12.2026)
       }
       case 'save_rows': {
         if (!canEdit(b.store)) return { status: 403, body: { ok: false, reason: 'readonly', message: 'Нямате права да променяте графика на този обект.' } };
@@ -1769,6 +1769,42 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('1 ден по-малко → изравняването стига (жълто), без 💡', !hintOf('st-1') && !hintOf('st-2') && diffCell('st-1').firstChild.textContent.trim() === '0', hintOf('st-1') + ' | ' + hintOf('st-2'));
     set('st-1', with1(with1(KL, 1, 'П'), 26, 'П'));
     ok('2 дни в повече → „Има 22 … → махни 2 дни П“', /Има 22 работни дни \(П\) → махни 2 дни П, напр\. на 30\.12 Ср и 31\.12 Чт\./.test(hintOf('st-1') || ''), hintOf('st-1'));
+    ok('без day_codes от сървъра — без ред „Празнични смени“ и кодовете по сезона', !d.getElementById('gr-daycodes'));
+  }
+
+
+  section('23в. Празнични смени А1 / А2 / А3 (01.12.2026) — day_codes в setup, декември, Кърджали');
+  {
+    const S = makeServer();
+    const A = (code, h, st, en) => ({ code, hours: h, kind: 'work', start_time: st, end_time: en, seasons: null, legend: null });
+    S.dayCodes = { codes: SETUP11.codes.concat([A('А1', 7, '08:00:00', '16:00:00'), A('А2', 7, '09:00:00', '17:00:00'), A('А3', 6, '08:00:00', '15:00:00')]),
+      day_codes: [{ day: '2026-12-24', code: 'А1' }, { day: '2026-12-25', code: 'А2' }, { day: '2026-12-31', code: 'А3' }] };
+    const KL = ',П,П,П,,,П,П,П,П,П,,,П,П,П,П,П,,,П,П,П,,П,,,,П,П,П'.split(',');          // Лилков: П на 25 и 31.12
+    const KA = ',П,П,П,ЛД,,,П,П,П,П,ЛД,,,,П,П,П,ЛД,,,П,П,П,,ЛД,,П,,П,П'.split(',');       // Стоянова: П на 24 и 31.12
+    const P4 = new Array(31).fill(''); P4[23] = 'П'; P4[22] = 'П';                            // 4 ч.: П на 23 и 24.12
+    S.months['Кърджали|2026-12-01'] = { id: 'm-d', store_name: 'Кърджали', month: '2026-12-01', status: 'draft' };
+    S.rows.push({ month_id: 'm-d', staff_id: 'st-1', letters: KL.slice(), locked: {} }, { month_id: 'm-d', staff_id: 'st-2', letters: KA.slice(), locked: {} },
+      { month_id: 'm-d', staff_id: 'st-3', letters: P4, locked: {} });
+    const x = env(MGR, { server: S }); await load(x);
+    realClick(x.w, btn(x.doc.getElementById('mod-grafik'), '▶')); await ticks(8);
+    const d = x.doc, W = x.w;
+    const row = id => W.grCalc.rows.filter(r => r.staff.id === id)[0];
+    ok('декември е отворен', W.grMonth === '2026-12');
+    const dc = d.getElementById('gr-daycodes');
+    ok('над мрежата: „🎄 Празнични смени“ — 24.12 А1 08:00–16:00 · 7 ч., 25.12 А2 09:00–17:00, 31.12 А3 08:00–15:00 · 6 ч.',
+      !!dc && /24\.12 А1 08:00–16:00 · 7 ч\./.test(dc.textContent) && /25\.12 А2 09:00–17:00 · 7 ч\./.test(dc.textContent) && /31\.12 А3 08:00–15:00 · 6 ч\./.test(dc.textContent), dc && dc.textContent);
+    const L = row('st-1'), Ar = row('st-2'), P = row('st-3');
+    ok('Лилков: П на 25.12 → А2, П на 31.12 → А3; останалите П — Д1/З или изравнени', L.codes[24] === 'А2' && L.codes[30] === 'А3' && L.codes[1].charAt(0) === 'Д', L.codes.join(' '));
+    ok('Лилков: −3 ч. (само П не компенсира 1–3 ч.) — както в симулацията върху реалните данни', L.diff === -3 && !L.reachable, L.diff);
+    ok('Стоянова: П на 24.12 → А1, на 31.12 → А3; +7 ч. (четирите ЛД не свалят точно 7)', Ar.codes[23] === 'А1' && Ar.codes[30] === 'А3' && Ar.diff === 7, Ar.codes[23] + ' ' + Ar.diff);
+    ok('договор 4 ч.: П на 24.12 — своят код (Д5/1), не А1', P.codes[23] === 'Д5/1' && P.codes[22] === 'Д5/1', P.codes[23]);
+    ok('без „смяна на празник“ за А2 на 25.12 (Лилков)', !L.warnings.some(w => w.type === 'holiday' && w.day === 25), JSON.stringify(L.warnings));
+    ok('ЛД на 26.12 (събота, Коледа 2 — без празнична смяна) — предупреждението остава', Ar.warnings.some(w => w.type === 'holiday' && w.day === 26), JSON.stringify(Ar.warnings));
+    ok('Лилков извън нормата → 💡 в колоната', !!d.getElementById('gr-row-st-1').querySelector('.gr-diff .gr-hint'));
+    // Изравняването не пипа А1–А3 (кодът не е „Д…“): Лилков с П и на 24.12 — и трите дни остават празнични.
+    W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grRender();
+    ok('изравняването не сменя А1 / А2 / А3', row('st-1').codes[23] === 'А1' && row('st-1').codes[24] === 'А2' && row('st-1').codes[30] === 'А3' &&
+      !row('st-1').changed.some(c => [24, 25, 31].indexOf(c.day) >= 0), JSON.stringify(row('st-1').changed));
   }
 
 

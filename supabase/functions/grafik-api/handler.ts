@@ -83,6 +83,8 @@ export type SetupRaw = {
   letterMap: (Dated & { vtr_id: string; letter: string; day_kind: string; code: string; hours_per_day?: number | null })[];
   extraDays: { day: string; store_name: string | null; note: string | null }[];
   sectors?: Sector[];
+  // Празнични смени по дата (01.12.2026, app_settings.grafik_day_codes): работна буква на този ден → кодът.
+  dayCodes?: { day: string; code: string }[];
 };
 export type Sector = { id: string; store_name: string; name: string; sort_order: number; active: boolean; track_coverage?: boolean };
 export type AdminTable = "companies" | "grafik_company_terms" | "grafik_store_company" | "grafik_extra_days" | "grafik_letter_map";
@@ -264,6 +266,10 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     codes: vtr ? raw.codes.filter((c) => c.vtr_id === vtr && validAt(c, start)).sort((a, b) => a.sort_order - b.sort_order) : [],
     letter_map: vtr ? raw.letterMap.filter((l) => l.vtr_id === vtr && validAt(l, start)).map((l) => ({ letter: l.letter, day_kind: l.day_kind, code: l.code, hours_per_day: l.hours_per_day ?? null })) : [],
     extra_days: raw.extraDays.filter((e) => e.day >= start && e.day <= end),
+    // Празничните смени (А1 / А2 / А3 …): само дните на месеца и само кодове, които ВТР-то има към месеца —
+    // иначе буквата се превежда по сезона, както досега (решение 01.12.2026, т.2).
+    day_codes: vtr ? (raw.dayCodes || []).filter((d) => d.day >= start && d.day <= end &&
+      raw.codes.some((c) => c.vtr_id === vtr && c.code === d.code && validAt(c, start))).map((d) => ({ day: d.day, code: d.code })) : [],
     sectors: (raw.sectors || []).filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "bg"))
       .map((x) => ({ id: x.id, name: x.name, sort_order: x.sort_order, track_coverage: x.track_coverage !== false })),
     missing,
@@ -670,7 +676,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   // Само за хората на екрана; без имена (те са в people).
   const shown: Record<string, boolean> = {}; people.forEach((p) => { shown[p.staff_id] = true; });
   const norm_ctx = {
-    setup: { season: setup.season, codes: setup.codes, letter_map: setup.letter_map, extra_days: setup.extra_days },
+    setup: { season: setup.season, codes: setup.codes, letter_map: setup.letter_map, extra_days: setup.extra_days, day_codes: setup.day_codes },
     rows: snap.filter((sr) => shown[String(sr.staff_id)]).map((sr) => ({
       staff_id: String(sr.staff_id), hours_per_day: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
       codes: Array.isArray(sr.codes) ? sr.codes : [], norm: typeof sr.norm === "number" ? sr.norm : null,

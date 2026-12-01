@@ -170,7 +170,7 @@ export function makeRepo(): Repo {
       return ok<Staff | null>(await db.from("grafik_staff").update(fields).eq("id", id).select("*").maybeSingle());
     },
     async setupRaw(store) {
-      const [sc, co, te, cd, se, lm, ex, secs] = await Promise.all([
+      const [sc, co, te, cd, se, lm, ex, secs, dcs] = await Promise.all([
         db.from("grafik_store_company").select("*").eq("store_name", store),
         db.from("companies").select("id,name,eik,mol,addr"),
         db.from("grafik_company_terms").select("*"),
@@ -179,13 +179,23 @@ export function makeRepo(): Repo {
         db.from("grafik_letter_map").select("*"),
         db.from("grafik_extra_days").select("day,store_name,note"),
         db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").eq("store_name", store),
+        db.from("app_settings").select("value").eq("key", "grafik_day_codes").maybeSingle(),
       ]);
+      // Празничните смени (01.12.2026): JSON [{day, code}]; липсва / повреден → без тях (буквите — по сезона).
+      let dayCodes: { day: string; code: string }[] = [];
+      try {
+        const v = ok<{ value: string } | null>(dcs);
+        const arr = v ? JSON.parse(v.value) : [];
+        if (Array.isArray(arr)) dayCodes = arr.filter((x) => x && typeof x.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.day) && typeof x.code === "string" && x.code)
+          .map((x) => ({ day: x.day, code: x.code }));
+      } catch (e) { console.error("grafik_day_codes: " + ((e as Error).message || String(e))); }
       return {
         storeCompany: ok(sc), companies: ok(co), terms: ok(te), codes: ok(cd),
         seasons: ok(se), letterMap: ok(lm),
         // всички обекти (NULL) + този; филтърът е тук, не в .or(), заради имената с интервал
         extraDays: ok<{ day: string; store_name: string | null; note: string | null }[]>(ex).filter((e) => !e.store_name || e.store_name === store),
         sectors: ok<Sector[]>(secs),
+        dayCodes,
       };
     },
     async getSector(id) {

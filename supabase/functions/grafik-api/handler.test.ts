@@ -291,6 +291,21 @@ Deno.test("validAt / resolveSetup: кодове и сезон към месец�
   assert(!validAt({ valid_from: null, valid_to: "2026-10-31" }, "2026-11-01"), "след до");
 });
 
+Deno.test("resolveSetup: празнични смени по дата (day_codes, 01.12.2026)", async () => {
+  const r = new MemRepo();
+  const base = await r.setupRaw("Кърджали");
+  const a = (code: string, h: number) => ({ vtr_id: VTR, code, hours: h, kind: "work", seasons: null, legend: null, sort_order: 150, valid_from: "2026-12-01", valid_to: "2026-12-31" });
+  const raw = { ...base, codes: base.codes.concat([a("А1", 7), a("А2", 7), a("А3", 6)]),
+    dayCodes: [{ day: "2026-12-24", code: "А1" }, { day: "2026-12-25", code: "А2" }, { day: "2026-12-31", code: "А3" }, { day: "2026-12-30", code: "Х9" }, { day: "2027-01-01", code: "А1" }] };
+  const dec = resolveSetup(raw, "2026-12-01", "2026-12-31");
+  eq(dec.day_codes, [{ day: "2026-12-24", code: "А1" }, { day: "2026-12-25", code: "А2" }, { day: "2026-12-31", code: "А3" }], "декември: трите; непознат код (Х9) и чужд месец — вън");
+  eq(dec.codes.filter((c) => c.code.charAt(0) === "А").map((c) => c.code), ["А1", "А2", "А3"], "кодовете А1–А3 са в декември");
+  const jan = resolveSetup(raw, "2027-01-01", "2027-01-31");
+  eq(jan.day_codes, [], "януари 2027: кодът А1 вече не е валиден (valid_to 31.12) → без празнична смяна");
+  eq(resolveSetup(base, "2026-12-01", "2026-12-31").day_codes, [], "без настройката → празно");
+  eq(resolveSetup(await r.setupRaw("Добрич"), "2026-12-01", "2026-12-31").day_codes, [], "без ВТР → празно");
+});
+
 Deno.test("badCells: букви, свободни часове 1–12, извън месеца", () => {
   const ok = ["П", "ЛД"];
   eq(badCells(["П", "", "ЛД", "9", "12", "1"], 30, ok), [], "валидни");
@@ -1868,6 +1883,7 @@ Deno.test("2Б daily_get: norm_ctx — кодовете, договорът и �
   eq(nc.rows.map((x: { staff_id: string; hours_per_day: number; codes: string[]; norm: number | null }) => [x.staff_id === ids[0], x.hours_per_day, x.codes[1], x.norm]),
     [[true, 8, "Д1/З", 168], [false, 8, "О", null]], "редовете: договор, кодове, норма (липсваща → null)");
   assert(Array.isArray(nc.setup.codes) && Array.isArray(nc.setup.letter_map) && Array.isArray(nc.setup.extra_days) && "season" in nc.setup, "настройката за engine-а");
+  assert(Array.isArray(nc.setup.day_codes), "…и празничните смени (day_codes) — „Днес“ превежда буквата по датата като мрежата");
   eq(nc.changes, [], "без промени");
   eq((await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "absent", actual: "Б" }, { staff_id: ids[1], state: "off" }])).body.norm_ctx.changes,
     [{ staff_id: ids[0], day: 3, actual: "Б" }], "daily_save връща norm_ctx с новата промяна");

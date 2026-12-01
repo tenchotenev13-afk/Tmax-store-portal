@@ -1115,7 +1115,15 @@ function grLegendHtml(){
   [['Делник · ' + grSeasonLabel(setup), P.season], ['Неделя', 'Н']].forEach(function(k){
     h += '<tr><td ' + td + '><b>' + escVal(k[0]) + '</b></td>' + letters.map(function(l){ return '<td class="gr-lg" data-l="' + escAttrVal(l) + '" data-k="' + escAttrVal(k[1]) + '" ' + td + '>' + grLegendCode(P, P.map[l + '|' + k[1]]) + '</td>'; }).join('') + '</tr>';
   });
-  return h + '</tbody></table></div>';
+  return h + '</tbody></table></div>' + grDayCodesHtml(P);
+}
+/* Празничните смени на месеца (01.12.2026, setup.day_codes): на тези дати ЛД / ЗД / П / В / М → кодът
+   (договор 8 ч.; по-късите — своя код). Показва се само ако месецът има такива. */
+function grDayCodesHtml(P){
+  var days = Object.keys(P.dayCodes || {}).sort();
+  if(!days.length) return '';
+  return '<div id="gr-daycodes" style="font-size:11px;margin:-2px 0 4px;">🎄 Празнични смени (ЛД, ЗД, П, В, М → кодът на деня, договор 8 ч.): ' +
+    days.map(function(d){ return '<span style="white-space:nowrap;">' + escVal(d.slice(8, 10) + '.' + d.slice(5, 7)) + ' ' + grLegendCode(P, P.dayCodes[d]) + '</span>'; }).join(' · ') + '</div>';
 }
 function grHowtoOpen(){ var v = null; try { v = localStorage.getItem('gr-howto'); } catch(e){} return v === '1'; }
 function grHowtoToggle(el){ try { localStorage.setItem('gr-howto', el.open ? '1' : '0'); } catch(e){} }

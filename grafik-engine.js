@@ -106,6 +106,8 @@
       codes[c.code] = { hours: c.hours === null || c.hours === undefined ? null : +c.hours, kind: c.kind || 'work',
         start: E.toMin(c.start_time), end: E.toMin(c.end_time) };
     });
+    var dayCodes = {};                                  // само кодове, които настройката има (иначе — по сезона)
+    (setup.day_codes || []).forEach(function (d) { if (d && d.day && d.code && codes[d.code]) dayCodes[d.day] = d.code; });
     var season = setup.season;
     var full = map['ЛД|' + season] || null;            // пълна дневна смяна за сезона
     var first = map['П|' + season] || null;            // първа смяна 8 ч.
@@ -114,9 +116,15 @@
       season: season, map: map, byHpd: byHpd, codes: codes, full: full, first: first, fullHours: fullH,
       // Междинната зимна (Д4/З, 10 ч.) — ход само в З1, където пълната е Д5/З.
       mid: season === 'З1' ? (map['ЗД|З1'] || null) : null,
-      sunFull: map['ЛД|Н'] || null, sunFirst: map['П|Н'] || null
+      sunFull: map['ЛД|Н'] || null, sunFirst: map['П|Н'] || null,
+      dayCodes: dayCodes
     };
   };
+  /* Празнични смени по дата (01.12.2026, setup.day_codes от grafik-api ← app_settings.grafik_day_codes):
+     на тези дати работната буква (ЛД, ЗД, П, В, М) → кодът на деня (А1 24.12, А2 25.12, А3 31.12),
+     само при 8-часов договор — по-късите пазят своя код (временно, до отговор от ТРЗ). К, отсъствията
+     и свободните часове — както досега. Кодът не започва с „Д“ → изравняването не го мести. */
+  E.DAY_CODE_LETTERS = ['ЛД', 'ЗД', 'П', 'В', 'М'];
 
   // Буквите за договора: 8 ч. (или без договор) → общите; иначе само редовете за
   // този договор; няма такива → null (computeRow предупреждава, код не се поставя).
@@ -124,8 +132,14 @@
     if (!hpd || +hpd === 8) return P.map;
     return P.byHpd[String(+hpd)] || null;
   };
-  E.translate = function (P, letter, w, hpd) {
+  E.dayCode = function (P, letter, date, hpd) {
+    if (!date || !P.dayCodes || !P.dayCodes[date] || (hpd && +hpd !== 8)) return '';
+    return E.DAY_CODE_LETTERS.indexOf(letter) >= 0 ? P.dayCodes[date] : '';
+  };
+  E.translate = function (P, letter, w, hpd, date) {
     if (!letter || E.isHours(letter)) return '';
+    var dc = E.dayCode(P, letter, date, hpd);
+    if (dc) return dc;
     var m = E.lettersFor(P, hpd);
     return m ? (m[letter + '|' + E.dayKind(P.season, w)] || '') : '';
   };
@@ -241,11 +255,12 @@
     for (var i = 0; i < M.days; i++) {
       var L = (letters && letters[i]) || '';
       if (L || locked[i + 1]) any = true;
-      internal += E.internalHours(P, L, hpd);
       // ЛД в неделя е грешка (бланката: червено + ПРОВЕРКА „ЛД в неделя“; неделята е ЗД) — не се
       // превежда тихо към Д6/1: кодът остава празен, докато не се смени буквата (05.11.2026).
       var sunLd = L === 'ЛД' && M.dow[i] === 7;
-      var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.translate(P, L, M.dow[i], hpd);
+      var dc = sunLd ? '' : E.dayCode(P, L, M.dates[i], hpd);           // празнична смяна (А1 / А2 / А3)
+      internal += dc ? E.codeHours(P, dc) : E.internalHours(P, L, hpd);   // вътрешните = часовете на празничната
+      var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.translate(P, L, M.dow[i], hpd, M.dates[i]);
       codes.push(c);
       var emp = M.dates[i] >= lo && M.dates[i] <= hi;
       if (emp && M.dow[i] <= 5 && !M.holiday[i]) wd++;
@@ -254,7 +269,8 @@
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
       if (E.isHours(L)) notes.push({ day: i + 1, type: 'hours', text: L + ' свободни ч. — ръчен код' });
       if (L && E.WORK_LETTERS.indexOf(L) >= 0) {
-        if (M.holiday[i]) warn.push({ day: i + 1, type: 'holiday', text: 'смяна на празник (' + M.holiday[i] + ')' });
+        // Празничната смяна (А1 / А2) е планирана от ТРЗ → без „смяна на празник“ (01.12.2026).
+        if (M.holiday[i] && !(dc && c === dc)) warn.push({ day: i + 1, type: 'holiday', text: 'смяна на празник (' + M.holiday[i] + ')' });
         if (staff && staff.hired_on && M.dates[i] < staff.hired_on) warn.push({ day: i + 1, type: 'before_hire', text: 'смяна преди назначаване' });
         if (staff && staff.left_on && M.dates[i] > staff.left_on) warn.push({ day: i + 1, type: 'after_leave', text: 'смяна след напускане' });
       }
@@ -296,9 +312,9 @@
      Ден: за „добави“ — първите празни дни в назначението (делник преди събота и неделя, без
      празници); за „махни“ — последните дни с тази буква (незаключени). */
   E.HINT_LETTERS = ['П', 'ЛД', 'ЗД', 'В', 'М'];
-  E.letterRange = function (P, letter, w, hpd) {
+  E.letterRange = function (P, letter, w, hpd, date) {
     if (letter === 'ЛД' && w === 7) return null;                    // ЛД в неделя — грешка (computeRow)
-    var code = E.translate(P, letter, w, hpd);
+    var code = E.translate(P, letter, w, hpd, date);
     if (!code) return null;
     var h = E.codeHours(P, code), lo = h, hi = h;
     if (hpd >= 8) moves(P, code, w).forEach(function (m) { lo = Math.min(lo, h + m[0]); hi = Math.max(hi, h + m[0]); });
@@ -324,7 +340,7 @@
       var arr = base.slice();
       for (var k = 0; k < edits.length; k++) {
         var e = edits[k];
-        if (e.to && !E.translate(P, e.to, M.dow[e.i], hpd)) return false;   // буквата няма код за деня / договора
+        if (e.to && !E.translate(P, e.to, M.dow[e.i], hpd, M.dates[e.i])) return false;   // буквата няма код за деня / договора
         if (e.to === 'ЛД' && M.dow[e.i] === 7) return false;                 // ЛД в неделя — грешка
         arr[e.i] = e.to;
       }
@@ -334,10 +350,10 @@
     for (var n = 1; n <= 4; n++) {
       // добави n еднакви
       for (var a = 0; a < E.HINT_LETTERS.length; a++) {
-        var X = E.HINT_LETTERS[a], ok = free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd) && !(X === 'ЛД' && M.dow[d] === 7); });
+        var X = E.HINT_LETTERS[a], ok = free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd, M.dates[d]) && !(X === 'ЛД' && M.dow[d] === 7); });
         for (var s = 0; s + n <= ok.length && s < 8; s++) {
           var days = ok.slice(s, s + n);
-          if (solves(days.map(function (d) { return { i: d, to: X }; }))) return { kind: 'add', count: n, letter: X, days: days.map(function (d) { return d + 1; }), range: E.letterRange(P, X, M.dow[days[0]], hpd) };
+          if (solves(days.map(function (d) { return { i: d, to: X }; }))) return { kind: 'add', count: n, letter: X, days: days.map(function (d) { return d + 1; }), range: E.letterRange(P, X, M.dow[days[0]], hpd, M.dates[days[0]]) };
         }
       }
       // махни n еднакви (последните)
@@ -634,7 +650,7 @@
           if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = ch.actual === 'О' || ch.actual === 'Б' || ch.actual === 'Н' ? ch.actual : ''; }
           else {
             // Без код (напр. М при договор, за който буквата няма код): „М?“ — да не се брои като майчинство.
-            code = E.translate(P, ch.actual, M.dow[d], hpd);
+            code = E.translate(P, ch.actual, M.dow[d], hpd, M.dates[d]);
             if (code && P.codes[code]) v = E.codeHours(P, code);
             else { v = ch.actual + '?'; issues.push(dd(d) + ': „' + ch.actual + '“ няма код за договор ' + hpd + ' ч.'); }
           }
