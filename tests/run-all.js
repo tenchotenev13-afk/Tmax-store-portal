@@ -615,7 +615,8 @@ const TESTS = [
   'mirror-reader-all.test.js',
   'rls-server-only-schema.test.js',
   'rls-spravochnici-razliki-schema.test.js',
-  'ui-bez-imena.test.js'
+  'ui-bez-imena.test.js',
+  'catalog-index-schema.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват
