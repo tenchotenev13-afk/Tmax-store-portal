@@ -440,8 +440,11 @@ const archPatches = h => h.calls.patch.filter(p => p.table === 'goods_transit' &
     ok('… получателят остава pending', wh.every(b => b.status === 'pending'));
     const tr = body.filter(b => b.material_code === 'M4')[0] || {};
     ok('трансферът (M4) е записан като transfer', tr.direction === 'transfer', tr.direction);
-    ok('… БЕЗ sender_status* (ръчно „Изпратена", както досега)',
-      !('sender_status' in tr) && !('sender_status_by' in tr) && !('sender_status_at' in tr), JSON.stringify(tr));
+    /* От 01.12.2026 ключовете ги има (с null) — еднакви ключове в партидата,
+       иначе PGRST102; виж transit-import-keys.test.js. Стойността е както досега:
+       неизпратен, ръчно „Изпратена". */
+    ok('… sender_status* = null (ръчно „Изпратена", както досега)',
+      'sender_status' in tr && tr.sender_status === null && tr.sender_status_by === null && tr.sender_status_at === null, JSON.stringify(tr));
   }
   {
     /* 2. Повторен импорт: M1 — складът е върнал изпращането (NULL); M2 — изпратен

@@ -234,6 +234,7 @@ const TESTS = [
   'transit-compact.test.js',
   'transit-direction-transfer.test.js',
   'transit-vd-import.test.js',
+  'transit-import-keys.test.js',
   'transit-tabs-role.test.js',
   'transit-speed.test.js',
   'transit-status-split.test.js',

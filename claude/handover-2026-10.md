@@ -2039,6 +2039,21 @@ transit-nahodki, 19.11):** **Решение на Тенчо 18.11: „засеч
 и Чек листът — без промяна. Записът — `claude/log/2026-11-20-report-transit-split.md`;
 проверка на живо — `claude/open/20-11-report-transit-split-live.md`.
 
+**Стока на път — импортът и PGRST102 (сесия transit-import-keys, 01.12):**
+на 01.12 импортът на Цвети (~6 опита 15:13–17:17) не мина — 78 × POST
+`/goods_transit` → 400 с `ignore-duplicates` (нови редове), `merge-duplicates`
+→ 200. Причина: `transitImportBody()` слагаше `sender_status*` САМО на нов ред
+от склад (от 04.11); партида с нови редове от склад И от не-склад има тела с
+различни ключове, а PostgREST отказва bulk insert (PGRST102 „All object keys
+must match“) — минаваха само чисто складовите партиди. Поправка: нов ред
+ВИНАГИ носи трите ключа — склад → 'sent' / „импорт“ / imported_at, иначе
+null (колоните са nullable, default NULL — същото като досега). Обновен ред —
+без `sender_status*`, както досега; другите полета на тялото са винаги
+дефинирани. Състояние след 01.12 (частично): 50 нови реда, всичките от склад,
+139 обновени, 0 архивирани (архивът не тръгва при паднала партида). Тест
+`tests/transit-import-keys.test.js` (fetch като PostgREST — различни ключове →
+400). Отворено: `claude/open/01-12-transit-import-rerun.md`.
+
 **Клиентски заявки — банер за обекта (сесия client-orders-store-banner,
 09.11):** най-горе в таба, преди „⚠️ … SAP" (`coRenderWaitBanner`, вика се от
 `updateBadges`). Брои ТОЧНО като баджа на таба — общ предикат `coBadgeMatch`

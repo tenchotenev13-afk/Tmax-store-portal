@@ -1859,8 +1859,15 @@ function transitImportBody(r,isNew,who,at){
   if(isNew){ b.status='pending'; b.comment=''; b.transfer_date=null; b.updated_by=who; b.updated_at=at; }
   /* Нов ред от склад → изпратен „· импорт" (виж TRANSIT_IMPORT_SENDER_BY).
      Съществуващ ред: sender_status* НЕ се пращат — каквото е отбелязал
-     складът (вкл. върнато на NULL), остава. */
-  if(isNew&&transitIsWarehouseSupplier(r)){ b.sender_status='sent'; b.sender_status_by=TRANSIT_IMPORT_SENDER_BY; b.sender_status_at=at; }
+     складът (вкл. върнато на NULL), остава.
+     Нов ред НЕ от склад: същите три ключа с null — всички тела в една
+     партида трябва да са с еднакви ключове, иначе PostgREST отказва целия
+     bulk insert (PGRST102, 400). Така падна импортът на 01.12.2026: минаваха
+     само чисто складовите партиди. */
+  if(isNew){
+    var wh=transitIsWarehouseSupplier(r);
+    b.sender_status=wh?'sent':null; b.sender_status_by=wh?TRANSIT_IMPORT_SENDER_BY:null; b.sender_status_at=wh?at:null;
+  }
   return b;
 }
 
