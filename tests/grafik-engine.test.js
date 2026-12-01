@@ -507,6 +507,31 @@ var onlySun = new Array(30).fill(''); [1, 8, 15, 22, 29].forEach(function (d) { 
 var hs = E.normHint(P11, M11, HS, onlySun, {});
 check('подсказка с „добави“ никога не слага ЛД в неделя', !hs || hs.kind !== 'add' || hs.letter !== 'ЛД' || hs.days.every(function (d) { return M11.dow[d - 1] !== 7; }));
 
+/* ── 12б. Обяснение „дни срещу нормата“ (01.12.2026) — декември, Кърджали (реалните редове към 30.11.2026,
+   без имена): само П (20 дни, П на 25.12) и П + 4 ЛД. Нормата: 20 делника × 8 = 160 ч. (24, 25, 28.12 почивни).
+   Сезонът на декември е З1 — като ноември, затова настройката е P11. */
+var M12 = E.monthInfo('2026-12', []);
+var KL = ',П,П,П,,,П,П,П,П,П,,,П,П,П,П,П,,,П,П,П,,П,,,,П,П,П'.split(',');
+var KA = ',П,П,П,ЛД,,,П,П,П,П,ЛД,,,,П,П,П,ЛД,,,П,П,П,,ЛД,,П,,П,П'.split(',');
+var with1 = function (a, d, L) { a = a.slice(); a[d - 1] = L; return a; };
+check('12б: декември — 20 работни дни, норма 160 ч.', M12.workDays === 20 && M12.norm === 160);
+check('12б: двата реални реда са на нормата → без обяснение', E.normExplain(P11, M12, HS, KL, {}) === null && E.normExplain(P11, M12, HS, KA, {}) === null);
+var xl = E.normExplain(P11, M12, HS, with1(KL, 1, 'П'), {});
+check('12б: само П + 1 ден → „махни“ 1, 21 дни срещу 20, без „ЛД под 8“, почивни 24/25/28, П на 25.12',
+  xl && xl.dir === 'remove' && xl.need === 1 && xl.days === 21 && xl.normDays === 20 && xl.target === 160 && xl.letters.join() === 'П' &&
+  xl.flexFloor.length === 0 && xl.holidays.join() === '24,25,28' && JSON.stringify(xl.onHoliday) === '[{"day":25,"letter":"П"}]', JSON.stringify(xl));
+var xa = E.normExplain(P11, M12, HS, with1(KA, 1, 'П'), {});
+check('12б: П + ЛД + 1 ден → „ЛД не може под 8“ (ЛД вече са на 8 ч.), махни 1; смени на 24, 26 (събота), 28.12',
+  E.computeRow(P11, M12, HS, with1(KA, 1, 'П'), {}).reachable === false && xa && xa.dir === 'remove' && xa.need === 1 && xa.flexFloor.join() === 'ЛД' &&
+  xa.onHoliday.map(function (o) { return o.letter + o.day; }).join() === 'П24,ЛД26,П28', JSON.stringify(xa));
+var x2 = E.normExplain(P11, M12, HS, with1(with1(KA, 1, 'П'), 29, 'П'), {});
+check('12б: + 2 дни → махни 2', x2 && x2.dir === 'remove' && x2.need === 2 && x2.days === 22, JSON.stringify(x2));
+check('12б: 1 ден по-малко → изравняването стига (П / ЛД нагоре до 10,5 ч.) → без обяснение',
+  E.normExplain(P11, M12, HS, with1(KL, 31, ''), {}) === null && E.normExplain(P11, M12, HS, with1(KA, 31, ''), {}) === null);
+var k4 = wkLetters(M12, 1, 31); k4[30] = '';
+var x4 = E.normExplain(P11, M12, { hours_per_day: 4 }, k4, {});
+check('12б: договор 4 ч., 1 ден по-малко → „добави“ 1, норма 20 × 4 = 80, без „ЛД под 8“', x4 && x4.dir === 'add' && x4.need === 1 && x4.target === 80 && x4.normDays === 20 && x4.days === 19 && x4.flexFloor.length === 0, JSON.stringify(x4));
+
 // ── Етап В (24.11.2026): отпуските по фирмената политика ────────────────────
 console.log('\n=== В. Отпуски: лято (поредни / общо), първите 6 месеца ===');
 var LP = E.leavePolicy(null);

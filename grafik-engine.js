@@ -349,6 +349,32 @@
     return null;
   };
 
+  /* ── Обяснение към подсказката (01.12.2026) ─────────────────────────────
+     Когато изравняването НЕ стига (reachable = false), а причината е броят дни: нормата в дни
+     (target / договора) срещу работните дни на реда. Над нормата с повече дни → „махни“ (всеки
+     ден е поне 8 ч. — ЛД / ЗД се свалят до 8, не под); под нормата с по-малко дни → „добави“.
+     Плюс неработните делници в месеца (празниците, които смаляват нормата) и смените на празник.
+     Нищо не се записва; null, ако редът е на нормата. dir = null → само празниците. */
+  E.normExplain = function (P, M, staff, letters, locked) {
+    var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8;
+    var base = [];
+    for (var i = 0; i < M.days; i++) base.push((letters && letters[i]) || '');
+    var r = E.computeRow(P, M, staff, base, locked || {});
+    if (r.diff === 0) return null;
+    var normDays = Math.round(r.target / hpd), days = r.manDays, dir = null, need = 0;
+    if (!r.reachable && r.diff > 0 && days > normDays) { dir = 'remove'; need = days - normDays; }
+    else if (!r.reachable && r.diff < 0 && days < normDays) { dir = 'add'; need = normDays - days; }
+    var used = E.WORK_LETTERS.filter(function (Y) { return base.indexOf(Y) >= 0; });
+    var flex = hpd >= 8 ? ['ЛД', 'ЗД'].filter(function (Y) { return base.indexOf(Y) >= 0; }) : [];
+    var hol = [], onHol = [];
+    for (i = 0; i < M.days; i++) {
+      if (M.holiday[i] && M.dow[i] <= 5) hol.push(i + 1);
+      if (M.holiday[i] && E.WORK_LETTERS.indexOf(base[i]) >= 0) onHol.push({ day: i + 1, letter: base[i] });
+    }
+    return { hpd: hpd, target: r.target, normDays: normDays, days: days, letters: used, dir: dir, need: need,
+      flexFloor: dir === 'remove' ? flex : [], holidays: hol, onHoliday: onHol };
+  };
+
   /* ── Почивки и седмични часове (ВТР чл. 19, от 01.11.2026; ТЦД 3 / ТЦД 4 / Темакс Юг) ──
      смяна до 12 ч.; работна седмица до 56 ч.; междудневна почивка ≥ 12 ч.; междуседмична ≥ 36 ч.
      От 04.11.2026 кодовете имат начало/край (grafik_vtr_codes.start_time / end_time — рамката

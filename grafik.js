@@ -1374,16 +1374,39 @@ function grNormHint(x){
   var c = grHintCache[key];
   if(c && c.sig === sig) return c.hint;
   var setup = grData.setup || {}, E = GrafikEngine;
-  var h = E.normHint(E.prepare(setup), E.monthInfo(grMonth, setup.extra_days), x.staff, r.letters || [], r.locked || {}) || { kind: 'many', diff: x.diff };
+  var P = E.prepare(setup), M = E.monthInfo(grMonth, setup.extra_days);
+  var h = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}) || { kind: 'many', diff: x.diff };
+  h.why = E.normExplain(P, M, x.staff, r.letters || [], r.locked || {});   // дни срещу нормата, празници (01.12.2026)
   grHintCache[key] = { sig: sig, hint: h };
   return h;
 }
 var GR_COUNT_WORD = { 1: 'една', 2: 'две', 3: 'три', 4: 'четири' };
+function grDaysWord(n){ return n + (n === 1 ? ' ден' : ' дни'); }
+/* „Нормата е 20 дни × 8 ч. = 160 ч. Има 21 работни дни (П) → махни 1 ден…“ — само когато
+   изравняването не стига, а причината е броят дни (GrafikEngine.normExplain); иначе старият текст.
+   Отзад — неработните делници и смените на празник. */
 function grHintText(h){
   if(!h) return '';
-  if(h.kind === 'many') return h.diff < 0 ? 'не стигат и четири смени повече — попълни още дни' : 'над четири смени в повече — махни дни';
-  var cnt = GR_COUNT_WORD[h.count] || h.count, days = h.days.slice().sort(function(p, q){ return p - q; }).map(grChDayLabel).join(', ').replace(/, ([^,]*)$/, ' и $1');
+  var w = h.why || null, t = grHintAction(h, w);
+  if(w && w.holidays.length) t += '. Почивни: ' + w.holidays.join(', ') + '.' + grPad(grCalc.month.month);
+  if(w && w.onHoliday.length) t += '. ' + w.onHoliday.map(function(o){ return o.letter + ' на ' + grPad(o.day) + '.' + grPad(grCalc.month.month); }).join(', ') + ' — ' + (w.onHoliday.length === 1 ? 'празник' : 'празници');
+  return t;
+}
+function grHintAction(h, w){
+  var days = h.days ? h.days.slice().sort(function(p, q){ return p - q; }).map(grChDayLabel).join(', ').replace(/, ([^,]*)$/, ' и $1') : '';
   var rng = h.range ? ' (' + (h.range[0] === h.range[1] ? grHrsTxt(h.range[0]) : grHrsTxt(h.range[0]) + '–' + grHrsTxt(h.range[1])) + ' ч.)' : '';
+  /* „добави“ с дни — само ако подсказката добавя точно липсващите дни; иначе гъвкавите букви
+     покриват част и „Има 16 … → добави 1 ден“ би звучало като противоречие. */
+  if(w && (w.dir === 'remove' || (w.dir === 'add' && h.kind === 'add' && h.count === w.need))){
+    var head = 'Нормата е ' + grDaysWord(w.normDays) + ' × ' + grHrsTxt(w.hpd) + ' ч. = ' + grHrsTxt(w.target) + ' ч. Има ' + w.days + (w.days === 1 ? ' работен ден' : ' работни дни') + (w.letters.length ? ' (' + w.letters.join(', ') + ')' : '') + ' → ';
+    if(w.dir === 'remove'){
+      var fl = w.flexFloor.length ? w.flexFloor.join(' и ') + (w.flexFloor.length === 1 ? ' не може' : ' не могат') + ' под 8 ч.; ' : '';
+      return head + fl + (h.kind === 'remove' ? 'махни ' + grDaysWord(h.count) + ' ' + h.from + ', напр. на ' + days : 'махни ' + grDaysWord(w.need));
+    }
+    return head + 'добави ' + grDaysWord(h.count) + ' ' + h.letter + rng + ', напр. на ' + days;
+  }
+  if(h.kind === 'many') return h.diff < 0 ? 'не стигат и четири смени повече — попълни още дни' : 'над четири смени в повече — махни дни';
+  var cnt = GR_COUNT_WORD[h.count] || h.count;
   if(h.kind === 'add') return 'добави ' + cnt + ' ' + h.letter + rng + ', напр. на ' + days;
   return 'махни ' + cnt + ' ' + h.from + ', напр. на ' + days;
 }

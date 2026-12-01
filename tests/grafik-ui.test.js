@@ -1710,7 +1710,9 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('в предупреждението („Под нормата“, 🚫) — същата подсказка в „Какво да направиш“', wn.length === 1 && wn[0].getAttribute('data-cat') === 'under' && wn[0].getAttribute('data-block') === '1' &&
       /ч\. по график, целта е [\d,]+ ч\. \(-28,5\)$/.test(wn[0].querySelector('.gr-w-what').textContent) &&
       wn[0].querySelector('.gr-w-todo').textContent === '💡 добави една П (8–10,5 ч.), напр. на 02.11 Пн (изравняването не намира точна комбинация — смени буквите ръчно)', wn[0] && wn[0].textContent);
-    ok('договор 4 ч.: „добави една П (4 ч.)“ на освободения ден', hintOf('st-3') === '💡 добави една П (4 ч.), напр. на ' + W.grChDayLabel(drop + 1), hintOf('st-3'));
+    // От 01.12.2026: при 4 ч. изравняване няма → недостигът е в дни, подсказката го казва с нормата в дни.
+    ok('договор 4 ч.: „Нормата е 21 дни × 4 ч. = 84 ч. Има 20 … → добави 1 ден П (4 ч.)“ на освободения ден',
+      hintOf('st-3') === '💡 Нормата е 21 дни × 4 ч. = 84 ч. Има 20 работни дни (П) → добави 1 ден П (4 ч.), напр. на ' + W.grChDayLabel(drop + 1), hintOf('st-3'));
     ok('нищо не се записва само (буквите на Иван са същите, няма запис)', JSON.stringify(W.grRows['st-1'].letters) === JSON.stringify(H1) && !x.S.calls.some(c => c.action === 'save_rows'));
     ok('Мария (без нито един ден) — без 💡 (там съобщението е „0 ч.“)', !hintOf('st-2'));
     // Много далеч от нормата (пет дни за месеца) — четири смени не стигат: казва го, вместо да мълчи.
@@ -1729,12 +1731,44 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     W.grSelect(0, 11); typeIn(x, 'П');
     // „Махни две“ — дните подредени по дата (подсказката ги дава от края).
     W.grRows['st-1'] = { letters: ',П,В,ЗД,П,В,П,,ЗД,,ЗД,М,В,ЛД,,М,,ЛД,ЛД,В,ЛД,ЗД,М,,В,,П,М,ЗД,М'.split(','), locked: {} }; W.grRecalc(); W.grRender();
-    ok('„махни две П, напр. на 07.11 Сб и 27.11 Пт“ — дните по ред', hintOf('st-1') === '💡 махни две П, напр. на 07.11 Сб и 27.11 Пт', hintOf('st-1'));
+    ok('„… → ЛД и ЗД не могат под 8 ч.; махни 2 дни П, напр. на 07.11 Сб и 27.11 Пт“ — дните по ред (23 дни срещу 21)',
+      hintOf('st-1') === '💡 Нормата е 21 дни × 8 ч. = 168 ч. Има 23 работни дни (ЛД, ЗД, П, В, М) → ЛД и ЗД не могат под 8 ч.; махни 2 дни П, напр. на 07.11 Сб и 27.11 Пт', hintOf('st-1'));
     W.grRows['st-1'] = { letters: H1.slice(), locked: {} }; W.grRecalc(); W.grRender();
     const keep = W.GrafikEngine.normHint; let n = 0; W.GrafikEngine.normHint = function () { n++; return keep.apply(this, arguments); };
     W.grRender(); W.grRender();
     ok('без промяна в буквите — без ново смятане (кеш)', n === 0, n);
     W.GrafikEngine.normHint = keep;
+  }
+
+
+  section('23б. Подсказка с нормата в дни и празниците (01.12.2026) — декември, редовете от Кърджали ±1 ден');
+  {
+    const S = makeServer();
+    const KL = ',П,П,П,,,П,П,П,П,П,,,П,П,П,П,П,,,П,П,П,,П,,,,П,П,П'.split(',');          // само П, на нормата (П на 25.12)
+    const KA = ',П,П,П,ЛД,,,П,П,П,П,ЛД,,,,П,П,П,ЛД,,,П,П,П,,ЛД,,П,,П,П'.split(',');       // П + 4 ЛД, на нормата
+    S.months['Кърджали|2026-12-01'] = { id: 'm-d', store_name: 'Кърджали', month: '2026-12-01', status: 'draft' };
+    S.rows.push({ month_id: 'm-d', staff_id: 'st-1', letters: KL.slice(), locked: {} }, { month_id: 'm-d', staff_id: 'st-2', letters: KA.slice(), locked: {} });
+    const x = env(MGR, { server: S }); await load(x);
+    realClick(x.w, btn(x.doc.getElementById('mod-grafik'), '▶')); await ticks(8);
+    const d = x.doc, W = x.w;
+    ok('декември е отворен', W.grMonth === '2026-12' && /декември 2026/.test(d.getElementById('mod-grafik').textContent));
+    const diffCell = id => d.getElementById('gr-row-' + id).querySelector('.gr-diff');
+    const hintOf = id => { const s = diffCell(id).querySelector('.gr-hint'); return s ? s.getAttribute('title') : null; };
+    const set = (id, letters) => { W.grRows[id] = { letters: letters, locked: {} }; W.grRecalc(); W.grRender(); };
+    const with1 = (a, day, L) => { a = a.slice(); a[day - 1] = L; return a; };
+    ok('реалните редове са на нормата → без 💡', !hintOf('st-1') && !hintOf('st-2'), hintOf('st-1') + ' | ' + hintOf('st-2'));
+    set('st-1', with1(KL, 1, 'П'));
+    const tL = '💡 Нормата е 20 дни × 8 ч. = 160 ч. Има 21 работни дни (П) → махни 1 ден П, напр. на 31.12 Чт. Почивни: 24, 25, 28.12. П на 25.12 — празник';
+    ok('само П, 1 ден в повече → „Нормата е 20 дни × 8 ч. = 160 ч. Има 21 … → махни 1 ден П“ + почивни + „П на 25.12 — празник“', hintOf('st-1') === tL, hintOf('st-1'));
+    const wn = Array.from(d.querySelectorAll('#gr-warnings tr.gr-warn-norm')).filter(tr => wName(tr) === 'ИВАН');
+    ok('…и същото в предупреждението („Над нормата“)', wn.length === 1 && wn[0].getAttribute('data-cat') === 'over' && wn[0].querySelector('.gr-w-todo').textContent.indexOf(tL) === 0, wn[0] && wn[0].textContent);
+    set('st-2', with1(KA, 1, 'П'));
+    ok('П + ЛД, 1 ден в повече → „ЛД не може под 8 ч.; махни 1 ден П“ + трите смени на празник',
+      hintOf('st-2') === '💡 Нормата е 20 дни × 8 ч. = 160 ч. Има 21 работни дни (ЛД, П) → ЛД не може под 8 ч.; махни 1 ден П, напр. на 31.12 Чт. Почивни: 24, 25, 28.12. П на 24.12, ЛД на 26.12, П на 28.12 — празници', hintOf('st-2'));
+    set('st-1', with1(KL, 31, '')); set('st-2', with1(KA, 31, ''));
+    ok('1 ден по-малко → изравняването стига (жълто), без 💡', !hintOf('st-1') && !hintOf('st-2') && diffCell('st-1').firstChild.textContent.trim() === '0', hintOf('st-1') + ' | ' + hintOf('st-2'));
+    set('st-1', with1(with1(KL, 1, 'П'), 26, 'П'));
+    ok('2 дни в повече → „Има 22 … → махни 2 дни П“', /Има 22 работни дни \(П\) → махни 2 дни П, напр\. на 30\.12 Ср и 31\.12 Чт\./.test(hintOf('st-1') || ''), hintOf('st-1'));
   }
 
 
