@@ -14,6 +14,10 @@
 
 ## Чака изпращане
 
+## Изпратено 02.12.2026
+
+Редовете за Работния график (grafik_*) не са в писмото — графикът не е в огледалото; остават само за записа. Касата и mirror_reader — потвърдено от Живко на 27.11 (93 таблици, 0 грешки).
+
 (razliki-vrashtane-kam-sklad-schema.sql — миграция razliki_vrashtane_kam_sklad, версия 20261202140149, приложена 02.12.2026; само CHECK и функция, без нова колона)
 - 02.12 · stock_differences.warehouse_response — нова стойност 'send_back'; stock_differences.store_response — нова стойност 'sent_back'
 
