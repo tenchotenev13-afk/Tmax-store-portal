@@ -14,6 +14,9 @@
 
 ## Чака изпращане
 
+(grafik-store-hours-schema.sql — миграция grafik_store_hours, версия 20261202095606, приложена 02.12.2026, т.6; „Работен график“ не е в огледалото — редът е само за записа)
+- 02.12 · grafik_staff.not_in_store_hours — boolean, NOT NULL, default false (не влиза в човекочасовете на обекта)
+
 (grafik-letters-store-schema.sql — миграция grafik_letters_store, версия 20261202090336, приложена 02.12.2026, т.4 „Смени и букви“; „Работен график“ не е в огледалото — редовете са само за записа)
 - 02.12 · grafik_letter_map.store_name — text, NULL, без default (NULL — за всички магазини; име — само за магазина)
 - 02.12 · grafik_letter_map.internal_hours — numeric, NULL, без default (вътрешни часове на буквата)
