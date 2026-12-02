@@ -20,11 +20,27 @@ var srImportFinished = false;
 /* Точен филтър по доставчик - в "По рекламации" доставчиците са 46, тоест
    чипове като при магазините биха заели половин екран. Оттук и падащото меню. */
 var srSupplierFilter = '';
+/* Филтър по месец 'YYYY-MM' (Теодор, 23.11; решение на Тенчо 02.12.2026) -
+   по датата на документа, а запис без doc_date - по МЕСТНАТА дата на
+   created_at (srRowMonth). Само на екрана и в Excel износа. */
+var srMonthFilter = '';
+var SR_BG_MONTHS = ['Януари','Февруари','Март','Април','Май','Юни','Юли','Август','Септември','Октомври','Ноември','Декември'];
 function setSRStoreFilter(val){ srStoreFilter=val; renderStockReturns(); }
 function setSRSupplierFilter(val){ srSupplierFilter=val||''; renderStockReturns(); }
+function setSRMonthFilter(val){ srMonthFilter=val||''; renderStockReturns(); }
+/* Месецът на запис: doc_date -> първите 7 знака; иначе created_at -> местна
+   дата (браузърът е в България = Europe/Sofia), НЕ slice на UTC низа -
+   '2026-10-31T22:30:00Z' е 01.11 в София, тоест ноември. Нищо -> ''. */
+function srRowMonth(r){
+  var dd = r && r.doc_date ? String(r.doc_date).trim() : '';
+  if (/^\d{4}-\d{2}/.test(dd)) return dd.slice(0,7);
+  if (!r || !r.created_at) return '';
+  var d = new Date(r.created_at);
+  return isNaN(d.getTime()) ? '' : localDateISO(d).slice(0,7);
+}
 /* Двата подтаба са различни набори и доставчици, и магазини - запазен избор от
    другия таб би дал празен екран. */
-function setSRTab(t){ srTab=t; srEditId=null; srStoreFilter=''; srSupplierFilter=''; renderStockReturns(); }
+function setSRTab(t){ srTab=t; srEditId=null; srStoreFilter=''; srSupplierFilter=''; srMonthFilter=''; renderStockReturns(); }
 /* Пре-рендира при търсене, но запазва фокуса/позицията на курсора в полето */
 function setSRSearch(val){
   srSearch=val;
@@ -338,6 +354,7 @@ function srFilteredList(){
        филтър "Търговище"). */
     if (srStoreFilter && r.store_name !== srStoreFilter) return false;
     if (srSupplierFilter && r.supplier !== srSupplierFilter) return false;
+    if (srMonthFilter && srRowMonth(r) !== srMonthFilter) return false;
     if (srSearch) {
       var q = srSearch.toLowerCase();
       var hay = [r.store_name,r.supplier,r.product_name,r.sap_code,r.order_number,r.purchase_order,r.id_euro,r.reason,r.control_comment,r.controller_comment,r.store_comment,r.courier_info].join(' ').toLowerCase();
@@ -432,6 +449,24 @@ function renderStockReturns() {
   suppliersInTab.forEach(function(sp){
     var cnt = tabData.filter(function(r){ return r.supplier===sp; }).length;
     h += '<option value="'+escAttr(sp)+'"'+(srSupplierFilter===sp?' selected':'')+'>'+esc(sp)+' ('+cnt+')</option>';
+  });
+  h += '</select>';
+  /* Месец - веднага след „Доставчик“, същият стил. Само месеците от активния
+     подтаб, от най-новия към най-стария; брой = редовете на подтаба в месеца
+     (както при доставчика - без другите филтри). Запис без месец няма опция,
+     вижда се само при „Всички месеци“. Менюто не се крие и при един месец. */
+  var monthCnt = {};
+  tabData.forEach(function(r){ var m = srRowMonth(r); if (m) monthCnt[m] = (monthCnt[m]||0) + 1; });
+  /* Избран месец, който след презареждане вече няма редове, остава като
+     опция с (0) - иначе менюто би показвало „Всички“ при празен екран. */
+  if (srMonthFilter && !monthCnt[srMonthFilter]) monthCnt[srMonthFilter] = 0;
+  var monthsInTab = Object.keys(monthCnt).sort().reverse();
+  h += '<label for="sr-month-select" style="font-size:11.5px;font-weight:600;color:#64748b;">Месец</label>';
+  h += '<select id="sr-month-select" onchange="setSRMonthFilter(this.value)" style="min-width:180px;max-width:260px;border:1px solid #e2e8f0;border-radius:8px;padding:6px 10px;font-size:12.5px;font-family:inherit;background:#fff;color:#0f172a;cursor:pointer;">';
+  h += '<option value=""'+(srMonthFilter?'':' selected')+'>-- Всички месеци --</option>';
+  monthsInTab.forEach(function(m){
+    var lbl = SR_BG_MONTHS[Number(m.slice(5,7))-1] + ' ' + m.slice(0,4);
+    h += '<option value="'+escAttr(m)+'"'+(srMonthFilter===m?' selected':'')+'>'+esc(lbl)+' ('+monthCnt[m]+')</option>';
   });
   h += '</select></div>';
 
