@@ -7,3 +7,4 @@
 - Функции в `stock-differences.js`: 445 → 448 (`sdFmtDateLocal`, `sdNotifyWhereText`, `sdSupplierNotifyRoute`); smoke — без колизии.
 - Кросфайлов преглед (агент) — 1 находка, поправена: „Кой какво получава“ (`admin.js` WHO_BROWSER_MAILS, ред за sdRouteNotify) казва и „бланка към доставчик с грешен баркод“; коментарът над NOTIFY_GROUP_LABELS — също.
 - Тест `tests/razliki-miglena-dovarshvane.test.js` (36), мутации 5/5; `tests/razliki-etap5.test.js` — обновени подсказката при доставчик и посоката в писмата (по-строго: точният ред за трите групи). Без схема, без rollback, без ред за Живко.
+- Комит `a8836ed2` (push 02.12; rebase на `01f6e52e` през `7ac950de` върху `4101121e`, пакетът — 564 теста, exit 0, върху крайния SHA). Pages сверен байт по байт с `a8836ed2` за `stock-differences.js` (маркер `sdNotifyWhereText` — 0 в старата, 4 в новата) и `admin.js` (маркер „грешен баркод от доставчик“ — 0 / 1).
