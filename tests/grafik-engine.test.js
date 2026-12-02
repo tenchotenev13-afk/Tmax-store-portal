@@ -655,5 +655,84 @@ check('В: трите наведнъж — подредени по ден (по�
 check('В: настройка с 3 поредни → 4 О е над лимита', ty(lv(MJ, Lw(30, { 1: 'О', 2: 'О', 3: 'О', 4: 'О' }), [], {}, E.leavePolicy({ max_consecutive: 3 }))) === 'leave_series');
 check('В: без нито едно О в месеца — нищо (и без да чете предишните)', lv(MJ, Lw(30, { 1: 'П' }), [{ ym: '2026-05', letters: Lw(31, { 1: 'О', 4: 'О', 5: 'О', 6: 'О', 7: 'О', 8: 'О', 11: 'О', 12: 'О' }) }]).length === 0);
 
+
+/* ── 12д. Т.4 — буквите от „Смени и букви“ (02.12.2026): NULL = константите; стойност — от реда ── */
+(function () {
+  // Настройка като grafik-api за магазин: общите редове, магазинният — на мястото на общия (letterRows).
+  function withRows(mod) {
+    var S = clone(S11);
+    S.letter_map = S.letter_map.filter(function (r) { return !mod.some(function (m) { return m.letter === r.letter && m.day_kind === r.day_kind && (m.hours_per_day || null) === (r.hours_per_day || null); }); }).concat(mod);
+    return S;
+  }
+  var P0 = E.prepare(S11);
+  check('т.4: заварената настройка — непроменени стъпала (З1: Д5/З и Д4/З), подсказката и думите', P0.full === 'Д5/З' && P0.mid === 'Д4/З' && P0.extra.length === 0 && P0.fullFlex === true &&
+    P0.hint.join() === E.HINT_LETTERS.join() && Object.keys(P0.extraWork).length === 0, JSON.stringify([P0.full, P0.mid, P0.extra, P0.hint]));
+  check('т.4: вътрешни часове без стойност — константите (ЛД 10,5 / ЗД 10 / П 8 в З1)', E.internalHours(P0, 'ЛД', 8, 1) === 10.5 && E.internalHours(P0, 'ЗД', 8, 1) === 10 && E.internalHours(P0, 'П', 8, 1) === 8);
+
+  // Станислава (Враца …): ЗД = Д5/З, 10,5 ч., 08:00–19:30.
+  var SV = withRows([{ letter: 'ЗД', day_kind: 'З1', code: 'Д5/З', hours_per_day: null, internal_hours: 10.5, internal_start: '08:00', internal_end: '19:30', store: true }]);
+  var PV = E.prepare(SV);
+  check('т.4 Враца: ЗД в З1 → Д5/З, вътрешни 10,5', E.translate(PV, 'ЗД', 1, 8) === 'Д5/З' && E.internalHours(PV, 'ЗД', 8, 1) === 10.5);
+  check('т.4 Враца: ЗД в неделя — общият ред (Д6/1, вътрешни 10 по константата)', E.translate(PV, 'ЗД', 7, 8) === 'Д6/1' && E.internalHours(PV, 'ЗД', 8, 7) === 10);
+  check('т.4 Враца: ЗД = пълната → без междинна; 8 ч. се вдига само до Д5/З', PV.mid === null && JSON.stringify(E.moves(PV, 'Д1/З', 1)) === JSON.stringify([[2.5, 'Д5/З']]), JSON.stringify(E.moves(PV, 'Д1/З', 1)));
+  var rowV = E.computeRow(PV, M11, { hours_per_day: 8 }, workdayLetters('ЗД'), {});
+  check('т.4 Враца: ред само ЗД — кодовете Д5/З / Д1/З, вътрешните по 10,5', rowV.codes.every(function (c) { return !c || c === 'Д5/З' || c === 'Д1/З'; }) &&
+    rowV.internal === 10.5 * rowV.codes.filter(Boolean).length, JSON.stringify([rowV.internal, rowV.codes.filter(Boolean).length]));
+
+  // flex: ЗД с flex = false → без междинна; нова буква с flex = true и Д4/З → стъпало.
+  var PF = E.prepare(withRows([{ letter: 'ЗД', day_kind: 'З1', code: 'Д4/З', hours_per_day: null, flex: false }]));
+  check('т.4 flex=false на ЗД: няма междинна (8 ч. → само пълната)', PF.mid === null && E.moves(PF, 'Д1/З', 1).length === 1);
+  var SX4 = withRows([{ letter: 'ЗД', day_kind: 'З1', code: 'Д5/З', hours_per_day: null, internal_hours: 10.5 }]);
+  SX4.letter_map.push({ letter: 'ДЗ', day_kind: 'З1', code: 'Д4/З', hours_per_day: null, internal_hours: 10, flex: true });
+  var PX = E.prepare(SX4);
+  check('т.4 flex=true на нова буква: Д4/З пак е стъпало, редът — както заварения (нагоре, Д1, надолу)',
+    PX.extra.join() === 'Д4/З' && JSON.stringify(E.moves(PX, 'Д1/З', 1)) === JSON.stringify(E.moves(P0, 'Д1/З', 1)) &&
+    JSON.stringify(E.moves(PX, 'Д4/З', 1)) === JSON.stringify(E.moves(P0, 'Д4/З', 1)) && JSON.stringify(E.moves(PX, 'Д5/З', 1)) === JSON.stringify(E.moves(P0, 'Д5/З', 1)),
+    JSON.stringify([E.moves(PX, 'Д1/З', 1), E.moves(PX, 'Д4/З', 1), E.moves(PX, 'Д5/З', 1)]));
+  check('т.4 flex=true на 8-часов код — не е стъпало', E.prepare(withRows([{ letter: 'В', day_kind: 'З1', code: 'Д3/З', hours_per_day: null, flex: true }])).extra.length === 0);
+  check('т.4 flex=false на ЛД: пълната не е цел за 8 ч.', JSON.stringify(E.moves(E.prepare(withRows([{ letter: 'ЛД', day_kind: 'З1', code: 'Д5/З', hours_per_day: null, flex: false }])), 'Д1/З', 1)) === JSON.stringify([[2, 'Д4/З']]));
+
+  // Нова буква: смяна (празник, „Подай“), празничен код, подсказка.
+  var SN = clone(S11);
+  SN.letter_map.push({ letter: 'ДЗ', day_kind: 'З1', code: 'Д4/З', hours_per_day: null, internal_hours: 10, in_hint: true });
+  SN.letter_map.push({ letter: 'КМ', day_kind: 'З1', code: 'К', hours_per_day: null, internal_hours: 10 });
+  var PN = E.prepare(SN);
+  check('т.4 нова буква: работен код → смяна, командировка → смяна (trip); старите О4 / О — не', E.isWork(PN, 'ДЗ') && E.isWork(PN, 'КМ') && PN.extraWork.КМ === 'trip' && !E.isWork(PN, 'О4') && !E.isWork(PN, 'О') && !E.isWork(PN, ''));
+  check('т.4 нова буква: вътрешните от реда (10), преводът — Д4/З', E.internalHours(PN, 'ДЗ', 8, 2) === 10 && E.translate(PN, 'ДЗ', 2, 8) === 'Д4/З');
+  check('т.4 нова буква без часове — 0 (сървърът не допуска такава)', E.internalHours(E.prepare((function () { var S = clone(S11); S.letter_map.push({ letter: 'ЯЯ', day_kind: 'З1', code: 'Д4/З', hours_per_day: null }); return S; })()), 'ЯЯ', 8, 2) === 0);
+  check('т.4 in_hint=true → в подсказката след старите', PN.hint.join() === E.HINT_LETTERS.concat(['ДЗ']).join(), PN.hint.join());
+  check('т.4 in_hint=false на П → П извън подсказката', E.prepare(withRows([{ letter: 'П', day_kind: 'З1', code: 'Д1/З', hours_per_day: null, in_hint: false }])).hint.indexOf('П') < 0);
+  var SD = clone(S11); SD.letter_map.push({ letter: 'ДЗ', day_kind: 'З1', code: 'Д4/З', hours_per_day: null, internal_hours: 10 });
+  SD.codes = SD.codes.concat([{ code: 'А1', hours: 7, kind: 'work', start_time: '08:00', end_time: '16:00' }]); SD.day_codes = [{ day: '2026-11-10', code: 'А1' }];
+  var PD = E.prepare(SD);
+  check('т.4 нова работна буква на празнична дата → кодът на деня; командировка — не', E.translate(PD, 'ДЗ', 2, 8, '2026-11-10') === 'А1' && E.dayCode(PN, 'КМ', '2026-11-10', 8) === '');
+  var Lh = L30({}); Lh[16] = 'ДЗ';
+  var Mh = E.monthInfo('2026-11', []); Mh.holiday[16] = 'тест';
+  check('т.4 нова буква на празник → предупреждение „смяна на празник“', E.computeRow(PN, Mh, { hours_per_day: 8 }, Lh, {}).warnings.some(function (w) { return w.type === 'holiday' && w.day === 17; }));
+
+  // Затягане след мутантите (02.12.2026).
+  var SS = clone(S11); SS.letter_map.push({ letter: 'ДЛ', day_kind: 'Л', code: 'Д4/Л', hours_per_day: null, internal_hours: 11, flex: true });
+  check('т.4 flex=true за друг сезон (Л) — не е стъпало в З1', E.prepare(SS).extra.length === 0);
+  var SH = clone(S11); SH.letter_map.push({ letter: 'ДЛ', day_kind: 'З1', code: 'Д4/Л', hours_per_day: null, internal_hours: 11, flex: true });
+  var mh = E.moves(E.prepare(SH), 'Д1/З', 1).map(function (m) { return m[1]; }).join();
+  check('т.4 стъпалата — по часове отгоре надолу (11 ч. преди Д5/З и Д4/З)', mh === 'Д4/Л,Д5/З,Д4/З', mh);
+  var SF = clone(S11); SF.letter_map = SF.letter_map.filter(function (r) { return !(r.letter === 'ЛД' && r.day_kind === 'З1'); });
+  check('т.4 без пълна смяна за сезона — без ходове (както досега, и при междинна)', E.prepare(SF).mid === 'Д4/З' && E.moves(E.prepare(SF), 'Д1/З', 1).length === 0);
+  var SDk = clone(SD); SDk.letter_map.push({ letter: 'КМ', day_kind: 'З1', code: 'К', hours_per_day: null, internal_hours: 10 });
+  check('т.4 нова буква с командировка на празнична дата — без празничния код', E.dayCode(E.prepare(SDk), 'КМ', '2026-11-10', 8) === '' && E.translate(E.prepare(SDk), 'КМ', 2, 8, '2026-11-10') === 'К');
+  var SO = clone(S11);
+  SO.letter_map = SO.letter_map.map(function (r) { var x = clone(r); if (E.HINT_LETTERS.indexOf(x.letter) >= 0) x.in_hint = false; return x; });
+  SO.letter_map.push({ letter: 'ДЗ', day_kind: 'З1', code: 'Д1/З', hours_per_day: null, internal_hours: 8, in_hint: true });
+  var PO = E.prepare(SO), Lo = workdayLetters('ЛД');          // 15 × ЛД (Д5/З, 157,5 ч.) — нагоре няма накъде, не стигат 10,5
+  for (var q = 0, kept = 0; q < Lo.length; q++) if (Lo[q]) { if (kept < 15) kept++; else Lo[q] = ''; }
+  var ho = E.normHint(PO, M11, { hours_per_day: 8 }, Lo, {});
+  check('т.4 подсказката ползва буквите от екрана (само ДЗ) — „добави ДЗ“', !!ho && ho.kind === 'add' && ho.letter === 'ДЗ', JSON.stringify(ho));
+
+  // 4-часов договор: вътрешните от реда за договора, не от 8-часовия.
+  var S4 = withRows([{ letter: 'П', day_kind: 'З1', code: 'Д5/1', hours_per_day: 4, internal_hours: 3.5 }]);
+  var P4 = E.prepare(S4);
+  check('т.4 договор 4 ч.: П → вътрешни 3,5 от реда за 4 ч.; при 8 ч. — пак 8', E.internalHours(P4, 'П', 4, 1) === 3.5 && E.internalHours(P4, 'П', 8, 1) === 8);
+})();
+
 console.log('\n' + ok + ' успешни, ' + fail + ' неуспешни');
 process.exit(fail ? 1 : 0);

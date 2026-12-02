@@ -88,6 +88,10 @@
 
   /* ── Букви и кодове ───────────────────────────────────────────────────── */
   E.WORK_LETTERS = ['ЛД', 'ЗД', 'П', 'В', 'М', 'К'];          // „смяна“ за проверките (бланката)
+  // Т.4 (02.12.2026): буквите отпреди екрана „Смени и букви“ — за тях важат константите тук, докато
+  // в grafik_letter_map няма стойност. Нова буква (извън списъка) е смяна, ако кодът ѝ е работен / командировка.
+  E.KNOWN_LETTERS = E.WORK_LETTERS.concat(['О', 'О4', 'Б', 'НО']);
+  E.isWork = function (P, L) { return !!L && (E.WORK_LETTERS.indexOf(L) >= 0 || !!(P && P.extraWork && P.extraWork[L])); };
   E.HOURS_RE = /^(?:[1-9]|1[0-2])$/;                           // „свободни часове“ (колона BD)
   E.isHours = function (v) { return typeof v === 'string' && E.HOURS_RE.test(v); };
   E.dayKind = function (season, w) { return w === 7 ? 'Н' : season; };
@@ -98,26 +102,51 @@
     // Общите редове (hours_per_day NULL) — за 8-часов договор; редовете с договор — само за него
     // (grafik_letter_map.hours_per_day, миграция 20261102095558). Без връщане към общите.
     var byHpd = {};
+    // Т.4: вътрешните часове от екрана (по договор: '8' — общите), flex и in_hint по буква.
+    var ih = {}, flexOf = {}, hintOf = {};
     (setup.letter_map || []).forEach(function (r) {
-      if (r.hours_per_day === null || r.hours_per_day === undefined) map[r.letter + '|' + r.day_kind] = r.code;
-      else (byHpd[String(+r.hours_per_day)] = byHpd[String(+r.hours_per_day)] || {})[r.letter + '|' + r.day_kind] = r.code;
+      var hk = r.hours_per_day === null || r.hours_per_day === undefined ? '8' : String(+r.hours_per_day);
+      if (hk === '8') map[r.letter + '|' + r.day_kind] = r.code;
+      else (byHpd[hk] = byHpd[hk] || {})[r.letter + '|' + r.day_kind] = r.code;
+      if (r.internal_hours !== null && r.internal_hours !== undefined) (ih[hk] = ih[hk] || {})[r.letter + '|' + r.day_kind] = +r.internal_hours;
+      if (hk === '8' && typeof r.flex === 'boolean') flexOf[r.letter + '|' + r.day_kind] = r.flex;
+      if (typeof r.in_hint === 'boolean') hintOf[r.letter] = hintOf[r.letter] === false ? false : r.in_hint;
     });
     (setup.codes || []).forEach(function (c) {
       codes[c.code] = { hours: c.hours === null || c.hours === undefined ? null : +c.hours, kind: c.kind || 'work',
         start: E.toMin(c.start_time), end: E.toMin(c.end_time) };
     });
+    // Нова буква (извън E.KNOWN_LETTERS) с работен код / командировка → смяна ('work' / 'trip').
+    var extraWork = {};
+    (setup.letter_map || []).forEach(function (r) {
+      var k = codes[r.code];
+      if (E.KNOWN_LETTERS.indexOf(r.letter) < 0 && k && (k.kind === 'work' || k.kind === 'trip')) extraWork[r.letter] = extraWork[r.letter] === 'work' ? 'work' : k.kind;
+    });
+    // Подсказката 💡: старите букви без изключените (in_hint = false) + новите с in_hint = true.
+    var hint = E.HINT_LETTERS.filter(function (L) { return hintOf[L] !== false; });
+    Object.keys(hintOf).sort().forEach(function (L) { if (hintOf[L] === true && hint.indexOf(L) < 0) hint.push(L); });
     var dayCodes = {};                                  // само кодове, които настройката има (иначе — по сезона)
     (setup.day_codes || []).forEach(function (d) { if (d && d.day && d.code && codes[d.code]) dayCodes[d.day] = d.code; });
     var season = setup.season;
     var full = map['ЛД|' + season] || null;            // пълна дневна смяна за сезона
     var first = map['П|' + season] || null;            // първа смяна 8 ч.
     var fullH = full && codes[full] ? codes[full].hours : null;
+    // Междинната зимна (Д4/З, 10 ч.) — ход само в З1, където пълната е Д5/З. Т.4: ЗД със същия код
+    // като пълната (магазин с ЗД = Д5/З) — няма междинна; ЗД с flex = false — също.
+    var mid = season === 'З1' ? (map['ЗД|З1'] || null) : null;
+    if (mid === full || flexOf['ЗД|' + season] === false) mid = null;
+    // Т.4: още стъпала за изравняването — буквите с flex = true за сезона (Д-код, не 8 ч.).
+    var extra = [];
+    Object.keys(flexOf).forEach(function (k) {
+      var c = map[k], kk = c && codes[c];
+      if (flexOf[k] === true && k.split('|')[1] === season && c && c.charAt(0) === 'Д' && kk && kk.hours && kk.hours !== 8 &&
+        c !== full && c !== mid && extra.indexOf(c) < 0) extra.push(c);
+    });
     return {
       season: season, map: map, byHpd: byHpd, codes: codes, full: full, first: first, fullHours: fullH,
-      // Междинната зимна (Д4/З, 10 ч.) — ход само в З1, където пълната е Д5/З.
-      mid: season === 'З1' ? (map['ЗД|З1'] || null) : null,
+      mid: mid, extra: extra, fullFlex: flexOf['ЛД|' + season] !== false,
       sunFull: map['ЛД|Н'] || null, sunFirst: map['П|Н'] || null,
-      dayCodes: dayCodes
+      dayCodes: dayCodes, ih: ih, extraWork: extraWork, hint: hint
     };
   };
   /* Празнични смени по дата (01.12.2026, setup.day_codes от grafik-api ← app_settings.grafik_day_codes):
@@ -134,7 +163,7 @@
   };
   E.dayCode = function (P, letter, date, hpd) {
     if (!date || !P.dayCodes || !P.dayCodes[date] || (hpd && +hpd !== 8)) return '';
-    return E.DAY_CODE_LETTERS.indexOf(letter) >= 0 ? P.dayCodes[date] : '';
+    return E.DAY_CODE_LETTERS.indexOf(letter) >= 0 || (P.extraWork && P.extraWork[letter] === 'work') ? P.dayCodes[date] : '';
   };
   E.translate = function (P, letter, w, hpd, date) {
     if (!letter || E.isHours(letter)) return '';
@@ -158,9 +187,13 @@
 
   // Вътрешните часове по буква (Настройки!L2:L12) + „свободни часове“.
   // О — по договора на служителя (8 или 4); О4 — 4.
-  E.internalHours = function (P, letter, hpd) {
+  // Т.4: стойността от екрана (grafik_letter_map.internal_hours за буквата, вида ден и договора) бие
+  // константите отдолу; w (ден от седмицата) — за вида ден. Без стойност — както досега.
+  E.internalHours = function (P, letter, hpd, w) {
     if (!letter) return 0;
     if (E.isHours(letter)) return +letter;
+    var hk = !hpd || +hpd === 8 ? '8' : String(+hpd), t = P && P.ih && P.ih[hk];
+    if (t && w) { var v = t[letter + '|' + E.dayKind(P.season, w)]; if (v !== undefined) return v; }
     switch (letter) {
       case 'ЛД': case 'К': return P.season === 'Л' ? 11 : P.season === 'З1' ? 10.5 : 10;
       case 'ЗД': return 10;
@@ -182,18 +215,21 @@
       if (code === P.sunFull && P.sunFirst) out.push([-1, P.sunFirst]);               // Д6/1 → Д6/2
       return out;
     }
-    if (h === 8 && P.full) {
-      out.push([P.fullHours - 8, P.full]);                                            // 8 ч. → пълна
-      if (P.mid) out.push([P.codes[P.mid].hours - 8, P.mid]);                         // З1: 8 ч. → Д4/З
+    // Т.4: стъпалата — пълната, междинната и новите flex кодове, по часове отгоре надолу. Със
+    // заварените данни: З1 — Д5/З, Д4/З; З2 / Л — само пълната (ходовете и редът им — както досега).
+    if (!P.full) return out;
+    var T = [];
+    [P.fullFlex === false ? null : P.full, P.mid].concat(P.extra || []).forEach(function (c) { if (c && T.indexOf(c) < 0 && P.codes[c]) T.push(c); });
+    T.sort(function (a, b) { return P.codes[b].hours - P.codes[a].hours; });
+    if (h === 8) {
+      T.forEach(function (c) { out.push([P.codes[c].hours - 8, c]); });              // 8 ч. → пълна / Д4/З
+      return out;
     }
-    if (P.mid && code === P.mid) {
-      out.push([P.fullHours - P.codes[P.mid].hours, P.full]);                         // З1: Д4/З → Д5/З
-      if (P.first) out.push([8 - P.codes[P.mid].hours, P.first]);                     // З1: Д4/З → Д1/З
-    }
-    if (code === P.full && P.first) {
-      out.push([8 - P.fullHours, P.first]);                                           // пълна → Д1
-      if (P.mid) out.push([P.codes[P.mid].hours - P.fullHours, P.mid]);               // З1: Д5/З → Д4/З
-    }
+    var at = T.indexOf(code);
+    if (at < 0 || (code === P.full && !P.first)) return out;
+    for (var i = 0; i < at; i++) out.push([P.codes[T[i]].hours - h, T[i]]);             // нагоре (Д4/З → Д5/З)
+    if (P.first) out.push([8 - h, P.first]);                                          // → Д1
+    for (i = at + 1; i < T.length; i++) out.push([P.codes[T[i]].hours - h, T[i]]);      // надолу (Д5/З → Д4/З)
     return out;
   }
   E.moves = moves;
@@ -284,7 +320,7 @@
       // превежда тихо към Д6/1: кодът остава празен, докато не се смени буквата (05.11.2026).
       var sunLd = L === 'ЛД' && M.dow[i] === 7;
       var dc = sunLd ? '' : E.dayCode(P, L, M.dates[i], hpd);           // празнична смяна (А1 / А2 / А3)
-      internal += dc ? E.codeHours(P, dc) : E.internalHours(P, L, hpd);   // вътрешните = часовете на празничната
+      internal += dc ? E.codeHours(P, dc) : E.internalHours(P, L, hpd, M.dow[i]);   // вътрешните = часовете на празничната
       var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.translate(P, L, M.dow[i], hpd, M.dates[i]);
       codes.push(c);
       var emp = M.dates[i] >= lo && M.dates[i] <= hi;
@@ -293,7 +329,7 @@
       if (emp && (L === 'Б' || L === 'НО')) unpaidIn++;
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
       if (E.isHours(L)) notes.push({ day: i + 1, type: 'hours', text: L + ' свободни ч. — ръчен код' });
-      if (L && E.WORK_LETTERS.indexOf(L) >= 0) {
+      if (E.isWork(P, L)) {
         // Празничната смяна (А1 / А2) е планирана от ТРЗ → без „смяна на празник“ (01.12.2026).
         if (M.holiday[i] && !(dc && c === dc)) warn.push({ day: i + 1, type: 'holiday', text: 'смяна на празник (' + M.holiday[i] + ')' });
         if (staff && staff.hired_on && M.dates[i] < staff.hired_on) warn.push({ day: i + 1, type: 'before_hire', text: 'смяна преди назначаване' });
@@ -372,11 +408,12 @@
       }
       return E.computeRow(P, M, staff, arr, locked).diff === 0;
     };
-    var present = E.HINT_LETTERS.filter(function (Y) { return base.indexOf(Y) >= 0; }), b, Y, ds;
+    var HL = P.hint || E.HINT_LETTERS;                               // т.4: in_hint от екрана
+    var present = HL.filter(function (Y) { return base.indexOf(Y) >= 0; }), b, Y, ds;
     for (var n = 1; n <= 4; n++) {
       // добави n еднакви
-      for (var a = 0; a < E.HINT_LETTERS.length; a++) {
-        var X = E.HINT_LETTERS[a], ok = free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd, M.dates[d]) && !(X === 'ЛД' && M.dow[d] === 7); });
+      for (var a = 0; a < HL.length; a++) {
+        var X = HL[a], ok = free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd, M.dates[d]) && !(X === 'ЛД' && M.dow[d] === 7); });
         for (var s = 0; s + n <= ok.length && s < 8; s++) {
           var days = ok.slice(s, s + n);
           if (solves(days.map(function (d) { return { i: d, to: X }; }))) return { kind: 'add', count: n, letter: X, days: days.map(function (d) { return d + 1; }), range: E.letterRange(P, X, M.dow[days[0]], hpd, M.dates[days[0]]) };
@@ -406,12 +443,12 @@
     var normDays = Math.round(r.target / hpd), days = r.manDays, dir = null, need = 0;
     if (!r.reachable && r.diff > 0 && days > normDays) { dir = 'remove'; need = days - normDays; }
     else if (!r.reachable && r.diff < 0 && days < normDays) { dir = 'add'; need = normDays - days; }
-    var used = E.WORK_LETTERS.filter(function (Y) { return base.indexOf(Y) >= 0; });
+    var used = E.WORK_LETTERS.concat(Object.keys(P.extraWork || {}).sort()).filter(function (Y) { return base.indexOf(Y) >= 0; });
     var flex = hpd >= 8 ? ['ЛД', 'ЗД'].filter(function (Y) { return base.indexOf(Y) >= 0; }) : [];
     var hol = [], onHol = [];
     for (i = 0; i < M.days; i++) {
       if (M.holiday[i] && M.dow[i] <= 5) hol.push(i + 1);
-      if (M.holiday[i] && E.WORK_LETTERS.indexOf(base[i]) >= 0) onHol.push({ day: i + 1, letter: base[i] });
+      if (M.holiday[i] && E.isWork(P, base[i])) onHol.push({ day: i + 1, letter: base[i] });
     }
     return { hpd: hpd, target: r.target, normDays: normDays, days: days, letters: used, dir: dir, need: need,
       flexFloor: dir === 'remove' ? flex : [], holidays: hol, onHoliday: onHol };

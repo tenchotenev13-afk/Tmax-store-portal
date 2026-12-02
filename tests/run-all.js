@@ -599,6 +599,7 @@ const TESTS = [
   'users-no-plain-password.test.js',
   'grafik-engine.test.js',
   'grafik-ui.test.js',
+  'grafik-shifts-ui.test.js',
   'grafik-pin.test.js',
   'grafik-daily.test.js',
   'grafik-2b.test.js',
