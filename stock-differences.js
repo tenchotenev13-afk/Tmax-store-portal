@@ -193,6 +193,15 @@ function sdFmtDateTime(val){
   var t=s.indexOf('T');
   return fmtDate(t>=0?s.slice(0,t):s);
 }
+/* „дд.мм.гггг" в местно време за timestamptz (01.12.2026): fmtDate(created_at)
+   даваше „26T13:40:00+00:00.11.2026“ в „🧾 Премести в Сторна“ и в известието
+   за преместване. Местна дата (не първите 10 знака — те са UTC и след
+   полунощ по София дават предния ден), както в Excel износа. */
+function sdFmtDateLocal(val){
+  var d=new Date(val);
+  if(!val||isNaN(d.getTime())) return '—';
+  return fmtDate(localDateISO(d));
+}
 /* „дд.мм чч:мм" в местно време — за title-а на повторното пращане от
    долната таблица, където часът е важен (пратено ли е вече днес). */
 function sdFmtDayTime(val){
@@ -2015,9 +2024,9 @@ function sdToCONotify(line, rep, comment){
     var emails = rec.map(function(u){ return u.email; }).filter(Boolean);
     var html = '<p>' + esc(text) + '</p><p>Обект: ' + esc(rep.store_name || '—') + '<br>Склад: ' + esc(rep.counterpart || '—') +
       '<br>Предаде: ' + esc(line.to_co_by || '') + '</p><ul><li>' + esc(item) + '</li></ul>' +
-      '<p>Коментар на склада: ' + esc(comment) + '</p><p>Отворете в портала: Разлики.</p>';
+      '<p>Коментар на склада: ' + esc(comment) + '</p><p>' + esc(sdNotifyWhereText('co')) + '</p>';
     return Promise.all([
-      names.length && typeof pushToPeople === 'function' ? pushToPeople(names, 'Разлики', text + ' · ' + item + ' · ' + comment) : Promise.resolve({ ok: false }),
+      names.length && typeof pushToPeople === 'function' ? pushToPeople(names, 'Разлики', text + ' · ' + item + ' · ' + comment + ' · ' + sdNotifyWhereText('co')) : Promise.resolve({ ok: false }),
       emails.length && typeof sendEmail === 'function' ? sendEmail(emails, text, html) : Promise.resolve({ ok: false })
     ]).then(function(r){
       var bad = [];
@@ -3879,15 +3888,16 @@ function submitSD(sync) {
 ══════════════════════════════════════════ */
 
 var DIFF_CATEGORIES = [
-  /* [key, label, посоки[], снимки задължителни?, подсказка за доп. имейл,
+  /* [key, label, посоки[], снимки задължителни?, към кого отива известието
+      (група, НЕ имейл — 01.12.2026, преглед на писмата на Миглена),
       кратко име за надписа под "Снимки"] */
   ['undelivered','📦 Недоставен артикул (липса)', ['supplier','interstore'], false, null, 'липса'],
   ['excess','📈 Излишък (получен в повече)', ['supplier','interstore'], false, null, 'излишък'],
   ['wrong_item','❌ Грешен артикул (не е поръчван)', ['supplier'], false, null, 'грешен артикул'],
-  ['pack_mismatch','📦 Разлика от фабрична опаковка', ['interstore'], true, 'm.pavlova@temax.bg', 'разлика от опаковка'],
+  ['pack_mismatch','📦 Разлика от фабрична опаковка', ['interstore'], true, 'ЦО (група „Разлики — към ЦО“)', 'разлика от опаковка'],
   ['damaged','💔 Увредена стока / липсват части', ['supplier','interstore'], true, null, 'увредена стока'],
-  ['wrong_barcode','🏷️ Грешен баркод / етикет / описание', ['supplier','interstore'], true, 'j.jeliazkov@temax.bg, m.pavlova@temax.bg', 'грешен баркод'],
-  ['similar_item','🎨 Сходен артикул (различен цвят/размер)', ['interstore'], false, 'm.pavlova@temax.bg (за ZPACK корекция)', 'сходен артикул'],
+  ['wrong_barcode','🏷️ Грешен баркод / етикет / описание', ['supplier','interstore'], true, 'ЦО (група „Разлики — грешен баркод“)', 'грешен баркод'],
+  ['similar_item','🎨 Сходен артикул (различен цвят/размер)', ['interstore'], false, 'ЦО (група „Разлики — към ЦО“, за ZPACK корекция)', 'сходен артикул'],
   /* Входяща за палет (решение Д1 от 12.11.2026 + Тенчо 26.11.2026): само към
      доставчик. Редът е обикновен — material_code / material_name от
      настройката app_settings 'diff_pallet_suppliers', quantity 0,
@@ -5241,7 +5251,7 @@ function openSDMoveModal(rid){
   var h = '<div class="bov open" id="sdm-ov"><div class="bmod" style="width:560px;max-height:88vh;overflow-y:auto;">'+
     '<div style="font-size:15px;font-weight:600;margin-bottom:4px;">'+(toWr?'🧾 Премести в „Сторна по грешен прием"':'📦 Върни в „Разлики от доставчици"')+'</div>'+
     '<div style="font-size:12px;color:#64748b;margin-bottom:12px;">'+esc(rep.store_name||'')+' · '+esc(rep.counterpart||'')+
-      diffDocLabelParts(rep, false).map(function(x){ return ' · '+x; }).join('')+' · подадена '+fmtDate(rep.created_at)+'</div>';
+      diffDocLabelParts(rep, false).map(function(x){ return ' · '+x; }).join('')+' · подадена '+sdFmtDateLocal(rep.created_at)+'</div>';
   if(rep.email_sent_at) h += '<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:#9a3412;">⚠️ Имейл до доставчика вече е изпратен на '+sdFmtDateTime(rep.email_sent_at)+'.</div>';
   if(rep.reviewed) h += '<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:#9a3412;">⚠️ Бланката вече е прегледана.</div>';
   h += '<div style="font-size:11.5px;color:#475569;margin-bottom:10px;">📅 Остава в седмицата на подаването'+(wk?' (седмица '+wk+')':'')+' — отчетът и чек листът броят по нея.</div>';
@@ -5309,7 +5319,7 @@ function submitSDMove(rid){
         }
         rep.direction = target;
         var toWr = target==='wrong_receipt';
-        var when = fmtDate(rep.created_at), who = rep.counterpart || '';
+        var when = sdFmtDateLocal(rep.created_at), who = rep.counterpart || '';
         var audit = sbPost('audit_log',{
           event:'diff_report_moved', user_email:currentUser.email||null, user_role:currentUser.role||null,
           store_name:currentUser.store_name||null, success:true,
@@ -5593,15 +5603,20 @@ function updateDiffItemHint(selectEl){
   if(!meta){hintEl.innerHTML='';return;}
   var photosReq=meta[3], notifyHint=meta[4];
   /* Етап 5а: междускладов ред с насочена категория отива сам — вместо
-     „✉️ Нужен доп. имейл до …“ казваме към кого. Доставчик — без промяна. */
+     „✉️ Нужен доп. имейл до …“ казваме към кого. Доставчик с грешен баркод
+     (01.12.2026): известието до ЦО отива само (sdRouteNotify), редът остава
+     при Контролинга. Без имейли в текста — само групата. */
   var dirEl=document.getElementById('diff-direction');
-  var route=sdLineRoute({difference_category:selectEl.value},{direction:dirEl?dirEl.value:'interstore'});
+  var dirV=dirEl?dirEl.value:'interstore';
+  var route=sdLineRoute({difference_category:selectEl.value},{direction:dirV});
   var routeTo=route==='warehouse'?'':sdRouteToText(route);
-  if(!photosReq&&!notifyHint&&!routeTo){hintEl.innerHTML='';return;}
+  var supBc=dirV==='supplier'&&sdSupplierNotifyRoute({difference_category:selectEl.value})!=='warehouse';
+  if(!photosReq&&!notifyHint&&!routeTo&&!supBc){hintEl.innerHTML='';return;}
   var parts=[];
   if(photosReq)parts.push('📸 <b>Задължителни снимки</b> за тази категория');
   if(routeTo)parts.push('➡️ Отива автоматично към <b>'+esc(routeTo)+'</b>');
-  else if(notifyHint)parts.push('✉️ Нужен доп. имейл до: <b>'+esc(notifyHint)+'</b>');
+  else if(supBc)parts.push('➡️ Известие отива автоматично до <b>'+esc(sdRouteToText('co_barcode'))+'</b>; решението по реда е на Контролинга');
+  else if(notifyHint)parts.push('ℹ️ Известие до: <b>'+esc(notifyHint)+'</b>');
   hintEl.innerHTML='<div style="background:#fffbeb;border:1px solid #fde68a;border-radius:5px;padding:5px 8px;font-size:11px;color:#92400e;margin:-2px 0 6px;">'+parts.join(' &nbsp;·&nbsp; ')+'</div>';
 }
 function renderDiffItemRows(items){
@@ -6832,6 +6847,27 @@ function sdRouteItemText(l){
     (q ? ' — ' + q + (l.unit ? ' ' + l.unit : '') : '') +
     (sdReadsAsCode(l) ? ' · чете се като ' + sdReadsAsCode(l) : '');
 }
+/* Къде в портала е редът — последният ред на имейла и на push-а (01.12.2026,
+   писмо на Миглена 23.11: „получавам мейла, но в портала не виждам“ — табът
+   е бил на „Доставчици“). Имената на подтабовете — от DIFF_DIRECTIONS, за да
+   не се разминат с лентата. Чипът „🏢 Ход: ЦО“ се вижда само от 'razliki_co'
+   (sdIsCOCloser), затова се споменава само там (решение на Тенчо 02.12):
+   'razliki_barcode' и регионалният получават подтаба + надписа на реда. */
+function sdNotifyWhereText(route){
+  var tab = function(dir){ var d = DIFF_DIRECTIONS.filter(function(x){ return x[0] === dir; })[0]; return d ? d[1] : dir; };
+  var base = 'Отворете: Разлики → ';
+  if(route === 'supplier') return base + tab('supplier');
+  if(route === 'co') return base + tab('interstore') + ' → бърз филтър „🏢 Ход: ЦО“';
+  if(route === 'co_barcode' || route === 'regional') return base + tab('interstore') + ' (редът е с надпис „' + sdRouteLabel(route) + '“)';
+  return base + tab('interstore');
+}
+/* Бланка към ДОСТАВЧИК (01.12.2026, въпрос 5 на Миглена 20.11): ред с
+   грешен баркод вдига СЪЩОТО известие до 'razliki_barcode' като при
+   междускладов, но НЕ се насочва — sdLineRoute за доставчик остава
+   'warehouse', редът е при Контролинга за решение (Заприх. / Връщане / …). */
+function sdSupplierNotifyRoute(l){
+  return (l && String(l.difference_category || '') === 'wrong_barcode') ? 'co_barcode' : 'warehouse';
+}
 /* Съобщението след подаване — към кого отива бланката (решение на Тенчо
    22.11.2026). Доставчик и сторна — Цветелина. Междускладова — по редовете,
    по ЕДНОТО правило sdLineRoute: складът (counterpart) / Централен офис
@@ -6856,8 +6892,9 @@ function sdSubmitToastText(direction, counterpart, lines){
 }
 function sdRouteNotify(info){
   var byRoute = {}, order = [];
+  var sup = info.direction === 'supplier';
   (info.lines || []).forEach(function(l){
-    var rt = sdLineRoute(l, { direction: 'interstore' });
+    var rt = sup ? sdSupplierNotifyRoute(l) : sdLineRoute(l, { direction: 'interstore' });
     if(rt === 'warehouse') return;
     if(rt === 'co_barcode' || rt === 'co' || rt === 'regional'){
       if(!byRoute[rt]){ byRoute[rt] = []; order.push(rt); }
@@ -6877,13 +6914,15 @@ function sdRouteNotify(info){
       var items = byRoute[rt].map(function(l){
         return sdRouteItemText(l);
       });
-      var html = '<p>' + esc(text) + '</p><p>Склад: ' + esc(info.counterpart || '—') + '<br>Подаде: ' + esc(by) + '</p>' +
+      var where = sdNotifyWhereText(sup ? 'supplier' : rt);
+      var html = '<p>' + esc(text) + '</p><p>' + (sup ? 'Доставчик: ' : 'Склад: ') + esc(info.counterpart || '—') + '<br>Подаде: ' + esc(by) + '</p>' +
         '<ul>' + items.map(function(s){ return '<li>' + esc(s) + '</li>'; }).join('') + '</ul>' +
-        '<p>Отворете в портала: Разлики.</p>';
+        (sup ? '<p>Редът остава при Контролинга за решение.</p>' : '') +
+        '<p>' + esc(where) + '</p>';
       var names = rec.map(function(u){ return u.display_name; }).filter(Boolean);
       var emails = rec.map(function(u){ return u.email; }).filter(Boolean);
       return Promise.all([
-        names.length && typeof pushToPeople === 'function' ? pushToPeople(names, 'Разлики', text + ' · ' + items.join('; ')) : Promise.resolve({ ok: false }),
+        names.length && typeof pushToPeople === 'function' ? pushToPeople(names, 'Разлики', text + ' · ' + items.join('; ') + ' · ' + where) : Promise.resolve({ ok: false }),
         emails.length && typeof sendEmail === 'function' ? sendEmail(emails, text, html) : Promise.resolve({ ok: false })
       ]).then(function(r){
         var bad = [];
@@ -7112,6 +7151,12 @@ function submitDiffReport(){
         if(direction==='interstore'){
           var routed=lines.filter(function(x){ return sdLineRoute(x,{direction:'interstore'})!=='warehouse'; });
           if(routed.length) sdRouteNotify({ store:store, counterpart:counterpart, lines:routed });
+        }
+        /* 01.12.2026: доставчик + грешен баркод — известие до 'razliki_barcode',
+           редът НЕ се насочва (sdSupplierNotifyRoute). */
+        if(direction==='supplier'){
+          var supBc=lines.filter(function(x){ return sdSupplierNotifyRoute(x)!=='warehouse'; });
+          if(supBc.length) sdRouteNotify({ direction:'supplier', store:store, counterpart:counterpart, lines:supBc });
         }
       });
     });

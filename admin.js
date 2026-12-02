@@ -2542,7 +2542,9 @@ function deleteAdminNotifSchedule(id){
    'razliki_co' и 'razliki_barcode' (17.11.2026, Разлики етап 5а) — кой
    получава насочените междускладови редове (pack_mismatch / similar_item и
    wrong_barcode) и може да ги приключи от свое име (sdRouteNotify,
-   sdCanCloseRouted в stock-differences.js). */
+   sdCanCloseRouted в stock-differences.js). От 02.12.2026 'razliki_barcode'
+   получава известие и за грешен баркод в бланка към доставчик — без
+   насочване, редът остава при Контролинга. */
 var NOTIFY_GROUP_LABELS = { co: 'ЦО', controlling: 'Контролинг', regional: 'Регионален', owner: 'Собственик', revaluation: 'Преоценка', razliki: 'Разлики',
   razliki_co: 'Разлики — към ЦО', razliki_barcode: 'Разлики — грешен баркод' };
 var NOTIFY_GROUP_ORDER  = ['co','controlling','regional','owner'];
@@ -2694,7 +2696,7 @@ var WHO_BROWSER_MAILS = [
   { mail: 'Пикинг — „🚚 Тръгна"', on: 'складът пуска транспорта', who: 'акаунтите на обекта, които са в app_settings.picking_users', sites: ['picking.js:pkNotifyShipment'] },
   { mail: 'Разлики — до доставчик', on: '„✉️ Изпрати" (Ц. Тенева, admin)', who: 'ръчно въведени адреси (до / копие / отговор)', sites: ['stock-differences.js:sendDiffEmail'] },
   { mail: 'Разлики — стока или доставка без документ / няма входяща', on: 'обектът подава бланка към доставчик с една от двете отметки', who: 'група „Разлики" — Снабдяването (+ push)', sites: ['stock-differences.js:sdRazlikiNotify'] },
-  { mail: 'Разлики — насочен междускладов ред', on: 'обектът подава междускладова бланка с грешен баркод / опаковка / сходен артикул / увредена стока', who: 'грешен баркод → група „Разлики — грешен баркод"; опаковка, сходен → група „Разлики — към ЦО"; увредена → регионалните на обекта (+ push)', sites: ['stock-differences.js:sdRouteNotify'] },
+  { mail: 'Разлики — насочен междускладов ред / грешен баркод от доставчик', on: 'обектът подава междускладова бланка с грешен баркод / опаковка / сходен артикул / увредена стока, или бланка към доставчик с грешен баркод (редът остава при Контролинга)', who: 'грешен баркод → група „Разлики — грешен баркод"; опаковка, сходен → група „Разлики — към ЦО"; увредена → регионалните на обекта (+ push)', sites: ['stock-differences.js:sdRouteNotify'] },
   { mail: 'Разлики — ред, предаден от склада на Контролинг', on: 'логистичният склад натиска „➡️ Към Контролинг“ по междускладов ред (с коментар)', who: 'група „Разлики — към ЦО" (+ push)', sites: ['stock-differences.js:sdToCONotify'] },
   { mail: 'Разлики — сторно бележка / отговор', on: 'бележка или отговор по разлика', who: 'бележка → управител и склад на обекта; отговор → авторът', sites: ['stock-differences.js:sdNoteNotify'] },
   { mail: 'Преоценка — подадено', on: 'обектът подава', who: 'регионалните на обекта + одобряващите от app_settings.revaluation_approvers; без тях — група „преоценка"', sites: ['revaluation.js:rvNotify'] },

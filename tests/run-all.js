@@ -170,6 +170,7 @@ const TESTS = [
   'sd-notify.test.js',
   'sd-swap-link.test.js',
   'razliki-razmyana-ostatak.test.js',
+  'razliki-miglena-dovarshvane.test.js',
   'sd-late-receive.test.js',
   'sd-return-sync.test.js',
   'sd-swaps-url.test.js',
