@@ -1435,6 +1435,7 @@ pills с бройки, „Активни“ по подразбиране. Ек�
 обединен обхват. Включването на обект в Минуси е само `minus_stores`. send-scheduled-report
 бележка v66; проверка 09.11 11:00 — `claude/open/06-11-minusi-multi-regional-live.md`.
 19.11 (сесия razliki-etap7b): на реда на минус — значка „🏷️ Проблемен артикул“ с текста от регистъра на Разлики (material_code или reads_as_code на активен запис в `problem_articles`), в „📋 Дневен“ и „📦 По артикул“; една логика с формата на Разлики (`sdPaWarnText`), регистърът се чете веднъж при отваряне на Минуси. Само екран — Excel, печат, minus_multi без нея (claude/log/2026-11-19-razliki-etap7b.md).
+02.12 (сесия minusi-mail-shir, Теодор 30.11 / 01.12): писмото minus_multi вече не реже реда на десктоп — клетките на таблиците се пречупват (`overflow-wrap:anywhere`), „Заметнат код“ без nowrap; само CSS, send-scheduled-report бележка v78 (claude/log/2026-12-02-minusi-mail-shir.md).
 Графикът за 2026 е зареден еднократно от „график до края на 2026.xlsx“
 (`tools/revision-schedule-2026.js`; файлът не е в репото).
 16.11.2026 (сесия supply-rev-subtabs, решение на Тенчо): Снабдяване (supply)

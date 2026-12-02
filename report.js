@@ -4472,7 +4472,7 @@ function reportMinusMultiCoGroup(rows, stores, count, days, refISO, reasons){
 function reportMinusMultiCoHtml(c){
   if (!c) return '';
   var th = function(t){ return '<th style="padding:6px;font-size:11px;font-weight:700;color:#475569;text-align:left;border-bottom:2px solid #e2e8f0;">' + t + '</th>'; };
-  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;' + (extra || '') + '">' + h + '</td>'; };
+  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;overflow-wrap:anywhere;word-break:break-word;' + (extra || '') + '">' + h + '</td>'; };
   var h = '<div class="mm-co" style="font-size:13px;font-weight:700;color:#1E2761;margin:22px 0 4px;padding-top:12px;border-top:2px solid #e2e8f0;">Повтарящи се по клиентски поръчки</div>';
   if (!c.total) return h + '<div class="mm-co-empty" style="font-size:12px;color:#64748b;">Няма артикул с повтарящи се минуси по клиентски поръчки.</div>';
   h += '<div style="font-size:12px;color:#475569;margin-bottom:6px;">Артикули: <b>' + c.total + '</b></div>';
@@ -4616,7 +4616,7 @@ function reportMinusMultiCommon(rows, stores, days, refISO, reasons){
 function reportMinusMultiCommonHtml(c){
   if (!c) return '';
   var th = function(t, a){ return '<th style="padding:6px;font-size:11px;font-weight:700;color:#475569;text-align:' + (a || 'left') + ';border-bottom:2px solid #e2e8f0;">' + t + '</th>'; };
-  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;' + (extra || '') + '">' + h + '</td>'; };
+  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;overflow-wrap:anywhere;word-break:break-word;' + (extra || '') + '">' + h + '</td>'; };
   var empty = function(n, t){ return '<tr class="mm-common-empty"><td colspan="' + n + '" style="padding:6px;font-size:12px;color:#94a3b8;border-bottom:1px solid #eef1f6;">' + t + '</td></tr>'; };
   var sub = function(t){ return '<div style="font-size:12px;font-weight:700;color:#475569;margin:10px 0 4px;">' + t + '</div>'; };
   var c2 = 'text-align:center;';
@@ -4742,7 +4742,7 @@ function reportMinusOdHtml(od){
   if (od.error) return title + '<div class="mm-od-err" style="font-size:12px;font-weight:700;color:#C0392B;">⚠️ Разликите не се заредиха</div>';
   if (!od.total) return '';
   var th = function(t){ return '<th style="padding:6px;font-size:11px;font-weight:700;color:#475569;text-align:left;border-bottom:2px solid #e2e8f0;">' + t + '</th>'; };
-  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;' + (extra || '') + '">' + h + '</td>'; };
+  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;overflow-wrap:anywhere;word-break:break-word;' + (extra || '') + '">' + h + '</td>'; };
   var lines = function(g, f){ return g.diffs.map(f).join('<br>'); };
   var h = title + '<div style="font-size:12px;color:#475569;margin-bottom:6px;">Артикули с минус и неприключена разлика: <b>' + od.total + '</b></div>';
   od.stores.forEach(function(s){
@@ -4879,7 +4879,7 @@ function reportMinusPriceHtml(pr){
     (t.preoc ? '<div class="mm-pr-preoc-n" style="font-size:12px;color:#b45309;margin-bottom:6px;"><b>' + t.preoc + '</b> ' + (t.preoc === 1 ? 'ред' : 'реда') +
       ' с преоценен код — без цена (цената във VKP2 не е реалната; не влизат в разликата и сумите)</div>' : '');
   var th = function(x, a){ return '<th style="padding:6px;font-size:11px;font-weight:700;color:#475569;text-align:' + (a || 'left') + ';border-bottom:2px solid #e2e8f0;">' + x + '</th>'; };
-  var td = function(x, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;' + (extra || '') + '">' + x + '</td>'; };
+  var td = function(x, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;overflow-wrap:anywhere;word-break:break-word;' + (extra || '') + '">' + x + '</td>'; };
   var gray = function(x, cls){ return '<span class="' + cls + '" style="color:#94a3b8;font-size:11px;">' + x + '</span>'; };
   var eur = function(n, warn, none){
     if (n == null) return td(none || '—', 'text-align:right;');
@@ -4900,7 +4900,7 @@ function reportMinusPriceHtml(pr){
       h += '<tr class="mm-pr-item">' + td(esc(it.material), 'white-space:nowrap;') + td(esc(it.desc)) +
         td(esc(mnFmtQty(it.qty) + (it.uom ? ' ' + it.uom : '')), 'text-align:right;white-space:nowrap;') +
         eur(it.minus, it.minusWarn, it.preoc ? gray('няма цена (преоценен)', 'mm-pr-preoc') : it.noMinus ? gray('няма цена', 'mm-pr-noprice') : '') +
-        td(esc(it.real), 'white-space:nowrap;') + td(esc(it.multi ? '' : it.realDesc)) +
+        td(esc(it.real)) + td(esc(it.multi ? '' : it.realDesc)) +
         eur(it.realVal, it.realWarn, it.preoc ? gray('няма цена (преоценен)', 'mm-pr-preoc') : it.multi ? gray('няколко кода', 'mm-pr-multi') : (it.noReal ? gray('няма цена', 'mm-pr-noprice') : '')) +
         eur(it.diff, null, '') + '</tr>';
     });
@@ -5031,7 +5031,7 @@ function reportMinusMultiSubject(data){
 function reportMinusMultiHtml(data){
   var d = data || { stores: [], total: 0, noStatement: 0, count: REPORT_MINUS_MULTI_COUNT, days: REPORT_MINUS_MULTI_DAYS };
   var th = function(t){ return '<th style="padding:6px;font-size:11px;font-weight:700;color:#475569;text-align:left;border-bottom:2px solid #e2e8f0;">' + t + '</th>'; };
-  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;' + (extra || '') + '">' + h + '</td>'; };
+  var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;overflow-wrap:anywhere;word-break:break-word;' + (extra || '') + '">' + h + '</td>'; };
   var body = '';
   if (!d.total) {
     body = '<div class="mm-empty" style="font-size:13px;color:#64748b;">Няма артикул с ' + d.count + '+ минуса за ' + d.days + ' дни</div>';
