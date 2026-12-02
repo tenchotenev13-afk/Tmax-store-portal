@@ -82,8 +82,9 @@ function makeServer(opt) {
       case 'daily_get': return { status: 200, body: { ok: true, store: 'Кърджали', month: '2026-11-01', date: '2026-11-27', today: '2026-11-27', status: 'submitted', filed: true,
         min_date: '2026-11-25', max_date: '2026-11-27', window_from: '2026-11-25', back_days: 2, daily: null, missing: [], can_mark: true, needs_reason: false, late: false, can_resolve: true, trip_stores: [],
         people: [
-          { staff_id: 'st-1', name: FULL, short_name: 'ИВАН', contract_title: 'Склад', position: 'Склад', sector: 'Склад', sector_order: 5, hpd: 4, planned_letter: 'П', planned_code: 'Д5/1', planned_legend: null, on_shift: true, change: null, mark: null },
-          { staff_id: 'st-2', name: FULL, short_name: 'ИВАН (каса)', contract_title: 'Касиер', position: 'Каса', sector: 'Каса', sector_order: 10, hpd: 4, planned_letter: 'В', planned_code: 'Д5/2', planned_legend: null, on_shift: true, change: null, mark: null },
+          // т.5б: сървърът сгъва човека с 2 договора в един ред (pairPeople) — вторият не идва отделно.
+          { staff_id: 'st-1', name: FULL, short_name: 'ИВАН', contract_title: 'Склад + Касиер', position: 'Склад', sector: 'Склад', sector_order: 5, hpd: 8, planned_letter: 'П', planned_code: 'Д5/1', planned_legend: null, on_shift: true, change: null, mark: null,
+            pair_staff_id: 'st-2', pair_planned_letter: 'В', pair_planned_code: 'Д5/2' },
           { staff_id: 'st-3', name: 'Мария Димитрова', short_name: 'МАРИЯ', contract_title: null, position: 'Каса', sector: 'Каса', sector_order: 10, hpd: 8, planned_letter: 'П', planned_code: 'Д1/З', planned_legend: null, on_shift: true, change: null, mark: null }
         ] } };
     }
@@ -351,14 +352,24 @@ const setRow = (h, id, letters) => { h.w.grRows[id] = { letters: letters.slice()
     ok('одитът: „⚭ втори договор“ и „✂ раздели договорите“', h5.w.GR_AUDIT_LABEL.grafik_staff_pair === '⚭ втори договор' && h5.w.GR_AUDIT_LABEL.grafik_staff_unpair === '✂ раздели договорите');
   }
 
-  section('6. „✅ Днес“ — двата реда с длъжността');
+  section('6. „✅ Днес“ — човекът с 2 договора е един ред (т.5б)');
   {
     const h = env({ mobile: true });
     await load(h);
     const name = id => { const el = h.doc.querySelector('#gr-att-' + id + ' .gr-att-name span'); return el ? el.textContent : null; };
-    ok('ИВАН: „' + FULL + ' · Склад“ и „' + FULL + ' · Касиер“', name('st-1') === FULL + ' · Склад' && name('st-2') === FULL + ' · Касиер', JSON.stringify([name('st-1'), name('st-2')]));
+    ok('ИВАН: един ред „' + FULL + ' · Склад + Касиер“', name('st-1') === FULL + ' · Склад + Касиер', name('st-1'));
+    ok('вторият договор — без отделен ред', !h.doc.getElementById('gr-att-st-2'));
+    ok('хората в „Днес“ — 2, не 3', h.doc.querySelectorAll('.gr-att-person').length === 2, h.doc.querySelectorAll('.gr-att-person').length);
+    const plan = h.doc.querySelector('#gr-att-st-1 .gr-att-name b');
+    ok('смяната — „П + В“', plan && plan.textContent === 'П + В', plan && plan.textContent);
     ok('МАРИЯ (без двойка) — само името', name('st-3') === 'Мария Димитрова', name('st-3'));
     ok('grAttName: без contract_title — името', h.w.grAttName({ name: 'А Б', contract_title: null }) === 'А Б' && h.w.grAttName({ name: 'А Б', contract_title: 'Каса' }) === 'А Б · Каса');
+    ok('grAttPlanText: двойка без легенда — двата кода', h.w.grAttPlanText({ planned_letter: 'П', planned_code: 'Д5/1', pair_planned_letter: 'В', pair_planned_code: 'Д5/2' }, false) === 'П + В · Д5/1 + Д5/2');
+    ok('grAttPlanText: обикновен — както досега', h.w.grAttPlanText({ planned_letter: 'П', planned_code: 'Д1/З' }, false) === 'П · Д1/З' && h.w.grAttPlanText({ planned_letter: 'П', planned_legend: 'от 8' }, true) === 'П');
+    const before = calls(h, 'daily_save').length;
+    await h.w.grAttSave(); await H.ticks(3);
+    const sv = calls(h, 'daily_save');
+    ok('записът праща отметки само за редовете на екрана (без st-2)', sv.length === before + 1 && sv[sv.length - 1].marks.map(m => m.staff_id).join(',') === 'st-1,st-3', JSON.stringify(sv.length && sv[sv.length - 1].marks));
   }
 
   report();

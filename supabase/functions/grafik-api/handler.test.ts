@@ -6,7 +6,7 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
-  letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT,
+  letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
@@ -2448,4 +2448,235 @@ Deno.test("т.5 daily_get: при двойка — contract_title на реда 
   const by: Record<string, { contract_title: string | null }> = {};
   (g.body.people as { staff_id: string; contract_title: string | null }[]).forEach((p) => { by[p.staff_id] = p; });
   eq([by[ids[0]].contract_title, by[ids[1]].contract_title], ["Работник склад", null], "сдвоеният — с длъжността; другият — null (екранът не я показва)");
+});
+
+// ── Т.5б (02.12.2026): отсъствието — и на двата договора; „✅ Днес“ брои човека веднъж.
+// Подаден ноември: a (Работник склад, 4 ч.) П на 2–4 → b (Касиер, 4 ч.) В на 2–4; c — П на 2.
+async function pairedSub(r: MemRepo) {
+  const { a, b } = await paired(r);
+  const ids = kStaff(r), c = ids.filter((id) => id !== a && id !== b)[0];
+  const sv = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["", "П", "П", "П"]) }, { staff_id: c, letters: L30(["", "П"]) }] });
+  eq(sv.status, 200, "save_rows: " + JSON.stringify(sv.body));
+  eq((await sub(r, snap(ids))).status, 200, "подаден");
+  const sn = r.months[0].snapshot as { rows: Record<string, unknown>[] };
+  for (const sr of sn.rows) {
+    if (sr.staff_id === a || sr.staff_id === b) { sr.hours_per_day = 4; const cd = sr.codes as string[]; cd[1] = cd[2] = cd[3] = cd[4] = sr.staff_id === a ? "Д5/1" : "Д5/2"; }
+  }
+  return { a, b, c, ids };
+}
+const pch = (r: MemRepo, sid: string, day?: number) => r.changes.filter((x) => x.staff_id === sid && (day === undefined || x.day === day));
+const pdel = (r: MemRepo, who: User, id: string) => call(r, who, { action: "changes_delete", store: "Кърджали", month: "2026-11", id });
+
+Deno.test("т.5б changes_save: отсъствието на единия договор — и на другия; корекция, друг ден, от втория", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  const x = await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "болничен 123" });
+  eq(x.status, 200, "записано: " + JSON.stringify(x.body));
+  eq(pch(r, b).map((c) => [c.day, c.actual, c.planned_letter, c.planned_code, c.reason, c.source, c.trip_store]), [[2, "Б", "В", "Д5/2", "болничен 123", "manual", null]], "вторият — същото отсъствие, своята смяна");
+  eq([(x.body.pair as { row: ChangeRow }).row.id, (x.body.pair as { deleted: string | null }).deleted], [pch(r, b)[0].id, null], "отговорът казва какво е огледано");
+  assert(r.audits.some((e) => e.event === "grafik_change_create" && ((e as Record<string, unknown>).details as Record<string, unknown>).staff_id === b && ((e as Record<string, unknown>).details as Record<string, unknown>).pair_of === a), "одит на огледалото");
+  const bid = pch(r, b)[0].id;
+  eq((await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 2, actual: "О", reason: "отпуск" })).status, 200, "корекция Б → О");
+  eq([pch(r, b).length, pch(r, b)[0].id, pch(r, b)[0].actual, pch(r, b)[0].reason], [1, bid, "О", "отпуск"], "вторият — същият ред, коригиран");
+  const mv = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 3, actual: "О", reason: "отпуск" });
+  eq(mv.status, 200, "преместен на 3-ти");
+  eq([pch(r, a).map((c) => c.day), pch(r, b).map((c) => c.day)], [[3], [3]], "старото на втория (2-ри) е махнато, новото — на 3-ти");
+  eq((mv.body.pair as { deleted: string | null }).deleted, bid, "отговорът казва кое е махнато");
+  const y = await chg(r, U.mgrK, { staff_id: b, day: 4, actual: "Н", reason: "неплатен" });
+  eq(y.status, 200, "от втория договор");
+  eq(pch(r, a, 4).map((c) => [c.actual, c.planned_letter, c.reason]), [["Н", "П", "неплатен"]], "и на първия");
+  eq(r.changes.length, 4, "общо 4 реда (по 2 на ден)");
+});
+
+Deno.test("т.5б changes_save: почивка — огледана; вторият не е на работа / не е в графика / вече е същото; обикновен човек", async () => {
+  const r = new MemRepo();
+  const { a, b, c } = await pairedSub(r);
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  const z = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 2, actual: "почивка", reason: "размяна" });
+  eq(z.status, 200, "почивка");
+  eq(pch(r, b).map((q) => q.actual), ["почивка"], "почивка — също огледана (същият ред)");
+  r.changes = [];
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  const bRow = pch(r, b)[0];
+  r.staff.filter((s) => s.id === b)[0].hired_on = "2026-11-03";
+  const k = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 2, actual: "О", reason: "x" });
+  eq([k.status, pch(r, b).length], [200, 0], "вторият не е на работа на 2-ри → старото му отсъствие е махнато, ново няма");
+  eq((k.body.pair as { deleted: string | null }).deleted, bRow.id, "и отговорът го казва");
+  r.staff.filter((s) => s.id === b)[0].hired_on = "2026-01-10";
+  r.changes = [];
+  r.rows.filter((q) => q.staff_id === b)[0].letters[1] = "Б";
+  eq([(await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" })).status, pch(r, b).length], [200, 0], "вторият вече е Б по график — пропуснат");
+  r.rows.filter((q) => q.staff_id === b)[0].letters[1] = "В";
+  r.changes = [];
+  const sn = r.months[0].snapshot as { rows: Record<string, unknown>[] };
+  sn.rows = sn.rows.filter((q) => q.staff_id !== b);
+  eq([(await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" })).status, pch(r, b).length], [200, 0], "вторият не е в подадения график — само първият");
+  const n = await chg(r, U.mgrK, { staff_id: c, day: 2, actual: "Б", reason: "лист" });
+  eq([n.status, "pair" in n.body], [200, false], "обикновен човек — без pair");
+  eq(PAIR_MIRROR, ["Б", "О", "Н", "Д", "А", "С", "Майч", "почивка"], "огледалните — отсъствията и „почивка“");
+});
+
+Deno.test("т.5б changes_save: работна буква — само на своя ред; от отсъствие към работа — огледалото се маха", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
+  const w = await chg(r, U.mgrK, { staff_id: a, day: 6, actual: "П", reason: "размяна" });
+  eq([w.status, pch(r, b).length, (w.body.pair as { row: unknown }).row], [200, 0, null], "П на първия — вторият не се пипа");
+  await chg(r, U.mgrK, { staff_id: a, day: 7, actual: "О", reason: "отпуск" });
+  eq(pch(r, b, 7).length, 1, "О на 7-ми — огледано");
+  const back = await chg(r, U.mgrK, { id: pch(r, a, 7)[0].id, staff_id: a, day: 7, actual: "П", reason: "дойде" });
+  eq([back.status, pch(r, b, 7).length, pch(r, a, 7)[0].actual], [200, 0, "П"], "О → П: огледалото на втория е махнато");
+});
+
+Deno.test("т.5б changes_save: ТРЗ на огледалото — нищо не се записва; admin — може", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  pch(r, b)[0].trz_done = true;
+  const before = JSON.stringify(r.changes);
+  const t = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 2, actual: "О", reason: "x" });
+  eq([t.status, t.body.reason], [409, "trz_done"], "огледалото е в ТРЗ — отказ");
+  assert(String(t.body.message).indexOf("Касиер") >= 0, "казва кой договор");
+  eq(JSON.stringify(r.changes), before, "нищо не е записано наполовина");
+  const mv = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 3, actual: "Б", reason: "x" });
+  eq([mv.status, JSON.stringify(r.changes) === before], [409, true], "и при преместване (старото огледало е в ТРЗ)");
+  pch(r, b)[0].trz_done = false;
+  await chg(r, U.mgrK, { staff_id: a, day: 3, actual: "Б", reason: "лист" });
+  pch(r, b, 3)[0].trz_done = true;
+  r.changes = r.changes.filter((q) => !(q.staff_id === a && q.day === 3));
+  const nw = await chg(r, U.mgrK, { staff_id: a, day: 3, actual: "О", reason: "x" });
+  eq([nw.status, pch(r, a, 3).length], [409, 0], "нов на първия, а на втория в деня има отразено в ТРЗ — нищо");
+  eq((await chg(r, U.admin, { id: pch(r, a, 2)[0].id, staff_id: a, day: 2, actual: "О", reason: "x" })).status, 200, "admin — може");
+  eq(pch(r, b, 2)[0].actual, "О", "и огледалото");
+});
+
+Deno.test("т.5б changes_delete: отсъствието — и от двата; само същото „реално“; ТРЗ на втория — отказ", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  const d = await pdel(r, U.mgrK, pch(r, b)[0].id);
+  eq([d.status, d.body.deleted, r.changes.length], [200, 2, 0], "изтрито от втория — и първият");
+  assert(r.audits.some((e) => e.event === "grafik_change_delete" && ((e as Record<string, unknown>).details as Record<string, unknown>).staff_id === a && ((e as Record<string, unknown>).details as Record<string, unknown>).pair_of === b), "одит");
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  pch(r, b)[0].actual = "О";
+  eq([(await pdel(r, U.mgrK, pch(r, a)[0].id)).body.deleted, pch(r, b).length], [1, 1], "друго „реално“ на втория — остава");
+  r.changes = [];
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  pch(r, b)[0].trz_done = true;
+  const t = await pdel(r, U.mgrK, pch(r, a)[0].id);
+  eq([t.status, t.body.reason, r.changes.length], [409, "trz_done", 2], "огледалото в ТРЗ — нищо не е изтрито");
+  eq([(await pdel(r, U.admin, pch(r, a)[0].id)).body.deleted, r.changes.length], [2, 0], "admin — и двете");
+});
+
+Deno.test("т.5б daily_get / daily_range: човекът с 2 договора — един ред (длъжностите, часовете, смените)", async () => {
+  const r = new MemRepo();
+  const { a, b, c } = await pairedSub(r);
+  const g = await dget(r, U.mgrK, { date: "2026-11-03" });
+  eq(g.status, 200, "200");
+  const ppl = g.body.people as Record<string, unknown>[];
+  eq(ppl.filter((p) => p.staff_id === b).length, 0, "вторият не е отделен ред");
+  const p = ppl.filter((q) => q.staff_id === a)[0];
+  eq([p.contract_title, p.hpd, p.pair_staff_id, p.pair_planned_letter, p.pair_planned_code, p.planned_letter], ["Работник склад + Касиер", 8, b, "В", "Д5/2", "П"], "един ред");
+  eq(ppl.length, kStaff(r).length - 1, "всички без втория");
+  assert(ppl.some((q) => q.staff_id === c && !q.pair_staff_id), "обикновеният — без pair_staff_id");
+  eq((g.body.norm_ctx as { rows: { staff_id: string }[] }).rows.some((x) => x.staff_id === b), true, "нормата — и по втория договор");
+  const w = await call(r, U.mgrK, { action: "daily_range", store: "Кърджали", month: "2026-11", from: "2026-11-02", days: 2 }, { now: D3 });
+  eq(w.body.list.map((x: { people: Record<string, unknown>[] }) => [x.people.length, x.people.filter((q) => q.staff_id === b).length]), [[ppl.length, 0], [ppl.length, 0]], "листът за подпис — също веднъж");
+});
+
+Deno.test("т.5б pairPeople / pairMark: без двойка в деня — сам; отметките", () => {
+  const P = (id: string, f: Record<string, unknown> = {}) => ({ staff_id: id, name: "И", short_name: id, position: null, contract_title: "T" + id, sector: "С", sector_order: 1, hpd: 4, planned_letter: "П", planned_code: "x", planned_legend: "L" + id, on_shift: true, change: null, mark: null, ...f });
+  const S = (id: string, part: number) => ({ id, store_name: "К", pair_id: "p", pair_part: part }) as Staff;
+  const one = pairPeople([P("1"), P("2", { planned_legend: null, hpd: 3.5 })], [S("1", 1), S("2", 2)]);
+  eq(one.map((x) => [x.staff_id, x.contract_title, x.hpd, x.planned_legend, x.pair_staff_id, x.pair_planned_letter, x.pair_planned_code]), [["1", "T1 + T2", 7.5, "L1", "2", "П", "x"]], "сгънат; празната легенда не оставя „ · “");
+  eq(pairPeople([P("2"), P("1")], [S("1", 1), S("2", 2)]).map((x) => x.staff_id), ["1"], "редът — на първия, и при обратен ред");
+  eq(pairPeople([P("2")], [S("1", 1), S("2", 2)]).map((x) => [x.staff_id, x.pair_staff_id]), [["2", undefined]], "първият не е в деня — вторият сам");
+  eq(pairPeople([P("1"), P("3")], [S("1", 1), { id: "3", store_name: "К" } as Staff]).length, 2, "без двойка");
+  eq(pairPeople([P("1"), P("2")], [S("1", 1), { id: "2", store_name: "К", pair_id: "q", pair_part: 2 } as Staff]).length, 2, "друга двойка — не се сгъват");
+  eq(pairPeople([P("1", { planned_legend: "A" }), P("2", { planned_legend: "B" })], [S("1", 1), S("2", 2)])[0].planned_legend, "A · B", "смените една след друга");
+  eq(pairMark({ staff_id: "1", state: "present" }), { staff_id: "1", state: "present" }, "дошъл");
+  eq(pairMark({ state: "absent", actual: "Б", note: "n" }), { state: "absent", actual: "Б", note: "n" }, "отсъствие — същото");
+  eq(pairMark({ state: "extra", actual: "П" }), { state: "extra", actual: "В" }, "дошъл извън графика с П → В");
+  eq(typeof pairMark({ state: "extra", actual: "ЛД" }), "string", "ЛД — не");
+  eq(typeof pairMark({ state: "other_shift", actual: "П" }), "string", "друга смяна — не");
+  eq(typeof pairMark({ state: "other_shift", actual: "ЛД" }), "string", "друга смяна ЛД — не");
+  eq(typeof pairMark({ state: "trip", trip_store: "Шумен" }), "string", "К — не");
+  const m = { state: "unknown" }; const pm = pairMark(m) as Record<string, unknown>; pm.x = 1;
+  eq(m, { state: "unknown" }, "копие, не същият обект");
+});
+
+const pmarks = (g: { body: Record<string, unknown> }, over: Record<string, Record<string, unknown>>) =>
+  (g.body.people as { staff_id: string; on_shift: boolean }[]).map((p) => over[p.staff_id] ? { staff_id: p.staff_id, ...over[p.staff_id] } : { staff_id: p.staff_id, state: p.on_shift ? "present" : "off" });
+
+Deno.test("т.5б daily_save: отметката на първия — и за втория; вторият не се праща отделно", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  const g = await dget(r, U.mgrK, { date: "2026-11-03" });
+  const ok = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, {}));
+  eq(ok.status, 200, "записано: " + JSON.stringify(ok.body));
+  const mk = (sid: string) => r.dailies[0].marks.filter((x) => x.staff_id === sid)[0];
+  eq([mk(a).state, mk(b).state, mk(b).planned_letter], ["present", "present", "В"], "дошъл — и на двата договора");
+  eq((ok.body.people as { staff_id: string }[]).filter((p) => p.staff_id === b).length, 0, "отговорът — пак един ред");
+  const ab = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "absent", actual: "Б", note: "лист 5" } }));
+  eq(ab.status, 200, "отсъства");
+  eq([pch(r, a, 3).map((c) => [c.actual, c.source]), pch(r, b, 3).map((c) => [c.actual, c.source, c.planned_letter])], [[["Б", "daily"]], [["Б", "daily", "В"]]], "Б — и на двата, от „Днес“");
+  const back = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, {}));
+  eq([back.status, pch(r, a, 3).length, pch(r, b, 3).length], [200, 0, 0], "върнато на „дошъл“ — промените на двата са махнати");
+  const two = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, {}).concat([{ staff_id: b, state: "present" }]));
+  eq([two.status, two.body.reason], [400, "bad_request"], "вторият отделно — отказ");
+  const tr = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "trip", trip_store: "Шумен" } }));
+  eq([tr.status, tr.body.reason], [400, "bad_marks"], "К — още не");
+  assert(JSON.stringify(tr.body).indexOf("командировка") >= 0, "с причината");
+  const os = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "other_shift", actual: "ЛД" } }));
+  eq([os.status, os.body.reason], [400, "bad_marks"], "друга смяна — още не");
+  eq([mk(a).state, mk(b).state], ["present", "present"], "отказите — нищо не е записано");
+});
+
+Deno.test("т.5б daily_save „дошъл извън графика“ и daily_resolve — и на двата договора", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "В", day_kind: "З1", code: "Д5/2", hours_per_day: 4, valid_from: null, valid_to: null });
+  const D6 = dayClock("2026-11", 6);
+  const g = await dget(r, U.mgrK, { date: "2026-11-06" }, D6);
+  const x = await dsave(r, U.mgrK, "2026-11-06", pmarks(g, { [a]: { state: "extra", actual: "П" } }), {}, D6);
+  eq(x.status, 200, "записано: " + JSON.stringify(x.body));
+  eq([pch(r, a, 6).map((c) => c.actual), pch(r, b, 6).map((c) => c.actual)], [["П"], ["В"]], "П на първия → В на втория");
+  const g3 = await dget(r, U.mgrK, { date: "2026-11-03" });
+  const u = await dsave(r, U.mgrK, "2026-11-03", pmarks(g3, { [a]: { state: "unknown" } }));
+  eq(u.status, 200, "неуточнено");
+  const m3 = () => r.dailies.filter((d) => d.day === "2026-11-03")[0].marks;
+  eq(m3().filter((m) => m.staff_id === b)[0].state, "unknown", "и вторият — неуточнено");
+  const res = await call(r, U.mgrK, { action: "daily_resolve", store: "Кърджали", month: "2026-11", date: "2026-11-03", staff_id: a, actual: "Б", note: "лист 9" }, { now: dayClock("2026-11", 12) });
+  eq(res.status, 200, "уточнено: " + JSON.stringify(res.body));
+  eq([m3().filter((m) => m.staff_id === a)[0].state, m3().filter((m) => m.staff_id === b)[0].state, m3().filter((m) => m.staff_id === b)[0].actual], ["absent", "absent", "Б"], "и двата — Б");
+  eq([pch(r, a, 3).map((c) => c.actual), pch(r, b, 3).map((c) => c.actual)], [["Б"], ["Б"]], "промените — и на двата");
+  eq((res.body.people as { staff_id: string }[]).filter((p) => p.staff_id === b).length, 0, "отговорът — един ред");
+});
+
+Deno.test("т.5б daily_resolve: вторият — само ако и той е „неуточнено“; ТРЗ на втория — отказ", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  const g3 = await dget(r, U.mgrK, { date: "2026-11-03" });
+  eq((await dsave(r, U.mgrK, "2026-11-03", pmarks(g3, { [a]: { state: "unknown" } }))).status, 200, "неуточнено");
+  const m3 = () => r.dailies.filter((d) => d.day === "2026-11-03")[0].marks;
+  const res = () => call(r, U.mgrK, { action: "daily_resolve", store: "Кърджали", month: "2026-11", date: "2026-11-03", staff_id: a, actual: "Б", note: "лист" }, { now: dayClock("2026-11", 12) });
+  r.changes.push({ id: nid(), month_id: r.months[0].id, staff_id: b, day: 3, planned_letter: "В", planned_code: "Д5/2", actual: "О", reason: "стар", trip_store: null, source: "manual", trz_done: true } as ChangeRow);
+  const t = await res();
+  eq([t.status, t.body.reason], [409, "trz_done"], "промяната на втория е в ТРЗ — отказ");
+  eq([m3().filter((m) => m.staff_id === a)[0].state, pch(r, a, 3).length], ["unknown", 0], "нищо не е записано");
+  r.changes = [];
+  m3().filter((m) => m.staff_id === b)[0].state = "present";        // разминати (напр. отпреди т.5б)
+  eq((await res()).status, 200, "уточнено");
+  eq([m3().filter((m) => m.staff_id === a)[0].state, m3().filter((m) => m.staff_id === b)[0].state, pch(r, b, 3).length], ["absent", "present", 0], "вторият не е „неуточнено“ — не се пипа");
+});
+
+Deno.test("т.5б changes_save: разминато „реално“ на втория (отпреди т.5б) — при преместване не се трие", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  await chg(r, U.mgrK, { staff_id: a, day: 2, actual: "Б", reason: "лист" });
+  pch(r, b, 2)[0].actual = "О";
+  const mv = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 3, actual: "Б", reason: "лист" });
+  eq(mv.status, 200, "преместено");
+  eq([pch(r, b, 2).map((c) => c.actual), pch(r, b, 3).map((c) => c.actual)], [["О"], ["Б"]], "чуждото О на 2-ри остава; новото Б — на 3-ти");
 });

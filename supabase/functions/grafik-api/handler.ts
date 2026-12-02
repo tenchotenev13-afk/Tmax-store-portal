@@ -651,6 +651,28 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   if (sameAsPlanned(actual, plannedLetter)) throw new HttpError(409, "no_change", "Няма отклонение — по график е същото (" + (plannedLetter || "почивка") + ").");
   return { sid, plannedLetter, plannedCode, reason: reason.trim(), trip };
 }
+// Т.5б (решение на Тенчо 02.12.2026): човек с 2 договора е един човек — отсъствието (и „почивка“ вместо
+// смяна) в „✎ Промени“ / „✅ Днес“ е и на двата реда, при корекция и изтриване — също. Работна буква
+// (ЛД / ЗД / П / В / М / К) — само на реда, където е записана.
+export const PAIR_MIRROR = ["Б", "О", "Н", "Д", "А", "С", "Майч", "почивка"];
+// Другият договор на човека в обекта (null — няма двойка).
+async function pairMateOf(repo: Repo, store: string, sid: string): Promise<Staff | null> {
+  const all = await repo.listStaff(store);
+  const st = all.filter((x) => x.id === sid)[0];
+  if (!st || !isPaired(st)) return null;
+  return all.filter((x) => x.id !== sid && x.pair_id === st.pair_id && isPaired(x))[0] || null;
+}
+// Проверката на огледалния ред: другият договор вече е със същото по график / не е в подадения
+// график / не е на работа на датата → няма какво да се огледа (null); другите грешки — нагоре.
+async function mirrorCheck(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, sid: string, day: number, actual: string, reason: string) {
+  try { return await checkChange(repo, store, m, month, sid, day, actual, reason, null); }
+  catch (e) {
+    if (e instanceof HttpError && (e.reason === "no_change" || e.reason === "not_in_schedule" || e.reason === "not_employed")) return null;
+    throw e;
+  }
+}
+const trzLocked = (c: ChangeRow | null, acc: Access) => !!c && !!c.trz_done && !acc.canAdmin;
+
 // Решение а: след ново подаване остават само промените, които още важат — човекът е в графика
 // и денят е в периода му на работа. Останалите се махат (с одит).
 export function staleChanges(changes: ChangeRow[], staff: Staff[], start: string): ChangeRow[] {
@@ -733,6 +755,7 @@ function needDate(v: unknown, m: { start: string; end: string }): string {
 type DailyPerson = {
   staff_id: string; name: string; short_name: string; position: string | null; sector: string; sector_order: number; hpd: number;
   contract_title: string | null;   // т.5: само при човек с 2 договора — двата реда са с едно име
+  pair_staff_id?: string; pair_planned_letter?: string; pair_planned_code?: string;   // т.5б: вторият договор в реда на първия
   planned_letter: string; planned_code: string; planned_legend: string | null; on_shift: boolean;
   change: ChangeRow | null; mark: MarkRow | null;
 };
@@ -792,7 +815,43 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
     })),
     changes: changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })),
   };
-  return { day, daily, people, missing, norm_ctx };
+  return { day, daily, people, missing, norm_ctx, shown: pairPeople(people, staff) };
+}
+// Т.5б: на екрана „✅ Днес“ и в листа за подпис човекът с 2 договора е ЕДИН ред (на първия договор):
+// длъжностите „Склад + Касиер“, смените една след друга, договорът — сборът. Отметката му важи и за
+// втория (pairMark в daily_save). Ред без двойка в деня (другият не е в снимката / не е на работа) — сам.
+export function pairPeople(people: DailyPerson[], staff: Staff[]): DailyPerson[] {
+  const st: Record<string, Staff> = {}; staff.forEach((x) => { st[x.id] = x; });
+  const by: Record<string, DailyPerson> = {}; people.forEach((p) => { by[p.staff_id] = p; });
+  const mateOf = (p: DailyPerson) => {
+    const s = st[p.staff_id];
+    if (!s || !isPaired(s)) return null;
+    const o = staff.filter((x) => x.id !== s.id && x.pair_id === s.pair_id && isPaired(x))[0];
+    return o && by[o.id] ? by[o.id] : null;
+  };
+  const out: DailyPerson[] = [];
+  for (const p of people) {
+    const q = mateOf(p);
+    if (!q) { out.push(p); continue; }
+    if (pairPart(st[p.staff_id]) === 2) continue;                    // в реда на първия
+    const join = (a: string | null, b: string | null, sep: string) => [a, b].filter((x) => !!x).join(sep) || null;
+    out.push({ ...p, contract_title: join(p.contract_title, q.contract_title, " + "), hpd: p.hpd + q.hpd,
+      planned_legend: join(p.planned_legend, q.planned_legend, " · "), pair_staff_id: q.staff_id, pair_planned_letter: q.planned_letter, pair_planned_code: q.planned_code });
+  }
+  return out;
+}
+// Отметката на първия договор → отметката на втория. Дошъл / неуточнено / не е на смяна — същото;
+// отсъствие — същата причина; дошъл извън графика с П — В на втория; друга смяна / К — не (до ТРЗ).
+export function pairMark(mk: Record<string, unknown>): Record<string, unknown> | string {
+  const st = String(mk.state), a = typeof mk.actual === "string" ? mk.actual : "";
+  if (st === "trip") return "командировка (К) при човек с 2 договора — още не (до отговор от ТРЗ)";
+  if (st === "other_shift" || st === "extra") {
+    const b = PAIR_SPLIT[a];
+    if (!b) return "„" + a + "“ не става за човек с 2 договора (само П)";
+    if (st === "other_shift") return "друга смяна при човек с 2 договора — още не (до отговор от ТРЗ)";
+    return { ...mk, actual: b };
+  }
+  return { ...mk };
 }
 // Какво вижда браузърът за деня; can_mark / needs_reason — по прозореца и правата.
 async function dailyView(repo: Repo, acc: Access, store: string, m: { start: string; end: string; days: number }, month: MonthRow | null, date: string, today: string) {
@@ -811,7 +870,7 @@ async function dailyView(repo: Repo, acc: Access, store: string, m: { start: str
   const can = edit && date <= today && (inWin || office);
   const names = await repo.storeNames();
   return {
-    ...base, daily: ctx.daily, people: ctx.people, missing: ctx.missing, norm_ctx: ctx.norm_ctx,
+    ...base, daily: ctx.daily, people: ctx.shown, missing: ctx.missing, norm_ctx: ctx.norm_ctx,
     can_mark: can, needs_reason: can && !inWin, late: date < today,
     // „Неуточнено“ се уточнява и след прозореца (решение 3) — от който пише в обекта.
     can_resolve: edit && date <= today,
@@ -1555,11 +1614,36 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         throw new HttpError(409, "duplicate", "За този служител и ден вече има промяна — редактирай нея.");
       }
       const now = new Date().toISOString();
+      // Т.5б: човек с 2 договора — отсъствието и на другия ред (същият ден и основание); смяна от
+      // отсъствие на работа / друг ден → огледалният ред от старото отсъствие се маха. Проверките
+      // (ТРЗ, буквата за договора) — преди първия запис, за да не остане наполовина.
+      const mate = await pairMateOf(repo, store, ch.sid);
+      let mateUp: { cur: ChangeRow | null; fields: Record<string, unknown> } | null = null, mateDel: ChangeRow | null = null;
+      if (mate) {
+        const isAbs = PAIR_MIRROR.indexOf(b.actual as string) >= 0;
+        const old = cur && PAIR_MIRROR.indexOf(cur.actual) >= 0 ? all.filter((c) => c.staff_id === mate.id && c.day === cur.day && c.actual === cur.actual)[0] || null : null;
+        const mc = isAbs ? await mirrorCheck(repo, store, m, month, mate.id, b.day as number, b.actual as string, ch.reason) : null;
+        const there = mc ? all.filter((c) => c.staff_id === mate.id && c.day === b.day)[0] || null : null;
+        if (mc) mateUp = { cur: there, fields: { staff_id: mate.id, day: b.day, planned_letter: mc.plannedLetter, planned_code: mc.plannedCode, actual: b.actual, reason: ch.reason, trip_store: null, source: "manual", updated_at: now, updated_by: acc.email } };
+        if (old && (!mateUp || !there || there.id !== old.id)) mateDel = old;
+        if (trzLocked(mateUp ? mateUp.cur : null, acc) || trzLocked(mateDel, acc)) {
+          throw new HttpError(409, "trz_done", "Промяната на другия договор (" + String(mate.contract_title || mate.short_name || "") + ") е отразена в ТРЗ — само admin може да я променя.");
+        }
+      }
       // source: записът през „✎ Промени“ е ръчен — и редът от „✅ Днес“, редактиран тук, губи „📱 дневна“ (пакет 2А).
       const fields = { staff_id: ch.sid, day: b.day, planned_letter: ch.plannedLetter, planned_code: ch.plannedCode, actual: b.actual, reason: ch.reason, trip_store: ch.trip, source: "manual", updated_at: now, updated_by: acc.email };
       const row = cur ? await repo.updateChange(cur.id, fields) : await repo.insertChange({ ...fields, month_id: month.id, created_by: acc.email });
       await audit(repo, acc, cur ? "grafik_change_update" : "grafik_change_create", store, { month: m.start, id: row ? row.id : null, staff_id: ch.sid, day: b.day, actual: b.actual, planned: ch.plannedLetter + "/" + ch.plannedCode, ...(ch.trip ? { trip_store: ch.trip } : {}) });
-      return { row };
+      let mateRow: ChangeRow | null = null;
+      if (mateUp) {
+        mateRow = mateUp.cur ? await repo.updateChange(mateUp.cur.id, mateUp.fields) : await repo.insertChange({ ...mateUp.fields, month_id: month.id, created_by: acc.email });
+        await audit(repo, acc, mateUp.cur ? "grafik_change_update" : "grafik_change_create", store, { month: m.start, id: mateRow ? mateRow.id : null, staff_id: mate!.id, day: b.day, actual: b.actual, planned: String(mateUp.fields.planned_letter) + "/" + String(mateUp.fields.planned_code), pair_of: ch.sid });
+      }
+      if (mateDel) {
+        await repo.deleteChange(mateDel.id);
+        await audit(repo, acc, "grafik_change_delete", store, { month: m.start, id: mateDel.id, staff_id: mateDel.staff_id, day: mateDel.day, actual: mateDel.actual, reason: mateDel.reason, pair_of: ch.sid });
+      }
+      return { row, ...(mate ? { pair: { row: mateRow, deleted: mateDel ? mateDel.id : null } } : {}) };
     }
 
     case "changes_delete": {
@@ -1570,9 +1654,17 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!cur) throw new HttpError(404, "not_found", "Промяната не е намерена в този месец.");
       if (!isOffice(acc) && !changesOpen(addDay(m.start, cur.day), sofiaToday(nowS))) throw new HttpError(409, "window", changesMessage(sofiaToday(nowS)));
       if (cur.trz_done && !acc.canAdmin) throw new HttpError(409, "trz_done", "Промяната е отразена в ТРЗ — само admin може да я трие.");
+      // Т.5б: отсъствие на човек с 2 договора — изтрива се и същото на другия ред (същият ден и „реално“).
+      const mate = PAIR_MIRROR.indexOf(cur.actual) >= 0 ? await pairMateOf(repo, store, cur.staff_id) : null;
+      const twin = mate ? (await repo.listChanges(month.id)).filter((c) => c.staff_id === mate.id && c.day === cur.day && c.actual === cur.actual)[0] || null : null;
+      if (trzLocked(twin, acc)) throw new HttpError(409, "trz_done", "Промяната на другия договор (" + String(mate!.contract_title || mate!.short_name || "") + ") е отразена в ТРЗ — само admin може да я трие.");
       await repo.deleteChange(id);
       await audit(repo, acc, "grafik_change_delete", store, { month: m.start, id, staff_id: cur.staff_id, day: cur.day, actual: cur.actual, reason: cur.reason });
-      return { deleted: 1 };
+      if (twin) {
+        await repo.deleteChange(twin.id);
+        await audit(repo, acc, "grafik_change_delete", store, { month: m.start, id: twin.id, staff_id: twin.staff_id, day: twin.day, actual: twin.actual, reason: twin.reason, pair_of: cur.staff_id });
+      }
+      return { deleted: twin ? 2 : 1 };
     }
 
     case "changes_trz": {
@@ -1623,6 +1715,17 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const known: Record<string, boolean> = {}; ctx.people.forEach((p) => { known[p.staff_id] = true; });
       if (Object.keys(sent).some((id) => !known[id])) throw new HttpError(400, "not_in_schedule", "Служител не е в подадения график за този ден — върни графика в чернова, добави го и го подай пак.");
       const errors: { staff_id: string; name: string; error: string }[] = [];
+      // Т.5б: човек с 2 договора се отбелязва веднъж (в реда на първия) — вторият следва.
+      for (const sp of ctx.shown) {
+        if (!sp.pair_staff_id) continue;
+        if (sent[sp.pair_staff_id]) throw new HttpError(400, "bad_request", sp.name + ": човек с 2 договора се отбелязва веднъж (в реда на първия договор).");
+        const mk = sent[sp.staff_id];
+        if (!mk) continue;                                            // „не е отбелязан“ — от проверката долу
+        const pm = pairMark(mk);
+        if (typeof pm === "string") errors.push({ staff_id: sp.staff_id, name: sp.name, error: pm });
+        else sent[sp.pair_staff_id] = pm;
+      }
+      if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
       for (const p of ctx.people) {
         const mk = sent[p.staff_id];
         const e = mk ? markError(mk, p.planned_letter) : "не е отбелязан";
@@ -1674,19 +1777,26 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const ctx = await dailyContext(repo, store, m, month, date);
       const p = ctx.people.filter((x) => x.staff_id === sid)[0];
       if (!ctx.daily || !p || !p.mark || p.mark.state !== "unknown") throw new HttpError(409, "not_unknown", "Тук се уточнява само „неуточнено“ отсъствие.");
-      if (p.change && p.change.trz_done && !acc.canAdmin) throw new HttpError(409, "trz_done", "Промяната за деня е отразена в ТРЗ — само admin може да я променя.");
+      // Т.5б: човек с 2 договора — уточнява се и вторият (ако и той е „неуточнено“).
+      const sp = ctx.shown.filter((x) => x.staff_id === sid)[0];
+      const q = sp && sp.pair_staff_id ? ctx.people.filter((x) => x.staff_id === sp.pair_staff_id)[0] : null;
+      const who = [p].concat(q && q.mark && q.mark.state === "unknown" ? [q] : []);
+      if (who.some((x) => x.change && x.change.trz_done && !acc.canAdmin)) throw new HttpError(409, "trz_done", "Промяната за деня е отразена в ТРЗ — само admin може да я променя.");
       const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 200) : p.mark.note;
-      const desired = markActual({ state: "absent", actual }, p.planned_letter);
-      const up: DailySave["changes_upsert"] = [];
-      if (desired) {
-        const ch = await checkChange(repo, store, m, month, sid, ctx.day, desired, dailyReason(desired, note), null);
-        up.push({ staff_id: sid, planned_letter: ch.plannedLetter, planned_code: ch.plannedCode, actual: desired, reason: ch.reason, trip_store: null });
+      const up: DailySave["changes_upsert"] = [], del: string[] = [], ids: Record<string, boolean> = {};
+      for (const x of who) {
+        ids[x.staff_id] = true;
+        const desired = markActual({ state: "absent", actual }, x.planned_letter);
+        if (desired) {
+          const ch = await checkChange(repo, store, m, month, x.staff_id, ctx.day, desired, dailyReason(desired, note), null);
+          up.push({ staff_id: x.staff_id, planned_letter: ch.plannedLetter, planned_code: ch.plannedCode, actual: desired, reason: ch.reason, trip_store: null });
+        } else if (x.change) del.push(x.change.id);
       }
-      const marks = ctx.people.filter((x) => !!x.mark).map((x) => x.staff_id === sid
-        ? { staff_id: sid, planned_letter: x.planned_letter, state: "absent", actual, trip_store: null, note }
+      const marks = ctx.people.filter((x) => !!x.mark).map((x) => ids[x.staff_id]
+        ? { staff_id: x.staff_id, planned_letter: x.planned_letter, state: "absent", actual, trip_store: null, note }
         : { staff_id: x.staff_id, planned_letter: x.mark!.planned_letter, state: x.mark!.state, actual: x.mark!.actual, trip_store: x.mark!.trip_store, note: x.mark!.note });
       await repo.dailySave({ store_name: store, month_id: month.id, day: date, actor: acc.email, actor_name: acc.name, late: ctx.daily.late, correction: null,
-        changes_delete: !desired && p.change ? [p.change.id] : [], changes_upsert: up, marks });
+        changes_delete: del, changes_upsert: up, marks });
       await audit(repo, acc, "grafik_daily_resolve", store, { month: m.start, date, staff_id: sid, actual, late: date < today });
       return await dailyView(repo, acc, store, m, month, date, today);
     }
@@ -1711,7 +1821,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         if (!x.base) return { date: d, filed: false, status: x.month ? x.month.status : null, daily: null, people: [], missing: [] };
         const daily = await repo.getDaily(store, d);
         const ctx = dayPeople(x.base, d, daily, daily ? await repo.listMarks(daily.id) : []);
-        return { date: d, filed: true, status: x.month!.status, daily, people: ctx.people, missing: ctx.missing };
+        return { date: d, filed: true, status: x.month!.status, daily, people: ctx.shown, missing: ctx.missing };
       }));
       return { store, from, days: n, today: sofiaToday(nowS), list };
     }

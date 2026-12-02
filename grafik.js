@@ -2465,7 +2465,7 @@ function grAttHtml(){
      ги приема само за тях). ✕ показва на самия ред Б / О / ? / Друго…; „Друго…“ → сегашния прозорец. */
   var row = function(p){
     var st = grAttState(p), dirty = !!grAttEdit[p.staff_id], id = escAttrVal(p.staff_id), yn = can && p.on_shift;
-    var plan = p.planned_letter ? '<b>' + escVal(p.planned_letter) + '</b>' + (p.planned_legend ? ' <span style="color:#64748b;font-size:12px;">' + escVal(p.planned_legend) + '</span>' : '') : '<span style="color:#94a3b8;">почивка</span>';
+    var plan = p.planned_letter ? '<b>' + escVal(grAttPlanLetter(p)) + '</b>' + (p.planned_legend ? ' <span style="color:#64748b;font-size:12px;">' + escVal(p.planned_legend) + '</span>' : '') : '<span style="color:#94a3b8;">почивка</span>';
     var resolve = st.state === 'unknown' && !dirty && grAtt.can_resolve && p.mark && p.mark.state === 'unknown' && !can
       ? ' <button class="btn-sm gr-att-resolve" onclick="event.stopPropagation();grAttResolveOpen(\'' + id + '\')">Уточни</button>' : '';
     var bg = st.state === 'absent' ? '#fef2f2' : st.state === 'unknown' ? '#fefce8' : '';
@@ -2774,9 +2774,11 @@ function grAttRealText(p, daily, short){
   if(st.state === 'extra') return short ? '+' + st.actual : '+ ' + st.actual + ' (без смяна)';
   return '';
 }
+/* т.5б: човек с 2 договора е един ред в „Днес“ — буквите на двата договора („П + В“). */
+function grAttPlanLetter(p){ return String(p.planned_letter || '') + (p.pair_planned_letter ? ' + ' + p.pair_planned_letter : ''); }
 function grAttPlanText(p, short){
   if(!p.planned_letter) return 'почивка';
-  return p.planned_letter + (short ? '' : p.planned_legend ? ' · ' + p.planned_legend : p.planned_code ? ' · ' + p.planned_code : '');
+  return grAttPlanLetter(p) + (short ? '' : p.planned_legend ? ' · ' + p.planned_legend : p.planned_code ? ' · ' + p.planned_code + (p.pair_planned_code ? ' + ' + p.pair_planned_code : '') : '');
 }
 function grAttWhoText(x){
   if(!x.filed) return 'няма подаден график';
