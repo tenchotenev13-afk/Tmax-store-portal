@@ -21,3 +21,12 @@ product_name.ilike.*12549*) & limit=8`. Таблицата: 107 812 реда, 53
 desc) where sale_price_uploaded_at is not null` (или един ред в
 app_settings за датата) и trigram индекс за търсенето. След RLS (политика
 using (true)) да се сравни броят 500 — очаква се същият.
+
+**02.12 (сесия catalog-index) — индексите са приложени.** Миграция
+`20261202051107` `catalog_index` (комит `9e0ae9a`, `catalog-index-schema.sql`):
+pg_trgm в extensions, частичен btree по `sale_price_uploaded_at desc`, GIN
+trigram за `sap_code` и `product_name`. EXPLAIN като anon: последна дата
+3913 → 4,9 мс, автодопълване 841 → 18,8 мс, търсене в Админ 477 → 0,35 мс.
+Изходна точка в edge_logs: 24 ч преди миграцията — 2 × 500 от 4060 заявки.
+Остава: сравнение за 24 ч след (02.12 05:11 → 03.12 05:11 UTC); 0 × 500 →
+затваряне.
