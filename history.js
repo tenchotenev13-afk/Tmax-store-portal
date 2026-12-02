@@ -116,18 +116,16 @@ function runHistorySearch(){
   var hP=histKasaParams(hKinds,from,to,store);
 
   if(type==='all'||type==='kasa'){
-    /* sbGetAll + id като tiebreaker: 01.09–31.10 по всички обекти са 1309
-       реда (11.10.2026), PostgREST реже на 1000 тихо. */
-    var q3='order=date.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter;
-    promises.push(kasaRangeGet('reports',hP,function(){return sbGetAll('kasa_reports',q3);},histKasaSorter(['date.desc','id.desc']))
+    /* kasa-api чете на страници по 1000 (PostgREST реже тихо): 01.09–31.10 по
+       всички обекти са 1309 реда (11.10.2026). */
+    promises.push(kasaRangeGet('reports',hP,histKasaSorter(['date.desc','id.desc']))
       .then(function(d){histData.kasa=Array.isArray(d)?d:[];}));
   } else { histData.kasa=[]; }
 
   if(type==='all'||type==='storno'){
-    /* sbGetAll + id като tiebreaker: 30 дни сторна по всички обекти са над
-       1000 реда (2287 на 11.10.2026) и PostgREST реже тихо. */
-    var q4=STORNO_SELECT+'&order=storno_date.desc,id.desc&storno_date=gte.'+from+'&storno_date=lte.'+to+sFilter;
-    promises.push(kasaRangeGet('storno',hP,function(){return sbGetAll('kasa_storno',q4);},histKasaSorter(['storno_date.desc','id.desc']))
+    /* kasa-api чете на страници: 30 дни сторна по всички обекти са над
+       1000 реда (2287 на 11.10.2026). */
+    promises.push(kasaRangeGet('storno',hP,histKasaSorter(['storno_date.desc','id.desc']))
       .then(function(d){histData.storno=Array.isArray(d)?d:[];}));
   } else { histData.storno=[]; }
 
@@ -147,10 +145,10 @@ function runHistorySearch(){
 }
 
 /* ─── Каса през kasa-api (етап 1б-3, 23.11.2026) ───────────────────────
-   R18–R21 минават през kasaRangeGet (kasa.js): старата заявка тръгва, когато
-   kasaApiOn() каже „не“ — обект от падащото меню → този обект в списъка;
-   „— Всички —“ → целият обхват в списъка. Новият път подрежда редовете като
-   старите заявки (kasa-api има свой ред), за да са екранът и Excel-ът същите. */
+   R18–R21 минават през kasaRangeGet (kasa.js) — само kasa-api от етап 3г
+   (02.12.2026), без резервна заявка с публичния ключ. Редовете се подреждат
+   като в някогашните заявки (kasa-api има свой ред), за да са екранът и
+   Excel-ът същите. */
 function histKasaParams(kinds,from,to,store){
   var p={kinds:kinds,from:from,to:to};
   if(store) p.store=store;
@@ -465,11 +463,10 @@ function renderHistoryResults(){
 
   /* Секция Документи за периода */
   if(histData.kasa.length){
-    /* sbGetAll + id като tiebreaker — 01.09–31.10 са 1427 документа
-       (11.10.2026), на екрана излизаха 1000. Същата заявка като в Excel. */
-    var dq='order=date.desc,store_name.asc,created_at.desc,id.desc&date=gte.'+histFilter.from+'&date=lte.'+histFilter.to+(histFilter.store?'&store_name=eq.'+encodeURIComponent(histFilter.store):storeQ());
+    /* 01.09–31.10 са 1427 документа (11.10.2026) — kasa-api чете на страници.
+       Същата заявка като в Excel. */
     /* kasa-api (R20): редът на „documents“ в kasa-api е същият като тук. */
-    kasaRangeGet('documents',histKasaParams(['documents'],histFilter.from,histFilter.to,histFilter.store),function(){return sbGetAll('kasa_documents',dq);}).then(function(docs){
+    kasaRangeGet('documents',histKasaParams(['documents'],histFilter.from,histFilter.to,histFilter.store)).then(function(docs){
       if(!Array.isArray(docs)||(!docs.length&&!docs.partial)) return;
       var docTypes={pos:'ПОС',glavna:'Главна каса',zoborot:'Равнение',other:'Друго'};
       var docHtml=(docs.partial?partialRow('документи',docs.length):'')+
@@ -490,9 +487,7 @@ function renderHistoryResults(){
           '<div style="font-size:10px;color:#64748b;text-align:center;">'+esc(d.store_name||'')+' · '+fmtDate(d.date)+'</div>'+
           '<div style="font-size:10px;color:#64748b;text-align:center;">'+(docTypes[d.report_type]||d.report_type||'')+'</div>'+
           /* kasa-api (R22): линкът по id на реда (doc_url, 300 сек), без anon ключ. */
-          (d.id&&kasaApiOn(d.store_name)
-            ? '<button data-id="'+esc(d.id)+'" onclick="histPreviewDocById(this.dataset.id)"'
-            : '<button data-path="'+esc(d.file_url)+'" onclick="previewKasaDoc(this.dataset.path)"')+
+          '<button data-id="'+esc(d.id)+'" onclick="histPreviewDocById(this.dataset.id)"'+
             ' style="border:1px solid #2563eb;background:#fff;color:#2563eb;border-radius:6px;padding:4px 8px;font-size:11px;cursor:pointer;font-weight:600;">👁 Преглед</button>'+
         '</div>';
       });
@@ -695,7 +690,6 @@ function exportKasaToExcel(){
     var XLSX = window.XLSX;
     if(!XLSX){toast('Грешка при зареждане на SheetJS','#dc2626');return;}
 
-    var sFilter = store ? '&store_name=eq.'+encodeURIComponent(store) : storeQ();
 
     /* Сторно бележките идват заедно с редовете си (STORNO_SELECT), затова тук
        няма втора заявка за kasa_storno_items - останалите данни се теглят
@@ -706,10 +700,9 @@ function exportKasaToExcel(){
     /* kasa-api (R21): същите четения през „range“ — сторното, после трите
        вида в една заявка и купюрите отделно (cols:'denoms' важи само за
        reports). Редът — като в старите заявки. */
-    var xsq=STORNO_SELECT+'&order=storno_date.desc,store_name.asc,id.desc&storno_date=gte.'+from+'&storno_date=lte.'+to+sFilter;
     var xP=histKasaParams(['zoborot','glavna','documents'],from,to,store);
     var xD=histKasaParams(['reports'],from,to,store); xD.cols='denoms';
-    kasaRangeGet('storno',histKasaParams(['storno'],from,to,store),function(){return sbGetAll('kasa_storno',xsq);},
+    kasaRangeGet('storno',histKasaParams(['storno'],from,to,store),
       histKasaSorter(['storno_date.desc','store_name.asc','id.desc'])).then(function(stornoRes){
       var stornoAll = Array.isArray(stornoRes) ? stornoRes : [];
       if(stornoAll.partial){
@@ -723,13 +716,13 @@ function exportKasaToExcel(){
          histData.kasa (ПОС отчетите в листовете по магазини) идва от
          търсенето на екрана — и неговото .partial спира файла. */
       return Promise.all([
-        kasaRangeGet('zoborot',xP,function(){return sbGetAll('kasa_zoborot',  'order=date.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter);},histKasaSorter(['date.desc','id.desc'])),
-        kasaRangeGet('glavna',xP,function(){return sbGetAll('kasa_glavna',   'order=date.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter);},histKasaSorter(['date.desc','id.desc'])),
-        kasaRangeGet('documents',xP,function(){return sbGetAll('kasa_documents','order=date.desc,store_name.asc,created_at.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter);}),
+        kasaRangeGet('zoborot',xP,histKasaSorter(['date.desc','id.desc'])),
+        kasaRangeGet('glavna',xP,histKasaSorter(['date.desc','id.desc'])),
+        kasaRangeGet('documents',xP),
         /* Купюрите на ПОС отчетите — за „Разлика“ на Главна каса, смятана като
            на екрана. Отделна заявка, не histData.kasa: то е празно, ако
            търсенето е било за друг тип. */
-        kasaRangeGet('reports',xD,function(){return sbGetAll('kasa_reports',  'select=id,store_name,date,'+GL_DENOM_COLS+'&order=date.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter);},histKasaSorter(['date.desc','id.desc']))
+        kasaRangeGet('reports',xD,histKasaSorter(['date.desc','id.desc']))
       ]).then(function(res){
       var zobAll   = Array.isArray(res[0]) ? res[0] : [];
       var glAll    = Array.isArray(res[1]) ? res[1] : [];
@@ -1068,33 +1061,12 @@ function exportKasaToExcel(){
 
 /* ── ПРЕГЛЕД НА ДОКУМЕНТ ── */
 /* kasa-api (R22): по id на реда — kasaOpenDocById (kasa-docs.js) подписва
-   през функцията и отваря нов раздел, както previewKasaDoc. */
+   през функцията и отваря нов раздел. Подписването с публичния ключ
+   (previewKasaDoc) е махнато в етап 3г (02.12.2026). */
 function histPreviewDocById(id){
   if(!id){toast('Липсва документ','#dc2626');return;}
   toast('⏳ Зареждане...');
   kasaOpenDocById(id);
-}
-function previewKasaDoc(path){
-  if(!path){toast('Липсва path','#dc2626');return;}
-  var SB  = 'https://xiwkdiqqplgdcrkewgtv.supabase.co';
-  var KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA';
-  /* Encode по сегменти */
-  var encPath = path.split('/').map(function(s){return encodeURIComponent(s);}).join('/');
-  toast('⏳ Зареждане...');
-  fetch(SB+'/storage/v1/object/sign/kasa-docs/'+encPath,{
-    method:'POST',
-    headers:{'Authorization':'Bearer '+KEY,'Content-Type':'application/json'},
-    body:JSON.stringify({expiresIn:3600})
-  }).then(function(r){return r.json();})
-  .then(function(d){
-    if(d.signedURL){
-      /* signedURL = "/object/sign/..." — добавяме /storage/v1 */
-      var fullUrl = SB + '/storage/v1' + d.signedURL;
-      window.open(fullUrl,'_blank');
-    } else {
-      toast('Грешка: '+(d.error||JSON.stringify(d)),'#dc2626');
-    }
-  }).catch(function(e){toast('Грешка: '+e.message,'#dc2626');});
 }
 
 /* Клетка „Продукт" за клиентска заявка в История — всички артикули през

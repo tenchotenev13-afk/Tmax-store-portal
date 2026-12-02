@@ -147,7 +147,17 @@ async function snapshot() {
   {
     const h = env();
     const a = await printReport(h);
-    ok('Печат на ПОС отчети: непроменен (' + a.length + ' знака)', a === EXPECTED.report && a.length > 1000);
+    /* Етап 3г (02.12.2026) — единственото изключение: „Виж“ носи id на документа
+       (не пътя във файловото хранилище), а вграденият <script>, който подписваше
+       файла с anon ключа, е заменен с KASA_PRINT_DOC_SCRIPT (минава през
+       window.opener.kasaOpenDocById → kasa-api doc_url). Всичко останало — байт
+       по байт еталонът. */
+    const normDoc = s => s.replace(/openDocFromPrint\('[^']*'\)/g, 'openDocFromPrint(X)')
+      .replace(/<script>function openDocFromPrint[\s\S]*?<\/script>/, '<script>DOC</script>');
+    ok('Печат на ПОС отчети: непроменен извън „Виж“ и скрипта (' + a.length + ' знака)', normDoc(a) === normDoc(EXPECTED.report) && a.length > 1000);
+    ok('…„Виж“ носи id (d1), не пътя', /openDocFromPrint\('d1'\)/.test(a) && !/openDocFromPrint\('[^']*\//.test(a));
+    ok('…скриптът е KASA_PRINT_DOC_SCRIPT — без anon ключ и без /object/sign/',
+      a.indexOf(h.w.KASA_PRINT_DOC_SCRIPT) >= 0 && !/eyJhbGci/.test(a) && !/object\/sign/.test(a));
     h.w.kasaSelectedDate = TODAY; /* работна дата = днес: след комит Б печатът е същият и тук (без дата — вчера) */
     const b = await printZob(h, clone(ZOB));
     ok('Печат на Равнение (работна дата = днес): непроменен (' + b.length + ' знака)', b === EXPECTED.zoborot && b.length > 500);

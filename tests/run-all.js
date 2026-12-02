@@ -369,6 +369,7 @@ const TESTS = [
   'kasa-api-reads-1b3.test.js',
   'kasa-etap2-storno-api.test.js',
   'kasa-etap2-schema.test.js',
+  'kasa-etap3g-no-anon.test.js',
   'no-anon-kasa-reads.test.js',
   'report-paging-1000.test.js',
   'routed-empty-recipient.test.js',

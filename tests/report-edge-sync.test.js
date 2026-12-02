@@ -389,14 +389,14 @@ const BROWSER_ONLY = ['sendWeeklyReportRouted', 'sendWeeklyReportTest'];
    отчета, която и без това пренаписва тази функция. */
 const ACCEPTED_DRIFT = [
   /* Каса през kasa-api (етап 1б-3, 23.11.2026, решение 4). В браузъра
-     касовите четения на двата колектора минават през kq() — старата заявка
-     или report_rows според ключа kasa_api_stores (reportKasaReader в
-     report.js). Сървърът чете със service ключа и kq не му трябва — едж
+     касовите четения на двата колектора минават през kq() → report_rows
+     (reportKasaReader в report.js; от 3г, 02.12.2026, kq НЕ вика старата
+     заявка — sbGet / reportGetAll в kq(…) е само етикет). Сървърът чете със service ключа и kq не му трябва — едж
      функцията НЕ се деплойва заради това. Разликата е САМО: един ред
      `var kq = reportKasaReader(…)` и sbGet('kasa_… / reportGetAll('kasa_…
      → kq(sbGet, 'kasa_… / kq(reportGetAll, 'kasa_…. Аргументите (таблица и
-     заявка) са буквално същите. Записът пада, когато етап 2 махне стария
-     път от браузъра и колекторите се разделят изрично. */
+     заявка) са буквално същите. Записът пада, когато колекторите в
+     браузъра и в едж функцията се разделят изрично. */
   { fn: 'collectDailyKasaSection',
     note: 'kasa-api (1б-3): касовите четения в браузъра минават през kq() — стара заявка или report_rows по ключа; сървърът чете със service ключа.',
     patch: function (s) {

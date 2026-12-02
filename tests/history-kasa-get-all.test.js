@@ -1,30 +1,31 @@
-/* История — касовите заявки през sbGetAll (лимит 1000 на PostgREST, стъпка 2).
+/* История — касовите данни над 1000 реда (лимитът на PostgREST).
 
    Лист „Документи“ в Excel излезе с точно 1000 реда за 01.09–31.10 при 1427 в
    базата (проверено на живо 11.10.2026); kasa_reports за същия период са 1309.
-   Мокът се държи като PostgREST: максимум 1000 реда, чете limit/offset.
+   До 02.12.2026 този тест сверяваше страниците на sbGetAll в браузъра.
+
+   От етап 3г (02.12.2026, сесия kasa-etap3g) касовите данни идват САМО от
+   kasa-api: страниците по 1000 са на сървъра (supabase/functions/kasa-api/
+   repo.ts, PAGE = 1000 до тавана; над него — 413), а клиентът получава всичко
+   с една заявка и подрежда сам (histKasaSorter). Тук: 1001 реда от kasa-api
+   стигат ЦЕЛИ до екрана и до Excel; грешка от kasa-api → видимо (червен ред /
+   toast), Excel НЕ се създава; нула заявки към /rest/v1/kasa_*.
 
    Покрива:
-     1. Търсене (тип Каса): 1001 kasa_reports → две страници, id tiebreaker,
-        всичките 1001 в histData.kasa; провал → червен ред „каса“ + toast.
-     1в. Секцията „Прикачени документи“ на екрана: 1001 → всичките;
-        провал (и на първата страница) → червен ред „документи“.
-     2. Excel износ: 1001 kasa_documents → лист „Документи“ с 1001 реда +
-        заглавие; kasa_zoborot/kasa_glavna също минават на страници с id.
-     3. Excel износ: провал на страница в kasa_documents / kasa_zoborot /
-        histData.kasa → файл НЯМА, червен toast има.
-
-   Мутационна проверка (11.10.2026), всеки мутант пуснат срещу този тест:
-     - kasa_documents обратно на sbGet                    — СЪБОРЕН (5 ❌)
-     - махнат `,id.desc` от kasa_reports                  — СЪБОРЕН (1 ❌)
-     - махната проверката `if(cut.length)` в износа       — СЪБОРЕН (8 ❌)
-     - kasa_documents НА ЕКРАНА обратно на sbGet         — СЪБОРЕН (5 ❌)
-   Неубити мутанти: няма. Базата преди кръга: exit 0.
+     1. Търсене (тип Каса): 1001 kasa_reports → histData.kasa = 1001, „Общо:
+        1001“; подредени date.desc,id.desc; грешка → „Грешка при зареждане“ +
+        toast.
+     1в. „Прикачени документи“: 1001 → всичките; грешка → „Документите не се
+        заредиха“ (ПОС отчетите остават).
+     2. Excel износ: 1001 документа / равнения / главни каси → листът
+        „Документи“ с 1001 реда + заглавие.
+     3. Excel износ: грешка за документи / равнение / главна каса → файл НЯМА,
+        toast „… Excel не е създаден“.
 
    Пускане:  node tests/history-kasa-get-all.test.js .
 */
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
-const { boot, realClick, btn, ok, section, report, guard, ticks } = H;
+const { boot, realClick, btn, ok, section, report, ticks } = H;
 
 const ADMIN = {
   email: 'c.teneva@temax.bg', display_name: 'Цветелина Тенева',
@@ -45,31 +46,23 @@ const doc = i => ({
   file_name: 'f' + i + '.pdf', uploaded_by: 'Управител', created_at: '2026-10-01T18:00:00Z'
 });
 
-/* tables: { име: редове }; failAt: { име: offset, на който страницата пада } */
-function env(tables, failAt) {
-  failAt = failAt || {};
-  var urls = [];
-  var data = { transport_orders: [], client_orders: [], stores: [], kasa_storno: [], kasa_storno_items: [] };
-  Object.keys(tables).forEach(function (t) {
-    data[t] = function (url) {
-      urls.push(url);
-      var u = decodeURIComponent(url);
-      var lim = /[?&]limit=(\d+)/.exec(u), off = /[?&]offset=(\d+)/.exec(u);
-      var limit = Math.min(lim ? +lim[1] : 1000, 1000), offset = off ? +off[1] : 0;
-      return tables[t].slice(offset, offset + limit);
-    };
-  });
+/* tables: { име: редове } — kasa-api (емулацията в harness-а) връща ВСИЧКИ, както
+   сървърът след своите страници; fail: [имена на таблици] → kasa-api дава 500. */
+function env(tables, fail) {
+  fail = fail || [];
+  var data = { transport_orders: [], client_orders: [], stores: [], kasa_storno: [], kasa_storno_items: [],
+               kasa_zoborot: [], kasa_glavna: [], kasa_documents: [] };
+  Object.keys(tables).forEach(function (t) { data[t] = tables[t]; });
   var h = boot({
     modules: ['kasa.js', 'kasa-docs.js', 'history.js'],
     user: ADMIN, data: data,
     fail: { GET: function (url) {
-      if (urls.length > 40) return { status: 500, body: { message: 'runaway' } };
-      var m = /\/rest\/v1\/([a-z_]+)\?/.exec(url); if (!m || failAt[m[1]] == null) return null;
-      var off = /[?&]offset=(\d+)/.exec(decodeURIComponent(url));
-      return off && +off[1] === failAt[m[1]] ? { status: 500, body: { message: 'boom' } } : null;
+      var m = /\/rest\/v1\/([a-z_]+)\?/.exec(url);
+      return m && fail.indexOf(m[1]) >= 0 ? { status: 500, body: { message: 'boom' } } : null;
     } }
   });
-  h.gets = function (t) { return h.calls.get.filter(function (u) { return u.indexOf('/' + t + '?') >= 0; }); };
+  h.rest = function () { return h.calls.get.filter(function (u) { return /\/rest\/v1\/(kasa_|daily_turnover)/.test(u) && !/via=kasa-api/.test(u); }); };
+  h.range = function (kind) { return h.calls.kasaApi.filter(function (b) { return b.action === 'range' && (b.kinds || []).indexOf(kind) >= 0; }); };
   h.cap = { aoas: [], sheets: {}, files: [] };
   h.w.XLSX = {
     utils: {
@@ -87,37 +80,38 @@ async function search(h, type) {
   h.doc.getElementById('h-to').value   = '2026-10-31';
   h.doc.getElementById('h-type').value = type;
   realClick(h.w, btn(h.doc.getElementById('mod-history'), 'Търси →'), 'Търси →');
-  await ticks();
+  await ticks(); await ticks();
 }
 async function exportXl(h) {
   var b = btn(h.doc.getElementById('h-results'), 'Експорт Excel');
   if (!ok('бутонът „Експорт Excel“ е на екрана', !!b)) return;
   realClick(h.w, b, 'Експорт Excel');
-  await ticks();
+  await ticks(); await ticks();
 }
 const lastToast = h => h.calls.toast[h.calls.toast.length - 1] || '';
 
 (async function () {
-
   section('1. Търсене (тип Каса) — 1001 ПОС отчета');
   {
-    var h = env({ kasa_reports: rows(1001, report_), kasa_documents: [] });
+    /* fixtures са във възходящ ред по id — клиентът трябва да ги обърне (id.desc) */
+    var h = env({ kasa_reports: rows(1001, report_) });
     await search(h, 'kasa');
-    var g = h.gets('kasa_reports');
-    ok('а) две страници към kasa_reports', g.length === 2, 'реално: ' + g.length);
-    ok('а) order=date.desc,id.desc', g.length && decodeURIComponent(g[0]).indexOf('order=date.desc,id.desc&') >= 0, g[0]);
+    ok('а) една заявка kasa-api range за ПОС отчетите', h.range('reports').length === 1, JSON.stringify(h.calls.kasaApi));
+    ok('а) нула заявки към /rest/v1/kasa_*', h.rest().length === 0, h.rest().join(' ; '));
     ok('а) histData.kasa = 1001', h.w.histData.kasa.length === 1001, 'реално: ' + h.w.histData.kasa.length);
+    ok('а) подредени date.desc,id.desc (първият е kr-101000)', h.w.histData.kasa[0].id === 'kr-101000' && h.w.histData.kasa[1000].id === 'kr-100000',
+      h.w.histData.kasa[0].id + ' … ' + h.w.histData.kasa[1000].id);
     var txt = h.doc.getElementById('h-results').textContent;
     ok('а) „Общо: 1001“ на екрана', txt.indexOf('Общо: 1001') >= 0, txt.slice(0, 200));
     ok('а) без „Непълни данни“', txt.indexOf('Непълни данни') < 0);
     h.close();
 
-    h = env({ kasa_reports: rows(1001, report_), kasa_documents: [] }, { kasa_reports: 1000 });
+    h = env({ kasa_reports: rows(1001, report_) }, ['kasa_reports']);
     await search(h, 'kasa');
     txt = h.doc.getElementById('h-results').textContent;
-    ok('б) провал → червен ред „Непълни данни — каса: прочетени 1000 реда“',
-       txt.indexOf('Непълни данни — каса: прочетени 1000 реда') >= 0, txt.slice(0, 200));
-    ok('б) и toast за каса', h.calls.toast.some(function (t) { return t.indexOf('каса: прочетени 1000') >= 0; }), h.calls.toast.join(' | '));
+    ok('б) грешка от kasa-api → „Грешка при зареждане“ на екрана, не празен списък', txt.indexOf('Грешка при зареждане') >= 0 && txt.indexOf('Общо:') < 0, txt.slice(0, 200));
+    ok('б) и toast „Касовите данни не се заредиха“', h.calls.toast.some(function (t) { return t.indexOf('Касовите данни не се заредиха') >= 0; }), h.calls.toast.join(' | '));
+    ok('б) и пак нула заявки към /rest/v1/kasa_* (няма резервен път)', h.rest().length === 0, h.rest().join(' ; '));
     h.close();
   }
 
@@ -125,27 +119,19 @@ const lastToast = h => h.calls.toast[h.calls.toast.length - 1] || '';
   {
     var h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(1001, doc) });
     await search(h, 'kasa');
-    var g = h.gets('kasa_documents');
-    ok('в) две страници към kasa_documents', g.length === 2, 'реално: ' + g.length);
-    ok('в) id tiebreaker в order', g.length && decodeURIComponent(g[0]).indexOf('order=date.desc,store_name.asc,created_at.desc,id.desc&') >= 0, g[0]);
+    ok('в) kasa-api range за документите', h.range('documents').length === 1);
     var txt = h.doc.getElementById('h-results').textContent;
     ok('в) „📎 Прикачени документи (1001)“', txt.indexOf('Прикачени документи (1001)') >= 0, txt.slice(0, 300));
     ok('в) последният (f1000.pdf) е на екрана', txt.indexOf('f1000.pdf') >= 0);
     ok('в) без „Непълни данни“', txt.indexOf('Непълни данни') < 0);
     h.close();
 
-    h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(1001, doc) }, { kasa_documents: 1000 });
+    h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(1001, doc) }, ['kasa_documents']);
     await search(h, 'kasa');
     txt = h.doc.getElementById('h-results').textContent;
-    ok('г) провал → червен ред „Непълни данни — документи: прочетени 1000 реда“',
-       txt.indexOf('Непълни данни — документи: прочетени 1000 реда') >= 0, txt.slice(0, 300));
-    h.close();
-
-    h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(5, doc) }, { kasa_documents: 0 });
-    await search(h, 'kasa');
-    txt = h.doc.getElementById('h-results').textContent;
-    ok('д) провал на първата (0 документа) → пак червен ред, не мълчание',
-       txt.indexOf('Непълни данни — документи: прочетени 0 реда') >= 0, txt.slice(0, 300));
+    ok('г) грешка за документите → „Документите не се заредиха“, ПОС отчетите остават',
+       txt.indexOf('Документите не се заредиха') >= 0 && txt.indexOf('Общо: 3') >= 0, txt.slice(-300));
+    ok('г) нула заявки към /rest/v1/kasa_*', h.rest().length === 0);
     h.close();
   }
 
@@ -154,44 +140,28 @@ const lastToast = h => h.calls.toast[h.calls.toast.length - 1] || '';
     var h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(1001, doc),
                   kasa_zoborot: rows(1001, zob), kasa_glavna: rows(1001, gl) });
     await search(h, 'kasa');
-    h.calls.get.length = 0;
     await exportXl(h);
-    ['kasa_documents', 'kasa_zoborot', 'kasa_glavna'].forEach(function (t) {
-      var g = h.gets(t);
-      ok('а) ' + t + ': две страници', g.length === 2, 'реално: ' + g.length);
-      ok('а) ' + t + ': id tiebreaker в order', g.length && /order=[^&]*,id\.desc&/.test(decodeURIComponent(g[0])), g[0]);
-    });
-    ok('а) файлът е създаден', h.cap.files.length === 1, 'файлове: ' + h.cap.files.length);
+    ok('а) файлът е създаден', h.cap.files.length === 1, 'файлове: ' + h.cap.files.length + ' / ' + h.calls.toast.join(' | '));
+    ok('а) kasa-api range за равнение, главна каса и документи', h.range('zoborot').length >= 1 && h.range('glavna').length >= 1 && h.range('documents').length >= 2);
+    ok('а) нула заявки към /rest/v1/kasa_*', h.rest().length === 0, h.rest().join(' ; '));
     var d = h.cap.sheets['Документи'];
     ok('а) лист „Документи“: 1001 реда + заглавие', d && d.length === 1002, 'реално: ' + (d && d.length));
     ok('а) последният документ (f1000.pdf) е в листа', !!d && d.some(function (r) { return r[4] === 'f1000.pdf'; }));
     h.close();
   }
 
-  section('3. Excel износ — провал на страница → файл няма, toast има');
+  section('3. Excel износ — грешка от kasa-api → файл няма, toast има');
   {
-    for (const c of [['kasa_documents', 1000, 'документи: прочетени 1000'],
-                     ['kasa_zoborot', 0, 'равнение на оборота: прочетени 0'],
-                     ['kasa_glavna', 1000, 'главна каса: прочетени 1000']]) {
-      var f = {}; f[c[0]] = c[1];
-      var h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(1001, doc),
-                    kasa_zoborot: rows(5, zob), kasa_glavna: rows(1001, gl) }, f);
+    /* Търсенето минава (ПОС + документи), после пада заявката на износа. */
+    for (const t of ['kasa_zoborot', 'kasa_glavna']) {
+      var h = env({ kasa_reports: rows(3, report_), kasa_documents: rows(5, doc),
+                    kasa_zoborot: rows(5, zob), kasa_glavna: rows(1001, gl) }, [t]);
       await search(h, 'kasa');
       await exportXl(h);
-      ok(c[0] + ' пада на offset ' + c[1] + ' → файл НЯМА', h.cap.files.length === 0, 'файлове: ' + h.cap.files.length);
-      ok(c[0] + ' → toast „' + c[2] + '“ + „Excel не е създаден“',
-         lastToast(h).indexOf(c[2]) >= 0 && lastToast(h).indexOf('Excel не е създаден') >= 0, lastToast(h));
+      ok(t + ' → файл НЯМА', h.cap.files.length === 0, 'файлове: ' + h.cap.files.length);
+      ok(t + ' → toast „… Excel не е създаден“', h.calls.toast.some(function (m) { return m.indexOf('не се заредиха') >= 0 && m.indexOf('Excel не е създаден') >= 0; }), h.calls.toast.join(' | '));
       h.close();
     }
-
-    /* ПОС отчетите в листовете по магазини идват от търсенето на екрана. */
-    var h = env({ kasa_reports: rows(1001, report_), kasa_documents: [], kasa_zoborot: [], kasa_glavna: [] },
-                { kasa_reports: 1000 });
-    await search(h, 'kasa');
-    await exportXl(h);
-    ok('histData.kasa непълно → файл НЯМА', h.cap.files.length === 0, 'файлове: ' + h.cap.files.length);
-    ok('histData.kasa непълно → toast „каса: прочетени 1000“', lastToast(h).indexOf('каса: прочетени 1000 реда') >= 0, lastToast(h));
-    h.close();
   }
 
   report();

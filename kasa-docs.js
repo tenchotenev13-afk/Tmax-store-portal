@@ -51,23 +51,11 @@ function uploadKasaDoc(file, reportType, docType, onDone) {
   reader.readAsArrayBuffer(file);
 }
 
-function getSignedUrl(path, onUrl) {
-  var encPath = path.split('/').map(function(s){return encodeURIComponent(s);}).join('/');
-  fetch(SB_STORAGE+'/object/sign/'+BUCKET+'/'+encPath, {
-    method: 'POST',
-    headers: {
-      'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA',
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({ expiresIn: 3600 })
-  }).then(function(r) { return r.json(); })
-  .then(function(d) { onUrl(d.signedURL ? 'https://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1'+d.signedURL : null); })
-  .catch(function() { onUrl(null); });
-}
-
 /* kasa-api (R12): линк по id на реда — пътят е от базата. win е празен раздел,
    отворен при клика в генерирания прозорец (печат / детайл); без него —
-   нов раздел оттук, както openKasaDoc. */
+   нов раздел оттук. Единственият път до файл от kasa-docs: подписването с
+   публичния ключ (getSignedUrl / openKasaDoc) е махнато в етап 3г
+   (02.12.2026) — след етап 2 то връщаше само „Object not found“. */
 function kasaOpenDocById(id, win) {
   return kasaApi('doc_url', { document_id: id }).then(function(d) {
     if (win && !win.closed) win.location.href = d.url;
@@ -79,15 +67,14 @@ function kasaOpenDocById(id, win) {
 }
 
 function loadKasaDocs(date, cb) {
-  var q = 'store_name=eq.'+encodeURIComponent(currentUser.store_name)+'&date=eq.'+date+'&order=created_at.desc';
   /* kasa-api връща документите на деня по created_at.asc — тук са най-новите първи. */
-  kasaDayGet('kasa_documents', currentUser.store_name, date, function() { return sbGet('kasa_documents', q); },
+  kasaDayGet('kasa_documents', currentUser.store_name, date,
     function(rows) { return rows.slice().reverse(); }).then(cb).catch(function(e) {
     if (e && e.kasaApi) { kasaDocsFail(e); return; }
     cb([]);
   });
 }
-/* Провал по новия път: „Няма прикачени документи“ би излъгал. */
+/* Провал на kasa-api: „Няма прикачени документи“ би излъгал. */
 function kasaDocsFail(e) {
   var els = document.querySelectorAll('[id^="docs-section-"]');
   Array.prototype.forEach.call(els, function(el) {
@@ -126,7 +113,7 @@ function renderDocsSection(containerId, reportType, docs) {
         + '<div style="font-size:12px;font-weight:500;">'+esc(d.file_name)+'</div>'
         + '<div style="font-size:10px;color:#94a3b8;">'+(types[d.doc_type]||d.doc_type)+' · '+fmtDate(d.date)+' · '+esc(d.uploaded_by||'')+sz+'</div>'
         + '</div>'
-        + '<button onclick="'+(d.id && kasaApiOn(d.store_name || currentUser.store_name) ? 'kasaOpenDocById(\''+esc(d.id)+'\')' : 'openKasaDoc(\''+esc(d.file_url)+'\')')+'" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:5px;padding:3px 10px;font-size:11px;cursor:pointer;">Виж</button>'
+        + '<button onclick="kasaOpenDocById(\''+esc(d.id)+'\')" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:5px;padding:3px 10px;font-size:11px;cursor:pointer;">Виж</button>'
         + '</div>';
     });
     html += '</div>';
@@ -155,13 +142,6 @@ function handleDocUpload(event, reportType) {
         });
       }
     });
-  });
-}
-
-function openKasaDoc(path) {
-  getSignedUrl(path, function(url) {
-    if (url) window.open(url, '_blank');
-    else toast('Грешка при отваряне','#dc2626');
   });
 }
 
@@ -280,13 +260,13 @@ function loadDailyOverview(dateOverride) {
      отчетите — подредени по обект, както order=store_name.asc. */
   var ovP = { kinds: ['reports','zoborot','documents'], from: todayStr, to: todayStr };
   Promise.all([
-    kasaRangeGet('reports', ovP, function() { return sbGet('kasa_reports','date=eq.'+todayStr+'&order=store_name.asc'+storeQ()); },
+    kasaRangeGet('reports', ovP,
       function(rows) { return rows.map(function(r, i) { return [r, i]; }).sort(function(a, b) {
         var sa = String(a[0].store_name || ''), sb = String(b[0].store_name || '');
         return sa < sb ? -1 : sa > sb ? 1 : a[1] - b[1];
       }).map(function(x) { return x[0]; }); }),
-    kasaRangeGet('zoborot', ovP, function() { return sbGet('kasa_zoborot','date=eq.'+todayStr+storeQ()); }),
-    kasaRangeGet('documents', ovP, function() { return sbGet('kasa_documents','date=eq.'+todayStr+storeQ()); }),
+    kasaRangeGet('zoborot', ovP),
+    kasaRangeGet('documents', ovP),
     sbGet('stores','select=name&order=name'+storeQ('name'))
   ]).then(function(res) {
     var reps   = Array.isArray(res[0]) ? res[0] : [];
@@ -406,20 +386,18 @@ function openKasaDetail(storeName, date) {
   win.document.close();
 
   /* Зареди данните */
-  var enc = encodeURIComponent(storeName);
   /* kasa-api: една заявка „day“; обектът се проверява срещу обхвата в функцията. */
   Promise.all([
-    kasaDayGet('kasa_reports', storeName, date, function() { return sbGet('kasa_reports', 'store_name=eq.' + enc + '&date=eq.' + date + '&order=pos_number.asc'); }),
-    kasaDayGet('kasa_glavna', storeName, date, function() { return sbGet('kasa_glavna',  'store_name=eq.' + enc + '&date=eq.' + date); }),
-    kasaDayGet('kasa_zoborot', storeName, date, function() { return sbGet('kasa_zoborot', 'store_name=eq.' + enc + '&date=eq.' + date); }),
-    kasaDayGet('kasa_documents', storeName, date, function() { return sbGet('kasa_documents', 'store_name=eq.' + enc + '&date=eq.' + date + '&order=created_at.asc'); })
+    kasaDayGet('kasa_reports', storeName, date),
+    kasaDayGet('kasa_glavna', storeName, date),
+    kasaDayGet('kasa_zoborot', storeName, date),
+    kasaDayGet('kasa_documents', storeName, date)
   ]).then(function(res) {
     var reps  = Array.isArray(res[0]) ? res[0] : [];
     var gl    = (Array.isArray(res[1]) && res[1].length) ? res[1][0] : null;
     var zob   = (Array.isArray(res[2]) && res[2].length) ? res[2][0] : null;
     var docs  = Array.isArray(res[3]) ? res[3] : [];
-    /* R16: при kasa-api „Виж“ носи id и минава през основната страница — без ключ в прозореца. */
-    var viaApi = kasaApiOn(storeName);
+    /* R16: „Виж“ носи id и минава през основната страница (kasa-api doc_url) — без ключ в прозореца. */
 
     var canReturn = ['admin','accounting'].indexOf(currentUser.role) >= 0;
     var hasReturned = reps.some(function(r) { return r.status === 'returned'; });
@@ -609,7 +587,7 @@ function openKasaDetail(storeName, date) {
           '<span style="font-size:16px;">' + (/\.pdf$/i.test(d.file_name)?'📄':'🖼️') + '</span>' +
           '<div style="flex:1;"><div style="font-size:10pt;font-weight:500;">' + esc(d.file_name) + '</div>' +
           '<div style="font-size:8.5pt;color:#6b7280;">' + esc(d.doc_type) + ' · ' + esc(d.uploaded_by||'') + '</div></div>' +
-          '<button onclick="openKasaDocFromDetail(\'' + (viaApi ? esc(d.id) : esc(d.file_url)) + '\')" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:4px;padding:3px 10px;font-size:9pt;cursor:pointer;">Виж</button>' +
+          '<button onclick="openKasaDocFromDetail(\'' + esc(d.id) + '\')" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:4px;padding:3px 10px;font-size:9pt;cursor:pointer;">Виж</button>' +
         '</div>';
       }).join('') : '<div style="color:#94a3b8;padding:10px 0;">Няма прикачени документи.</div>') +
     '</div>';
@@ -636,15 +614,7 @@ function openKasaDetail(storeName, date) {
       '<h2>Документи</h2>' + docsHTML +
     '</div>' +
     '<script>' +
-    (viaApi ? kasaDocOpenerFn('openKasaDocFromDetail') : (
-    'function openKasaDocFromDetail(path){' +
-      'var encPath=path.split("/").map(function(s){return encodeURIComponent(s);}).join("/");' +
-      'fetch("' + SB_STORAGE + '/object/sign/' + BUCKET + '/"+encPath, {' +
-        'method:"POST",' +
-        'headers:{"Authorization":"Bearer ' + 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA' + '","Content-Type":"application/json"},' +
-        'body:JSON.stringify({expiresIn:3600})' +
-      '}).then(function(r){return r.json();}).then(function(d){if(d.signedURL)window.open("' + 'https://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1' + '"+d.signedURL,"_blank");else alert("Грешка: "+JSON.stringify(d));});' +
-    '}')) +
+    kasaDocOpenerFn('openKasaDocFromDetail') +
     'function returnForRevision(store, date){' +
       'var reason=prompt("Причина за връщане за корекция:");' +
       'if(!reason)return;' +
@@ -665,7 +635,7 @@ function returnKasaForRevision(storeName, date, reason) {
   var now = new Date().toISOString();
   var enc = encodeURIComponent(storeName);
   /* Вземи всички отчети за тази дата+магазин */
-  kasaDayGet('kasa_reports', storeName, date, function() { return sbGet('kasa_reports', 'store_name=eq.' + enc + '&date=eq.' + date); }).then(function(reps) {
+  kasaDayGet('kasa_reports', storeName, date).then(function(reps) {
     if (!Array.isArray(reps) || !reps.length) { toast('Няма отчети за тази дата', '#dc2626'); return; }
     /* ready_at/ready_by се нулират заедно със статуса. Иначе остават от
        първото подаване и магазинът виси в графата „изпратили" на дневния

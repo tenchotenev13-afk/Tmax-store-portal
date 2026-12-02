@@ -369,7 +369,8 @@ report.js:1920). Данните са в паметта/мрежовия разд
 10. `tools/regression` — отделна точка, не сега.
 11. Модал за повторен вход в `shared.js` — да.
 12. Пилот: kasa-api първо за 2 обекта (Кърджали, Раднево) и admin, с мерене
-    по `function_edge_logs`.
+    по `function_edge_logs`. *(Изпълнено; ключът и резервният път са махнати
+    в 3г, 02.12.2026 — виж т.8.5.)*
 13. Копие на `stornoIndicator` в функцията + синхронизиращ тест.
 
 1. **Етап 2 без етап 3 затваря само половината.** Ако се отнеме SELECT, а
@@ -422,6 +423,96 @@ report.js:1920). Данните са в паметта/мрежовия разд
 13. **Ключът за `banner.storno_flagged`** — копие на `stornoIndicator` в
     TypeScript (със синхронизиращ тест) или браузърът тегли редовете.
     *Препоръка:* копие + тест — иначе 2 000+ реда при всеки вход на admin.
+
+## 8. Етап 3 — опис и план (02.12.2026)
+
+Описът е от сесия kasa-etap3-opis (02.12.2026); редовете по-долу са към
+кода СЛЕД 3г (сесия kasa-etap3g, същия ден). Таблица 1.2 горе е описът от
+19.11 — номерата там са остарели, номерацията W1–W23 е същата.
+
+### 8.1 Записите днес (с публичния ключ, след етап 2)
+
+| # | Файл:ред | Функция | Таблица | Операция | Действие в kasa-api |
+|---|---|---|---|---|---|
+| W1 | kasa.js:720 / 723 | `submitKasaForm` | kasa_reports | PATCH по id / POST | `report_save` |
+| W2 | kasa.js:799 | `confirmKasaReport` | kasa_reports | PATCH status=confirmed | `report_confirm` |
+| W3 | kasa.js:856, 858 | `kasaCloseReturnedDay` | kasa_glavna, kasa_zoborot | PATCH `status=eq.returned` по обект+дата | уточнява се в 3а (затваряне на върнат ден — вероятно част от `glavna_confirm` / `zoborot_confirm`) |
+| W4 | kasa.js:1145 / 1149–1150 | `saveGlavna` | kasa_glavna | PATCH / `kasaUpsert` (POST → 409 → PATCH) | `glavna_save` |
+| W5 | kasa.js:1169 | `confirmGlavna` | kasa_glavna | PATCH | `glavna_confirm` |
+| W6 | kasa.js:1187 | `unlockGlavna` | kasa_glavna | PATCH обратно в draft | `glavna_unlock` |
+| W7 | kasa.js:1487 | `unlockKasaReport` | kasa_reports | PATCH обратно в draft | `report_unlock` |
+| W8 | kasa.js:1887 | `saveZoborot` | kasa_zoborot | PATCH / `kasaUpsert` | `zoborot_save` |
+| W9 | kasa.js:1927 | `confirmZoborot` | kasa_zoborot | суров `fetch` PATCH | `zoborot_confirm` |
+| W10 | kasa.js:1947 | `unlockZoborot` | kasa_zoborot | PATCH | `zoborot_unlock` |
+| W11 | kasa.js:2215 | `returnStornoForComment` | kasa_storno | PATCH | `storno_return` |
+| W12 | kasa.js:2235 | `resubmitStorno` | kasa_storno | PATCH | `storno_resubmit` |
+| W13 | kasa.js:2490 / 2507 | `submitStornoForm` | kasa_storno | PATCH / POST | `storno_save` |
+| W14–W15 | kasa.js:2517 | `stornoSaveItems` | kasa_storno_items | **вече kasa-api** `storno_items_save` (етап 2) — две стъпки | → в `storno_save` |
+| W16 | kasa.js:2540 | `deleteStornoEntry` | kasa_storno | **вече kasa-api** `storno_delete` (етап 2) | — |
+| W17 | kasa-docs.js:15 | `uploadKasaDoc` | Storage kasa-docs | POST обект с anon ключа, `x-upsert: false` | `doc_upload_url` (подписан адрес за качване) |
+| W18 | kasa-docs.js:29 | `uploadKasaDoc` | kasa_documents | POST | `doc_register` |
+| W19 | kasa-docs.js:214 | `markReady` | kasa_reports | PATCH ready_at/ready_by | `day_mark_ready` |
+| W20 | kasa-docs.js:645, 657, 667 | `returnKasaForRevision` | kasa_reports, kasa_glavna, kasa_zoborot | PATCH status=returned | `day_return` |
+| W21 | daily-turnover.js:778 | `submitOborot` | daily_turnover | POST | `oborot_save` |
+| W22 | daily-turnover.js:854 | `submitOborotCO` | daily_turnover | POST | `oborot_save` (ЦО, минал ден) |
+| W23 | daily-turnover.js:1005 | `submitOborotEdit` | daily_turnover | PATCH | `oborot_edit` |
+
+### 8.2 Действията в kasa-api за етап 3
+
+`report_save`, `report_confirm`, `report_unlock`, `glavna_save`,
+`glavna_confirm`, `glavna_unlock`, `zoborot_save`, `zoborot_confirm`,
+`zoborot_unlock`, `day_mark_ready`, `day_return`, `storno_save` (RPC
+`kasa_storno_save` — бележка + артикули в ЕДНА транзакция, по образеца на
+`grafik_daily_save`: SECURITY INVOKER, EXECUTE само за postgres и
+service_role, тяло jsonb), `storno_return`, `storno_resubmit`,
+`doc_upload_url` + `doc_register`, `oborot_save`, `oborot_edit`.
+`storno_items_save` и `storno_delete` са от етап 2.
+
+### 8.3 Разбивка
+
+3г → 3в → 3б-1 → 3б-2 → 3а → 3д.
+
+- **3г** — махане на резервните пътища за ЧЕТЕНЕ с anon (46 места + 4
+  подписвания на файл, вкл. вградените `<script>` с ключа в печата и в
+  детайла) и на ключа `app_settings.kasa_api_stores`. Без миграция.
+  **Готова 02.12.2026** (сесия kasa-etap3g).
+- **3в** — Вечерен оборот (W21–W23): `oborot_save`, `oborot_edit`.
+- **3б-1** — Сторно (W11–W13, + W14–W16 в `storno_save`): RPC
+  `kasa_storno_save`; `submitStornoForm` да НЕ праща `store_name` при
+  редакция (отворена точка `02-12-storno-store-name.md`).
+- **3б-2** — Документи (W17–W18): `doc_upload_url` + `doc_register`, лимит
+  за размер и тип.
+- **3а** — ПОС отчети, Главна каса, Равнение, денят (W1–W10, W19–W20).
+- **3д** — миграциите (revoke на INSERT/UPDATE и колонния SELECT за
+  anon/authenticated, `kasa_docs_upload`, MAINTAIN) — по таблица, веднага
+  след своята част.
+
+### 8.4 Решения на Тенчо (02.12.2026)
+
+1. **Уникален индекс `kasa_reports` (обект + дата + ПОС) — ОТПАДА.** В базата
+   има 69 групи с повече от един отчет за един и същ обект, дата и ПОС: в 53
+   касиерът е различен, в 16 — същият, в нито една оборотът не е еднакъв —
+   това са реални втори смени, не дубликати. Индексът би спрял легитимен
+   запис. Вместо него — проверка за повторен ПОС в `report_save` на сървъра:
+   409 `same_cashier` / `returned_exists`, въпросът към човека остава в
+   браузъра, повторно изпращане с `force`.
+2. **`razlika` и производните** — сървърът приема числата от браузъра;
+   проверка само „крайно число“ (както днес).
+3. **Отключване** — ролите както в кода днес (`canUnlock`), без стесняване.
+4. **`audit_log`** — само смяна на статус, връщане, триене и качване на
+   файл; обикновеното „запази“ — не.
+5. **kasa-docs** — лимит за размер и тип (снимки + PDF). Размерът — по най-
+   големия съществуващ файл в bucket-а с запас; определя се в 3б-2.
+6. **3д по таблица**, веднага след своята част, след 2 работни дни без anon
+   записи към таблицата в `edge_logs`.
+
+### 8.5 Поправка към т.7 и към отворената точка (02.12.2026)
+
+Решение 12 от т.7 (пилот зад ключа) е изпълнено и вече не важи: ключът
+`kasa_api_stores` и резервният път са махнати в 3г. Т.5 от
+`claude/open/26-11-kasa-etap3-zapisi.md` („уникален индекс за
+`kasa_reports`“) отпада по решение 1 горе — 53 от 69 групи са реални
+втори смени; проверката за повторен ПОС е в `report_save`.
 
 ## Какво не е проверено
 

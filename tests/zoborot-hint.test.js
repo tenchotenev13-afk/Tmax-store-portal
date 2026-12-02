@@ -181,7 +181,10 @@ function env(zob, reps) {
     ok('zf-r-hint липсва и тогава', !h2.doc.getElementById('zf-r-hint'));
   }
 
-  section('4в. Грешка при отчетите → рендер без подсказка');
+  /* От етап 3г (02.12.2026) отчетите и равнението идват от ЕДНА заявка kasa-api
+     day — отделен провал само на отчетите няма; грешка → червеният панел
+     #kasa-api-err (не празно Равнение, което би изглеждало „нищо не е въведено“). */
+  section('4в. Грешка от kasa-api → червен панел, без подсказка');
   {
     const h = boot({
       modules: ['kasa.js', 'kasa-docs.js', 'history.js'],
@@ -193,7 +196,7 @@ function env(zob, reps) {
     h.w.kasaReports = [];
     h.w.loadZoborot();
     await ticks();
-    ok('Равнението се рендира', !!h.doc.getElementById('zf-r-raz'));
+    ok('червеният панел „Касовите данни не се заредиха“', !!h.doc.getElementById('kasa-api-err'));
     ok('без подсказка', !h.doc.getElementById('zf-r-hint'));
   }
 

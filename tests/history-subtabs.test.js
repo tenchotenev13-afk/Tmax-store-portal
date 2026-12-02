@@ -131,7 +131,11 @@ const settle = async () => { for (let i = 0; i < 8; i++) await ticks(); await ne
     const btns = Array.from(table.querySelectorAll('button'));
     ok('„Детайли →" е 3 пъти (Троян/10.09, Ловеч/10.09, Троян/11.09) — не 4', btns.length === 3, String(btns.length));
     const lastCells = rows.map(r => r.children[9].textContent.trim());
-    ok('вторият ПОС ред на Троян/10.09 е с празна клетка', lastCells.filter(t => t === '').length === 1 && lastCells.indexOf('') === rows.findIndex(r => /Каса 2/.test(r.textContent)) , JSON.stringify(lastCells));
+    /* От 3г (02.12.2026) редовете идват само от kasa-api и клиентът ги подрежда
+       (date.desc,id.desc — histKasaSorter): Каса 2 (k2) е преди Каса 1 (k1).
+       Бутонът е на ПЪРВИЯ ред за магазин+ден, какъвто и да е той. */
+    const trD = rows.map((r, i) => [r, i]).filter(([r]) => /Троян/.test(r.textContent) && /10\.09/.test(r.textContent)).map(x => x[1]);
+    ok('вторият ПОС ред на Троян/10.09 е с празна клетка', trD.length === 2 && lastCells.filter(t => t === '').length === 1 && lastCells.indexOf('') === trD[1] && lastCells[trD[0]] !== '', JSON.stringify(lastCells) + ' / ' + trD);
     const calls = [];
     h.w.openKasaDetail = function () { calls.push(Array.prototype.slice.call(arguments)); };
     btns.forEach(b => realClick(h.w, b));

@@ -1,36 +1,41 @@
-/* Каса през kasa-api — етап 1б-3 (23.11.2026, сесия kasa-api-etap1b3).
+/* Каса през kasa-api — етап 1б-3 (23.11.2026, сесия kasa-api-etap1b3);
+   пренаписан за етап 3г (02.12.2026, сесия kasa-etap3g).
 
-   Проектът: claude/kasa-api-dizajn.md (т.1, „Решено 19.11“ в т.7). При
-   app_settings.kasa_api_stores четенията R18–R22 (history.js), R23–R25
-   (daily-turnover.js) и R26–R27 (report.js) минават през kasa-api; иначе —
-   непроменените стари заявки. Тук: ЕДНИ И СЪЩИ fixtures по двата пътя и
-   сравнение на това, което човек вижда — екранът, листовете на Excel-а,
-   обектът, от който се строи писмото.
+   Проектът: claude/kasa-api-dizajn.md (т.1, „Решено 19.11“ в т.7). Четенията
+   R18–R22 (history.js), R23–R25 (daily-turnover.js) и R26–R27 (report.js)
+   минават през едж функцията kasa-api. От етап 3г (02.12.2026) резервният
+   път с публичния ключ е МАХНАТ: превключвателят app_settings.kasa_api_stores
+   не се чете, kasaApiOn / kasaApiReady / previewKasaDoc и др. ги няма, а
+   грешка от kasa-api излиза видимо (toast / червен ред / панел) — никога тих
+   път към /rest/v1. Тестът проверява САМО kasa-api: действия и параметри,
+   пренареждането на клиента, тавана, грешките — и съдържанието на екрана /
+   Excel-а / писмото срещу fixtures (кои редове, суми, текст), не срещу
+   някогашния стар път.
 
-   Фалшивият REST филтрира и подрежда като PostgREST (eq / gte / lte / lt /
-   in, order по няколко колони, NULL последен при asc), а фалшивият
-   kasa-api — като функцията: обхват по resolveScope, редът на KINDS (НЕ
-   този на старите заявки — за да се види, че клиентът пренарежда), таван
-   400 дни през повече от един обект.
+   Фалшивият kasa-api филтрира и подрежда като функцията: обхват по
+   resolveScope, редът на KINDS (НЕ този на някогашните заявки — за да се
+   види, че клиентът пренарежда), таван 400 дни през повече от един обект.
+   Фалшивият REST (rest()) остава само като капан: всяка заявка към
+   /rest/v1/kasa_* или /rest/v1/daily_turnover се брои и проверката пада.
 
    Покрива:
-     1. История — търсене (R18–R20): същият екран; обект от менюто / целият
-        обхват / ключ само за част от обектите → правилният път; accounting
-        с assigned; периодът над 400 дни → видима грешка.
+     1. История — търсене (R18–R20): редовете, подредбата, сумите на екрана;
+        обект от менюто / целият обхват; accounting с assigned; периодът над
+        400 дни и грешка от kasa-api → видима грешка.
      2. История — „👁 Преглед“ (R22) през doc_url, без anon ключ.
-     3. История — Excel (R21): същите листове по двата пътя; грешка → файл
-        няма, toast с причината.
-     4. Вечерен оборот (R23–R25): обектът — същият изглед, само днес
-        (oborot-no-history), 30 дни за средното през kasa-api; ЦО — същата
-        справка; accounting с assigned в ЦО → стария път (старото четене е
-        по цялата верига); грешка → съобщение, не празна форма; корекция с
-        нова дата → проверката през kasa-api, заета дата / грешка → без PATCH.
-     5. Отчети (R26–R27): дневната касова секция и седмичната кросмодулна —
-        същият резултат; controlling / регионален accounting / admin при
-        частичен ключ; грешка → toast + „Непълни данни“ за сторното.
+     3. История — Excel (R21): листовете и клетките срещу fixtures; грешка →
+        файл няма, toast с причината.
+     4. Вечерен оборот (R23–R25): обектът — само днес (oborot-no-history),
+        30 дни за средното през kasa-api; ЦО — справката (admin / accounting
+        без assigned — всички; с assigned — само своите, сървърът реже);
+        грешка → съобщение, не празна форма; корекция с нова дата →
+        проверката през kasa-api, заета дата / грешка → без PATCH.
+     5. Отчети (R26–R27): дневната касова секция и седмичната кросмодулна
+        срещу fixtures; controlling / регионален accounting / manager (403 →
+        празно + toast); грешка → toast + „Непълни данни“ за сторното.
      6. Интеграция: kasa.js + kasa-docs.js + daily-turnover.js + history.js +
-        report.js + notifications.js заедно, в реда от index.html — общите
-        storno помощници (STORNO_SELECT, stornoIndexItems, stornoIndicator).
+        report.js + notifications.js заедно, в реда от index.html; махнатите
+        функции наистина ги няма.
 
    Чакане: until(условие, срок) — никога по брой тикове (урокът от 20.11).
    Мутационна проверка: claude/log/2026-11-23-kasa-api-etap1b3.md.
@@ -58,7 +63,7 @@ function rep(n, store, date, pos, status, extra) {
     return_reason: null, returned_by: null, returned_at: null, ready_at: null,
     bills_100: n, bills_50: 2 * n, coins_1: 3, created_at: date + 'T08:0' + (n % 10) + ':00Z' }, extra || {});
 }
-/* ids нарочно в обратен ред на pos_number: старият ред (date.desc,id.desc)
+/* ids нарочно в обратен ред на pos_number: редът на екрана (date.desc,id.desc)
    и този на kasa-api (date.desc,pos_number.asc,id.desc) се различават. */
 const F = {
   kasa_reports: [
@@ -209,9 +214,12 @@ function apiReply(body, user) {
 
 const MODULES = ['transport.js', 'client-orders.js', 'bulletin.js', 'today.js', 'kasa.js', 'kasa-docs.js', 'daily-turnover.js',
   'history.js', 'report.js', 'notifications.js'];
-/* settings: undefined → няма ключ; иначе стойността на kasa_api_stores. */
-function env(user, settings) {
-  const data = { app_settings: settings === undefined ? [] : [{ key: 'kasa_api_stores', value: settings }],
+const KASA_TABLES = ['kasa_reports', 'kasa_glavna', 'kasa_zoborot', 'kasa_documents', 'kasa_storno', 'kasa_storno_items', 'daily_turnover'];
+const ALL = [];   /* всички среди — за общата проверка накрая */
+/* app_settings НАРОЧНО носи стария ключ kasa_api_stores с частичен списък:
+   ако някой код го прочете и тръгне по „стария път“, REST капанът го хваща. */
+function env(user) {
+  const data = { app_settings: [{ key: 'kasa_api_stores', value: 'Раднево' }],
     stores: [{ name: KR }, { name: RD }, { name: TR }, { name: 'Централен офис' }],
     users: [{ store_name: KR }, { store_name: RD }, { store_name: TR }, { store_name: 'Централен офис' }],
     transport_orders: [], client_orders: [], loading_lists: [], loading_list_items: [], transfers: [], transfer_cargo: [] };
@@ -233,11 +241,12 @@ function env(user, settings) {
     return orig.apply(this, arguments);
   };
   w.open = function () { const tab = { location: { href: '' }, closed: false, close() { this.closed = true; } }; api.opened.push({ args: [].slice.call(arguments), tab: tab }); return tab; };
-  /* SheetJS: листовете се записват като масиви — сравнението е по съдържание. */
+  /* SheetJS: листовете се записват като масиви — проверката е по съдържание. */
   w.XLSX = { utils: { book_new: () => ({ sheets: [] }), aoa_to_sheet: a => ({ aoa: JSON.parse(JSON.stringify(a)) }),
     book_append_sheet: (wb, ws, name) => { wb.sheets.push({ name: name, aoa: ws.aoa, cols: ws['!cols'] || null }); } },
     writeFile: (wb, f) => { api.files.push({ name: f, sheets: wb.sheets }); } };
   h.api = api;
+  ALL.push(h);
   return h;
 }
 async function until(cond, ms) {
@@ -246,16 +255,21 @@ async function until(cond, ms) {
   try { return !!cond(); } catch (e) { return false; }
 }
 const restGets = (h, t) => h.calls.get.filter(u => u.indexOf('/rest/v1/' + t + '?') >= 0 || u.endsWith('/rest/v1/' + t));
+const noKasaRest = h => KASA_TABLES.every(t => restGets(h, t).length === 0);
+const kasaRestInfo = h => KASA_TABLES.map(t => t + ':' + restGets(h, t).length).filter(x => !/:0$/.test(x)).join(', ') || 'нула';
 const apiActs = (h, a) => h.api.calls.filter(c => c.action === a);
-const normDocs = s => s.replace(/<button data-(?:id|path)="[^"]*" onclick="(?:histPreviewDocById\(this\.dataset\.id\)|previewKasaDoc\(this\.dataset\.path\))"/g, '<button DOC');
-/* startApp не тече в harness-а — ключът се чете при първото kasaApiReady(), както в портала при вход. */
-const ready = h => h.w.kasaApiReady();
+const tail2 = rows => rows.map(r => String(r.id).slice(-2)).join();
+/* Очакваното се смята ОТ FIXTURES, независимо от кода на портала. */
+const exp = (t, f, order) => F[t].filter(f).sort(cmpBy(order));
+const inRange = (col, from, to) => r => r[col] >= from && r[col] <= to;
+const sumRaz = rows => Math.round(rows.reduce((s, r) => s + (Number(r.razlika) || 0), 0) * 100) / 100;
+const shorter = r => Math.round(((Number(r.new_sum) || 0) - (Number(r.returned_sum) || 0)) * 100) / 100 < 0;
+const ERR500 = { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } };
 
 /* История: отваря таба, попълва формата и търси; връща екрана, когато е готов. */
-async function histSearch(user, settings, f, opts) {
+async function histSearch(user, f, opts) {
   opts = opts || {};
-  const h = env(user, settings);
-  await ready(h);
+  const h = env(user);
   h.w.loadHistory();
   await until(() => !!h.doc.getElementById('h-from'));
   h.doc.getElementById('h-from').value = f.from;
@@ -271,75 +285,95 @@ async function histSearch(user, settings, f, opts) {
   await until(want);
   await until(() => false, opts.extra || 80);  /* закъснели добавки (секцията с документите) — краен срок, не условие */
   h.out = out() ? out().innerHTML : '';
+  h.txt = out() ? out().textContent : '';
   return h;
 }
 
 (async function main() {
   /* ─────────────────────────────────────────────────────────── */
-  section('1. История — търсене (R18–R20): същият екран по двата пътя');
+  section('1. История — търсене (R18–R20) през kasa-api');
   {
     const F1 = { from: D20, to: D1, type: 'all' };
-    const a = await histSearch(U.admin, undefined, F1);
-    const b = await histSearch(U.admin, 'all', F1);
-    ok('стар път: kasa_reports, kasa_storno, kasa_documents по REST; 0 заявки към kasa-api за търсенето',
-      restGets(a, 'kasa_reports').length >= 1 && restGets(a, 'kasa_storno').length >= 1 && restGets(a, 'kasa_documents').length >= 1 &&
-      !a.api.calls.some(c => c.action === 'range' && c.from === D20));
+    const b = await histSearch(U.admin, F1);
     const rngB = apiActs(b, 'range').filter(c => c.from === D20 && c.to === D1);
-    ok('нов път (ключ „all“): ЕДНА заявка range за reports+storno и една за documents, без store',
+    ok('ЕДНА заявка range за reports+storno и една за documents, без store',
       rngB.filter(c => c.kinds.join() === 'reports,storno').length === 1 && rngB.filter(c => c.kinds.join() === 'documents').length === 1 &&
       rngB.every(c => c.store === undefined), JSON.stringify(rngB.map(c => c.kinds)));
-    ok('нов път: 0 REST заявки към kasa_reports / kasa_storno / kasa_documents',
-      restGets(b, 'kasa_reports').length === 0 && restGets(b, 'kasa_storno').length === 0 && restGets(b, 'kasa_documents').length === 0,
-      String(restGets(b, 'kasa_reports').length + '/' + restGets(b, 'kasa_storno').length + '/' + restGets(b, 'kasa_documents').length));
-    ok('екранът е изрисуван (ПОС, сторно, документи)', /Прикачени документи \(3\)/.test(b.out) && /Лампа|123456/.test(b.out), b.out.length + ' знака');
-    ok('ЕКРАНЪТ Е СЪЩИЯТ по двата пътя (бутоните „Преглед“ — нормализирани)', normDocs(a.out) === normDocs(b.out) && a.out.length > 2000,
-      a.out.length + ' срещу ' + b.out.length);
-    ok('редът на ПОС отчетите в паметта е старият (date.desc,id.desc), не този на kasa-api',
-      JSON.stringify(a.w.histData.kasa.map(r => r.id)) === JSON.stringify(b.w.histData.kasa.map(r => r.id)) &&
-      b.w.histData.kasa[0].id === ID(9), b.w.histData.kasa.map(r => r.pos_number).join());
-    ok('сторното — същите редове и ред, с вложените артикули (STORNO_SELECT)',
-      JSON.stringify(a.w.histData.storno) === JSON.stringify(b.w.histData.storno) && b.w.histData.storno.length === 4 &&
-      b.w.histData.storno.find(r => r.id === ID(51)).kasa_storno_items.length === 2, b.w.histData.storno.map(r => r.id.slice(-2)).join());
-    const fa = normDocs(a.out).match(/⚠️|🔻|stornoFlag|по-малка/g), fb = normDocs(b.out).match(/⚠️|🔻|stornoFlag|по-малка/g);
-    ok('индикаторът за сторно (stornoIndicator от kasa.js) е същият', JSON.stringify(fa) === JSON.stringify(fb));
+    ok('0 REST заявки към касовите таблици', noKasaRest(b), kasaRestInfo(b));
+
+    const expRep = exp('kasa_reports', inRange('date', D20, D1), ['date.desc', 'id.desc']);
+    const apiOrder = exp('kasa_reports', inRange('date', D20, D1), KINDS.reports.o);
+    ok('(fixtures) редът на kasa-api се различава от реда на екрана — иначе проверката за пренареждане е празна',
+      tail2(expRep) !== tail2(apiOrder), tail2(expRep) + ' / ' + tail2(apiOrder));
+    ok('ПОС отчетите в паметта: всички 8 от периода, пренаредени date.desc,id.desc (не реда на kasa-api)',
+      tail2(b.w.histData.kasa) === tail2(expRep) && expRep.length === 8, tail2(b.w.histData.kasa));
+    ok('екранът: „' + expRep.length + ' ПОС отчета / –' + Math.abs(sumRaz(expRep)).toFixed(2) + ' EUR разлика“ (сбор от fixtures)',
+      b.txt.indexOf('ПОС отчета / –' + Math.abs(sumRaz(expRep)).toFixed(2) + ' EUR разлика') >= 0, sumRaz(expRep));
+    ok('екранът: касиерът на всеки от 8-те ПОС отчета (от fixtures)', expRep.every(r => b.txt.indexOf(r.cashier_name) >= 0),
+      expRep.filter(r => b.txt.indexOf(r.cashier_name) < 0).map(r => r.cashier_name).join(', '));
+
+    const expSt = exp('kasa_storno', inRange('storno_date', D20, D1), ['storno_date.desc', 'id.desc']);
+    ok('сторното в паметта: ' + expSt.length + ' реда, storno_date.desc,id.desc, с вложените артикули (STORNO_SELECT)',
+      tail2(b.w.histData.storno) === tail2(expSt) && b.w.histData.storno.find(r => r.id === ID(51)).kasa_storno_items.length === 2,
+      tail2(b.w.histData.storno) + ' / ' + tail2(expSt));
+    const nShort = expSt.filter(shorter).length;
+    ok('екранът: „Сторно бележки (' + expSt.length + ')“ и „⚠️ ' + nShort + ' с по-малка сума на новата покупка“ (stornoIndicator от kasa.js)',
+      b.txt.indexOf('Сторно бележки (' + expSt.length + ')') >= 0 && b.txt.indexOf('⚠️ ' + nShort + ' с по-малка сума на новата покупка') >= 0 && nShort === 3);
+    ok('екранът: артикулите на сторното (Лампа / 123456)', /Лампа|123456/.test(b.out));
+    const expDocs = exp('kasa_documents', inRange('date', D20, D1), KINDS.documents.o);
+    ok('документите: „Прикачени документи (' + expDocs.length + ')“ и всеки файл от fixtures',
+      b.txt.indexOf('Прикачени документи (' + expDocs.length + ')') >= 0 && expDocs.every(d => b.txt.indexOf(d.file_name) >= 0) && expDocs.length === 3);
 
     /* Един обект от падащото меню */
-    const F2 = { from: D20, to: D1, type: 'kasa', store: KR };
-    const c = await histSearch(U.admin, undefined, F2);
-    const d = await histSearch(U.admin, 'Кърджали, Раднево', F2);
-    ok('admin + обект Кърджали от менюто + ключ „Кърджали, Раднево“ → kasa-api със store=Кърджали',
-      apiActs(d, 'range').some(x => x.store === KR && x.kinds.join() === 'reports') && restGets(d, 'kasa_reports').length === 0);
-    ok('…и екранът е същият като по стария път', normDocs(c.out) === normDocs(d.out) && /Кърджали/.test(d.out) && !/Раднево/.test(d.w.histData.kasa.map(r => r.store_name).join()));
-    const e = await histSearch(U.admin, 'Кърджали, Раднево', { from: D20, to: D1, type: 'kasa', store: TR });
-    ok('admin + обект Троян (извън ключа) → стария път', restGets(e, 'kasa_reports').length >= 1 && !apiActs(e, 'range').some(x => x.from === D20));
-    const g = await histSearch(U.admin, 'Кърджали, Раднево', { from: D20, to: D1, type: 'kasa' });
-    ok('admin + „— Всички —“ при частичен ключ → стария път (обхватът „всички“ иска „all“)',
-      restGets(g, 'kasa_reports').length >= 1 && !apiActs(g, 'range').some(x => x.from === D20));
+    const d = await histSearch(U.admin, { from: D20, to: D1, type: 'kasa', store: KR });
+    const expKR = exp('kasa_reports', r => r.store_name === KR && inRange('date', D20, D1)(r), ['date.desc', 'id.desc']);
+    ok('admin + обект Кърджали от менюто → range със store=Кърджали, 0 REST',
+      apiActs(d, 'range').some(x => x.store === KR && x.kinds.join() === 'reports') && noKasaRest(d), kasaRestInfo(d));
+    ok('…редовете са точно тези на Кърджали (' + tail2(expKR) + '), документите — само z1.pdf',
+      tail2(d.w.histData.kasa) === tail2(expKR) && /z1\.pdf/.test(d.txt) && !/g\.jpg|t\.pdf/.test(d.txt), tail2(d.w.histData.kasa));
+    /* Троян — някога „извън ключа“ → стария път; ключът вече не се чете */
+    const e = await histSearch(U.admin, { from: D20, to: D1, type: 'kasa', store: TR });
+    const expTR = exp('kasa_reports', r => r.store_name === TR && inRange('date', D20, D1)(r), ['date.desc', 'id.desc']);
+    ok('admin + обект Троян (някога извън ключа) → kasa-api store=Троян, 0 REST към kasa_* / daily_turnover',
+      apiActs(e, 'range').some(x => x.store === TR && x.from === D20) && noKasaRest(e), kasaRestInfo(e));
+    ok('…редовете са на Троян (' + tail2(expTR) + '), включително върнатият отпреди 20 дни',
+      tail2(e.w.histData.kasa) === tail2(expTR) && expTR.every(r => e.txt.indexOf(r.cashier_name) >= 0) && !/Кърджали/.test(e.w.histData.kasa.map(r => r.store_name).join()));
+    /* „— Всички —“ — някога при частичен ключ → стария път */
+    const g = await histSearch(U.admin, { from: D20, to: D1, type: 'kasa' });
+    ok('admin + „— Всички —“ → kasa-api за целия обхват (без store), 0 REST',
+      apiActs(g, 'range').some(x => x.from === D20 && x.store === undefined) && noKasaRest(g), kasaRestInfo(g));
+    ok('…и трите обекта са на екрана', [KR, RD, TR].every(s => g.txt.indexOf(s) >= 0) && g.w.histData.kasa.length === 8);
 
-    /* accounting с assigned = [Кърджали] — обхватът е своят обект */
-    const p = await histSearch(U.accKR, undefined, { from: D20, to: D1, type: 'all' });
-    const q = await histSearch(U.accKR, 'Кърджали', { from: D20, to: D1, type: 'all' });
-    ok('accounting с assigned [Кърджали] + ключ „Кърджали“ → kasa-api за целия обхват (без store)',
-      apiActs(q, 'range').some(x => x.from === D20 && x.store === undefined) && restGets(q, 'kasa_reports').length === 0);
-    ok('…редовете са само на Кърджали и екранът е като по стария път (storeQ)',
-      q.w.histData.kasa.length > 0 && q.w.histData.kasa.every(r => r.store_name === KR) && normDocs(p.out) === normDocs(q.out));
+    /* accounting с assigned = [Кърджали] — сървърът реже до своя обект */
+    const q = await histSearch(U.accKR, { from: D20, to: D1, type: 'all' });
+    const expStKR = exp('kasa_storno', r => r.store_name === KR && inRange('storno_date', D20, D1)(r), ['storno_date.desc', 'id.desc']);
+    ok('accounting с assigned [Кърджали] → kasa-api за целия обхват (без store), 0 REST',
+      apiActs(q, 'range').some(x => x.from === D20 && x.store === undefined) && noKasaRest(q), kasaRestInfo(q));
+    ok('…ПОС и сторно — точно тези на Кърджали; Раднево и Троян ги няма на екрана',
+      tail2(q.w.histData.kasa) === tail2(expKR) && tail2(q.w.histData.storno) === tail2(expStKR) && !/Раднево|Троян/.test(q.txt),
+      tail2(q.w.histData.kasa) + ' | ' + tail2(q.w.histData.storno));
 
     /* Период над 400 дни през всички обекти → видима грешка, не празна таблица */
-    const t = await histSearch(U.admin, 'all', { from: dayOffset(-500), to: D1, type: 'kasa' }, { noDocs: true });
+    const t = await histSearch(U.admin, { from: dayOffset(-500), to: D1, type: 'kasa' }, { noDocs: true });
     ok('над 400 дни (всички обекти) → „Грешка при зареждане.“ + причината, не „няма записи“',
       /Грешка при зареждане\. Периодът е над 400 дни/.test(t.out), t.out.slice(0, 200));
+    ok('…и при грешката — 0 REST (няма тих резервен път)', noKasaRest(t), kasaRestInfo(t));
     /* Грешка от kasa-api при търсене */
-    const x = await histSearch(U.admin, 'all', { from: D20, to: D1, type: 'all' }, { fail: { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } }, noDocs: true });
+    const x = await histSearch(U.admin, { from: D20, to: D1, type: 'all' }, { fail: ERR500, noDocs: true });
     ok('грешка от kasa-api → съобщение с причината + червен toast; таблица с „0“ няма',
       /Грешка при зареждане\. Вътрешна грешка\./.test(x.out) && x.calls.toast.some(m => /не се заредиха: Вътрешна грешка/.test(m)) && !/<table/.test(x.out));
+    ok('…и 0 REST към касовите таблици', noKasaRest(x), kasaRestInfo(x));
   }
 
   /* ─────────────────────────────────────────────────────────── */
   section('2. История — „👁 Преглед“ (R22)');
   {
-    const b = await histSearch(U.admin, 'all', { from: D20, to: D1, type: 'kasa' });
+    const b = await histSearch(U.admin, { from: D20, to: D1, type: 'kasa' });
     const btns = Array.prototype.filter.call(b.doc.querySelectorAll('#h-results button'), x => /Преглед/.test(x.textContent));
-    ok('бутоните носят id на реда, не път', btns.length === 3 && btns.every(x => x.dataset.id && !x.dataset.path), String(btns.length));
+    ok('бутоните носят id на реда, не път — винаги histPreviewDocById', btns.length === 3 &&
+      btns.every(x => x.dataset.id && !x.dataset.path && x.getAttribute('onclick') === 'histPreviewDocById(this.dataset.id)'), String(btns.length));
+    ok('нито един бутон с data-path / previewKasaDoc; пътят на файла не е в DOM-а',
+      !/data-path=|previewKasaDoc/.test(b.out) && !F.kasa_documents.some(dd => b.out.indexOf(dd.file_url) >= 0));
     const before = b.calls.get.length;
     realClick(b.w, btns[0]);
     await until(() => b.api.opened.length > 0);
@@ -347,29 +381,26 @@ async function histSearch(user, settings, f, opts) {
     ok('клик → doc_url с document_id и нов раздел с подписания линк',
       du.length === 1 && du[0].document_id === btns[0].dataset.id && b.api.opened[0].args[0] === 'https://signed.example/' + btns[0].dataset.id);
     ok('нито заявка към /storage/v1/ (anon ключът не тръгва)', !b.calls.get.slice(before).some(u => /storage\/v1/.test(u)));
-    const a = await histSearch(U.admin, undefined, { from: D20, to: D1, type: 'kasa' });
-    const ab = Array.prototype.filter.call(a.doc.querySelectorAll('#h-results button'), x => /Преглед/.test(x.textContent));
-    ok('стар път: бутоните — с пътя (previewKasaDoc), както досега', ab.length === 3 && ab.every(x => x.dataset.path && /previewKasaDoc/.test(x.getAttribute('onclick'))));
     /* Грешка в секцията с документите → видимо съобщение */
-    const h = env(U.admin, 'all');
-    await ready(h);
+    const h = env(U.admin);
     h.w.loadHistory();
     await until(() => !!h.doc.getElementById('h-from'));
     h.doc.getElementById('h-from').value = D20; h.doc.getElementById('h-to').value = D1; h.doc.getElementById('h-type').value = 'kasa';
     h.w.runHistorySearch();
     await until(() => { const o = h.doc.getElementById('h-results'); return o && /<table/.test(o.innerHTML); });
-    h.api.fail = { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } };
+    h.api.fail = ERR500;
     /* renderHistoryResults пуска документите наново — този път kasa-api пада */
     h.w.renderHistoryResults();
     await until(() => !!h.doc.getElementById('h-docs-err'));
     ok('грешка при документите → „⚠️ Документите не се заредиха“, не липсваща секция', !!h.doc.getElementById('h-docs-err') &&
       /Вътрешна грешка/.test(h.doc.getElementById('h-docs-err').textContent));
+    ok('…и 0 REST към kasa_documents', noKasaRest(h), kasaRestInfo(h));
   }
 
   /* ─────────────────────────────────────────────────────────── */
   section('3. История — Excel (R21)');
-  async function excel(user, settings, f, fail) {
-    const h = await histSearch(user, settings, f);
+  async function excel(user, f, fail) {
+    const h = await histSearch(user, f);
     if (fail) h.api.fail = fail;
     const n0 = h.api.calls.length;
     h.w.exportKasaToExcel();
@@ -379,79 +410,108 @@ async function histSearch(user, settings, f, opts) {
   }
   {
     const F1 = { from: D20, to: D1, type: 'all' };
-    const a = await excel(U.admin, undefined, F1);
-    const b = await excel(U.admin, 'all', F1);
-    ok('стар път: файлът е създаден', a.api.files.length === 1, a.calls.toast.join(' | '));
-    ok('нов път: файлът е създаден', b.api.files.length === 1, b.calls.toast.join(' | '));
-    ok('нов път: storno; zoborot+glavna+documents в една заявка; reports с cols=denoms',
+    const b = await excel(U.admin, F1);
+    ok('файлът е създаден', b.api.files.length === 1, b.calls.toast.join(' | '));
+    ok('storno; zoborot+glavna+documents в една заявка; reports с cols=denoms',
       b.newCalls.some(c => c.action === 'range' && c.kinds.join() === 'storno') &&
       b.newCalls.some(c => c.action === 'range' && c.kinds.join() === 'zoborot,glavna,documents') &&
       b.newCalls.some(c => c.action === 'range' && c.kinds.join() === 'reports' && c.cols === 'denoms'),
       JSON.stringify(b.newCalls.map(c => [c.kinds, c.cols])));
-    ok('нов път: 0 REST заявки към касовите таблици за Excel-а',
-      ['kasa_reports', 'kasa_storno', 'kasa_zoborot', 'kasa_glavna', 'kasa_documents'].every(t => restGets(b, t).length === 0));
-    if (a.api.files.length && b.api.files.length) {
-      const sa = a.api.files[0], sb = b.api.files[0];
-      ok('същите листове в същия ред', JSON.stringify(sa.sheets.map(s => s.name)) === JSON.stringify(sb.sheets.map(s => s.name)), sb.sheets.map(s => s.name).join(', '));
-      ok('ВСЯКА клетка е същата (листовете по обекти, Сторно, Документи, Главна каса)', JSON.stringify(sa) === JSON.stringify(sb) && sa.sheets.length >= 3,
-        sa.sheets.map(s => s.name + ':' + s.aoa.length).join(', ') + ' / ' + sb.sheets.map(s => s.name + ':' + s.aoa.length).join(', '));
+    ok('0 REST заявки към касовите таблици за Excel-а', noKasaRest(b), kasaRestInfo(b));
+    if (b.api.files.length) {
+      const sh = name => (b.api.files[0].sheets.find(s => s.name === name) || { aoa: [] }).aoa;
+      const names = b.api.files[0].sheets.map(s => s.name);
+      ok('листовете: по един за обект + Обобщение + Сторно бележки + Документи',
+        [KR, RD, TR, 'Обобщение', 'Сторно бележки', 'Документи'].every(n => names.indexOf(n) >= 0), names.join(', '));
+      /* Сторно: storno_date.desc, store_name.asc, id.desc — изчислено от fixtures */
+      const expX = exp('kasa_storno', inRange('storno_date', D20, D1), ['storno_date.desc', 'store_name.asc', 'id.desc']);
+      const st = sh('Сторно бележки');
+      const body = st.slice(1, 1 + expX.length);
+      ok('„Сторно бележки“: редовете в реда storno_date.desc,store_name.asc,id.desc (дата + обект + суми от fixtures)',
+        JSON.stringify(body.map(r => [r[0], r[2], r[4], r[7]])) === JSON.stringify(expX.map(r => [r.storno_date, r.store_name, r.returned_sum, r.new_sum])),
+        JSON.stringify(body.map(r => [r[0], r[2], r[4], r[7]])));
+      const tot = st[st.length - 1] || [];
+      ok('„Сторно бележки“: ред ОБЩО — „' + expX.length + ' бележки“, „⚠️ ' + expX.filter(shorter).length + ' с по-малка сума“',
+        tot[0] === 'ОБЩО' && tot[1] === expX.length + ' бележки' && tot[8] === '⚠️ ' + expX.filter(shorter).length + ' с по-малка сума', JSON.stringify(tot));
+      const expD = exp('kasa_documents', inRange('date', D20, D1), KINDS.documents.o);
+      const dc = sh('Документи').slice(1);
+      ok('„Документи“: файловете в реда date.desc,store_name.asc (z1.pdf, g.jpg, t.pdf)',
+        dc.map(r => r[4]).join() === expD.map(r => r.file_name).join() && dc.length === 3, dc.map(r => r[4]).join());
+      /* Обобщение: брой и сбор на разликата по обект — от fixtures */
+      const sm = sh('Обобщение');
+      const expRows = [KR, RD, TR].map(s => { const rr = F.kasa_reports.filter(r => r.store_name === s && inRange('date', D20, D1)(r)); return [s, rr.length, sumRaz(rr)]; });
+      const got = [KR, RD, TR].map(s => { const r = sm.find(x => x[0] === s) || []; return [r[0], r[1], r[7]]; });
+      ok('„Обобщение“: ПОС отчети и разлика по обект = fixtures', JSON.stringify(got) === JSON.stringify(expRows), JSON.stringify(got) + ' / ' + JSON.stringify(expRows));
+      const all = F.kasa_reports.filter(inRange('date', D20, D1));
+      const so = sm.find(x => x[0] === 'ОБЩО') || [];
+      ok('„Обобщение“: ОБЩО ' + all.length + ' отчета, разлика ' + sumRaz(all), so[1] === all.length && so[7] === sumRaz(all), JSON.stringify(so));
     }
-    const c = await excel(U.admin, 'all', F1, { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } });
+    const c = await excel(U.admin, F1, ERR500);
     ok('грешка от kasa-api → файл НЯМА, toast „… Excel не е създаден.“', c.api.files.length === 0 &&
       c.calls.toast.some(m => /Вътрешна грешка\. Excel не е създаден\./.test(m)), c.calls.toast.join(' | '));
+    ok('…и 0 REST към касовите таблици', noKasaRest(c), kasaRestInfo(c));
   }
 
   /* ─────────────────────────────────────────────────────────── */
   section('4. Вечерен оборот (R23–R25)');
-  async function oborot(user, settings, fail) {
-    const h = env(user, settings);
-    await ready(h);
+  async function oborot(user, fail) {
+    const h = env(user);
     if (fail) h.api.fail = fail;
     h.w.kasaView = 'oborot';
     h.w.loadOborot();
     await until(() => { const m = h.doc.getElementById('mod-kasa'); return m && /Вечерен оборот|kasa-api-err/.test(m.innerHTML); });
     await until(() => false, 60);
     h.html = (h.doc.getElementById('mod-kasa') || {}).innerHTML || '';
+    h.txt = (h.doc.getElementById('mod-kasa') || {}).textContent || '';
     return h;
   }
   {
-    const a = await oborot(U.mgrKR, undefined);
-    const b = await oborot(U.mgrKR, 'Кърджали, Раднево');
+    const T0 = dayOffset(0);
+    const b = await oborot(U.mgrKR);
     const rb = apiActs(b, 'range');
-    ok('обект в ключа → kasa-api range oborot, store=Кърджали, от днес−29, без daily_turnover по REST',
-      rb.length === 1 && rb[0].kinds.join() === 'oborot' && rb[0].store === KR && rb[0].from === dayOffset(-29) && restGets(b, 'daily_turnover').length === 0,
+    ok('обектът → kasa-api range oborot, store=Кърджали, от днес−29 до 2099-12-31',
+      rb.length === 1 && rb[0].kinds.join() === 'oborot' && rb[0].store === KR && rb[0].from === dayOffset(-29) && rb[0].to === '2099-12-31',
       JSON.stringify(rb));
-    ok('стар път без ключ: daily_turnover по REST, 0 kasa-api', restGets(a, 'daily_turnover').length === 1 && apiActs(a, 'range').filter(c => c.kinds.join() === 'oborot').length === 0);
-    ok('изгледът на обекта е СЪЩИЯТ по двата пътя', a.html === b.html && a.html.length > 300, a.html.length + ' / ' + b.html.length);
-    ok('само днес: днешният запис е на екрана', /4[\s ]?321[,.]09|4321\.09/.test(b.w.document.getElementById('mod-kasa').textContent));
-    const txt = b.w.document.getElementById('mod-kasa').textContent;
-    ok('минали дни НЕ се показват (oborot-no-history) — нито едно минало число', PAST_OBOROT.every(m => txt.indexOf(m) < 0),
-      PAST_OBOROT.filter(m => txt.indexOf(m) >= 0).join(', '));
-    ok('30-те дни за средното са в паметта, със същите редове по двата пътя (без 40-дневния)',
-      JSON.stringify(a.w.oborotRecent) === JSON.stringify(b.w.oborotRecent) && b.w.oborotRecent.length === 3 && b.w.dtAvg30() === a.w.dtAvg30(),
-      b.w.oborotRecent.length + ' реда; средно ' + b.w.dtAvg30());
-    const c = await oborot(U.mgrKR, 'Раднево');
-    ok('обект извън ключа → стария път', restGets(c, 'daily_turnover').length === 1 && apiActs(c, 'range').length === 0);
-    const e = await oborot(U.mgrKR, 'all', { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } });
+    ok('0 REST към daily_turnover (и към kasa_*)', noKasaRest(b), kasaRestInfo(b));
+    ok('само днес: днешният запис (4321.09, „днешна-бележка“) е на екрана', /4[\s ]?321[,.]09/.test(b.txt) && /днешна-бележка/.test(b.html), b.txt.slice(0, 200));
+    ok('минали дни НЕ се показват (oborot-no-history) — нито едно минало число', PAST_OBOROT.every(m => b.txt.indexOf(m) < 0),
+      PAST_OBOROT.filter(m => b.txt.indexOf(m) >= 0).join(', '));
+    const exp30 = exp('daily_turnover', r => r.store_name === KR && r.date >= dayOffset(-29), KINDS.oborot.o);
+    const past = exp30.filter(r => r.date !== T0);
+    const avg = past.reduce((s, r) => s + r.total_turnover, 0) / past.length;
+    ok('30-те дни за средното в паметта: ' + tail2(exp30) + ' (без 40-дневния), средно ' + avg.toFixed(2) + ' без днешния',
+      tail2(b.w.oborotRecent) === tail2(exp30) && Math.abs(b.w.dtAvg30() - avg) < 1e-9 && exp30.length === 3,
+      tail2(b.w.oborotRecent) + '; средно ' + b.w.dtAvg30());
+    const e = await oborot(U.mgrKR, ERR500);
     ok('грешка → съобщение „Касовите данни не се заредиха“ в таба, НЕ празна форма за въвеждане',
-      !!e.doc.getElementById('kasa-api-err') && !e.doc.getElementById('dt-total') && !/dt-total/.test(e.html), e.html.slice(0, 160));
+      !!e.doc.getElementById('kasa-api-err') && !e.doc.getElementById('dt-total') && !/dt-total/.test(e.html) && /Вътрешна грешка/.test(e.txt), e.html.slice(0, 160));
+    ok('…и 0 REST (няма тих резервен път)', noKasaRest(e), kasaRestInfo(e));
 
     /* ЦО */
-    const ca = await oborot(U.admin, undefined);
-    const cb = await oborot(U.admin, 'all');
-    ok('ЦО admin + „all“ → range oborot за днешния ден, без store',
-      apiActs(cb, 'range').some(x => x.kinds.join() === 'oborot' && x.from === dayOffset(0) && x.to === dayOffset(0) && x.store === undefined) && restGets(cb, 'daily_turnover').length === 0);
-    ok('ЦО: справката е СЪЩАТА по двата пътя (трите обекта)', ca.html === cb.html && /777[.,]77|777\.77/.test(cb.w.document.getElementById('mod-kasa').textContent) &&
-      JSON.stringify(ca.w.oborotCORows) === JSON.stringify(cb.w.oborotCORows), ca.html.length + ' / ' + cb.html.length);
-    const cc = await oborot(U.admin, 'Кърджали, Раднево');
-    ok('ЦО admin при частичен ключ → стария път', restGets(cc, 'daily_turnover').length === 1 && apiActs(cc, 'range').length === 0);
-    const cd = await oborot(U.accKR, 'Кърджали');
-    ok('ЦО accounting с assigned [Кърджали] + ключ „Кърджали“ → СТАРИЯ път (старото четене е по цялата верига — kasa-api би дал само своите)',
-      restGets(cd, 'daily_turnover').length === 1 && apiActs(cd, 'range').length === 0 && cd.w.oborotCORows.length === 3);
+    const expCO = exp('daily_turnover', r => r.date === T0, KINDS.oborot.o);
+    const cb = await oborot(U.admin);
+    ok('ЦО admin → range oborot за днешния ден, без store; 0 REST',
+      apiActs(cb, 'range').some(x => x.kinds.join() === 'oborot' && x.from === T0 && x.to === T0 && x.store === undefined) && noKasaRest(cb), kasaRestInfo(cb));
+    ok('ЦО admin: справката — днешните записи на трите обекта (4321.09 / 777.77 / 333.33)',
+      tail2(cb.w.oborotCORows) === tail2(expCO) && expCO.length === 3 && ['4321[,.]09', '777[,.]77', '333[,.]33'].every(m => new RegExp(m).test(cb.txt.replace(/[\s ]/g, ''))),
+      tail2(cb.w.oborotCORows));
+    const ca = await oborot(U.acc);
+    ok('ЦО accounting без assigned → kasa-api без store, и трите обекта (сървърът дава всички)',
+      apiActs(ca, 'range').some(x => x.from === T0 && x.store === undefined) && tail2(ca.w.oborotCORows) === tail2(expCO) && noKasaRest(ca), kasaRestInfo(ca));
+    const cd = await oborot(U.accKR);
+    const expCOkr = expCO.filter(r => r.store_name === KR);
+    ok('ЦО accounting с assigned [Кърджали] → kasa-api (някога — старият път по цялата верига), 0 REST',
+      apiActs(cd, 'range').some(x => x.kinds.join() === 'oborot' && x.from === T0 && x.store === undefined) && noKasaRest(cd), kasaRestInfo(cd));
+    ok('…сървърът реже: в справката е само Кърджали (4321.09), без 777.77 / 333.33',
+      tail2(cd.w.oborotCORows) === tail2(expCOkr) && /4321[,.]09/.test(cd.txt.replace(/[\s ]/g, '')) && !/777[,.]77|333[,.]33/.test(cd.txt.replace(/[\s ]/g, '')),
+      tail2(cd.w.oborotCORows));
+    const cf = await oborot(U.admin, ERR500);
+    ok('ЦО: грешка → панелът „Касовите данни не се заредиха“, не празна справка; 0 REST',
+      !!cf.doc.getElementById('kasa-api-err') && /Вътрешна грешка/.test(cf.txt) && noKasaRest(cf), cf.html.slice(0, 160));
 
     /* R25 — корекция с нова дата */
-    async function edit(settings, newDate, fail) {
-      const h = await oborot(U.admin, settings);
+    async function edit(newDate, fail) {
+      const h = await oborot(U.admin);
       h.w.openOborotEdit(ID(64));
       await until(() => !!h.doc.getElementById('dt-ed-date'));
       h.doc.getElementById('dt-ed-date').value = newDate;
@@ -463,24 +523,24 @@ async function histSearch(user, settings, f, opts) {
       h.newApi = h.api.calls.slice(n0); h.newPatch = h.calls.patch.slice(p0);
       return h;
     }
-    const e1 = await edit('all', D1);
+    const e1 = await edit(D1);
     /* след успешен PATCH справката се презарежда (втори range за деня) — броим само проверката */
-    ok('свободна дата → проверката през kasa-api (store=Раднево, from=to=новата дата), после PATCH',
+    ok('свободна дата → проверката през kasa-api (store=Раднево, from=to=новата дата), после PATCH с новата дата',
       e1.newApi.length >= 1 && e1.newApi[0].store === RD && e1.newApi[0].from === D1 && e1.newApi[0].to === D1 && e1.newPatch.length === 1 &&
-      restGets(e1, 'daily_turnover').length === 0, JSON.stringify(e1.newApi) + ' patch=' + e1.newPatch.length);
+      e1.newPatch[0].body.date === D1 && noKasaRest(e1), JSON.stringify(e1.newApi) + ' patch=' + JSON.stringify(e1.newPatch.map(p => p.body)));
     F.daily_turnover.push({ id: ID(67), store_name: RD, date: D2, total_turnover: 1, cash_turnover: 1, card_turnover: 0, bank_turnover: 0, customers: 1, created_at: D2 + 'T17:00:00Z' });
-    const e2 = await edit('all', D2);
-    const e2old = await edit(undefined, D2);
-    ok('заета дата → „вече има подаден оборот“, PATCH НЯМА (и по двата пътя)',
-      e2.newPatch.length === 0 && e2.calls.toast.some(m => /вече има подаден/.test(m)) && e2old.newPatch.length === 0 && e2old.calls.toast.some(m => /вече има подаден/.test(m)));
+    const e2 = await edit(D2);
+    ok('заета дата → „вече има подаден оборот“, PATCH НЯМА',
+      e2.newPatch.length === 0 && e2.calls.toast.some(m => /вече има подаден/.test(m)) && e2.newApi.some(c => c.store === RD && c.from === D2));
     F.daily_turnover.pop();
-    const e3 = await edit('all', D1, { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } });
+    const e3 = await edit(D1, ERR500);
     ok('грешка при проверката → PATCH НЯМА, toast с причината, формата остава, бутонът се отключва',
       e3.newPatch.length === 0 && e3.calls.toast.some(m => /не се заредиха: Вътрешна грешка/.test(m)) && !!e3.doc.getElementById('dt-ed-date') && e3.w.oborotSubmitting === false);
+    ok('…и при грешката — 0 REST към daily_turnover', noKasaRest(e3), kasaRestInfo(e3));
   }
 
   /* ─────────────────────────────────────────────────────────── */
-  section('5. Отчети (R26–R27): същото съдържание по двата пътя');
+  section('5. Отчети (R26–R27) през report_rows');
   function daily(h, day, scope) {
     return new Promise(res => h.w.collectDailyKasaSection(res, day, scope, 5)).then(x => JSON.parse(JSON.stringify(x)));
   }
@@ -488,88 +548,122 @@ async function histSearch(user, settings, f, opts) {
     return new Promise(res => h.w.collectCrossModuleWeeklySummary(res, win, scope)).then(x => JSON.parse(JSON.stringify(x)));
   }
   const WIN = { from: D5, to: D1 };
+  /* Обобщението по статус — както в отчета, смятано от fixtures */
+  const bucket = rows => ({ total: rows.length, draft: rows.filter(r => r.status === 'draft').length,
+    returned: rows.filter(r => r.status === 'returned').length, confirmed: rows.filter(r => r.status === 'confirmed').length });
   {
-    const a = env(U.admin, undefined); await ready(a);
-    const b = env(U.admin, 'all'); await ready(b);
-    const da = await daily(a, D1, null), db = await daily(b, D1, null);
-    ok('дневна касова секция: стар път — REST kasa_reports/kasa_zoborot, 0 report_rows', restGets(a, 'kasa_reports').length >= 2 && apiActs(a, 'report_rows').length === 0);
+    const b = env(U.admin);
+    const db = await daily(b, D1, null);
     const rr = apiActs(b, 'report_rows');
-    ok('нов път: ЕДНА заявка report_rows daily_kasa с day, 0 REST към касата', rr.length === 1 && rr[0].kind === 'daily_kasa' && rr[0].day === D1 &&
-      restGets(b, 'kasa_reports').length === 0 && restGets(b, 'kasa_zoborot').length === 0, JSON.stringify(rr));
-    ok('дневната секция е СЪЩАТА (върнати, натрупани, над прага)', JSON.stringify(da) === JSON.stringify(db) && da.returned.length + da.returnedBacklog.length + da.overThreshold.length >= 3,
-      JSON.stringify(db).slice(0, 300));
-    const ca = await cross(a, WIN, null), cb = await cross(b, WIN, null);
+    ok('дневна касова секция: ЕДНА заявка report_rows daily_kasa с day, 0 REST към касата', rr.length === 1 && rr[0].kind === 'daily_kasa' && rr[0].day === D1 &&
+      noKasaRest(b), JSON.stringify(rr) + ' ' + kasaRestInfo(b));
+    /* Върнати на D1: ПОС № 1 от D2 (Липсва Z) и Равнението от D2 (Кърджали) */
+    ok('върнати днес: Кърджали — ПОС № 1 („Липсва Z“) и Равнение (разлика 4)',
+      JSON.stringify(db.returned.map(x => [x.store, x.type, x.razlika, x.return_reason]).sort()) ===
+      JSON.stringify([[KR, 'ПОС № 1', 0, 'Липсва Z'], [KR, 'Равнение', 4, 'Равнение']]), JSON.stringify(db.returned));
+    ok('натрупани от по-рано: Троян — 2 (ПОС + Равнение от ' + D20 + ')',
+      JSON.stringify(db.returnedBacklog) === JSON.stringify([{ store: TR, count: 2, oldestDate: D20 }]), JSON.stringify(db.returnedBacklog));
+    const expOver = F.kasa_reports.filter(r => r.date === D1 && r.status !== 'returned' && Math.abs(r.razlika) >= 5)
+      .map(r => [r.store_name, 'ПОС № ' + r.pos_number, r.razlika]).sort((x, y) => Math.abs(y[2]) - Math.abs(x[2]));
+    ok('над прага 5: ' + expOver.map(x => x[0] + ' ' + x[1] + ' ' + x[2]).join('; ') + ' (Равненията на D1 са под прага)',
+      JSON.stringify(db.overThreshold.map(x => [x.store, x.type, x.razlika])) === JSON.stringify(expOver) && expOver.length === 3,
+      JSON.stringify(db.overThreshold));
+
+    const cb = await cross(b, WIN, null);
     const rc = apiActs(b, 'report_rows').filter(c => c.kind === 'cross_kasa');
     ok('кросмодулна: ЕДНА report_rows cross_kasa с прозореца (from/to stamp и iso)', rc.length === 1 && rc[0].from_iso === D5 && rc[0].to_iso === D1 &&
       /^\d{4}-\d{2}-\d{2}T/.test(rc[0].from_stamp) && /^\d{4}-\d{2}-\d{2}T/.test(rc[0].to_stamp));
-    ok('кросмодулна: сторно / равнение / „по-малка нова сума“ — същите', JSON.stringify([ca.storno, ca.stornoShort, ca.zoborot, ca.partial]) ===
-      JSON.stringify([cb.storno, cb.stornoShort, cb.zoborot, cb.partial]), JSON.stringify(cb.storno) + ' ' + JSON.stringify(cb.stornoShort));
-    ok('кросмодулна: целият обект за писмото е същият', JSON.stringify(ca) === JSON.stringify(cb));
+    const W = b.w.reportCrossWindow(WIN);
+    const expStW = F.kasa_storno.filter(r => r.created_at >= W.fromStamp && r.created_at < W.toStamp);
+    const expZoW = F.kasa_zoborot.filter(r => r.date >= D5 && r.date <= D1);
+    const bs = bucket(expStW);
+    ok('кросмодулна: сторно по статус = fixtures ' + JSON.stringify(bs),
+      cb.storno.total === bs.total && cb.storno.draft === bs.draft && cb.storno.returned === bs.returned && cb.storno.confirmed === bs.confirmed && bs.total === 4,
+      JSON.stringify(cb.storno));
+    ok('кросмодулна: равнение по статус = fixtures ' + JSON.stringify(bucket(expZoW)), JSON.stringify(cb.zoborot) === JSON.stringify(bucket(expZoW)), JSON.stringify(cb.zoborot));
+    const expShort = F.kasa_storno.filter(r => r.storno_date >= D5 && r.storno_date <= D1 && shorter(r));
+    const shDiff = Math.round(expShort.reduce((s, r) => s + r.returned_sum - r.new_sum, 0) * 100) / 100;
+    ok('„по-малка нова сума“: ' + expShort.length + ' бележки, ' + shDiff + ' € — Кърджали 2, Троян 1',
+      cb.stornoShort && cb.stornoShort.total === expShort.length && cb.stornoShort.diff === shDiff &&
+      JSON.stringify(cb.stornoShort.byStore.map(g => [g.store, g.count])) === JSON.stringify([[KR, 2], [TR, 1]]), JSON.stringify(cb.stornoShort));
+    ok('без „Непълни данни“ при успех', Array.isArray(cb.partial) && cb.partial.length === 0, JSON.stringify(cb.partial));
     const today1 = await cross(b, null, null);
-    ok('„Днес“ (подвижен прозорец, без to) → cross_kasa без to_iso; същото като стария път',
-      apiActs(b, 'report_rows').some(c => c.kind === 'cross_kasa' && c.to_iso === null && c.to_stamp === null) &&
-      JSON.stringify(today1) === JSON.stringify(await cross(a, null, null)));
+    const W0 = b.w.reportCrossWindow(null);
+    ok('„Днес“ (подвижен прозорец, без to) → cross_kasa без to_iso / to_stamp',
+      apiActs(b, 'report_rows').some(c => c.kind === 'cross_kasa' && c.to_iso === null && c.to_stamp === null));
+    ok('„Днес“: сторно / равнение от последните 7 дни = fixtures; „по-малка сума“ няма (няма седмица)',
+      today1.storno.total === F.kasa_storno.filter(r => r.created_at >= W0.fromStamp).length &&
+      JSON.stringify(today1.zoborot) === JSON.stringify(bucket(F.kasa_zoborot.filter(r => r.date >= W0.fromISO))) && today1.stornoShort === null,
+      JSON.stringify([today1.storno, today1.zoborot]));
 
-    /* Кой минава по новия път */
-    const ct = env(U.ctrl, 'all'); await ready(ct);
+    /* Кой минава по новия път — всички; сървърът решава обхвата */
+    const ct = env(U.ctrl);
     const cc = await cross(ct, null, null);
-    ok('controlling + „all“ → report_rows (решение 4), същият резултат', apiActs(ct, 'report_rows').length === 1 && JSON.stringify(cc) === JSON.stringify(await cross(a, null, null)));
-    const ct2 = env(U.ctrl, 'Кърджали, Раднево'); await ready(ct2);
-    await cross(ct2, null, null);
-    ok('controlling при частичен ключ → стария път (обхватът за отчети е „всички“)', apiActs(ct2, 'report_rows').length === 0 && restGets(ct2, 'kasa_storno').length >= 1);
-    const ad2 = env(U.admin, 'Кърджали, Раднево'); await ready(ad2);
-    await daily(ad2, D1, null);
-    ok('admin („Тест до мен“) при частичен ключ → стария път', apiActs(ad2, 'report_rows').length === 0);
-    const rg = env(U.accKR, 'Кърджали'); await ready(rg);
-    const rgOld = env(U.accKR, undefined); await ready(rgOld);
-    const x1 = await cross(rg, null, [KR]), x0 = await cross(rgOld, null, [KR]);
-    /* rowsRead е брой ПРОЧЕТЕНИ редове преди среза по scope (диагностика, не
-       се рисува): старият път чете цялата верига, kasa-api — само обхвата. */
-    const noRead = x => { const c = JSON.parse(JSON.stringify(x)); delete c.rowsRead; return JSON.stringify(c); };
-    ok('регионален accounting [Кърджали] + ключ „Кърджали“, scope [Кърджали] → report_rows; същото като стария път',
-      apiActs(rg, 'report_rows').length === 1 && noRead(x1) === noRead(x0));
-    ok('…разликата е само rowsRead (прочетени преди среза), и то само за сторното',
-      x1.rowsRead.kasa_storno < x0.rowsRead.kasa_storno && JSON.stringify(Object.keys(x1.rowsRead)) === JSON.stringify(Object.keys(x0.rowsRead)),
-      JSON.stringify(x1.rowsRead) + ' / ' + JSON.stringify(x0.rowsRead));
-    ok('…и секцията в писмото (buildCrossModuleSectionHtml) е байт в байт същата',
-      rg.w.buildCrossModuleSectionHtml(x1, true) === rgOld.w.buildCrossModuleSectionHtml(x0, true));
-    const rg2 = env(U.accKR, 'Кърджали'); await ready(rg2);
-    await daily(rg2, D1, null);
-    ok('accounting с assigned, БЕЗ scope (цялата верига) → стария път — kasa-api би дал само своите',
-      apiActs(rg2, 'report_rows').length === 0 && restGets(rg2, 'kasa_reports').length >= 1);
-    const mg = env(U.mgrKR, 'all'); await ready(mg);
-    await daily(mg, D1, null);
-    ok('manager (без report_rows в kasa-api) → стария път дори при „all“', apiActs(mg, 'report_rows').length === 0);
+    ok('controlling → report_rows (решение 4), обхват „всички“: същите числа като от fixtures',
+      apiActs(ct, 'report_rows').length === 1 && JSON.stringify(cc.zoborot) === JSON.stringify(today1.zoborot) && cc.storno.total === today1.storno.total && noKasaRest(ct),
+      JSON.stringify([cc.storno, cc.zoborot]));
+    const rg = env(U.accKR);
+    const x1 = await cross(rg, null, [KR]);
+    const stKR = F.kasa_storno.filter(r => r.store_name === KR && r.created_at >= W0.fromStamp);
+    ok('регионален accounting [Кърджали], scope [Кърджали] → report_rows; сторно/равнение само на Кърджали',
+      apiActs(rg, 'report_rows').length === 1 && noKasaRest(rg) && x1.storno.total === stKR.length &&
+      JSON.stringify(x1.zoborot) === JSON.stringify(bucket(F.kasa_zoborot.filter(r => r.store_name === KR && r.date >= W0.fromISO))),
+      JSON.stringify([x1.storno, x1.zoborot]));
+    ok('…rowsRead.kasa_storno = прочетените от kasa-api (само Кърджали — сървърът реже)',
+      x1.rowsRead && x1.rowsRead.kasa_storno === stKR.length, JSON.stringify(x1.rowsRead));
+    const sec = rg.w.buildCrossModuleSectionHtml(x1, true);
+    ok('…секцията в писмото е изградена и не споменава Раднево / Троян', typeof sec === 'string' && sec.length > 100 && !/Раднево|Троян/.test(sec), sec.length + ' знака');
+    const rg2 = env(U.accKR);
+    const d2 = await daily(rg2, D1, null);
+    ok('accounting с assigned, БЕЗ scope → report_rows (някога — старият път по цялата верига), 0 REST',
+      apiActs(rg2, 'report_rows').length === 1 && noKasaRest(rg2), kasaRestInfo(rg2));
+    ok('…сървърът реже: в дневната секция са само редове на Кърджали',
+      d2.returned.concat(d2.overThreshold).concat(d2.returnedBacklog).every(x => x.store === KR) && d2.overThreshold.length === 2 && d2.returnedBacklog.length === 0,
+      JSON.stringify(d2));
+    const mg = env(U.mgrKR);
+    const dm = await daily(mg, D1, null);
+    ok('manager → report_rows се вика (някога — стария път), сървърът отказва 403',
+      apiActs(mg, 'report_rows').length === 1 && noKasaRest(mg), kasaRestInfo(mg));
+    ok('…резултатът е празен и има червен toast „… за отчета не се заредиха: Нямате достъп …“',
+      dm.returned.length === 0 && dm.overThreshold.length === 0 && dm.returnedBacklog.length === 0 &&
+      mg.calls.toast.filter(m => /за отчета не се заредиха: Нямате достъп/.test(m)).length === 1, mg.calls.toast.join(' | '));
 
     /* Грешка */
-    const f = env(U.admin, 'all'); await ready(f);
-    f.api.fail = { status: 500, body: { ok: false, reason: 'internal', message: 'Вътрешна грешка.' } };
+    const f = env(U.admin);
+    f.api.fail = ERR500;
     const cf = await cross(f, WIN, null);
     ok('грешка → „Непълни данни“ за сторното (cross.partial) + ЕДИН червен toast, а не тихи нули',
       cf.partial.some(p => p.table === 'kasa_storno') && cf.partial.some(p => p.table === 'kasa_storno_week') &&
       f.calls.toast.filter(m => /за отчета не се заредиха/.test(m)).length === 1, JSON.stringify(cf.partial) + ' ' + f.calls.toast.join(' | '));
-    ok('грешка: една заявка report_rows за целия колектор (не по една на стара заявка)', apiActs(f, 'report_rows').length === 1);
+    ok('грешка: една заявка report_rows за целия колектор; 0 REST към касата', apiActs(f, 'report_rows').length === 1 && noKasaRest(f), kasaRestInfo(f));
     const df = await daily(f, D1, null);
-    ok('дневна секция при грешка → празна, както при грешка на sbGet по стария път; toast', df.returned.length === 0 && df.overThreshold.length === 0 &&
+    ok('дневна секция при грешка → празна + toast', df.returned.length === 0 && df.overThreshold.length === 0 &&
       f.calls.toast.some(m => /за отчета не се заредиха/.test(m)));
-    ok('непозната заявка в колектора → reportKasaPart = null (тестът я хваща, не тръгва тихо по стария път)',
+    ok('непозната заявка в колектора → reportKasaPart = null (тестът я хваща, не тръгва тихо по REST)',
       f.w.reportKasaPart('daily_kasa', 'kasa_glavna', 'x=1') === null && f.w.reportKasaPart('cross_kasa', 'kasa_storno', 'created_at=gte.x') === 'storno');
   }
 
   /* ─────────────────────────────────────────────────────────── */
   section('6. Интеграция: шестте файла заедно, в реда от index.html');
   {
-    const h = env(U.admin, 'all');
-    await ready(h);
-    ['kasaApi', 'kasaApiOn', 'kasaRangeGet', 'kasaApiFailPanel', 'kasaApiCatch', 'kasaOpenDocById', 'stornoIndexItems', 'stornoIndicator',
+    const h = env(U.admin);
+    ['kasaApi', 'kasaApiRange', 'kasaRangeGet', 'kasaApiFailPanel', 'kasaApiCatch', 'kasaOpenDocById', 'stornoIndexItems', 'stornoIndicator',
       'runHistorySearch', 'exportKasaToExcel', 'histKasaSorter', 'histPreviewDocById', 'loadOborot', 'oborotRangeGet', 'submitOborotEdit',
-      'collectDailyKasaSection', 'collectCrossModuleWeeklySummary', 'reportKasaReader', 'reportKasaApiOn', 'showLoginBanner']
+      'collectDailyKasaSection', 'collectCrossModuleWeeklySummary', 'reportKasaReader', 'showLoginBanner']
       .forEach(f => ok('глобалната ' + f + ' е функция', typeof h.w[f] === 'function'));
-    ok('STORNO_SELECT (kasa.js) е низ — history.js го ползва за стария път', typeof h.w.STORNO_SELECT === 'string' && /kasa_storno_items/.test(h.w.STORNO_SELECT));
+    ['kasaApiOn', 'kasaApiReady', 'kasaApiLoadStores', 'kasaApiParseStores', 'reportKasaApiOn', 'previewKasaDoc', 'getSignedUrl', 'openKasaDoc']
+      .forEach(f => ok('махнатата в 3г ' + f + ' я няма', typeof h.w[f] === 'undefined'));
+    ok('STORNO_SELECT (kasa.js) е низ с вложените артикули', typeof h.w.STORNO_SELECT === 'string' && /kasa_storno_items/.test(h.w.STORNO_SELECT));
     const s = h.w.histKasaSorter(['date.desc', 'id.desc'])([{ date: null, id: 'b' }, { date: '2026-01-01', id: 'a' }, { date: '2026-01-02', id: 'c' }, { date: '2026-01-01', id: 'd' }]);
     ok('сортирането е като PostgREST: desc — NULL първи, после по дата, после id', s.map(x => x.id).join() === 'b,c,d,a', s.map(x => x.id).join());
     const s2 = h.w.histKasaSorter(['store_name.asc'])([{ store_name: null, i: 1 }, { store_name: 'Б', i: 2 }, { store_name: 'А', i: 3 }, { store_name: 'Б', i: 4 }]);
     ok('asc — NULL последен, стабилно при равни', s2.map(x => x.i).join() === '3,2,4,1', s2.map(x => x.i).join());
+    /* Обща проверка по всички среди от теста */
+    const allGets = [].concat.apply([], ALL.map(e => e.calls.get));
+    ok('във ВСИЧКИ ' + ALL.length + ' среди: 0 REST заявки към kasa_* / daily_turnover',
+      ALL.every(noKasaRest), ALL.map(kasaRestInfo).filter(x => x !== 'нула').join(' | '));
+    ok('…и нито една заявка не чете app_settings.kasa_api_stores (превключвателят не се чете)',
+      !allGets.some(u => /kasa_api_stores/.test(decodeURIComponent(u))), allGets.filter(u => /kasa_api_stores/.test(decodeURIComponent(u))).join(' '));
   }
 
   report();

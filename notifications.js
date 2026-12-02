@@ -188,16 +188,16 @@ function showLoginBanner(){
   if(td.length) html+='<div class="notif-card info"><div class="notif-icon">🔵</div><div class="notif-text"><div class="notif-title">'+td.length+' доставк'+(td.length===1?'а':'и')+' ДНЕС</div><div class="notif-sub">Заявки с дата на доставка за днес.</div></div><span class="notif-close" onclick="dismissCard(this)">✕</span></div>';
   if(oldOrders&&oldOrders.length) html+='<div class="notif-card warning"><div class="notif-icon">⏳</div><div class="notif-text"><div class="notif-title">'+oldOrders.length+' клиентска заявка за изпълнение над 5 дни!</div><div class="notif-sub">Заявките трябва да се изпълнят в рамките на 7-10 дни.</div></div><span class="notif-close" onclick="dismissCard(this)">✕</span></div>';
   if(tm.length) html+='<div class="notif-card warning"><div class="notif-icon">🟡</div><div class="notif-text"><div class="notif-title">'+tm.length+' доставк'+(tm.length===1?'а':'и')+' УТРЕ</div><div class="notif-sub">Подготви стоката навреме.</div></div><span class="notif-close" onclick="dismissCard(this)">✕</span></div>';
-  /* kasa-api (етап 1б-2): една заявка „banner“ за двете карти долу (R28 + R29),
-     когато превключвателят е включен; иначе — старите заявки. */
+  /* kasa-api (етап 1б-2): една заявка „banner“ за двете карти долу (R28 + R29).
+     От етап 3г (02.12.2026) — само тя, без старите заявки с публичния ключ. */
   var kasaBannerP=null;
   var kasaBanner=function(){ return kasaBannerP||(kasaBannerP=kasaApi('banner',{})); };
-  /* Върнати за корекция */
-  kasaApiReady().then(function(){
-    var own=currentUser.store_name;
-    if(!own||!kasaApiOn(own)) return sbGet('kasa_reports','store_name=eq.'+encodeURIComponent(currentUser.store_name)+'&status=eq.returned&select=return_reason,returned_by');
-    return kasaBanner().then(function(d){ return (d&&d.returned_reports)||[]; });
-  }).then(function(ret){
+  /* Върнати за корекция. Без обект няма „свой“ върнат отчет — функцията
+     връща празно, затова заявка не се праща (освен ако не тръгне за сторното). */
+  (currentUser.store_name
+    ? kasaBanner().then(function(d){ return (d&&d.returned_reports)||[]; })
+    : Promise.resolve([])
+  ).then(function(ret){
     if(Array.isArray(ret)&&ret.length){
       var r=ret[0];
       var el=document.getElementById('notif-banner');
@@ -213,26 +213,11 @@ function showLoginBanner(){
 
   /* Сторно бележки с разминаване (нова сума < върната) — само за admin/accounting,
      последните 30 дни, за да не се налага да влизат в История, за да разберат.
-     Двата пътя дават едно и също {count, by_store, read, partial}: старият го
-     смята тук от редовете, kasa-api — в функцията със същото stornoIndicator
-     (копие + синхронизиращ тест, решение 13). */
+     {count, by_store, read, partial} се смята в kasa-api със същото
+     stornoIndicator (копие + синхронизиращ тест, решение 13). При .partial
+     банерът НЕ мълчи — тишината би значила „няма разминаване“. */
   if(['admin','accounting'].indexOf(currentUser.role)>=0){
-    var stFrom=new Date();stFrom.setDate(stFrom.getDate()-30);
-    kasaApiReady().then(function(){
-      if(kasaApiOn()) return kasaBanner().then(function(d){ return (d&&d.storno_flagged)||null; });
-      /* sbGetAll + order=id.asc: 30 дни са над 1000 реда (2287 на 11.10.2026),
-         а PostgREST реже тихо. При .partial банерът НЕ мълчи — тишината би
-         значила „няма разминаване“, а това не е проверено. */
-      return sbGetAll('kasa_storno','storno_date=gte.'+localDateISO(stFrom)+'&select=store_name,returned_sum,new_sum,articles&order=id.asc').then(function(rows){
-        if(!Array.isArray(rows)) return null;
-        /* Правилото е САМО stornoIndicator (kasa.js) — изключва капаро/ваучер
-           (900001/900009), както История. Със собствено сравнение банерът казваше
-           52 при 47 в История за същия период (12.11.2026). */
-        var flagged=rows.filter(function(r){return stornoIndicator(r.returned_sum,r.new_sum,r.articles).flagged;});
-        var stores={};flagged.forEach(function(r){stores[r.store_name]=(stores[r.store_name]||0)+1;});
-        return {count:flagged.length,by_store:stores,read:rows.length,partial:!!rows.partial};
-      });
-    }).then(function(sf){
+    kasaBanner().then(function(d){ return (d&&d.storno_flagged)||null; }).then(function(sf){
       if(!sf) return;
       var partialNote=sf.partial?' &nbsp;·&nbsp; ⚠️ Непълни данни — прочетени '+sf.read+' реда':'';
       var el=document.getElementById('notif-banner');if(!el)return;

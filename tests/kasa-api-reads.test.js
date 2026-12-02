@@ -1,5 +1,11 @@
 /* Каса през kasa-api — етап 1б-2 (20.11.2026, сесия kasa-api-etap1b2).
 
+   ОТ ЕТАП 3г (02.12.2026, сесия kasa-etap3g): превключвателят kasa_api_stores
+   и старите заявки (резервният път с anon ключа) са махнати. Разделите
+   „Превключвател“ и „същият екран по двата пътя“ проверяват вече, че kasa-api
+   е единственият път, каквото и да има в app_settings, и съдържанието на
+   екрана срещу fixtures. Описанието по-долу е историята на 1б-2.
+
    Проектът: claude/kasa-api-dizajn.md. Превключвателят е
    app_settings.kasa_api_stores („all“ или имена със запетая); при него
    четенията R1–R17 (kasa.js, kasa-docs.js) и R28–R29 (notifications.js)
@@ -200,37 +206,27 @@ const normDocs = s => s.replace(/onclick="(kasaOpenDocById|openKasaDoc)\([^"]*\)
     const r = { api: apiActs(h, 'range').length > 0, rest: restGets(h, 'kasa_reports').length > 0, h: h };
     return r;
   }
+  /* 3г (02.12.2026): превключвателят kasa_api_stores и резервният път са
+     махнати — kasa-api е единственият път, каквото и да има в app_settings. */
   const CASES = [
-    ['ключ липсва', undefined, { kardzhali: 'rest', troyan: 'rest', admin: 'rest' }],
-    ['„Кърджали“', 'Кърджали', { kardzhali: 'api', troyan: 'rest', admin: 'rest' }],
-    ['„all“', 'all', { kardzhali: 'api', troyan: 'api', admin: 'api' }],
-    ['заявката за ключа пада', 'FAIL', { kardzhali: 'rest', troyan: 'rest', admin: 'rest' }],
-    ['празна стойност', '  ', { kardzhali: 'rest', troyan: 'rest', admin: 'rest' }]
+    ['ключ липсва', undefined], ['„Кърджали“', 'Кърджали'], ['„all“', 'all'],
+    ['заявката за app_settings пада', 'FAIL'], ['празна стойност', '  ']
   ];
-  for (const [label, val, exp] of CASES) {
+  for (const [label, val] of CASES) {
     for (const who of ['kardzhali', 'troyan', 'admin']) {
       const r = await pathFor(U[who], val);
       const got = r.api && !r.rest ? 'api' : (!r.api && r.rest ? 'rest' : 'двата/нито един');
-      ok(label + ': ' + who + ' → ' + exp[who], got === exp[who], got);
+      ok(label + ': ' + who + ' → api (ключът е без значение)', got === 'api', got);
     }
   }
   {
-    const r = await pathFor(U.admin, 'Кърджали, Раднево');
-    ok('admin при „Кърджали, Раднево“: един обект (детайл) — да, списъкът (целият обхват) — не',
-      r.h.w.kasaApiOn(KR) === true && r.h.w.kasaApiOn('Раднево') === true && r.h.w.kasaApiOn('Троян') === false && r.h.w.kasaApiOn() === false);
-    const acc = Object.assign({}, U.admin, { role: 'accounting', assigned_stores: [KR, 'Раднево'] });
-    const a = await pathFor(acc, 'Кърджали,Раднево');
-    ok('accounting с assigned [Кърджали, Раднево] → целият обхват е в списъка → kasa-api', a.h.w.kasaApiOn() === true);
-    const acc2 = Object.assign({}, acc, { assigned_stores: [KR, 'Троян'] });
-    const a2 = await pathFor(acc2, 'Кърджали,Раднево');
-    ok('accounting с assigned [Кърджали, Троян] → Троян не е в списъка → стария път', a2.h.w.kasaApiOn() === false);
-    const acc3 = Object.assign({}, acc, { assigned_stores: null });
-    const a3 = await pathFor(acc3, 'Кърджали,Раднево');
-    ok('accounting без assigned (обхват „всички“) → само при „all“', a3.h.w.kasaApiOn() === false);
-    const ns = await pathFor(U.kardzhali, 'all', { noSession: true });
-    ok('без пропуск (currentSession=null) → стария път', !ns.api && ns.rest);
-    const up = await pathFor(U.kardzhali, 'ALL');
-    ok('„ALL“ с главни букви = all', up.api && !up.rest);
+    const acc = Object.assign({}, U.admin, { role: 'accounting', assigned_stores: [KR, 'Троян'] });
+    const a = await pathFor(acc, undefined);
+    ok('accounting с assigned → kasa-api (обхвата го решава сървърът), без /rest/v1', a.api && !a.rest);
+    ok('kasaApiOn / kasaApiReady / kasaApiLoadStores ги няма', typeof a.h.w.kasaApiOn === 'undefined' && typeof a.h.w.kasaApiReady === 'undefined' && typeof a.h.w.kasaApiLoadStores === 'undefined');
+    ok('при старта няма заявка за app_settings.kasa_api_stores', !a.h.calls.get.some(u => /kasa_api_stores/.test(u)));
+    const ns = await pathFor(U.kardzhali, undefined, { noSession: true });
+    ok('без пропуск (currentSession=null) → пак kasa-api (сървърът дава 401 → модалът), не /rest/v1', ns.api && !ns.rest && (apiActs(ns.h, 'range')[0] || {}).session == null);
   }
   {
     const r = await pathFor(U.admin, 'all');
@@ -404,7 +400,7 @@ const normDocs = s => s.replace(/onclick="(kasaOpenDocById|openKasaDoc)\([^"]*\)
   }
 
   /* ─────────────────────────────────────────────────────────── */
-  section('3. Същият екран по двата пътя (R1, R12, R13, R28, R29)');
+  section('3. Каса, документи, сторно, банер — само през kasa-api (R1, R11–R13, R28, R29)');
   async function kasaScreen(settings) {
     const h = env(U.kardzhali, settings);
     h.w.kasaView = 'pos';
@@ -414,38 +410,38 @@ const normDocs = s => s.replace(/onclick="(kasaOpenDocById|openKasaDoc)\([^"]*\)
     await settle();
     return h;
   }
-  const oldK = await kasaScreen(undefined);
-  const newK = await kasaScreen(KR);
-  ok('стар път: kasa-api не е викан', oldK.api.calls.length === 0);
-  ok('нов път: нито една заявка към /rest/v1/kasa_*', newK.calls.get.filter(u => /\/rest\/v1\/kasa_/.test(u)).length === 0, newK.calls.get.filter(u => /kasa_/.test(u)));
-  ok('нов път: kasa-api range (R1) + day (R2, R13 — една заявка за деня)', apiActs(newK, 'range').length === 1 && apiActs(newK, 'day').length >= 1);
-  const oh = normDocs(oldK.doc.getElementById('mod-kasa').innerHTML), nh = normDocs(newK.doc.getElementById('mod-kasa').innerHTML);
-  ok('R1: Каса (ПОС) — екранът е същият (HTML, без onclick на „Виж“)', oh === nh && oh.length > 1000, [oh.length, nh.length]);
-  ok('R1: върнатият отчет се вижда и по новия път', /Върнат/.test(newK.doc.getElementById('mod-kasa').textContent));
-  const viewOld = oldK.doc.querySelectorAll('#docs-section-pos button'), viewNew = newK.doc.querySelectorAll('#docs-section-pos button');
-  ok('R13: документите — същите два, в същия ред (най-новият първи)', viewNew.length === 2 && viewOld.length === 2 &&
-    /doc-2/.test(viewNew[0].getAttribute('onclick')) && /pos_other_2/.test(viewOld[0].getAttribute('onclick')));
-  ok('R12: „Виж“ по новия път носи id, не пътя', /kasaOpenDocById\('doc-2'\)/.test(viewNew[0].getAttribute('onclick')));
+  /* 3г (02.12.2026): стария път го няма — сравнението „същият екран по двата
+     пътя“ (направено в 1б-2 и 1б-3 върху същите fixtures) е заменено с
+     проверка на съдържанието по единствения път. */
+  const newK = await kasaScreen(undefined);
+  ok('Каса: нито една заявка към /rest/v1/kasa_*', newK.calls.get.filter(u => /\/rest\/v1\/kasa_/.test(u)).length === 0, newK.calls.get.filter(u => /kasa_/.test(u)));
+  ok('kasa-api range (R1) + day (R2, R13 — една заявка за деня)', apiActs(newK, 'range').length === 1 && apiActs(newK, 'day').length >= 1);
+  const nh = newK.doc.getElementById('mod-kasa').textContent;
+  ok('R1: Каса (ПОС) — отчетите от range са на екрана', nh.length > 300 && /Касиер 1/.test(nh) && /Касиер 2/.test(nh), nh.slice(0, 200));
+  ok('R1: върнатият отчет се вижда', /Върнат/.test(nh));
+  const viewNew = newK.doc.querySelectorAll('#docs-section-pos button');
+  ok('R13: документите — двата, най-новият първи', viewNew.length === 2 && /doc-2/.test(viewNew[0].getAttribute('onclick')) && /doc-1/.test(viewNew[1].getAttribute('onclick')));
+  ok('R12: „Виж“ носи id, не пътя', /kasaOpenDocById\('doc-2'\)/.test(viewNew[0].getAttribute('onclick')));
   realClick(newK.w, viewNew[0]);
   await settle();
   ok('R12: клик → doc_url с id → нов раздел с подписания линк', apiActs(newK, 'doc_url').some(c => c.document_id === 'doc-2') &&
     newK.api.opened.some(o => o.args[0] === 'https://signed.example/doc-2'));
-  ok('R12: по новия път няма заявка към /storage/v1/', !newK.calls.post.some(p => /storage\/v1/.test(p.url)));
+  ok('R12: няма заявка към /storage/v1/', !newK.calls.post.some(p => /storage\/v1/.test(p.url)) && !newK.calls.get.some(u => /storage\/v1/.test(u)));
 
-  /* Глaвна каса, Равнение, Сторно по двата пътя */
+  /* Главна каса, Равнение, Сторно */
+  const MARK = { glavna: /Главна/, zoborot: /Равнение|Z/, storno: /Замяна|123456/ };
   for (const view of ['glavna', 'zoborot', 'storno']) {
-    oldK.w.kasaTab(view); newK.w.kasaTab(view);
+    newK.w.kasaTab(view);
     await settle(20);
-    const a = normDocs(oldK.doc.getElementById('mod-kasa').innerHTML), b = normDocs(newK.doc.getElementById('mod-kasa').innerHTML);
-    ok(view + ': екранът е същият по двата пътя', a === b && a.length > 500, [a.length, b.length]);
+    const b = newK.doc.getElementById('mod-kasa').textContent;
+    ok(view + ': екранът е изрисуван от kasa-api', b.length > 200 && MARK[view].test(b), b.slice(0, 160));
   }
-  ok('нов път след табовете: пак нула заявки към /rest/v1/kasa_*', newK.calls.get.filter(u => /\/rest\/v1\/kasa_/.test(u)).length === 0);
+  ok('след табовете: пак нула заявки към /rest/v1/kasa_*', newK.calls.get.filter(u => /\/rest\/v1\/kasa_/.test(u)).length === 0);
   /* R11 — редовете на сторно във формата */
   newK.w.openStornoForm('11111111-1111-4111-8111-111111111111');
-  oldK.w.openStornoForm('11111111-1111-4111-8111-111111111111');
   await settle();
-  ok('R11: storno_items през kasa-api', apiActs(newK, 'storno_items').length === 1 && JSON.stringify(newK.w.stornoFormReturned) === JSON.stringify(oldK.w.stornoFormReturned),
-    newK.w.stornoFormReturned);
+  ok('R11: storno_items през kasa-api, върнатият артикул е във формата', apiActs(newK, 'storno_items').length === 1 &&
+    newK.w.stornoFormReturned.length === 1 && newK.w.stornoFormReturned[0].sap_code === '123456', newK.w.stornoFormReturned);
 
   async function bannerText(user, settings) {
     const h = env(user, settings, { stornoAll: true });
@@ -454,14 +450,12 @@ const normDocs = s => s.replace(/onclick="(kasaOpenDocById|openKasaDoc)\([^"]*\)
     await settle(20);
     return { h: h, t: h.doc.getElementById('notif-banner').textContent };
   }
-  const bo = await bannerText(U.kardzhali, undefined), bn = await bannerText(U.kardzhali, KR);
-  ok('R28: банерът „върнат за корекция“ е същият по двата пътя', bo.t === bn.t && /върнат за корекция/.test(bn.t), bn.t.slice(0, 120));
-  ok('R28: по новия път — banner, без /rest/v1/kasa_reports', apiActs(bn.h, 'banner').length === 1 && restGets(bn.h, 'kasa_reports').length === 0);
-  const ao = await bannerText(U.admin, undefined), an = await bannerText(U.admin, 'all');
-  ok('R29: банерът за сторно (admin) е същият по двата пътя', ao.t === an.t && /2 сторно бележки/.test(an.t), an.t.slice(0, 160));
-  ok('R29: по новия път — ЕДНА заявка banner за двете карти, без /rest/v1/kasa_storno', apiActs(an.h, 'banner').length === 1 && restGets(an.h, 'kasa_storno').length === 0);
-  const ap = await bannerText(U.admin, KR);
-  ok('R29: admin при „Кърджали“ — сторно банерът е по стария път (обхватът е „всички“)', restGets(ap.h, 'kasa_storno').length === 1 && /2 сторно бележки/.test(ap.t));
+  const bn = await bannerText(U.kardzhali, undefined);
+  ok('R28: банерът „върнат за корекция“', /върнат за корекция/.test(bn.t), bn.t.slice(0, 120));
+  ok('R28: banner, без /rest/v1/kasa_reports', apiActs(bn.h, 'banner').length === 1 && restGets(bn.h, 'kasa_reports').length === 0);
+  const an = await bannerText(U.admin, undefined);
+  ok('R29: банерът за сторно (admin)', /2 сторно бележки/.test(an.t), an.t.slice(0, 160));
+  ok('R29: ЕДНА заявка banner за двете карти, без /rest/v1/kasa_storno', apiActs(an.h, 'banner').length === 1 && restGets(an.h, 'kasa_storno').length === 0);
 
   /* ─────────────────────────────────────────────────────────── */
   section('4. Грешка от kasa-api → видимо, никога празен списък');
@@ -517,13 +511,11 @@ const normDocs = s => s.replace(/onclick="(kasaOpenDocById|openKasaDoc)\([^"]*\)
     await settle(20);
     return { h: h, html: fw.html };
   }
-  const dOld = await detail(undefined), dNew = await detail(KR);
-  ok('детайл, стар път: прозорецът подписва сам с anon ключа (документирано, етап 2 го спира)', /eyJhbGci/.test(dOld.html) && /storage\/v1\/object\/sign/.test(dOld.html));
+  const dNew = await detail(undefined);
   ok('детайл, kasa-api: без anon ключ и без заявка към storage в прозореца', !/eyJhbGci/.test(dNew.html) && !/storage\/v1/.test(dNew.html) && /kasaOpenDocById/.test(dNew.html));
   ok('детайл, kasa-api: данните са от day (нула /rest/v1/kasa_*)', apiActs(dNew.h, 'day').length === 1 && dNew.h.calls.get.filter(u => /\/rest\/v1\/kasa_/.test(u)).length === 0);
   ok('детайл: „Виж“ носи id', /openKasaDocFromDetail\('doc-1'\)/.test(dNew.html));
-  ok('детайл: съдържанието (без скрипта и „Виж“) е същото по двата пътя',
-    normDocs(dOld.html.split('<script>')[0]).replace(/openKasaDocFromDetail\('[^']*'\)/g, 'X') === normDocs(dNew.html.split('<script>')[0]).replace(/openKasaDocFromDetail\('[^']*'\)/g, 'X'));
+  ok('детайл: съдържанието е от day — документът z1.pdf е в прозореца', /z1.pdf/.test(dNew.html), dNew.html.length);
   {
     /* Функцията в прозореца, изпълнена срещу основната страница като opener. */
     const src = dNew.h.w.kasaDocOpenerFn('openKasaDocFromDetail');
@@ -563,7 +555,7 @@ const normDocs = s => s.replace(/onclick="(kasaOpenDocById|openKasaDoc)\([^"]*\)
   {
     const h = env(U.admin, 'all');
     await settle();
-    ['kasaApi', 'kasaApiOn', 'kasaDayGet', 'kasaRangeGet', 'kasaOpenDocById', 'showLoginBanner', 'runHistorySearch', 'stornoIndicator', 'loadDailyOverview']
+    ['kasaApi', 'kasaDayGet', 'kasaRangeGet', 'kasaOpenDocById', 'showLoginBanner', 'runHistorySearch', 'stornoIndicator', 'loadDailyOverview']
       .forEach(f => ok('глобалната ' + f + ' е функция', typeof h.w[f] === 'function'));
     h.w.loadHistory();
     await until(() => { const c = h.doc.getElementById('daily-overview-content'); return !!c && /Кърджали/.test(c.textContent); });

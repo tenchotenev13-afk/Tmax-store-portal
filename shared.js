@@ -825,64 +825,20 @@ function storeQ(col){
   return '&'+col+'=in.('+stores.map(encodeURIComponent).join(',')+')';
 }
 
-/* ─── Каса през kasa-api (етап 1б-2, 20.11.2026) ─────────────────────────
-   Проектът: claude/kasa-api-dizajn.md (т.3.4, решения 11 и 12 в т.7). Само
-   ЧЕТЕНЕТО на касовите таблици; записите (W1–W23) не са тук.
+/* ─── Каса през kasa-api (етап 1б-2, 20.11.2026; етап 3г 02.12.2026) ───────
+   Проектът: claude/kasa-api-dizajn.md (т.3.4, решения 11 и 12 в т.7). Всяко
+   касово ЧЕТЕНЕ минава само през kasa-api; записите (W1–W23) — етап 3.
 
-   Превключвател: app_settings.kasa_api_stores — „all“ или имена със запетая.
-   Липсващ / празен ключ, паднала заявка за ключа или вход без пропуск →
-   стария път (sbGet). kasaApiOn(store):
-   - с обект (един ден на един обект, документ, банерът „върнат“) — обектът е
-     в списъка. Така admin в пилота минава през kasa-api за Кърджали и
-     Раднево (детайл, документ), без да му трябва „all“.
-   - без обект (четене през ЦЕЛИЯ обхват — списъкът в Каса, дневният преглед,
-     банерът за сторно) — ВСЕКИ обект от обхвата е в списъка. Обхватът е
-     този на kasa-api (resolveScope): admin — всички, винаги; accounting —
-     assigned_stores или всички; останалите — своя обект. Обхват „всички“
-     значи само при „all“ — иначе част от обектите тръгва по нов път, част по
-     стария, а една заявка не може да е и двете. */
-var kasaApiStores=null;      /* null = изключено; 'all'; или масив имена */
-var kasaApiStoresReady=null; /* обещанието на последното четене на ключа */
-var kasaApiStoresSeq=0;
-function kasaApiParseStores(v){
-  var s=v==null?'':String(v).trim();
-  if(!s) return null;
-  if(s.toLowerCase()==='all') return 'all';
-  var arr=s.split(',').map(function(x){return x.trim();}).filter(Boolean);
-  return arr.length?arr:null;
-}
-/* Чете се при всеки вход (startApp). Никога не отхвърля — провал = стария път. */
-function kasaApiLoadStores(){
-  var seq=++kasaApiStoresSeq;
-  kasaApiStores=null;
-  kasaApiStoresReady=sbGetOk('app_settings','key=eq.kasa_api_stores&select=key,value').then(function(r){
-    if(!r||!r.ok){
-      try{console.error('kasa_api_stores: '+((r&&r.error)||'няма отговор')+' — Каса по стария път');}catch(e){}
-      return null;
-    }
-    var row=r.rows.filter(function(x){return x&&x.key==='kasa_api_stores';})[0];
-    var val=kasaApiParseStores(row&&row.value);
-    if(seq===kasaApiStoresSeq) kasaApiStores=val;
-    return val;
-  }).catch(function(){ return null; });
-  return kasaApiStoresReady;
-}
-function kasaApiReady(){ return kasaApiStoresReady||kasaApiLoadStores(); }
+   Превключвателят app_settings.kasa_api_stores и резервният път с публичния
+   ключ (kasaApiOn / kasaApiReady) са махнати в етап 3г: след миграцията на
+   етап 2 (26.11) старият път можеше само да върне 401. Без пропуск kasa-api
+   връща 401 session_expired → модалът за повторен вход (kasaReauth). */
 /* Обхватът, както го смята kasa-api (handler.ts resolveScope): null = всички. */
 function kasaApiScopeStores(){
   if(!currentUser) return [];
   if(currentUser.role==='admin') return null;
   if(currentUser.role==='accounting'){ var a=assignedStores(); return a&&a.length?a:null; }
   return currentUser.store_name?[currentUser.store_name]:[];
-}
-function kasaApiOn(store){
-  var L=kasaApiStores;
-  if(!L||!currentUser||!currentSession) return false;
-  if(L==='all') return true;
-  if(store) return L.indexOf(store)>=0;
-  var sc=kasaApiScopeStores();
-  if(!sc||!sc.length) return false;
-  return sc.every(function(s){return L.indexOf(s)>=0;});
 }
 
 /* Една заявка към kasa-api: {ok, status, data}. Тялото се строи при всяко
@@ -2000,7 +1956,6 @@ function startApp(){
   document.getElementById('nav-name').textContent=currentUser.display_name||currentUser.email;
   document.getElementById('nav-store').textContent=isGlobal()?'Всички магазини':currentUser.store_name;
   setupTabsForRole();
-  kasaApiLoadStores(); /* Каса: kasa-api или стария път (пилот, 20.11.2026) */
   rolesPendingTodayDeepLink=false;
   rolesLoadRegional();
   if(typeof initTabDrag==='function')setTimeout(initTabDrag,200);

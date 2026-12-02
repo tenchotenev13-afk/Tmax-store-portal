@@ -18,6 +18,11 @@
      - articles махнато от select-а (мокът реже до select) — СЪБОРЕН (4 ❌)
    Неубити мутанти: няма. Базата преди кръга: exit 0.
 
+   От етап 3г (02.12.2026) банерът чете само през kasa-api (banner): броят се
+   смята на сървъра с копието на stornoIndicator; select-ът и мутантът за
+   articles вече не важат — тук harness-ът емулира banner със stornoIndicator
+   от kasa.js, а синхронът с копието е в kasa-api-storno-sync.test.js.
+
    Пускане:  node tests/storno-banner-count.test.js .
 */
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
@@ -86,8 +91,12 @@ const bannerText = h => h.doc.getElementById('notif-banner').textContent;
     var h = env(SIX);
     guard('showLoginBanner() не хвърля', function () { h.w.showLoginBanner(); });
     await ticks();
-    var g = h.p.urls.filter(function (u) { return u.indexOf('/kasa_storno?') >= 0; });
-    ok('заявката към kasa_storno носи articles в select', g.length && /select=[^&]*articles/.test(decodeURIComponent(g[0])), g[0]);
+    /* От 3г (02.12.2026) броят се смята в kasa-api (banner.storno_flagged, копие
+       на stornoIndicator — kasa-api-storno-sync.test.js); тук harness-ът го
+       емулира със същата stornoIndicator от kasa.js. */
+    var g = h.calls.kasaApi.filter(function (b) { return b && b.action === 'banner'; });
+    ok('банерът е през kasa-api banner, без /rest/v1/kasa_storno', g.length === 1 &&
+      !h.calls.get.some(function (u) { return /\/rest\/v1\/kasa_storno/.test(u) && !/via=kasa-api/.test(u); }), JSON.stringify(h.calls.kasaApi));
     var ban = bannerText(h);
     ok('картата казва „2 сторно бележки с по-малка сума“', ban.indexOf('2 сторно бележки с по-малка сума на новата покупка') >= 0, ban.slice(0, 400));
     ok('обектите: Шумен (1) и Карлово (1)', ban.indexOf('Шумен (1)') >= 0 && ban.indexOf('Карлово (1)') >= 0, ban.slice(0, 400));

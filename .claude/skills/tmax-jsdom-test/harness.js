@@ -152,7 +152,8 @@ function boot(opts) {
     scrollTo: [], scrollIntoView: [],
     notOk: [],       /* заявки, върнали ok:false — за "тихите" грешки */
     adminUsers: [],  /* телата към едж функцията admin-users (записите в users) */
-    notifyAdmin: []  /* телата към notify-admin (петте таблици „кой какво получава“) */
+    notifyAdmin: [], /* телата към notify-admin (петте таблици „кой какво получава“) */
+    kasaApi: []      /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
   };
 
   /* ── Браузърни неща, които jsdom няма ── */
@@ -303,6 +304,124 @@ function boot(opts) {
     return reply(200, { ok: true, count: 1 });
   }
 
+  /* Едж функцията kasa-api (етап 3г, 02.12.2026): касовите таблици вече не се
+     четат през /rest/v1 — резервният път с публичния ключ е махнат. Тук
+     функцията се ЕМУЛИРА като някогашните заявки, за да виждат тестовете
+     същото, което виждаха по стария път:
+       · всяко под-четене → calls.get (синтетичен URL
+         <SB_URL>/rest/v1/<таблица>?<филтри като в старата заявка>&via=kasa-api)
+         и отговор от opts.data[таблица] (масив или fn(url)) — без филтриране,
+         точно както GET по стария път;
+       · opts.fail.GET важи за тези URL-и → отговор {ok:false} със статуса;
+       · doc_url → {url:'https://signed.test/<id>'}; запис (storno_*) → ok.
+     Суровите тела — в calls.kasaApi. opts.kasaApi(body) → {status, body}
+     подменя отговора изцяло. Тестовете, които подменят w.fetch след boot
+     (kasa-api-reads*), минават пред тази емулация. */
+  function kasaApiReply(b) {
+    const reply = (st, body) => ({
+      ok: st < 400, status: st,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body))
+    });
+    const custom = typeof opts.kasaApi === 'function' ? opts.kasaApi(b) : null;
+    if (custom) {
+      const st = custom.status || 200;
+      if (st >= 400) calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: st });
+      return reply(st, custom.body === undefined ? { ok: st < 400 } : custom.body);
+    }
+    b = b || {};
+    const SB = w.SB_URL || '';
+    const enc = v => encodeURIComponent(String(v));
+    let failed = null;
+    const read = (table, q) => {
+      const url = SB + '/rest/v1/' + table + '?' + q + (q ? '&' : '') + 'via=kasa-api';
+      calls.get.push(url);
+      const f = failureFor('GET', url);
+      if (f) { calls.notOk.push({ method: 'GET', url, status: f.status }); if (!failed) failed = f; return []; }
+      let rows = data[table];
+      if (typeof rows === 'function') rows = rows(url);
+      rows = rows ? JSON.parse(JSON.stringify(rows)) : [];
+      return Array.isArray(rows) ? rows : [];
+    };
+    const user = w.currentUser || {};
+    const DAY = { reports: 'kasa_reports', glavna: 'kasa_glavna', zoborot: 'kasa_zoborot', documents: 'kasa_documents' };
+    const RANGE = { reports: ['kasa_reports', 'date'], glavna: ['kasa_glavna', 'date'], zoborot: ['kasa_zoborot', 'date'],
+      documents: ['kasa_documents', 'date'], storno: ['kasa_storno', 'storno_date'], oborot: ['daily_turnover', 'date'] };
+    let out;
+    switch (b.action) {
+      case 'day': {
+        const st = b.store === undefined ? user.store_name : b.store;
+        out = { store: st, date: b.date };
+        Object.keys(DAY).forEach(k => { out[k] = read(DAY[k], 'store_name=eq.' + enc(st) + '&date=eq.' + b.date); });
+        break;
+      }
+      case 'range': {
+        out = { from: b.from, to: b.to, kinds: {} };
+        (b.kinds || []).forEach(k => {
+          const d = RANGE[k]; if (!d) return;
+          const q = d[1] + '=gte.' + b.from + '&' + d[1] + '=lte.' + b.to +
+            (b.store ? '&store_name=eq.' + enc(b.store) : '') + (b.include_returned ? '&include_returned=1' : '') +
+            (b.cols ? '&cols=' + b.cols : '');
+          out.kinds[k] = { rows: read(d[0], q), partial: false };
+        });
+        break;
+      }
+      case 'storno_items':
+        out = { storno_id: b.storno_id, items: read('kasa_storno_items', 'storno_id=eq.' + b.storno_id + '&order=kind.asc,line_no.asc') };
+        break;
+      case 'banner': {
+        out = { returned_reports: user.store_name ? read('kasa_reports', 'store_name=eq.' + enc(user.store_name) + '&status=eq.returned') : [] };
+        if (user.role === 'admin' || user.role === 'accounting') {
+          const from = new Date(); from.setDate(from.getDate() - 30);
+          const rows = read('kasa_storno', 'storno_date=gte.' + from.toISOString().slice(0, 10));
+          const by = {}; let count = 0;
+          rows.forEach(r => {
+            if (typeof w.stornoIndicator === 'function' && w.stornoIndicator(r.returned_sum, r.new_sum, r.articles).flagged) {
+              count++; by[r.store_name] = (by[r.store_name] || 0) + 1;
+            }
+          });
+          out.storno_flagged = { count, by_store: by, read: rows.length, partial: false };
+        }
+        break;
+      }
+      case 'report_rows':
+        if (b.kind === 'daily_kasa') {
+          const retZ = read('kasa_zoborot', 'status=eq.returned&select=store_name,date,razlika,status,return_reason,returned_at');
+          const dates = Array.from(new Set(retZ.map(r => r.date).filter(Boolean))).sort();
+          out = { kind: 'daily_kasa', day: b.day,
+            returned_reports: read('kasa_reports', 'status=eq.returned&select=store_name,date,pos_number,razlika,status,return_reason,returned_at'),
+            returned_zoborot: retZ,
+            fix_reports: dates.length ? read('kasa_reports', 'date=in.(' + dates.join(',') + ')&select=store_name,date,status') : [],
+            day_reports: read('kasa_reports', 'date=eq.' + b.day + '&select=store_name,date,pos_number,razlika,status'),
+            day_zoborot: read('kasa_zoborot', 'date=eq.' + b.day + '&select=store_name,date,razlika,status') };
+        } else {
+          const upS = b.to_stamp ? '&created_at=lt.' + b.to_stamp : '';
+          const upD = b.to_iso ? '&date=lte.' + b.to_iso : '';
+          out = { kind: 'cross_kasa',
+            storno: read('kasa_storno', 'created_at=gte.' + b.from_stamp + upS + '&select=store_name,status&order=id.asc'),
+            zoborot: read('kasa_zoborot', 'date=gte.' + b.from_iso + upD + '&select=store_name,status'),
+            storno_week: b.to_iso ? read('kasa_storno', 'storno_date=gte.' + b.from_iso + '&storno_date=lte.' + b.to_iso) : [] };
+        }
+        break;
+      case 'doc_url':
+        out = { url: 'https://signed.test/' + b.document_id, expires_in: 300, file_name: null };
+        break;
+      case 'storno_items_save':
+        out = { storno_id: b.storno_id, removed: 0, added: (b.items || []).length };
+        break;
+      case 'storno_delete':
+        out = { id: b.id, deleted: 1 };
+        break;
+      default:
+        return reply(400, { ok: false, reason: 'bad_action', message: 'Непознато действие.' });
+    }
+    if (failed) {
+      calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: failed.status });
+      return reply(failed.status, { ok: false, reason: 'internal', message: (failed.body && failed.body.message) || 'Вътрешна грешка.' });
+    }
+    return reply(200, Object.assign({ ok: true }, out));
+  }
+
   w.fetch = function (url, init) {
     init = init || {};
     const method = (init.method || 'GET').toUpperCase();
@@ -312,6 +431,13 @@ function boot(opts) {
       try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
       calls.notifyAdmin.push(parsed);
       return Promise.resolve(notifyAdminReply(parsed));
+    }
+
+    if (String(url).indexOf('/functions/v1/kasa-api') >= 0) {
+      let parsed = null;
+      try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
+      calls.kasaApi.push(parsed);
+      return Promise.resolve(kasaApiReply(parsed));
     }
 
     if (String(url).indexOf('/functions/v1/admin-users') >= 0) {

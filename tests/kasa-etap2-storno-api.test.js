@@ -49,7 +49,7 @@ function env(opts) {
     user: Object.assign({}, USER),
     confirm: opts.confirm,
     data: {
-      app_settings: [{ key: 'kasa_api_stores', value: 'all' }],
+      app_settings: [],
       kasa_reports: [], kasa_glavna: [], kasa_zoborot: [], kasa_documents: [], kasa_storno: STORNO.slice(),
       kasa_storno_items: ITEMS.slice(), daily_turnover: [], stores: [{ name: KR }],
       transport_orders: [], client_orders: [], loading_lists: [], loading_list_items: [], transfers: [], transfer_cargo: []

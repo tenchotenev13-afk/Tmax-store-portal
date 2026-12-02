@@ -247,10 +247,12 @@ function withoutChecklistTable(newHtml, oldHtml, tbl) {
     const byStorno = h.calls.get.filter(u => u.indexOf('/kasa_storno') >= 0 && u.indexOf('storno_date=') >= 0);
     ok('една заявка по storno_date за седмицата', byStorno.length === 1 &&
       byStorno[0].indexOf('storno_date=gte.2026-09-07') >= 0 && byStorno[0].indexOf('storno_date=lte.2026-09-13') >= 0, byStorno.join(' | '));
-    ok('select носи new_sum, articles, reason, store_comment, status',
-      /* (&|$), не $: от 12.10.2026 заявката е през reportGetAll и след select
-         идват &order=id.asc&limit=1000&offset=0 (report-cross-get-all). */
-      /select=store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status(&|$)/.test(byStorno[0] || ''), byStorno[0]);
+    /* От етап 3г (02.12.2026) заявката е kasa-api report_rows (cross_kasa) —
+       select-ът е на сървъра (handler.ts, storno_week). */
+    ok('select носи new_sum, articles, reason, store_comment, status (handler.ts, storno_week)',
+      fs.readFileSync(path.join(process.argv[2] || '.', 'supabase/functions/kasa-api/handler.ts'), 'utf8')
+        .indexOf('select: "store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status", gte: ["storno_date", fromIso]') >= 0);
+    ok('…през kasa-api report_rows cross_kasa с from_iso/to_iso на седмицата', h.calls.kasaApi.some(x => x && x.action === 'report_rows' && x.kind === 'cross_kasa' && x.from_iso === '2026-09-07' && x.to_iso === '2026-09-13'), JSON.stringify(h.calls.kasaApi));
     ok('storno_small_threshold не се чете', !h.calls.get.some(u => decodeURIComponent(u).indexOf('storno_small_threshold') >= 0));
     h.close();
   }

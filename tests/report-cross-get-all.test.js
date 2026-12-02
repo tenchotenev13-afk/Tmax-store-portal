@@ -17,6 +17,11 @@
      - махнат reportPartialHtml(…'kasa_storno'…) от секцията     — СЪБОРЕН (2 ❌)
    Неубити мутанти: няма. Базата преди кръга: exit 0.
 
+   От етап 3г (02.12.2026) двете заявки към kasa_storno в браузъра са през
+   kasa-api report_rows (страниците — на сървъра); тук проверяваме, че всички
+   1001 стигат и че грешка от kasa-api дава червените редове. Раздел 3 (едж
+   копието на send-scheduled-report) е непроменен.
+
    Пускане:  node tests/report-cross-get-all.test.js .
 */
 const fs = require('fs');
@@ -56,6 +61,7 @@ function capped(all, seen) {
   return function (url) {
     seen.push(url);
     const u = decodeURIComponent(String(url));
+    if (u.indexOf('via=kasa-api') >= 0) return all.slice(); /* kasa-api: сървърът е прочел всички страници */
     const off = +((u.match(/[?&]offset=(\d+)/) || [])[1] || 0);
     const lim = +((u.match(/[?&]limit=(\d+)/) || [])[1] || 1000);
     return all.slice(off, off + Math.min(lim, 1000));
@@ -73,6 +79,7 @@ function env(failOn) {
       const u = decodeURIComponent(String(url));
       const off = +((u.match(/[?&]offset=(\d+)/) || [])[1] || -1);
       if (u.indexOf('/stock_returns?') >= 0 && failOn.stock_returns === off) return true;
+      if (u.indexOf('/kasa_storno?') >= 0 && failOn.kasaApi) return { status: 500, body: { message: 'boom' } };
       if (u.indexOf('/kasa_storno?') >= 0 && u.indexOf('created_at=gte') >= 0 && failOn.created_at === off) return true;
       if (u.indexOf('/kasa_storno?') >= 0 && u.indexOf('storno_date=gte') >= 0 && failOn.storno_date === off) return true;
       return null;
@@ -109,10 +116,11 @@ const collect = (h, win) => new Promise(res => h.w.collectCrossModuleWeeklySumma
     const sr = h.seen.stock_returns, ks = h.seen.kasa_storno;
     ok('stock_returns: две страници, order=id.asc, limit=1000',
        sr.length === 2 && sr.every(u => /order=id\.asc/.test(u) && /limit=1000/.test(u)) && /offset=1000/.test(sr[1]), sr.join(' | '));
-    const ksC = ks.filter(u => decodeURIComponent(u).indexOf('created_at=gte') >= 0);
-    const ksW = ks.filter(u => decodeURIComponent(u).indexOf('storno_date=gte') >= 0);
-    ok('kasa_storno (created_at): две страници с order=id.asc', ksC.length === 2 && ksC.every(u => /order=id\.asc/.test(u)), ksC.join(' | '));
-    ok('kasa_storno (storno_date): две страници с order=id.asc', ksW.length === 2 && ksW.every(u => /order=id\.asc/.test(u)), ksW.join(' | '));
+    /* kasa_storno — от етап 3г (02.12.2026) само през kasa-api report_rows
+       (страниците са на сървъра); в браузъра — нула /rest/v1/kasa_storno. */
+    const rr2 = h.calls.kasaApi.filter(b => b && b.action === 'report_rows' && b.kind === 'cross_kasa');
+    ok('kasa_storno (двете заявки): ЕДНА заявка kasa-api report_rows cross_kasa', rr2.length === 1, JSON.stringify(h.calls.kasaApi));
+    ok('…и нула /rest/v1/kasa_storno извън kasa-api', ks.every(u => /via=kasa-api/.test(u)), ks.join(' | '));
 
     const html = h.w.buildCrossModuleSectionHtml(c, false);
     ok('без червен ред „Непълни данни“', html.indexOf('Непълни данни') < 0);
@@ -122,9 +130,7 @@ const collect = (h, win) => new Promise(res => h.w.collectCrossModuleWeeklySumma
   section('2. Провалена страница → червен ред с името на таблицата');
   {
     for (const [key, fail, tableName] of [
-      ['stock_returns', { stock_returns: 1000 }, 'stock_returns'],
-      ['created_at', { created_at: 1000 }, 'kasa_storno'],
-      ['storno_date', { storno_date: 1000 }, 'kasa_storno_week']
+      ['stock_returns', { stock_returns: 1000 }, 'stock_returns']
     ]) {
       const h = env(fail);
       const c = await collect(h, WIN);
@@ -134,6 +140,22 @@ const collect = (h, win) => new Promise(res => h.w.collectCrossModuleWeeklySumma
       const html = h.w.buildCrossModuleSectionHtml(c, false);
       ok(key + ' → червен ред „Непълни данни … (' + tableName + ')“ в секцията',
          html.indexOf('⚠️ Непълни данни — прочетени 1000 реда, четенето прекъсна (' + tableName + ')') >= 0);
+      h.close();
+    }
+
+    /* kasa_storno (двете заявки) — от 3г през една заявка report_rows: грешка
+       от kasa-api → и двете са непълни (0 реда), червен ред за всяка и toast. */
+    {
+      const h = env({ kasaApi: true });
+      const c = await collect(h, WIN);
+      const pc = (c.partial || []).filter(x => x.table === 'kasa_storno')[0];
+      const pw = (c.partial || []).filter(x => x.table === 'kasa_storno_week')[0];
+      ok('kasa-api пада → partial kasa_storno и kasa_storno_week (0 реда)', !!pc && pc.rows === 0 && !!pw && pw.rows === 0, JSON.stringify(c.partial));
+      const html = h.w.buildCrossModuleSectionHtml(c, false);
+      ok('…червен ред „Непълни данни“ за двете в секцията',
+         html.indexOf('⚠️ Непълни данни — прочетени 0 реда, четенето прекъсна (kasa_storno)') >= 0 &&
+         html.indexOf('⚠️ Непълни данни — прочетени 0 реда, четенето прекъсна (kasa_storno_week)') >= 0);
+      ok('…и toast „Касовите данни за отчета не се заредиха“', h.calls.toast.some(t => t.indexOf('Касовите данни за отчета не се заредиха') >= 0), h.calls.toast.join(' | '));
       h.close();
     }
 

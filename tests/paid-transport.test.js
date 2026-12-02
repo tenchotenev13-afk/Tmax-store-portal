@@ -99,6 +99,11 @@ function boot(opts) {
     }
     const failThis = opts.failPostTransport && method === 'POST' && /\/transport_orders/.test(url);
     let created = null;
+    /* Касовите четения (дневният преглед в history.js) са POST към kasa-api
+       от етап 3г (02.12.2026) — четене, не запис; не влизат в calls.post. */
+    if (method === 'POST' && /\/functions\/v1\/kasa-api/.test(url)) {
+      return Promise.resolve({ ok: false, status: 503, json: () => Promise.resolve({ ok: false, reason: 'internal', message: 'няма в теста' }), text: () => Promise.resolve('') });
+    }
     if (method === 'POST') {
       const parsed = JSON.parse(init.body);
       calls.post.push({ url, body: parsed });

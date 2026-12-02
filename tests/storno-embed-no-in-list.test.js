@@ -17,6 +17,7 @@
    Пускане:  node tests/storno-embed-no-in-list.test.js .
 */
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
+const HANDLER = require('fs').readFileSync(require('path').join(process.argv[2] || '.', 'supabase/functions/kasa-api/handler.ts'), 'utf8');
 const { boot, ok, section, report, guard, ticks } = H;
 
 /* Родителски запис ТАКА, КАКТО го връща PostgREST с embedding — редовете са
@@ -106,10 +107,12 @@ function setPeriod(h) {
     const p = parentGets(h);
     if (ok('точно една заявка към kasa_storno', p.length === 1, 'реално: ' + p.length)) {
       const u = decodeURIComponent(p[0]);
-      ok('заявката носи embedding на редовете',
-         u.indexOf('select=*,kasa_storno_items(kind,sap_code,article_name,line_no)') >= 0, u);
-      ok('вложеното сортиране е отделен параметър',
-         u.indexOf('kasa_storno_items.order=kind.asc,line_no.asc') >= 0, u);
+      /* От етап 3г (02.12.2026) заявката е kasa-api range; select-ът с
+         вграждането и вложеното сортиране са на сървъра (handler.ts, RANGE.storno). */
+      ok('заявката е kasa-api range с kinds [storno]', u.indexOf('via=kasa-api') >= 0 &&
+         h.calls.kasaApi.some(b => b && b.action === 'range' && (b.kinds || []).indexOf('storno') >= 0), u);
+      ok('сървърът вгражда редовете и ги сортира отделно (handler.ts)', HANDLER.indexOf('select: "*,kasa_storno_items(kind,sap_code,article_name,line_no)"') >= 0 &&
+         HANDLER.indexOf('embedOrder: { table: "kasa_storno_items", cols: ["kind.asc", "line_no.asc"] }') >= 0);
       ok('филтрите по период са запазени',
          u.indexOf('storno_date=gte.2026-07-21') >= 0 && u.indexOf('storno_date=lte.2026-08-20') >= 0, u);
     }
@@ -160,7 +163,7 @@ function setPeriod(h) {
     const p = parentGets(h);
     if (ok('точно една заявка към kasa_storno', p.length === 1, 'реално: ' + p.length)) {
       const u = decodeURIComponent(p[0]);
-      ok('заявката носи embedding', u.indexOf('kasa_storno_items(') >= 0, u);
+      ok('заявката е kasa-api range с kinds [storno] (вграждането — на сървъра)', u.indexOf('via=kasa-api') >= 0, u);
       ok('филтърът по магазин е запазен', u.indexOf('store_name=eq.Централен офис') >= 0, u);
     }
     ok('индексът е попълнен', !!h.w.stornoItemsById['st-1'], JSON.stringify(h.w.stornoItemsById));

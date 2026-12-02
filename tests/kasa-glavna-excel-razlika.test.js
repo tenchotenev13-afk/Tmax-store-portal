@@ -100,19 +100,22 @@ function glavnaRaz(aoa) {
       const hdr = h.cap.sheets[sh][h.cap.sheets[sh].findIndex(x => x && x[0] === 'ГЛАВНА КАСА') + 1];
       ok('колоната „Главна налични" е counted_cash (10)', (h.cap.sheets[sh].find(x => x && x[0] === '2026-10-01' && x.length === hdr.length) || [])[hdr.indexOf('Главна налични')] === 10);
     }
-    const g = h.calls.get.filter(u => u.indexOf('/kasa_reports?') >= 0 && decodeURIComponent(u).indexOf('select=id,store_name,date,') >= 0);
-    ok('отделна заявка към kasa_reports с купюрите', g.length >= 1 && /bills_500/.test(decodeURIComponent(g[0])), g[0]);
-    ok('и с order по id', g.length >= 1 && decodeURIComponent(g[0]).indexOf('id.desc') >= 0);
+    /* От 3г (02.12.2026) — само през kasa-api: range с kinds [reports] и cols=denoms
+       (купюрите); сортирането по date.desc,id.desc е в клиента (histKasaSorter). */
+    const g = h.calls.kasaApi.filter(b => b.action === 'range' && (b.kinds || []).join() === 'reports' && b.cols === 'denoms');
+    ok('отделна заявка за ПОС с купюрите — kasa-api range, cols=denoms', g.length === 1, JSON.stringify(h.calls.kasaApi));
+    ok('и нула заявки към /rest/v1/kasa_reports', !h.calls.get.some(u => /\/rest\/v1\/kasa_reports/.test(u) && !/via=kasa-api/.test(u)));
     h.close();
   }
 
-  section('3. Провал на заявката за ПОС → файл НЯМА, червен toast');
+  section('3. Провал на заявката за ПОС (kasa-api) → файл НЯМА, червен toast');
   {
-    /* sbGetAll маркира .partial при провалена страница — падаме само
-       заявката с купюрите (select=id,store_name,date,…). */
+    /* От 3г (02.12.2026) заявката с купюрите е kasa-api range с cols=denoms;
+       падаме само нея. kasa-api не връща непълни данни (partial е винаги
+       false) — грешката е грешка: червен toast и Excel НЕ се създава. */
     const h2 = boot({ modules: ['kasa.js', 'kasa-docs.js', 'history.js'], user: ADMIN,
       data: { transport_orders: [], client_orders: [], stores: [], kasa_storno: [], kasa_storno_items: [], kasa_zoborot: [], kasa_documents: [], kasa_reports: REPS, kasa_glavna: GLS },
-      fail: { GET: u => decodeURIComponent(u).indexOf('select=id,store_name,date,') >= 0 ? { status: 500, body: { message: 'boom' } } : null } });
+      fail: { GET: u => decodeURIComponent(u).indexOf('cols=denoms') >= 0 ? { status: 500, body: { message: 'boom' } } : null } });
     h2.cap = { files: [] };
     h2.w.XLSX = { utils: { book_new: () => ({ SheetNames: [], Sheets: {} }), aoa_to_sheet: a => ({}), book_append_sheet: () => {} }, writeFile: (wb, f) => h2.cap.files.push(f) };
     h2.w.renderHistoryShell();
@@ -124,7 +127,7 @@ function glavnaRaz(aoa) {
     realClick(h2.w, btn(h2.doc.getElementById('h-results'), 'Експорт Excel'), 'Експорт Excel');
     await ticks(10);
     ok('файл НЯМА', h2.cap.files.length === 0);
-    ok('toast „Непълни данни … ПОС за главна каса"', h2.calls.toast.some(t => t.indexOf('ПОС за главна каса') >= 0), h2.calls.toast.join(' | '));
+    ok('toast „Касовите данни не се заредиха … Excel не е създаден“', h2.calls.toast.some(t => /не се заредиха/.test(t) && /Excel не е създаден/.test(t)), h2.calls.toast.join(' | '));
     h2.close();
   }
 

@@ -306,8 +306,7 @@ function loadOborot(){
     var coDate=oborotCODate;
     Promise.all([
       loadReportableStores(),
-      oborotRangeGet({kinds:['oborot'],from:coDate,to:coDate},
-        function(){return sbGet('daily_turnover','date=eq.'+coDate+'&order=store_name.asc');},true)
+      oborotRangeGet({kinds:['oborot'],from:coDate,to:coDate})
     ]).then(function(res){
       oborotCOStores=Array.isArray(res[0])?res[0]:[];
       oborotCORows=Array.isArray(res[1])?res[1]:[];
@@ -318,12 +317,9 @@ function loadOborot(){
   /* Един прочит покрива двете нужди: днешния запис и средното за 30 дни
      (предупреждението „необичайно високо"). Миналите дни НЕ се показват на
      обекта (19.11.2026), но четенето остава заради средното. */
-  var q='store_name=eq.'+encodeURIComponent(currentUser.store_name)+
-        '&date=gte.'+dtDay(29)+'&order=date.desc';
   /* kasa-api: горна граница няма и в старата заявка — 2099-12-31 (един обект,
      таванът от 400 дни на kasa-api не важи). */
-  oborotRangeGet({kinds:['oborot'],from:dtDay(29),to:'2099-12-31',store:currentUser.store_name},
-    function(){return sbGet('daily_turnover',q);}).then(function(data){
+  oborotRangeGet({kinds:['oborot'],from:dtDay(29),to:'2099-12-31',store:currentUser.store_name}).then(function(data){
     oborotRecent=Array.isArray(data)?data:[];
     var t=dtToday();
     oborotToday=null;
@@ -339,17 +335,14 @@ function loadOborot(){
   });
 }
 
-/* ─── Четене през kasa-api (етап 1б-3, 23.11.2026) ──────────────────────
-   kasaRangeGet (kasa.js): старата заявка, когато kasaApiOn() каже „не“.
-   allStores — старото четене е по ЦЯЛАТА верига (R23, ЦО), без storeQ.
-   kasa-api връща само обхвата (accounting с assigned_stores → своите), а
-   екранът трябва да е същият, затова там новият път тръгва само при обхват
-   „всички“ (admin / accounting без assigned и ключ „all“). */
-function oborotRangeGet(params,oldFn,allStores){
-  return kasaApiReady().then(function(){
-    if(allStores&&kasaApiScopeStores()!==null) return oldFn();
-    return kasaRangeGet('oborot',params,oldFn);
-  });
+/* ─── Четене през kasa-api (етап 1б-3, 23.11.2026; етап 3г 02.12.2026) ──
+   Само kasa-api, без резервен път с публичния ключ. ЦО-справката (R23) вижда
+   обхвата на kasa-api: admin и accounting без assigned_stores — всички;
+   accounting с assigned_stores — своите (решение 2 от 19.11). До етап 3г там
+   тръгваше старото четене на цялата верига, което след миграцията на етап 2
+   (26.11) връщаше само 401. */
+function oborotRangeGet(params){
+  return kasaRangeGet('oborot',params);
 }
 
 function oborotSetDate(d){
@@ -997,10 +990,7 @@ function submitOborotEdit(){
      решение на човек. */
   /* kasa-api (R25): същата проверка — редовете на обекта за новата дата. */
   var pre=(newDate!==r.date)
-    ? oborotRangeGet({kinds:['oborot'],from:newDate,to:newDate,store:r.store_name},function(){
-        return sbGet('daily_turnover','select=id&store_name=eq.'+encodeURIComponent(r.store_name)+
-          '&date=eq.'+encodeURIComponent(newDate));
-      })
+    ? oborotRangeGet({kinds:['oborot'],from:newDate,to:newDate,store:r.store_name})
     : Promise.resolve([]);
 
   pre.then(function(rows){

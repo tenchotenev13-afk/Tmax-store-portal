@@ -8,6 +8,7 @@
    Покрива:
      1. sbGetAll: 1001 → две страници; 999 → една; точно 1000 → втора празна;
         провал на втора страница → partial=true със събраната първа.
+     От етап 3г (02.12.2026) 2–4 са през kasa-api (страниците — на сървъра).
      2. Банерът при вход (showLoginBanner): 1001 реда, разминаването е в
         ред 1001 — вижда се; order=id.asc; провал → карта „непълни данни“.
      3. История: клик „Търси →“ с 1001 сторна → всичките 1001 в резултата,
@@ -57,9 +58,10 @@ function notes(n) {
    въртял безкрай). */
 function pager(rows, opts) {
   opts = opts || {};
-  var st = { urls: [] };
+  var st = { urls: [], failAll: !!opts.failAll };
   st.fn = function (url) {
     st.urls.push(url);
+    if (url.indexOf('via=kasa-api') >= 0) return rows.slice(); /* сървърът вече е прочел всички страници */
     var u = decodeURIComponent(url);
     var lim = /[?&]limit=(\d+)/.exec(u), off = /[?&]offset=(\d+)/.exec(u);
     var limit = Math.min(lim ? +lim[1] : 1000, 1000);
@@ -68,6 +70,7 @@ function pager(rows, opts) {
   };
   st.fail = function (url) {
     if (url.indexOf('/kasa_storno?') < 0) return null;
+    if (st.failAll) return { status: 500, body: { message: 'boom' } };
     if (st.urls.length > 12) return { status: 500, body: { message: 'runaway' } };
     var off = /[?&]offset=(\d+)/.exec(decodeURIComponent(url));
     if (opts.failPage != null && off && +off[1] === opts.failPage) return { status: 500, body: { message: 'boom' } };
@@ -89,6 +92,7 @@ function env(rows, opts) {
     fail: { GET: p.fail }
   });
   h.p = p;
+  h.restStorno = function () { return h.calls.get.filter(function (u) { return /\/rest\/v1\/kasa_storno/.test(u) && u.indexOf('via=kasa-api') < 0; }); };
   h.stornoGets = function () { return p.urls.filter(function (u) { return u.indexOf('/kasa_storno?') >= 0; }); };
   return h;
 }
@@ -135,15 +139,17 @@ function env(rows, opts) {
     h.close();
   }
 
+  /* Разделите 2–4 — от етап 3г (02.12.2026) касовите четения са САМО през
+     kasa-api: страниците по 1000 са на сървъра (kasa-api/repo.ts), а
+     браузърът получава всичко с една заявка. Тук: 1001 сторна от kasa-api
+     стигат ЦЕЛИ до банера, История и Excel; грешка → видимо, не мълчание. */
   section('2. Банер при вход — разминаването в ред 1001 се вижда');
   {
     var h = env(notes(1001));
     h.w.transportOrders = []; h.w.clientOrders = [];
     guard('showLoginBanner() не хвърля', function () { h.w.showLoginBanner(); });
     await ticks();
-    var g = h.stornoGets();
-    ok('а) две страници към kasa_storno', g.length === 2, 'реално: ' + g.length);
-    ok('а) order=id.asc в заявката', g.length && decodeURIComponent(g[0]).indexOf('order=id.asc') >= 0, g[0]);
+    ok('а) една заявка kasa-api banner, нула /rest/v1/kasa_storno', h.calls.kasaApi.filter(function (b) { return b && b.action === 'banner'; }).length === 1 && h.restStorno().length === 0, h.restStorno().join(' ; '));
     var ban = h.doc.getElementById('notif-banner').textContent;
     ok('а) картата за 1 сторно с по-малка сума е показана', ban.indexOf('1 сторно бележка с по-малка сума') >= 0, ban.slice(0, 300));
     ok('а) обектът от ред 1001 (Шумен) е в картата', ban.indexOf('Шумен (1)') >= 0);
@@ -152,22 +158,13 @@ function env(rows, opts) {
     ok('а) бутонът „Виж →“ е там', !!vij);
     h.close();
 
-    h = env(notes(1001), { failPage: 1000 });
+    h = env(notes(1001), { failAll: true });
     h.w.transportOrders = []; h.w.clientOrders = [];
-    guard('showLoginBanner() при провал не хвърля', function () { h.w.showLoginBanner(); });
+    guard('showLoginBanner() при грешка не хвърля', function () { h.w.showLoginBanner(); });
     await ticks();
     ban = h.doc.getElementById('notif-banner').textContent;
-    ok('б) провал на втора страница → карта „непълни данни“, не мълчание',
-       ban.indexOf('Сторно бележки: непълни данни') >= 0 && ban.indexOf('Прочетени 1000 реда') >= 0, ban.slice(0, 300));
-    h.close();
-
-    h = env(notes(1001).slice(0, 1000).map(function (r) { r.new_sum = 2; return r; }), { failPage: 1000 });
-    h.w.transportOrders = []; h.w.clientOrders = [];
-    h.w.showLoginBanner();
-    await ticks();
-    ban = h.doc.getElementById('notif-banner').textContent;
-    ok('в) има разминаване + провал → картата носи „⚠️ Непълни данни“',
-       ban.indexOf('1000 сторно бележки') >= 0 && ban.indexOf('Непълни данни — прочетени 1000 реда') >= 0, ban.slice(0, 300));
+    ok('б) грешка от kasa-api → карта „Касовите известия не се заредиха“, не мълчание',
+       ban.indexOf('Касовите известия не се заредиха') >= 0, ban.slice(0, 300));
     h.close();
   }
 
@@ -195,10 +192,9 @@ function env(rows, opts) {
     setPeriod(h);
     realClick(h.w, btn(h.doc.getElementById('mod-history'), 'Търси →'), 'Търси →');
     await ticks();
-    var g = h.stornoGets();
-    ok('а) две страници', g.length === 2, 'реално: ' + g.length);
-    ok('а) order=storno_date.desc,id.desc', g.length && decodeURIComponent(g[0]).indexOf('order=storno_date.desc,id.desc') >= 0, g[0]);
+    ok('а) kasa-api range за сторното, нула /rest/v1/kasa_storno', h.calls.kasaApi.some(function (b) { return b && b.action === 'range' && (b.kinds || []).indexOf('storno') >= 0; }) && h.restStorno().length === 0);
     ok('а) histData.storno = 1001', h.w.histData.storno.length === 1001, 'реално: ' + h.w.histData.storno.length);
+    ok('а) подредени storno_date.desc,id.desc (първият е st-101000)', h.w.histData.storno[0].id === 'st-101000', h.w.histData.storno[0].id);
     var res = h.doc.getElementById('h-results').textContent;
     ok('а) „Общо: 1001“ в резултата', res.indexOf('Общо: 1001') >= 0, res.slice(0, 200));
     ok('а) ред 1001 (SAP1000) е рендериран', h.doc.getElementById('h-results').innerHTML.indexOf('SAP1000') >= 0);
@@ -206,43 +202,31 @@ function env(rows, opts) {
 
     section('4. Excel износ — клик „📊 Експорт Excel“');
     fakeXLSX(h);
-    h.p.urls.length = 0;
     realClick(h.w, btn(h.doc.getElementById('h-results'), 'Експорт Excel'), 'Експорт Excel');
     await ticks();
-    g = h.stornoGets();
-    ok('4а) две страници', g.length === 2, 'реално: ' + g.length);
-    ok('4а) id tiebreaker в order', g.length && decodeURIComponent(g[0]).indexOf('order=storno_date.desc,store_name.asc,id.desc') >= 0, g[0]);
     ok('4а) файлът е създаден', h.cap.files.length === 1);
     var last = h.calls.toast[h.calls.toast.length - 1] || '';
     ok('4а) toast-ът казва 1001 сторно бележки', last.indexOf('1001 сторно бележки') >= 0, last);
-    h.close();
+    ok('4а) нула /rest/v1/kasa_storno', h.restStorno().length === 0);
 
-    h = env(notes(1001), { failPage: 1000 });
-    h.w.renderHistoryShell();
-    setPeriod(h);
-    realClick(h.w, btn(h.doc.getElementById('mod-history'), 'Търси →'), 'Търси →');
-    await ticks();
-    res = h.doc.getElementById('h-results').textContent;
-    ok('3б) провал → червен ред „Непълни данни“ в резултата',
-       res.indexOf('Непълни данни — сторно: прочетени 1000 реда') >= 0, res.slice(0, 200));
-    ok('3б) и червен toast', h.calls.toast.some(function (t) { return t.indexOf('Непълни данни') >= 0; }), h.calls.toast.join(' | '));
-
+    /* грешка САМО при износа: търсенето е минало, после kasa-api пада */
+    h.p.failAll = true;
     fakeXLSX(h);
     realClick(h.w, btn(h.doc.getElementById('h-results'), 'Експорт Excel'), 'Експорт Excel');
     await ticks();
-    ok('4б) провал → Excel НЕ се създава', h.cap.files.length === 0, 'файлове: ' + h.cap.files.length);
-    last = h.calls.toast[h.calls.toast.length - 1] || '';
-    ok('4б) toast „Excel не е създаден“', last.indexOf('Excel не е създаден') >= 0, last);
+    ok('4б) грешка → Excel НЕ се създава', h.cap.files.length === 0, 'файлове: ' + h.cap.files.length);
+    ok('4б) toast „… Excel не е създаден“', h.calls.toast.some(function (t) { return t.indexOf('Excel не е създаден') >= 0; }), h.calls.toast.join(' | '));
     h.close();
 
-    h = env(notes(5), { failPage: 0 });
+    h = env(notes(1001), { failAll: true });
     h.w.renderHistoryShell();
     setPeriod(h);
     realClick(h.w, btn(h.doc.getElementById('mod-history'), 'Търси →'), 'Търси →');
     await ticks();
     res = h.doc.getElementById('h-results').textContent;
-    ok('3в) провал на първата → не само „Няма записи“, а и „Непълни данни“',
-       res.indexOf('Непълни данни') >= 0 && res.indexOf('Няма записи') >= 0, res.slice(0, 200));
+    ok('3б) грешка → „Грешка при зареждане“ в резултата, не „Няма записи“',
+       res.indexOf('Грешка при зареждане') >= 0 && res.indexOf('Няма записи') < 0, res.slice(0, 200));
+    ok('3б) и червен toast', h.calls.toast.some(function (t) { return t.indexOf('не се заредиха') >= 0; }), h.calls.toast.join(' | '));
     h.close();
   }
 

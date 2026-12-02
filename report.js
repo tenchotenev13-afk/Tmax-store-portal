@@ -1915,38 +1915,20 @@ function reportGetAll(t, q){
    tests/report-edge-sync.test.js и е САМО замяната sbGet(… → kq(sbGet, …
    плюс реда с reportKasaReader.
 
-   Старият път: kq вика старата функция със същите аргументи. Новият: ЕДНА
-   заявка report_rows за целия колектор, а всяка стара заявка взима своята
-   част. Грешка на kasa-api → червен toast и празен масив, както sbGet при
-   грешка; на мястото на reportGetAll — с .partial, за да излезе червеният
-   ред „Непълни данни“ в отчета, както при прекъснато четене.
+   ЕДНА заявка report_rows за целия колектор, а всяка заявка от колектора
+   взима своята част. Старата функция (sbGet / reportGetAll) НЕ се вика — от
+   етап 3г (02.12.2026) няма резервен път с публичния ключ; тя казва само дали
+   празният масив при грешка да носи .partial. Грешка на kasa-api → червен
+   toast и празен масив; на мястото на reportGetAll — с .partial, за да излезе
+   червеният ред „Непълни данни“ в отчета, както при прекъснато четене.
 
-   Кога новият път (reportKasaApiOn): report_rows е само за admin,
-   accounting и controlling (решение 4). kasa-api чете обхвата за отчети —
+   report_rows е за admin, accounting и controlling (решение 4); обхватът —
    admin / controlling: всички; accounting: assigned_stores или всички.
-   Старият път чете цялата верига и реже по scope в JS, затова новият
-   тръгва само ако обхватът на kasa-api покрива scope (без scope — цялата
-   верига) И целият обхват е в ключа (както в 1б-2: обхват „всички“ — само
-   при „all“). */
-function reportKasaApiOn(scope){
-  var L = kasaApiStores;
-  if (!L || !currentUser || !currentSession) return false;
-  var role = currentUser.role, rs;
-  if (role === 'admin' || role === 'controlling') rs = null;
-  else if (role === 'accounting') rs = kasaApiScopeStores();
-  else return false;
-  var want = (scope && scope.length) ? scope : null;
-  if (rs) {
-    if (!want) return false;
-    if (!want.every(function(s){ return rs.indexOf(s) >= 0; })) return false;
-  }
-  if (L === 'all') return true;
-  if (!rs) return false;
-  return rs.every(function(s){ return L.indexOf(s) >= 0; });
-}
+   Колекторът реже и по scope в JS, както досега. Друга роля → 403 от
+   функцията → червен toast. */
 /* Коя част от отговора на report_rows отговаря на старата заявка. Непозната
    заявка → грешка: нова заявка в колектора без съответствие тук трябва да
-   се види в теста, не да тръгне тихо по стария път. */
+   се види в теста, не да мине тихо с празни данни. */
 function reportKasaPart(kind, table, q){
   if (kind === 'daily_kasa') {
     if (table === 'kasa_zoborot' && /^status=eq\.returned&/.test(q)) return 'returned_zoborot';
@@ -1965,8 +1947,7 @@ function reportKasaPart(kind, table, q){
 function reportKasaReader(kind, params, scope){
   var p = null;
   return function(oldFn, table, q){
-    return kasaApiReady().then(function(){
-      if (!reportKasaApiOn(scope)) return oldFn(table, q);
+    return Promise.resolve().then(function(){
       var part = reportKasaPart(kind, table, q);
       if (!part) throw new Error('reportKasaReader: непозната заявка ' + table + '?' + q);
       if (!p) {
