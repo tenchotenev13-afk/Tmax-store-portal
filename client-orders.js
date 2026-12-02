@@ -1019,10 +1019,24 @@ function coBuildRoleOptions(){
    които не съвпадат; новите заявки идват от <select> и са чисти. */
 function coMyFulfillerNames(){
   if(!currentUser)return [];
-  if(isCentralOfficeUser())return currentUser.role==='supply'?[CENTRAL_OFFICE]:[];
+  /* ЦО: supply БЕЗ Отдел внос (users.co_fulfiller=false, 02.12.2026); NULL =
+     изпълнител. Докато rolesLoadRegional() чете колоната — никой. */
+  if(isCentralOfficeUser())return (currentUser.role==='supply'&&currentUser.co_fulfiller_pending!==true&&currentUser.co_fulfiller!==false)?[CENTRAL_OFFICE]:[];
   if(typeof isLogisticsWarehouseUser==='function'&&isLogisticsWarehouseUser())return [currentUser.store_name];
   if(!isGlobal()){var s=assignedStores();return s?s.slice():[];}
   return [];
+}
+/* Вика се от rolesLoadRegional(), щом co_fulfiller е прочетен: заявките,
+   заредени преди това, са с _isFulfiller=false — преизчисляват се, после
+   баджът и банерът. Само за supply в ЦО; другите не зависят от колоната. */
+function coFulfillerKnown(){
+  if(!currentUser||currentUser.role!=='supply'||!isCentralOfficeUser())return;
+  var mine=coMyFulfillerNames();
+  (clientOrders||[]).forEach(function(o){o._isFulfiller=coIsMineToFulfill(o,mine);});
+  if((clientOrders||[]).length){try{renderClientOrders();}catch(e){}}
+  if(typeof updateBadges==='function')updateBadges();
+  /* картите при вход — ако данните вече са дошли, а са чакали отговора */
+  if(typeof notifLoginBannerIfReady==='function')notifLoginBannerIfReady();
 }
 /* Своите заявки не са „нови за мен": обект, който е и поръчващ, и изпълнител,
    сам е натиснал бутона. names може да се подаде отвън, за да не се смята

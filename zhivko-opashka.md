@@ -14,6 +14,9 @@
 
 ## Чака изпращане
 
+(users-co-fulfiller-schema.sql — миграция users_co_fulfiller, версия 20261202125526, приложена 02.12.2026; grant select (co_fulfiller) и за mirror_reader)
+- 02.12 · users.co_fulfiller — boolean, NULL, без default (NULL/true = изпълнител на заявките към ЦО, false = не — Отдел внос)
+
 ## Изпратено 02.12.2026
 
 Редовете за Работния график (grafik_*) не са в писмото — графикът не е в огледалото; остават само за записа. Касата и mirror_reader — потвърдено от Живко на 27.11 (93 таблици, 0 грешки).

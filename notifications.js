@@ -805,12 +805,18 @@ renderMetrics=function(){
   _origMetrics();
   updateBadges();
   _metricsCount++;
-  /* След 2+ рендера данните са готови — показваме банера */
-  if(_metricsCount>=2 && !_notifShown && currentUser){
+  notifLoginBannerIfReady();
+};
+/* След 2+ рендера данните са готови — показваме банера. Докато
+   rolesLoadRegional() чете co_fulfiller (supply в ЦО), _isFulfiller още не е
+   верен — картите „над 7 / над 5 дни“ чакат; coFulfillerKnown() вика
+   функцията пак след отговора (02.12.2026). */
+function notifLoginBannerIfReady(){
+  if(_metricsCount>=2 && !_notifShown && currentUser && currentUser.co_fulfiller_pending!==true){
     _notifShown=true;
     showLoginBanner();
   }
-};
+}
 
 /* Hook into startApp — стартира polling и нулира брояча */
 var _origStart=startApp;

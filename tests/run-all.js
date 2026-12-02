@@ -534,6 +534,7 @@ const TESTS = [
   'co-date-not-future.test.js',
   'co-detail-modal.test.js',
   'co-new-for-fulfiller.test.js',
+  'co-fulfiller.test.js',
   'recurring-task-skips.test.js',
   'recurring-task-skips-consumers.test.js',
   'recurring-task-skips-report.test.js',

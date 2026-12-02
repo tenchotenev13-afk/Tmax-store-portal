@@ -16,7 +16,8 @@
      4. баджът = просрочени/днешни + чакащи-за-мен, без двойно броене; и
         СЪЩЕСТВУВА (изтрит е от index.html на 19.06.2026 и не се показваше);
      5. мрежов срив не нулира _seenIds и не вдига фалшива тревога;
-     6. push: магазин → pushToStores([fulfiller]), ЦО → pushToRole('supply'),
+     6. push: магазин → pushToStores([fulfiller]), ЦО → pushToPeople (supply
+        без co_fulfiller=false, 02.12.2026 — подробно в co-fulfiller.test.js),
         своя заявка и празен изпълнител → НИЩО (най-вече не pushToAll).
 
    Пускане:  node tests/co-new-for-fulfiller.test.js .
@@ -433,6 +434,8 @@ const newForMe = w => Object.keys(w._coNewForMe || {}).sort();
     const rec = { stores: [], role: [], all: 0 };
     w.pushToStores = (s, t, m) => { rec.stores.push({ s, t, m }); return Promise.resolve({ ok: true }); };
     w.pushToRole   = (r, t, m) => { rec.role.push({ r, t, m }); return Promise.resolve({ ok: true }); };
+    /* ЦО → pushToPeople (co_fulfiller, 02.12.2026) — списъкът е в co-fulfiller.test.js */
+    w.pushToPeople = (n, t, m) => { rec.role.push({ r: 'people', n, t, m }); return Promise.resolve({ ok: true }); };
     w.pushToAll    = () => { rec.all++; return Promise.resolve({ ok: true }); };
 
     await w.pushNewClientOrder({ in_num: 'Монтана-0007', store_name: 'Монтана', fulfiller: 'Троян', customer_name: 'КАРТРАНС ЕООД' });
@@ -443,7 +446,7 @@ const newForMe = w => Object.keys(w._coNewForMe || {}).sort();
       rec.stores[0].m.indexOf('от Монтана') >= 0, rec.stores[0] && rec.stores[0].m);
 
     await w.pushNewClientOrder({ in_num: 'Сливен-0010', store_name: 'Сливен', fulfiller: CO, customer_name: 'X' });
-    ok('ЦО → pushToRole("supply")', rec.role.length === 1 && rec.role[0].r === 'supply', JSON.stringify(rec.role));
+    ok('ЦО → pushToPeople (не pushToRole("supply") — без Отдел внос)', rec.role.length === 1 && rec.role[0].r === 'people', JSON.stringify(rec.role));
 
     await w.pushNewClientOrder({ in_num: 'Шумен-0050', store_name: 'Шумен', fulfiller: WH, customer_name: 'X' });
     ok('склад → pushToStores([склада])', rec.stores.length === 2 && rec.stores[1].s[0] === WH);

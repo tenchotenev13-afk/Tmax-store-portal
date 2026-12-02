@@ -1932,9 +1932,18 @@ var rolesPendingTodayDeepLink=false;
 function rolesLoadRegional(){
   if(!currentUser || !currentUser.id) return Promise.resolve(false);
   var seq=++rolesRegionalSeq, me=currentUser;
-  return sbGet('users','id=eq.'+encodeURIComponent(currentUser.id)+'&select=is_regional,assigned_stores',true).then(function(rows){
+  /* co_fulfiller (02.12.2026) — Отдел внос (supply в ЦО) не изпълнява заявките
+     към ЦО. Докато отговорът не е дошъл, ЦО никому не е изпълнител
+     (coMyFulfillerNames) — иначе първият звън / бадж би хванал и тях.
+     Само за supply — другите не зависят от колоната и не чакат. */
+  if(me.role==='supply') me.co_fulfiller_pending=true;
+  return sbGet('users','id=eq.'+encodeURIComponent(currentUser.id)+'&select=is_regional,assigned_stores,co_fulfiller',true).then(function(rows){
     if(seq!==rolesRegionalSeq || currentUser!==me) return false;
     var r=Array.isArray(rows)&&rows[0];
+    /* Паднало четене → null = изпълнител, както преди колоната. */
+    me.co_fulfiller=(r&&(r.co_fulfiller===true||r.co_fulfiller===false))?r.co_fulfiller:null;
+    me.co_fulfiller_pending=false;
+    try{ if(typeof coFulfillerKnown==='function') coFulfillerKnown(); }catch(e){ try{console.error('coFulfillerKnown:',e);}catch(_){} }
     if(!r) return false;
     currentUser.is_regional=r.is_regional===true;
     if(r.assigned_stores!==undefined) currentUser.assigned_stores=r.assigned_stores;

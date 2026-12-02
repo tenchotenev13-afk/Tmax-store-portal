@@ -120,11 +120,13 @@ function pushToPeople(displayNames, title, message) {
    портала; push стига и до затворен браузър.
 
    Кой получава:
-   · изпълнител = Централен офис → pushToRole('supply'). Снабдяването е
-     ролята, която обработва заявките към ЦО; всичките 15 потребители с тази
-     роля са с обект ЦО. pushToRole досега се ползваше само за admin и
-     accounting (kasa.js) — supply е нова цел. Звънецът, картата и баджът в
-     портала са със СЪЩИЯ обхват (coMyFulfillerNames в client-orders.js).
+   · изпълнител = Централен офис → pushToPeople() по display_name на
+     активните supply в ЦО с users.co_fulfiller не false (02.12.2026: Отдел
+     внос е false — не обработва заявки). Списъкът се чете при всяка заявка;
+     празен → нищо (pushToPeople не пада към pushToAll); паднало четене →
+     червен ред в конзолата, записът на заявката не се пипа. Звънецът,
+     картата и баджът в портала са със СЪЩИЯ обхват (coMyFulfillerNames в
+     client-orders.js).
    · всеки друг изпълнител (магазин или логистичен склад) → pushToStores(),
      по тага store_name, който initPush() слага при вход.
 
@@ -145,7 +147,15 @@ function pushNewClientOrder(o) {
   var title = '🔔 Нова заявка' + (o.in_num ? ' ' + o.in_num : '');
   var msg = (o.customer_name || 'Клиент') + ' · от ' + (o.store_name || '—');
   if (typeof isCentralOffice === 'function' && isCentralOffice(f)) {
-    return pushToRole('supply', title, msg);
+    return sbGetOk('users', 'role=eq.supply&active=eq.true&store_name=eq.' + encodeURIComponent(CENTRAL_OFFICE) +
+        '&co_fulfiller=not.is.false&select=display_name&order=display_name').then(function(res) {
+      if (!res || !res.ok) {
+        try { console.error('pushNewClientOrder: изпълнителите на ЦО не се прочетоха (' + ((res && res.error) || '—') + ') — без push.'); } catch (e) {}
+        return none('Изпълнителите на ЦО не се прочетоха');
+      }
+      var names = res.rows.map(function(u) { return u && u.display_name; }).filter(Boolean);
+      return pushToPeople(names, title, msg);
+    });
   }
   return pushToStores([f], title, msg);
 }
