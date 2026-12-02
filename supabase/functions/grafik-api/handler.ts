@@ -80,14 +80,18 @@ export type SetupRaw = {
   terms: (Dated & { id: string; company_id: string; vtr_id: string; approver: string })[];
   codes: (Dated & { vtr_id: string; code: string; hours: number | null; kind: string; seasons: string[] | null; legend: string | null; sort_order: number })[];
   seasons: (Dated & { vtr_id: string; months: Record<string, string>; labels?: Record<string, string> | null })[];
-  letterMap: (Dated & { vtr_id: string; letter: string; day_kind: string; code: string; hours_per_day?: number | null })[];
+  // Т.4 (02.12.2026): store_name — ред само за магазина (бие общия); вътрешните часове / от–до, flex и in_hint
+  // идват от екрана „Смени и букви“; NULL — подразбирането в grafik-engine.js.
+  letterMap: (Dated & { vtr_id: string; letter: string; day_kind: string; code: string; hours_per_day?: number | null;
+    store_name?: string | null; internal_hours?: number | string | null; internal_start?: string | null; internal_end?: string | null;
+    flex?: boolean | null; in_hint?: boolean | null })[];
   extraDays: { day: string; store_name: string | null; note: string | null }[];
   sectors?: Sector[];
   // Празнични смени по дата (01.12.2026, app_settings.grafik_day_codes): работна буква на този ден → кодът.
   dayCodes?: { day: string; code: string }[];
 };
 export type Sector = { id: string; store_name: string; name: string; sort_order: number; active: boolean; track_coverage?: boolean };
-export type AdminTable = "companies" | "grafik_company_terms" | "grafik_store_company" | "grafik_extra_days" | "grafik_letter_map";
+export type AdminTable = "companies" | "grafik_company_terms" | "grafik_store_company" | "grafik_extra_days" | "grafik_letter_map" | "grafik_vtr_codes";
 
 export interface Repo {
   getUser(id: string): Promise<User | null>;
@@ -126,7 +130,8 @@ export interface Repo {
   insertStaff(fields: Record<string, unknown>): Promise<Staff>;
   updateStaff(id: string, fields: Record<string, unknown>): Promise<Staff | null>;
   setupRaw(store: string): Promise<SetupRaw>;
-  letterSet(): Promise<string[]>;
+  // Буквите, позволени в клетка за магазина: общите + неговите (т.4).
+  letterSet(store: string): Promise<string[]>;
   getSector(id: string): Promise<Sector | null>;
   insertSector(fields: Record<string, unknown>): Promise<Sector>;
   updateSector(id: string, fields: Record<string, unknown>): Promise<Sector | null>;
@@ -264,7 +269,7 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     // Пълното име за екрана (grafik_vtr_seasons.labels) — „З1“ се чете като „31“. Кодът остава вътрешен.
     season_label: seasonRow && seasonRow.months[mo] ? ((seasonRow.labels && seasonRow.labels[seasonRow.months[mo]]) || seasonRow.months[mo]) : null,
     codes: vtr ? raw.codes.filter((c) => c.vtr_id === vtr && validAt(c, start)).sort((a, b) => a.sort_order - b.sort_order) : [],
-    letter_map: vtr ? raw.letterMap.filter((l) => l.vtr_id === vtr && validAt(l, start)).map((l) => ({ letter: l.letter, day_kind: l.day_kind, code: l.code, hours_per_day: l.hours_per_day ?? null })) : [],
+    letter_map: vtr ? letterRows(raw.letterMap, vtr, start) : [],
     extra_days: raw.extraDays.filter((e) => e.day >= start && e.day <= end),
     // Празничните смени (А1 / А2 / А3 …): само дните на месеца и само кодове, които ВТР-то има към месеца —
     // иначе буквата се превежда по сезона, както досега (решение 01.12.2026, т.2).
@@ -274,6 +279,28 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
       .map((x) => ({ id: x.id, name: x.name, sort_order: x.sort_order, track_coverage: x.track_coverage !== false })),
     missing,
   };
+}
+
+// Буква → код за месеца (т.4, 02.12.2026): общите редове + редовете на магазина (repo.setupRaw вече е махнал
+// чуждите магазини). Магазинният ред бие общия за същата буква × вид ден × договор — само докато е валиден.
+const timeHm = (t: unknown): string | null => (typeof t === "string" && t ? t.slice(0, 5) : null);
+const numOrNull = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : +(v as number));
+export function letterRows(rows: SetupRaw["letterMap"], vtr: string, start: string) {
+  const live = rows.filter((l) => l.vtr_id === vtr && validAt(l, start));
+  const key = (l: { letter: string; day_kind: string; hours_per_day?: number | null }) => l.letter + "|" + l.day_kind + "|" + (l.hours_per_day ?? "");
+  const own = new Set(live.filter((l) => l.store_name).map(key));
+  // Новите полета — само когато са зададени: заварен ред излиза точно както досега (двигателят ползва подразбирането).
+  return live.filter((l) => l.store_name || !own.has(key(l))).map((l) => {
+    const o: { letter: string; day_kind: string; code: string; hours_per_day: number | null; internal_hours?: number; internal_start?: string;
+      internal_end?: string; flex?: boolean; in_hint?: boolean; store?: true } = { letter: l.letter, day_kind: l.day_kind, code: l.code, hours_per_day: l.hours_per_day ?? null };
+    const ih = numOrNull(l.internal_hours), st = timeHm(l.internal_start), en = timeHm(l.internal_end);
+    if (ih !== null) o.internal_hours = ih;
+    if (st && en) { o.internal_start = st; o.internal_end = en; }
+    if (typeof l.flex === "boolean") o.flex = l.flex;
+    if (typeof l.in_hint === "boolean") o.in_hint = l.in_hint;
+    if (l.store_name) o.store = true;
+    return o;
+  });
 }
 
 // Клетка в графика: буква от grafik_letter_map, „свободни часове" (цяло 1–12,
@@ -317,7 +344,8 @@ export const ADMIN_FIELDS: Record<AdminTable, readonly string[]> = {
   grafik_company_terms: ["company_id", "vtr_id", "approver", "valid_from", "valid_to"],
   grafik_store_company: ["store_name", "company_id", "blank_name", "address", "valid_from", "valid_to"],
   grafik_extra_days: ["day", "store_name", "note"],
-  grafik_letter_map: ["code", "valid_from", "valid_to"], // само смяна на кода (напр. М → …); нови букви — с миграция
+  grafik_letter_map: ["code", "valid_from", "valid_to"], // само смяна на кода (напр. М → …); новите букви — letter_save (т.4)
+  grafik_vtr_codes: [],                                  // само през code_save (т.4) — admin_save не пише тук
 };
 const ADMIN_INSERTABLE: AdminTable[] = ["companies", "grafik_company_terms", "grafik_store_company", "grafik_extra_days"];
 const ADMIN_DELETABLE: AdminTable[] = ["grafik_extra_days"];
@@ -1017,6 +1045,52 @@ const audit = (repo: Repo, acc: Access, event: string, store: string | null, det
   ]);
 };
 
+// ── Смени и букви (т.4, решение на Тенчо 02.12.2026, модел А) ──────────────────────────────
+// Пишат admin и ТРЗ (общо и по магазин); регионалният и „гледа“ само четат. Кодът на ТРЗ (Д4/З, 10 ч.,
+// 08:00–19:00) не се променя след като е записан — нова стойност = нов ред с „валиден от“; на стария се
+// слага „валиден до“. Иначе минали месеци сменят смисъла си.
+export const SHIFT_KINDS = ["work", "absence", "trip"] as const;
+export const DAY_KINDS = ["Л", "З1", "З2", "Н"] as const;
+export const LETTER_RE = /^[А-ЯA-Z][А-ЯA-Z0-9]{0,3}$/;
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+export const canShiftsWrite = (acc: Access) => acc.canAdmin || acc.kind === "trz";
+export const canShiftsRead = (acc: Access) => canShiftsWrite(acc) || acc.kind === "regional" || acc.kind === "view";
+const halfStep = (v: unknown, max: number) => typeof v === "number" && isFinite(v) && v > 0 && v <= max && v * 2 === Math.trunc(v * 2);
+function optDate(v: unknown, what: string): string | null {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v !== "string" || !DATE_RE.test(v) || new Date(v + "T00:00:00Z").toISOString().slice(0, 10) !== v) throw new HttpError(400, "bad_request", "Невалидна дата: " + what + ".");
+  return v;
+}
+function optTimes(a: unknown, b: unknown): [string | null, string | null] {
+  const none = (v: unknown) => v === null || v === undefined || v === "";
+  if (none(a) && none(b)) return [null, null];
+  if (none(a) || none(b)) throw new HttpError(400, "bad_request", "Часът „от“ и „до“ — и двата или нито един.");
+  if (!TIME_RE.test(String(a)) || !TIME_RE.test(String(b))) throw new HttpError(400, "bad_request", "Часът е във вида ЧЧ:ММ.");
+  return [String(a), String(b)];
+}
+const seasonOf = (dk: string) => dk.charAt(0); // З1 / З2 → З (сезонът на кода), Л → Л, Н → Н
+
+// Проверката на ред буква → код спрямо кода на ТРЗ. Връща текста на грешката или null.
+// Тук е „ЛД 11 ч. през зимата не се позволява“ (решение 02.12.2026): вътрешните часове не надхвърлят
+// часовете на кода, а 11-часовият код (Д4/Л) е само за лятото — докато ТРЗ не даде зимен код.
+export function letterRowError(r: { day_kind: string; hours_per_day: number | null; internal_hours: number | null; code: string },
+  code: { hours: number | string | null; kind: string; seasons: string[] | null } | null, requireHours: boolean): string | null {
+  if (!code) return "Кодът „" + r.code + "“ го няма за това ВТР към датата.";
+  if (code.seasons && code.seasons.length && r.day_kind !== "Н" && code.seasons.indexOf(seasonOf(r.day_kind)) < 0) {
+    return "Кодът „" + r.code + "“ е само за сезон " + code.seasons.join(", ") + " — не и за „" + r.day_kind + "“.";
+  }
+  const ch = code.hours === null || code.hours === undefined ? null : +code.hours;
+  if (requireHours && code.kind === "work" && r.internal_hours === null) return "Вътрешните часове са задължителни за работна буква.";
+  if (code.kind === "absence" && r.internal_hours !== null) return "Отсъствие няма вътрешни часове (смята се по договора).";
+  if (r.internal_hours !== null && ch !== null && r.internal_hours > ch) {
+    return "Вътрешните часове (" + r.internal_hours + ") са повече от часовете на кода „" + r.code + "“ (" + ch + "). Трябва код от ТРЗ с толкова часове.";
+  }
+  if (r.hours_per_day !== null && code.kind === "work" && ch !== null && ch > r.hours_per_day) {
+    return "Кодът „" + r.code + "“ (" + ch + " ч.) е по-дълъг от договора (" + r.hours_per_day + " ч.).";
+  }
+  return null;
+}
+
 async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unlocked = true, nowS = Math.floor(Date.now() / 1000)): Promise<Record<string, unknown>> {
   switch (b.action) {
     case "me": {
@@ -1182,7 +1256,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (staff.length !== ids.length || staff.some((s) => s.store_name !== store)) {
         throw new HttpError(400, "bad_request", "Служител не е от този обект.");
       }
-      const allowed = await repo.letterSet();
+      const allowed = await repo.letterSet(store);
       const errors: { staff_id: string; cells: string[] }[] = [];
       for (const r of b.rows as Record<string, unknown>[]) {
         const bad = badCells(r.letters, m.days, allowed);
@@ -1628,6 +1702,169 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const ok = await repo.adminDelete(table, uuid(b.id, "id"));
       if (!ok) throw new HttpError(404, "not_found", "Записът не е намерен.");
       await audit(repo, acc, "grafik_admin_delete", null, { table, id: b.id });
+      return { deleted: 1 };
+    }
+
+    // ── Смени и букви (т.4): четене — admin / ТРЗ / регионален / „гледа“; запис — admin и ТРЗ.
+    case "shifts_get": {
+      if (!canShiftsRead(acc)) throw new HttpError(403, "forbidden", "Нямаш достъп до „Смени и букви“.");
+      const [vtrs, codes, letters, stores] = await Promise.all([repo.vtrList(), repo.adminList("grafik_vtr_codes"), repo.adminList("grafik_letter_map"), repo.storeNames()]);
+      return { vtrs, codes, letters, stores, can_edit: canShiftsWrite(acc) };
+    }
+
+    case "code_save": {
+      if (!canShiftsWrite(acc)) throw new HttpError(403, "forbidden", "Кодовете сменят admin и ТРЗ.");
+      if (!isObj(b.fields)) throw new HttpError(400, "bad_request", "fields трябва да е обект.");
+      const f = b.fields;
+      let row: unknown;
+      if (b.id === undefined || b.id === null) {
+        const vtr = uuid(f.vtr_id, "vtr_id");
+        if (!(await repo.vtrList()).some((x) => x.id === vtr)) throw new HttpError(400, "bad_request", "Непознато ВТР.");
+        const code = typeof f.code === "string" ? f.code.trim() : "";
+        if (!code || code.length > 12 || /\s/.test(code)) throw new HttpError(400, "bad_request", "Код: от 1 до 12 знака, без интервал.");
+        const kind = String(f.kind || "work");
+        if ((SHIFT_KINDS as readonly string[]).indexOf(kind) < 0) throw new HttpError(400, "bad_request", "Вид: work / absence / trip.");
+        const hours = f.hours === null || f.hours === undefined || f.hours === "" ? null : f.hours;
+        if (kind === "work" && !halfStep(hours, 12)) throw new HttpError(400, "bad_request", "Часове: от 0,5 до 12, през 0,5.");
+        if (kind !== "work" && hours !== null) throw new HttpError(400, "bad_request", "Отсъствие / командировка — без часове.");
+        const seasons = f.seasons === null || f.seasons === undefined ? null : f.seasons;
+        if (seasons !== null && !(Array.isArray(seasons) && seasons.length && seasons.every((x) => x === "Л" || x === "З") && new Set(seasons).size === seasons.length)) {
+          throw new HttpError(400, "bad_request", "Сезони: Л и/или З, или празно (всички).");
+        }
+        const [st, en] = optTimes(f.start_time, f.end_time);
+        if (kind !== "work" && st) throw new HttpError(400, "bad_request", "Часът от–до е само за работен код.");
+        const legend = f.legend === null || f.legend === undefined ? null : String(f.legend).trim().slice(0, 200) || null;
+        const vf = optDate(f.valid_from, "валиден от");
+        const sort = typeof f.sort_order === "number" && isFinite(f.sort_order) ? Math.round(f.sort_order) : 500;
+        const fields = { vtr_id: vtr, code, kind, hours, seasons, start_time: st, end_time: en, legend, sort_order: sort, valid_from: vf };
+        try { row = await repo.adminInsert("grafik_vtr_codes", fields); }
+        catch (e) {
+          if (e instanceof HttpError && e.reason === "db_constraint") throw new HttpError(409, "duplicate", "Код „" + code + "“ със същата „валиден от“ вече го има — сложи друга дата.");
+          throw e;
+        }
+        await audit(repo, acc, "grafik_code_create", null, fields);
+      } else {
+        // Записан код: само край на валидността, легенда и ред. Часовете / от–до — с нов ред.
+        const id = uuid(b.id, "id");
+        const allowed = ["valid_to", "legend", "sort_order"];
+        const bad = Object.keys(f).filter((k) => allowed.indexOf(k) < 0);
+        if (bad.length) throw new HttpError(400, "bad_request", "Записан код не се променя (" + bad.join(", ") + ") — добави нов ред с „валиден от“.");
+        const cur = ((await repo.adminList("grafik_vtr_codes")) as Record<string, unknown>[]).filter((x) => x.id === id)[0];
+        if (!cur) throw new HttpError(404, "not_found", "Кодът не е намерен.");
+        const upd: Record<string, unknown> = {};
+        if ("valid_to" in f) {
+          upd.valid_to = optDate(f.valid_to, "валиден до");
+          if (upd.valid_to && cur.valid_from && (upd.valid_to as string) < (cur.valid_from as string)) throw new HttpError(400, "bad_request", "„Валиден до“ е преди „валиден от“.");
+        }
+        if ("legend" in f) upd.legend = f.legend === null ? null : String(f.legend).trim().slice(0, 200) || null;
+        if ("sort_order" in f) {
+          if (typeof f.sort_order !== "number" || !isFinite(f.sort_order)) throw new HttpError(400, "bad_request", "Редът е число.");
+          upd.sort_order = Math.round(f.sort_order);
+        }
+        if (!Object.keys(upd).length) throw new HttpError(400, "bad_request", "fields е празен.");
+        row = await repo.adminUpdate("grafik_vtr_codes", id, upd);
+        if (!row) throw new HttpError(404, "not_found", "Кодът не е намерен.");
+        await audit(repo, acc, "grafik_code_update", null, { id, code: cur.code, was: { valid_to: cur.valid_to ?? null, legend: cur.legend ?? null, sort_order: cur.sort_order ?? null }, fields: upd });
+      }
+      return { row };
+    }
+
+    case "letter_save": {
+      if (!canShiftsWrite(acc)) throw new HttpError(403, "forbidden", "Буквите сменят admin и ТРЗ.");
+      if (!isObj(b.fields)) throw new HttpError(400, "bad_request", "fields трябва да е обект.");
+      const f = b.fields;
+      const all = (await repo.adminList("grafik_letter_map")) as Record<string, unknown>[];
+      const isNew = b.id === undefined || b.id === null;
+      const id = isNew ? null : uuid(b.id, "id");
+      const cur = id ? all.filter((x) => x.id === id)[0] : null;
+      if (id && !cur) throw new HttpError(404, "not_found", "Редът не е намерен.");
+      // Ключът (ВТР, магазин, буква, вид ден, договор, валиден от) се задава при създаване; после — не.
+      const KEY = ["vtr_id", "store_name", "letter", "day_kind", "hours_per_day", "valid_from"];
+      const EDIT = ["code", "valid_to", "internal_hours", "internal_start", "internal_end", "flex", "in_hint"];
+      const bad = Object.keys(f).filter((k) => (isNew ? KEY.concat(EDIT) : EDIT).indexOf(k) < 0);
+      if (bad.length) throw new HttpError(400, "bad_request", (isNew ? "Непозволено поле: " : "Не се сменя на записан ред (добави нов): ") + bad.join(", ") + ".");
+      const r: Record<string, unknown> = isNew ? {} : { ...cur };
+      if (isNew) {
+        r.vtr_id = uuid(f.vtr_id, "vtr_id");
+        if (!(await repo.vtrList()).some((x) => x.id === r.vtr_id)) throw new HttpError(400, "bad_request", "Непознато ВТР.");
+        const st = f.store_name === undefined || f.store_name === null || f.store_name === "" ? null : f.store_name;
+        if (st !== null && (typeof st !== "string" || (await repo.storeNames()).indexOf(st) < 0)) throw new HttpError(400, "bad_request", "Непознат магазин.");
+        r.store_name = st;
+        const letter = typeof f.letter === "string" ? f.letter.trim().toUpperCase() : "";
+        if (!LETTER_RE.test(letter) || HOURS_RE.test(letter)) throw new HttpError(400, "bad_request", "Буква: 1–4 главни букви / цифри, започва с буква.");
+        r.letter = letter;
+        if ((DAY_KINDS as readonly string[]).indexOf(String(f.day_kind)) < 0) throw new HttpError(400, "bad_request", "Вид ден: Л, З1, З2 или Н.");
+        r.day_kind = f.day_kind;
+        const hpd = f.hours_per_day === undefined || f.hours_per_day === null || f.hours_per_day === "" ? null : f.hours_per_day;
+        if (hpd !== null && !(halfStep(hpd, 7.5))) throw new HttpError(400, "bad_request", "Договор: празно (8 ч.) или от 0,5 до 7,5 ч.");
+        r.hours_per_day = hpd;
+        r.valid_from = optDate(f.valid_from, "валиден от");
+        r.valid_to = null;
+      }
+      if ("code" in f) {
+        if (typeof f.code !== "string" || !f.code.trim()) throw new HttpError(400, "bad_request", "Кодът е задължителен.");
+        r.code = f.code.trim();
+      }
+      if ("valid_to" in f) r.valid_to = optDate(f.valid_to, "валиден до");
+      if (r.valid_to && r.valid_from && (r.valid_to as string) < (r.valid_from as string)) throw new HttpError(400, "bad_request", "„Валиден до“ е преди „валиден от“.");
+      if ("internal_hours" in f) {
+        const ih = f.internal_hours === null || f.internal_hours === "" ? null : f.internal_hours;
+        if (ih !== null && !halfStep(ih, 12)) throw new HttpError(400, "bad_request", "Вътрешни часове: от 0,5 до 12, през 0,5.");
+        r.internal_hours = ih;
+      }
+      if ("internal_start" in f || "internal_end" in f) {
+        const [a, z] = optTimes("internal_start" in f ? f.internal_start : r.internal_start, "internal_end" in f ? f.internal_end : r.internal_end);
+        r.internal_start = a; r.internal_end = z;
+      }
+      for (const k of ["flex", "in_hint"]) {
+        if (k in f) {
+          if (f[k] !== null && typeof f[k] !== "boolean") throw new HttpError(400, "bad_request", k + " е да / не / празно.");
+          r[k] = f[k];
+        }
+      }
+      if (!r.code) throw new HttpError(400, "bad_request", "Кодът е задължителен.");
+      // Кодът — за същото ВТР и валиден в първия ден на реда (или днес, ако редът е без начало).
+      const at = (r.valid_from as string | null) || new Date().toISOString().slice(0, 10);
+      const codes = (await repo.adminList("grafik_vtr_codes")) as (Dated & { vtr_id: string; code: string; hours: number | null; kind: string; seasons: string[] | null })[];
+      const code = codes.filter((c) => c.vtr_id === r.vtr_id && c.code === r.code && validAt(c, at))[0] || null;
+      const err = letterRowError({ day_kind: String(r.day_kind), hours_per_day: r.hours_per_day === null || r.hours_per_day === undefined ? null : +(r.hours_per_day as number),
+        internal_hours: r.internal_hours === null || r.internal_hours === undefined ? null : +(r.internal_hours as number), code: String(r.code) }, code, isNew);
+      // Нов работен ред — с вътрешни часове; заварен ред с NULL (подразбирането в кода) може да се редактира и без тях.
+      if (err) throw new HttpError(400, "bad_request", err);
+      const nowIso = new Date().toISOString();
+      let row: unknown;
+      if (isNew) {
+        const fields: Record<string, unknown> = { vtr_id: r.vtr_id, store_name: r.store_name, letter: r.letter, day_kind: r.day_kind, hours_per_day: r.hours_per_day,
+          code: r.code, valid_from: r.valid_from, valid_to: r.valid_to, internal_hours: r.internal_hours ?? null, internal_start: r.internal_start ?? null,
+          internal_end: r.internal_end ?? null, flex: r.flex ?? null, in_hint: r.in_hint ?? null, updated_at: nowIso, updated_by: acc.email };
+        try { row = await repo.adminInsert("grafik_letter_map", fields); }
+        catch (e) {
+          if (e instanceof HttpError && e.reason === "db_constraint") throw new HttpError(409, "duplicate", "Ред за „" + r.letter + "“ / " + r.day_kind + (r.store_name ? " / " + r.store_name : " (общ)") + " със същия договор и „валиден от“ вече го има — редактирай него.");
+          throw e;
+        }
+        await audit(repo, acc, "grafik_letter_create", (r.store_name as string) || null, fields);
+      } else {
+        const upd: Record<string, unknown> = { updated_at: nowIso, updated_by: acc.email };
+        for (const k of EDIT) upd[k] = r[k] ?? null;
+        row = await repo.adminUpdate("grafik_letter_map", id!, upd);
+        if (!row) throw new HttpError(404, "not_found", "Редът не е намерен.");
+        const was: Record<string, unknown> = {};
+        for (const k of EDIT) was[k] = cur![k] ?? null;
+        await audit(repo, acc, "grafik_letter_update", (cur!.store_name as string) || null, { id, letter: cur!.letter, day_kind: cur!.day_kind, was, fields: upd });
+      }
+      return { row };
+    }
+
+    case "letter_delete": {
+      // Трие се само ред на магазин (тогава важи общият). Общият ред се спира с „валиден до“.
+      if (!canShiftsWrite(acc)) throw new HttpError(403, "forbidden", "Буквите сменят admin и ТРЗ.");
+      const id = uuid(b.id, "id");
+      const cur = ((await repo.adminList("grafik_letter_map")) as Record<string, unknown>[]).filter((x) => x.id === id)[0];
+      if (!cur) throw new HttpError(404, "not_found", "Редът не е намерен.");
+      if (!cur.store_name) throw new HttpError(400, "bad_request", "Общ ред не се трие — сложи „валиден до“.");
+      const ok = await repo.adminDelete("grafik_letter_map", id);
+      if (!ok) throw new HttpError(404, "not_found", "Редът не е намерен.");
+      await audit(repo, acc, "grafik_letter_delete", cur.store_name as string, { id, row: cur });
       return { deleted: 1 };
     }
 

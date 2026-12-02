@@ -6,6 +6,7 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
+  letterRows, letterRowError,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
@@ -60,6 +61,16 @@ class MemRepo implements Repo {
                            { id: nid(), store_name: "Шумен", company_id: C3, blank_name: "\"Темакс\" - Шумен", address: null, valid_from: null, valid_to: null },
                            { id: nid(), store_name: "Раднево", company_id: CY, blank_name: "\"Темакс\" – Раднево", address: "гр. Раднево", valid_from: null, valid_to: null }],
     grafik_extra_days: [],
+    // Т.4 — кодовете на ТРЗ, както в базата (часове, сезони); setupRaw ползва своя кратък списък отдолу.
+    grafik_vtr_codes: [
+      { id: nid(), vtr_id: VTR, code: "Д4/З", hours: 10, kind: "work", seasons: ["З"], legend: null, sort_order: 40, valid_from: null, valid_to: null, start_time: "08:00:00", end_time: "19:00:00" },
+      { id: nid(), vtr_id: VTR, code: "Д4/Л", hours: 11, kind: "work", seasons: ["Л"], legend: null, sort_order: 41, valid_from: null, valid_to: null, start_time: "08:00:00", end_time: "20:00:00" },
+      { id: nid(), vtr_id: VTR, code: "Д5/З", hours: 10.5, kind: "work", seasons: ["З"], legend: null, sort_order: 50, valid_from: "2026-11-01", valid_to: null, start_time: "08:00:00", end_time: "19:30:00" },
+      { id: nid(), vtr_id: VTR, code: "Д5/1", hours: 4, kind: "work", seasons: null, legend: null, sort_order: 51, valid_from: null, valid_to: null, start_time: "08:00:00", end_time: "12:00:00" },
+      { id: nid(), vtr_id: VTR, code: "Д6/1", hours: 9, kind: "work", seasons: null, legend: null, sort_order: 61, valid_from: null, valid_to: null, start_time: "08:30:00", end_time: "18:30:00" },
+      { id: nid(), vtr_id: VTR, code: "Б", hours: null, kind: "absence", seasons: null, legend: null, sort_order: 90, valid_from: null, valid_to: null, start_time: null, end_time: null },
+      { id: nid(), vtr_id: VTR, code: "К", hours: null, kind: "trip", seasons: null, legend: null, sort_order: 95, valid_from: null, valid_to: null, start_time: null, end_time: null },
+    ],
     // Като базата: при 8 ч. всяка буква има ред и за неделя („Н“).
     grafik_letter_map: ["З1", "Н"].flatMap((k) => ["ЛД", "ЗД", "П", "В", "М", "О4", "К", "О", "Б", "НО"].map((l) => ({ id: nid(), vtr_id: VTR, letter: l, day_kind: k, code: "x", valid_from: null, valid_to: null }))),
   };
@@ -169,7 +180,7 @@ class MemRepo implements Repo {
         { vtr_id: VTR, months: { "1": "З2", "2": "З2", "3": "З2", "4": "Л", "5": "Л", "6": "Л", "7": "Л", "8": "Л", "9": "Л", "10": "Л", "11": "З2", "12": "З2" }, valid_from: null, valid_to: "2026-10-31", labels: { "Л": "Лято (до 20:00)", "З2": "Зима (до 19:00)" } },
         { vtr_id: VTR, months: { "1": "З2", "2": "З2", "3": "З1", "4": "З1", "5": "Л", "6": "Л", "7": "Л", "8": "Л", "9": "Л", "10": "Л", "11": "З1", "12": "З1" }, valid_from: "2026-11-01", valid_to: null, labels: { "Л": "Лято (до 20:00)", "З1": "Зима 1 (до 19:30)", "З2": "Зима 2 (до 19:00)" } },
       ],
-      letterMap: this.admin.grafik_letter_map as SetupRaw["letterMap"],
+      letterMap: (this.admin.grafik_letter_map as SetupRaw["letterMap"]).filter((l) => !l.store_name || l.store_name === store),
       extraDays: (this.admin.grafik_extra_days as SetupRaw["extraDays"]).filter((e) => !e.store_name || e.store_name === store),
       sectors: this.sectors.filter((x) => x.store_name === store),
     };
@@ -182,7 +193,7 @@ class MemRepo implements Repo {
     }
     const x = { id: nid(), active: true, ...f } as Sector; this.sectors.push(x); return x;
   }
-  async letterSet() { return Array.from(new Set(this.admin.grafik_letter_map.map((r) => r.letter as string))); }
+  async letterSet(store: string) { return Array.from(new Set(this.admin.grafik_letter_map.filter((r) => !r.store_name || r.store_name === store).map((r) => r.letter as string))); }
   async adminList(t: AdminTable) { return this.admin[t]; }
   async adminInsert(t: AdminTable, f: Record<string, unknown>) { const r = { id: nid(), ...f }; this.admin[t].push(r); return r; }
   async adminUpdate(t: AdminTable, id: string, f: Record<string, unknown>) { const r = this.admin[t].filter((x) => x.id === id)[0]; if (!r) return null; Object.assign(r, f); return r; }
@@ -2008,4 +2019,169 @@ Deno.test("т.3 overview: „Активни“ — целият месец в м
   r.staff.filter((s) => s.id === ids[1])[0].maternity_from = "2026-09-01";
   const k = ((await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores as { store: string; staff: number; active: number | null }[]).filter((s) => s.store === "Кърджали")[0];
   eq([k.staff, k.active], [2, 1], "2 служители, 1 активен");
+});
+
+// ── Т.4 — Смени и букви (02.12.2026, модел А): admin + ТРЗ пишат (общо и по магазин), регионалният само гледа.
+const LS = (f: Record<string, unknown>, id?: string) => ({ action: "letter_save", fields: f, ...(id ? { id } : {}) });
+const vr = (r: MemRepo) => { r.stores.push("Враца"); return r; };
+const ZD = { vtr_id: VTR, store_name: "Враца", letter: "ЗД", day_kind: "З1", code: "Д5/З", internal_hours: 10.5, internal_start: "08:00", internal_end: "19:30", valid_from: "2026-12-01" };
+
+Deno.test("т.4 letterRows: магазинният ред бие общия само за своя ключ и докато е валиден", () => {
+  const base = { vtr_id: VTR, valid_from: null, valid_to: null };
+  const rows = [
+    { ...base, letter: "ЗД", day_kind: "З1", code: "Д4/З" },
+    { ...base, letter: "ЗД", day_kind: "З2", code: "Д4/З" },
+    { ...base, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4 },
+    { ...base, letter: "ЗД", day_kind: "З1", code: "Д5/З", store_name: "Враца", internal_hours: "10.5", internal_start: "08:00:00", internal_end: "19:30:00", valid_from: "2026-12-01" },
+    { ...base, letter: "П", day_kind: "З1", code: "Д1/З", store_name: "Враца", internal_hours: 8, flex: false, in_hint: true },
+  ];
+  const nov = letterRows(rows, VTR, "2026-11-01");
+  eq(nov.filter((l) => l.letter === "ЗД" && l.day_kind === "З1").map((l) => l.code), ["Д4/З"], "ноември — магазинният ред още не важи");
+  const dec = letterRows(rows, VTR, "2026-12-01");
+  const zd = dec.filter((l) => l.letter === "ЗД" && l.day_kind === "З1");
+  eq(zd.map((l) => [l.code, l.internal_hours, l.internal_start, l.internal_end, l.store]), [["Д5/З", 10.5, "08:00", "19:30", true]], "декември — само магазинният");
+  eq(dec.filter((l) => l.letter === "ЗД" && l.day_kind === "З2").map((l) => l.code), ["Д4/З"], "З2 — общият остава");
+  const p = dec.filter((l) => l.letter === "П");
+  eq(p.map((l) => [l.code, l.hours_per_day]).sort(), [["Д1/З", null], ["Д5/1", 4]], "П при 8 ч. от магазина, при 4 ч. — общият (друг ключ)");
+  eq(p.filter((l) => l.store)[0].flex, false, "flex минава");
+  eq(dec.filter((l) => !l.store).map((l) => Object.keys(l).sort().join(",")).filter((k, i, a) => a.indexOf(k) === i), ["code,day_kind,hours_per_day,letter"], "общите — точно както досега (без новите полета)");
+});
+
+Deno.test("т.4 letterRowError: 11 ч. през зимата — няма; часове над кода — няма", () => {
+  const d4l = { hours: 11, kind: "work", seasons: ["Л"] }, d5z = { hours: "10.5", kind: "work", seasons: ["З"] };
+  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д4/Л" }, d4l, true)!.indexOf("само за сезон Л") >= 0, "Д4/Л не е за зимата");
+  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д5/З" }, d5z, true)!.indexOf("повече от часовете") >= 0, "11 > 10,5");
+  eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 10.5, code: "Д5/З" }, d5z, true), null, "точно на кода — може");
+  eq(letterRowError({ day_kind: "Л", hours_per_day: null, internal_hours: 11, code: "Д4/Л" }, d4l, true), null, "лятото — може");
+  eq(letterRowError({ day_kind: "Н", hours_per_day: null, internal_hours: 9, code: "Д6/1" }, { hours: 9, kind: "work", seasons: null }, true), null, "неделя, код без сезон");
+  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: null, code: "Д5/З" }, d5z, true)!.indexOf("задължителни") >= 0, "нов работен ред без часове");
+  eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: null, code: "Д5/З" }, d5z, false), null, "заварен ред с NULL — може");
+  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 8, code: "Б" }, { hours: null, kind: "absence", seasons: null }, true)!.indexOf("Отсъствие") >= 0, "отсъствие без часове");
+  assert(letterRowError({ day_kind: "З1", hours_per_day: 4, internal_hours: 4, code: "Д1/З" }, { hours: 8, kind: "work", seasons: ["З"] }, true)!.indexOf("по-дълъг от договора") >= 0, "8-часов код при 4 ч.");
+  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 8, code: "X" }, null, true)!.indexOf("го няма") >= 0, "непознат код");
+});
+
+Deno.test("т.4 права: shifts_get — admin / ТРЗ / регионален четат, управител не; запис — само admin и ТРЗ", async () => {
+  const r = vr(new MemRepo());
+  for (const [u, st] of [[U.admin, 200], [U.trz, 200], [U.regSh, 200], [U.admReg, 200], [U.mgrK, 403]] as [User, number][]) {
+    eq((await call(r, u, { action: "shifts_get" })).status, st, "shifts_get " + u.email);
+  }
+  eq((await call(r, U.admin, { action: "shifts_get" })).body.can_edit, true, "admin пише");
+  eq((await call(r, U.trz, { action: "shifts_get" })).body.can_edit, true, "ТРЗ пише");
+  eq((await call(r, U.admReg, { action: "shifts_get" })).body.can_edit, false, "регионалният — само гледа");
+  const g = (await call(r, U.trz, { action: "shifts_get" })).body;
+  eq([g.codes.length, g.letters.length, g.stores.indexOf("Враца") >= 0, g.vtrs.length], [7, 20, true, 1], "кодове, букви, магазини, ВТР");
+  for (const u of [U.admReg, U.regSh, U.mgrK]) {
+    eq((await call(r, u, LS(ZD))).status, 403, "letter_save " + u.email);
+    eq((await call(r, u, { action: "code_save", fields: { vtr_id: VTR, code: "Д9", kind: "work", hours: 8 } })).status, 403, "code_save " + u.email);
+  }
+  r.access.push({ id: nid(), list: "view", email: "t.ivanova@temax.bg", note: null });
+  eq((await call(r, U.regSh, { action: "shifts_get" })).body.can_edit, false, "„гледа“ — чете, не пише");
+  r.access = r.access.filter((x) => x.email !== "ten.tenev@temax.bg").concat([{ id: nid(), list: "view", email: "ten.tenev@temax.bg", note: null }]);
+  eq((await call(r, U.admin, LS(ZD))).status, 403, "admin с роля „гледа“ в графика — не пише");
+});
+
+Deno.test("т.4 letter_save: Враца ЗД → Д5/З 10,5 ч.; отказите с ясен текст", async () => {
+  const r = vr(new MemRepo());
+  const ok = await call(r, U.trz, LS(ZD));
+  eq(ok.status, 200, "ТРЗ записва магазинен ред");
+  const row = ok.body.row;
+  eq([row.store_name, row.letter, row.code, row.internal_hours, row.updated_by, row.valid_to], ["Враца", "ЗД", "Д5/З", 10.5, "trz@temax.bg", null], "записът");
+  assert(r.audits.some((a) => a.event === "grafik_letter_create" && a.store_name === "Враца"), "одит с магазина");
+  const bad = async (f: Record<string, unknown>, part: string, what: string) => {
+    const x = await call(r, U.admin, LS({ ...ZD, valid_from: "2027-01-01", ...f }));
+    eq(x.status, 400, what);
+    assert(String(x.body.error || x.body.message || JSON.stringify(x.body)).indexOf(part) >= 0, what + " — текст: " + JSON.stringify(x.body));
+  };
+  await bad({ letter: "ЛД", code: "Д4/Л", internal_hours: 11, internal_end: "20:00" }, "само за сезон Л", "ЛД 11 ч. през зимата");
+  await bad({ letter: "ЛД", internal_hours: 11 }, "повече от часовете", "11 ч. върху 10,5-часов код");
+  await bad({ internal_hours: 10.3 }, "0,5", "10,3 ч.");
+  await bad({ internal_hours: null }, "задължителни", "без часове");
+  await bad({ store_name: "Несъществуващ" }, "Непознат магазин", "магазин");
+  await bad({ letter: "12" }, "Буква", "число вместо буква");
+  await bad({ letter: "ЗДДДД" }, "Буква", "5 знака");
+  await bad({ day_kind: "З3" }, "Вид ден", "вид ден");
+  await bad({ code: "Д9" }, "го няма", "непознат код");
+  await bad({ internal_end: null }, "и двата", "само „от“");
+  await bad({ internal_start: "8:00" }, "ЧЧ:ММ", "час без водеща нула");
+  await bad({ hours_per_day: 8 }, "Договор", "договор 8 → празно");
+  await bad({ valid_from: "2026-10-01" }, "го няма", "Д5/З преди 01.11 — кодът не важи");
+  await bad({ password_hash: "x" }, "Непозволено поле", "чуждо поле");
+  const dup = await call(r, U.admin, LS(ZD));
+  eq(dup.status, 200, "MemRepo няма уникален ключ — проверява се отделно в базата (сухия тест)");
+  eq((await call(r, U.admin, LS({ ...ZD, letter: "зд", valid_from: "2027-02-01" }))).body.row.letter, "ЗД", "малки букви → главни");
+});
+
+Deno.test("т.4 letter_save редакция: само EDIT полетата; заварен ред с NULL часове остава редактируем", async () => {
+  const r = new MemRepo();
+  const gen = r.admin.grafik_letter_map.filter((x) => x.letter === "ЗД" && x.day_kind === "З1")[0];
+  gen.code = "Д4/З";
+  const e1 = await call(r, U.admin, LS({ valid_to: "2026-12-31" }, gen.id as string));
+  eq(e1.status, 200, "общ ред — „валиден до“ без вътрешни часове");
+  eq([gen.valid_to, gen.internal_hours, gen.updated_by], ["2026-12-31", null, "ten.tenev@temax.bg"], "записът");
+  eq((await call(r, U.admin, LS({ letter: "ЛД" }, gen.id as string))).status, 400, "буквата не се сменя");
+  eq((await call(r, U.admin, LS({ store_name: "Враца" }, gen.id as string))).status, 400, "магазинът не се сменя");
+  eq((await call(r, U.admin, LS({ internal_hours: 10.5 }, gen.id as string))).status, 400, "10,5 върху Д4/З (10 ч.) — не");
+  eq((await call(r, U.admin, LS({ internal_hours: 10, flex: true, in_hint: false }, gen.id as string))).status, 200, "10 върху Д4/З — да");
+  eq([gen.internal_hours, gen.flex, gen.in_hint], [10, true, false], "записано");
+  eq((await call(r, U.admin, LS({ internal_start: "08:00" }, gen.id as string))).status, 400, "само „от“ при редакция");
+  eq((await call(r, U.admin, LS({ flex: "да" }, gen.id as string))).status, 400, "flex не е boolean");
+  eq((await call(r, U.admin, LS({ valid_to: "2026-12-31" }, nid()))).status, 404, "непознат ред");
+  const ev = r.gaudits.filter((a) => a.event === "grafik_letter_update");
+  eq(ev.length, 2, "одит на всяка редакция");
+});
+
+Deno.test("т.4 letter_delete: само магазинен ред; после важи общият (и в клетката)", async () => {
+  const r = vr(new MemRepo());
+  const mk = await call(r, U.trz, LS({ ...ZD, letter: "ЗД1", valid_from: null }));
+  eq(mk.status, 200, "нова буква само за Враца");
+  eq((await r.letterSet("Враца")).indexOf("ЗД1") >= 0, true, "Враца я има в клетката");
+  eq((await r.letterSet("Кърджали")).indexOf("ЗД1") >= 0, false, "Кърджали — не");
+  const gen = r.admin.grafik_letter_map.filter((x) => !x.store_name)[0];
+  eq((await call(r, U.admin, { action: "letter_delete", id: gen.id })).status, 400, "общ ред не се трие");
+  eq((await call(r, U.admReg, { action: "letter_delete", id: mk.body.row.id })).status, 403, "регионалният не трие");
+  eq((await call(r, U.admin, { action: "letter_delete", id: mk.body.row.id })).status, 200, "admin трие магазинния");
+  eq((await r.letterSet("Враца")).indexOf("ЗД1") >= 0, false, "изчезна");
+  assert(r.audits.some((a) => a.event === "grafik_letter_delete" && a.store_name === "Враца"), "одит");
+});
+
+Deno.test("т.4 save_rows: буквата на магазина минава в неговия график, в чуждия — bad_cells", async () => {
+  const r = new MemRepo();
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, store_name: "Кърджали", letter: "ЗД1", day_kind: "З1", code: "Д5/З", internal_hours: 10.5, valid_from: null, valid_to: null });
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, store_name: "Шумен", letter: "ШМ", day_kind: "З1", code: "Д5/З", internal_hours: 10.5, valid_from: null, valid_to: null });
+  const ids = kStaff(r);
+  eq((await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["ЗД1"]) }] })).status, 200, "своята буква");
+  const x = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["ШМ"]) }] });
+  eq([x.status, x.body.reason], [400, "bad_cells"], "чуждата буква");
+  const lm = (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.setup.letter_map as { letter: string }[];
+  eq([lm.some((l) => l.letter === "ЗД1"), lm.some((l) => l.letter === "ШМ")], [true, false], "load_month носи само своите");
+});
+
+Deno.test("т.4 code_save: нов код, записан не се пипа освен край / легенда / ред", async () => {
+  const r = new MemRepo();
+  const c = await call(r, U.trz, { action: "code_save", fields: { vtr_id: VTR, code: "Д7/З", kind: "work", hours: 11, seasons: ["З"], start_time: "08:00", end_time: "20:00", valid_from: "2027-01-01", legend: "зимен 11 ч." } });
+  eq(c.status, 200, "ТРЗ добавя код");
+  eq([c.body.row.hours, c.body.row.seasons, c.body.row.start_time, c.body.row.sort_order], [11, ["З"], "08:00", 500], "полетата");
+  assert(r.audits.some((a) => a.event === "grafik_code_create"), "одит");
+  const bad = async (f: Record<string, unknown>, what: string) => eq((await call(r, U.admin, { action: "code_save", fields: { vtr_id: VTR, code: "Д8", kind: "work", hours: 8, ...f } })).status, 400, what);
+  await bad({ hours: 8.3 }, "8,3 ч.");
+  await bad({ hours: 13 }, "13 ч.");
+  await bad({ hours: null }, "работен без часове");
+  await bad({ kind: "absence" }, "отсъствие с часове");
+  await bad({ kind: "x" }, "вид");
+  await bad({ code: "Д 8" }, "интервал");
+  await bad({ seasons: ["З1"] }, "сезон З1 (кодът е З / Л)");
+  await bad({ seasons: [] }, "празен списък сезони");
+  await bad({ start_time: "08:00" }, "само „от“");
+  await bad({ vtr_id: nid() }, "непознато ВТР");
+  eq((await call(r, U.admin, { action: "code_save", fields: { vtr_id: VTR, code: "Майч2", kind: "absence" } })).status, 200, "отсъствие без часове");
+  const id = c.body.row.id;
+  eq((await call(r, U.admin, { action: "code_save", id, fields: { hours: 10, legend: "x" } })).status, 400, "часовете на записан код — не (и с позволено поле до тях)");
+  eq((await call(r, U.admin, { action: "code_save", id, fields: { start_time: "09:00", sort_order: 1 } })).status, 400, "от–до на записан код — не");
+  eq([c.body.row.hours, c.body.row.legend], [11, "зимен 11 ч."], "нищо не е записано наполовина");
+  eq((await call(r, U.admin, { action: "code_save", id, fields: { valid_to: "2026-12-31" } })).status, 400, "край преди начало");
+  const st = await call(r, U.admin, { action: "code_save", id, fields: { valid_to: "2027-03-31", legend: "до края на зимата", sort_order: 45 } });
+  eq([st.status, st.body.row.valid_to, st.body.row.legend, st.body.row.sort_order, st.body.row.hours], [200, "2027-03-31", "до края на зимата", 45, 11], "спиране + легенда, часовете същите");
+  eq((await call(r, U.admin, { action: "admin_save", table: "grafik_vtr_codes", fields: { hours: 12 } })).status, 400, "admin_save не пише в кодовете");
+  eq((await call(r, U.admin, { action: "admin_save", table: "grafik_vtr_codes", id, fields: { hours: 12 } })).status, 400, "и при редакция");
 });

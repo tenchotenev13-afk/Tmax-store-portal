@@ -191,7 +191,9 @@ export function makeRepo(): Repo {
       } catch (e) { console.error("grafik_day_codes: " + ((e as Error).message || String(e))); }
       return {
         storeCompany: ok(sc), companies: ok(co), terms: ok(te), codes: ok(cd),
-        seasons: ok(se), letterMap: ok(lm),
+        seasons: ok(se),
+        // Т.4: общите редове (store_name NULL) + тези на магазина; чуждите магазини — не.
+        letterMap: ok<SetupRaw["letterMap"]>(lm).filter((l) => !l.store_name || l.store_name === store),
         // всички обекти (NULL) + този; филтърът е тук, не в .or(), заради имената с интервал
         extraDays: ok<{ day: string; store_name: string | null; note: string | null }[]>(ex).filter((e) => !e.store_name || e.store_name === store),
         sectors: ok<Sector[]>(secs),
@@ -207,9 +209,9 @@ export function makeRepo(): Repo {
     async updateSector(id, fields) {
       return ok<Sector | null>(await db.from("grafik_sectors").update(fields).eq("id", id).select("id,store_name,name,sort_order,active,track_coverage").maybeSingle());
     },
-    async letterSet() {
-      const rows = ok<{ letter: string }[]>(await db.from("grafik_letter_map").select("letter"));
-      return Array.from(new Set(rows.map((r) => r.letter)));
+    async letterSet(store) {
+      const rows = ok<{ letter: string; store_name: string | null }[]>(await db.from("grafik_letter_map").select("letter,store_name"));
+      return Array.from(new Set(rows.filter((r) => !r.store_name || r.store_name === store).map((r) => r.letter)));
     },
     async adminList(table: AdminTable) {
       return ok(await db.from(table).select("*"));

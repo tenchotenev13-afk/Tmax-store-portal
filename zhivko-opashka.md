@@ -14,6 +14,16 @@
 
 ## Чака изпращане
 
+(grafik-letters-store-schema.sql — миграция grafik_letters_store, версия 20261202090336, приложена 02.12.2026, т.4 „Смени и букви“; „Работен график“ не е в огледалото — редовете са само за записа)
+- 02.12 · grafik_letter_map.store_name — text, NULL, без default (NULL — за всички магазини; име — само за магазина)
+- 02.12 · grafik_letter_map.internal_hours — numeric, NULL, без default (вътрешни часове на буквата)
+- 02.12 · grafik_letter_map.internal_start — time, NULL, без default
+- 02.12 · grafik_letter_map.internal_end — time, NULL, без default
+- 02.12 · grafik_letter_map.flex — boolean, NULL, без default (изравняването мести ли кода)
+- 02.12 · grafik_letter_map.in_hint — boolean, NULL, без default (влиза ли в подсказката 💡)
+- 02.12 · grafik_letter_map.updated_at — timestamptz, NULL, без default
+- 02.12 · grafik_letter_map.updated_by — text, NULL, без default
+
 (grafik-maternity-schema.sql — миграция grafik_maternity, версия 20261202080658, приложена 02.12.2026, т.3 майчинство; „Работен график“ не е в огледалото — редовете са само за записа)
 - 02.12 · grafik_staff.maternity_from — date, NULL, без default (майчинство от, вкл.)
 - 02.12 · grafik_staff.maternity_to — date, NULL, без default (майчинство до, вкл.; NULL при попълнено „от“ — без известен край)
