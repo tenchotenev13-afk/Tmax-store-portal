@@ -1872,6 +1872,61 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
   }
 
 
+  section('23д. „Не влиза в човекочасовете на обекта“ (т.6, 02.12.2026): извън броенето, остава в графика и ТРЗ; сменя само admin');
+  {
+    const S = makeServer();
+    S.staff.filter(x => x.id === 'st-2')[0].not_in_store_hours = true;                       // Мария — сама в сектор „Склад“
+    const x = env(MGR, { server: S }); await load(x);
+    const d = x.doc, W = x.w;
+    W.grRows['st-1'] = { letters: Object.assign(new Array(30).fill(''), { 1: 'П', 2: 'П' }), locked: {} };
+    W.grRows['st-2'] = { letters: Object.assign(new Array(30).fill(''), { 1: 'П', 2: 'ЛД' }), locked: {} };
+    W.grRows['st-3'] = { letters: new Array(30).fill(''), locked: {} };
+    W.grGroupBy = 'sector';                                   // по-ранна секция оставя „плосък“
+    W.grRecalc(); W.grRender();
+    const rowM = W.grCalc.rows.filter(r => r.staff.id === 'st-2')[0];
+    ok('редът е в мрежата, с кодове и норма (графикът и нормата остават)', !!d.getElementById('gr-row-st-2') && !!rowM && rowM.codes[1] === 'Д1/З' && rowM.norm > 0, rowM && rowM.codes[1]);
+    ok('„На смяна“ на 2.11 — 1 (само Иван)', d.getElementById('gr-foot-onshift').children[2].textContent === '1', d.getElementById('gr-foot-onshift').children[2].textContent);
+    const t = W.grDaily();
+    ok('дневните сборове: П = 1, Сутрин = 1 на 2.11; на 3.11 — ЛД = 0, Вечер = 0', t.by['П'][1] === 1 && t.morning[1] === 1 && t.by['ЛД'][2] === 0 && t.evening[2] === 0, JSON.stringify([t.by['П'][1], t.morning[1], t.by['ЛД'][2], t.evening[2]]));
+    const cv = W.grCoverage();
+    ok('покритие: секторът „Склад“ остава в списъка, на 2.11 — 0', cv.order.indexOf('Склад') >= 0 && cv.sec['Склад'][1] === 0, JSON.stringify(cv.order) + ' ' + JSON.stringify(cv.sec['Склад'] && cv.sec['Склад'].slice(0, 3)));
+    ok('„Сектори без човек“ на 2.11 включва „Склад“', W.grDayGaps()[1].indexOf('Склад') >= 0, JSON.stringify(W.grDayGaps()[1]));
+    const grp = d.querySelector('tr.gr-grp-cov[data-sector="Склад"]');
+    ok('групата „Склад“: на смяна 0 (червено) въпреки буквата', !!grp && (grp.children[2].textContent === '0' && /gr-gcov0/.test(grp.children[2].className)), grp ? grp.children[2].outerHTML : Array.from(d.querySelectorAll('tr.gr-grp-cov')).map(r => r.getAttribute('data-sector')).join() + ' | mode=' + W.grGroupMode());
+    const tot = W.grCalc.totals, others = W.grCalc.rows.filter(r => r.staff.id !== 'st-2');
+    ok('сборовете при „Подай“ (човекодни / човекочасове) — без нея', rowM.manDays === 2 && tot.manDays === others.reduce((a, r) => a + r.manDays, 0) &&
+      tot.manHours === others.reduce((a, r) => a + r.official, 0), JSON.stringify([rowM.manDays, tot.manDays, tot.manHours]));
+    ok('снимката за ТРЗ: Мария е вътре с кодовете', W.grSnapshot().rows.some(r => r.staff_id === 'st-2' && r.codes[1] === 'Д1/З'));
+    ok('Excel за ТРЗ: Мария е ред', W.grExportModel().rows.some(r => r.name === "Мария Д'Анджело"));
+    realClick(W, btn(mod(x), 'Персонал'));
+    ok('списъкът: 🧭 „извън човекочасовете“ до Мария, не до Иван', d.getElementById('gr-st-st-2').textContent.indexOf('🧭 извън човекочасовете') >= 0 && d.getElementById('gr-st-st-1').textContent.indexOf('🧭') < 0);
+    realClick(W, d.querySelector('#gr-st-st-2 button'));
+    const cb = d.getElementById('gr-sf-out');
+    ok('формата (управител): отметката е сложена и заключена, с „сменя само admin“', !!cb && cb.checked && cb.disabled && /сменя само admin/.test(cb.parentNode.textContent));
+    realClick(W, btn(d.getElementById('gr-staff-modal'), 'Запиши')); await ticks(8);
+    const sv = S.calls.filter(c => c.action === 'staff_save').slice(-1)[0];
+    ok('запис от управителя — без not_in_store_hours в заявката', !!sv && !('not_in_store_hours' in sv.fields), sv && JSON.stringify(Object.keys(sv.fields)));
+  }
+  {
+    const S = makeServer();
+    const x = env(ADM, { server: S }); await load(x);
+    const d = x.doc, W = x.w;
+    realClick(W, btn(mod(x), 'Персонал'));
+    realClick(W, d.querySelector('#gr-st-st-2 button'));
+    const cb = d.getElementById('gr-sf-out');
+    ok('формата (admin): отметката — отключена, без отметка', !!cb && !cb.checked && !cb.disabled);
+    cb.checked = true;
+    realClick(W, btn(d.getElementById('gr-staff-modal'), 'Запиши')); await ticks(8);
+    const sv = S.calls.filter(c => c.action === 'staff_save').slice(-1)[0];
+    ok('запис от admin: not_in_store_hours = true', !!sv && sv.fields.not_in_store_hours === true, sv && JSON.stringify(sv.fields));
+    realClick(W, btn(mod(x), 'Персонал'));
+    realClick(W, d.querySelector('#gr-st-st-1 button'));
+    realClick(W, btn(d.getElementById('gr-staff-modal'), 'Запиши')); await ticks(8);
+    const s2 = S.calls.filter(c => c.action === 'staff_save').slice(-1)[0];
+    ok('admin без отметка → праща false (махането е изрично)', !!s2 && s2.id === 'st-1' && s2.fields.not_in_store_hours === false, s2 && JSON.stringify(s2.fields));
+  }
+
+
   section('24. Бързо зареждане и писане (11.11.2026): едно „me“, бързото обновяване = пълният рендер');
   {
     // ── А: „me“ от влизането ──

@@ -131,7 +131,7 @@ export function makeRepo(): Repo {
       return ok<Staff[]>(await db.from("grafik_staff").select("*").eq("store_name", store).order("sort_order").order("short_name"));
     },
     async staffDates(stores) {
-      let q = db.from("grafik_staff").select("id,store_name,hired_on,left_on,maternity_from,maternity_to");
+      let q = db.from("grafik_staff").select("id,store_name,hired_on,left_on,maternity_from,maternity_to,not_in_store_hours");
       if (stores) q = q.in("store_name", stores.length ? stores : ["—"]);
       return ok<{ id: string; store_name: string; hired_on: string | null; left_on: string | null }[]>(await q);
     },

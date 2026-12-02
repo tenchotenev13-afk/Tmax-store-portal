@@ -156,7 +156,7 @@ class MemRepo implements Repo {
     }
   }
   async listStaff(store: string) { return this.staff.filter((s) => s.store_name === store); }
-  async staffDates(stores: string[] | null) { return this.staff.filter((s) => !stores || stores.indexOf(s.store_name) >= 0).map((s) => ({ id: s.id, store_name: s.store_name, hired_on: (s.hired_on as string) || null, left_on: (s.left_on as string) || null, maternity_from: (s.maternity_from as string) || null, maternity_to: (s.maternity_to as string) || null })); }
+  async staffDates(stores: string[] | null) { return this.staff.filter((s) => !stores || stores.indexOf(s.store_name) >= 0).map((s) => ({ id: s.id, store_name: s.store_name, hired_on: (s.hired_on as string) || null, left_on: (s.left_on as string) || null, maternity_from: (s.maternity_from as string) || null, maternity_to: (s.maternity_to as string) || null, not_in_store_hours: s.not_in_store_hours === true })); }
   async monthLetters(ids: string[]) { return this.rows.filter((x) => ids.indexOf(x.month_id) >= 0).map((x) => ({ month_id: x.month_id, staff_id: x.staff_id, letters: x.letters })); }
   async monthChanges(ids: string[]) { return this.changes.filter((c) => ids.indexOf(c.month_id) >= 0).map((c) => ({ month_id: c.month_id, staff_id: c.staff_id, day: c.day, actual: c.actual })); }
   // Пакет 1, т.7 — писмата (вместо resend-email); mailOk = false — пада.
@@ -2017,6 +2017,54 @@ Deno.test("т.3 overview: „Активни“ — целият месец в м
   const ids = kStaff(r);
   await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["П"]) }, { staff_id: ids[1], letters: L30() }] });
   r.staff.filter((s) => s.id === ids[1])[0].maternity_from = "2026-09-01";
+  const k = ((await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores as { store: string; staff: number; active: number | null }[]).filter((s) => s.store === "Кърджали")[0];
+  eq([k.staff, k.active], [2, 1], "2 служители, 1 активен");
+});
+
+// ── Т.6 — „Не влиза в човекочасовете на обекта“ (02.12.2026): слага / маха само admin.
+Deno.test("т.6 staff_save: отметката — admin да; управител / регионален — само непроменена; не-булева → 400", async () => {
+  const r = new MemRepo();
+  const [id] = kStaff(r);
+  const save = (who: User, fields: Record<string, unknown>, store = "Кърджали", sid: string | null = id) =>
+    call(r, who, { action: "staff_save", store, ...(sid ? { id: sid } : {}), fields });
+  const m1 = await save(U.mgrK, { not_in_store_hours: true });
+  eq([m1.status, m1.body.reason], [403, "forbidden"], "управителят не слага");
+  eq(r.staff.filter((x) => x.id === id)[0].not_in_store_hours === true, false, "и не е записано");
+  const a1 = await save(U.admin, { not_in_store_hours: true });
+  eq([a1.status, a1.body.staff.not_in_store_hours], [200, true], "admin слага");
+  eq(r.audits.filter((e) => e.event === "grafik_staff_update").length >= 1, true, "в одита");
+  const m2 = await save(U.mgrK, { note: "бележка", not_in_store_hours: true });
+  eq([m2.status, m2.body.staff.not_in_store_hours, m2.body.staff.note], [200, true, "бележка"], "управителят пази формуляра с непроменената отметка");
+  eq((await save(U.mgrK, { not_in_store_hours: false })).status, 403, "управителят не маха");
+  eq((await save(U.admin, { not_in_store_hours: "да" })).status, 400, "не-булева стойност");
+  const n1 = await save(U.mgrK, { short_name: "НОВ6", full_name: "Нов Шести", not_in_store_hours: true }, "Кърджали", null);
+  eq(n1.status, 403, "нов служител с отметка от управител — отказ");
+  const n2 = await save(U.mgrK, { short_name: "НОВ7", full_name: "Нов Седми", not_in_store_hours: false }, "Кърджали", null);
+  eq([n2.status, n2.body.staff.not_in_store_hours === true], [200, false], "нов служител без отметка — минава");
+  const sid = nid();
+  r.staff.push({ id: sid, store_name: "Шумен", short_name: "Ш1", full_name: "Шумен Едно", sort_order: 0, left_on: null });
+  eq((await save(U.admReg, { not_in_store_hours: true }, "Шумен", sid)).status, 403, "admin-регионален (kind regional) — не");
+  eq((await save(U.admin, { not_in_store_hours: false })).body.staff.not_in_store_hours, false, "admin маха");
+});
+
+Deno.test("т.6 daily_get: с отметката — не се отбелязва и не е в missing; записът не я иска", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  r.staff.filter((s) => s.id === ids[1])[0].not_in_store_hours = true;
+  const g = await dget(r, U.mgrK, { date: "2026-11-03" });
+  eq(g.body.people.map((p: { staff_id: string }) => p.staff_id), [ids[0]], "само другият");
+  eq(g.body.norm_ctx.rows.length, 1, "и в norm_ctx — само хората на екрана");
+  eq((await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "present" }])).status, 200, "записът минава без него");
+  const nw = nid();
+  r.staff.push({ id: nw, store_name: "Кърджали", short_name: "РЕГ", full_name: "Нов Регионален", sort_order: 0, left_on: null, not_in_store_hours: true });
+  eq((await dget(r, U.mgrK, { date: "2026-11-03" })).body.missing, [], "нов с отметката — не е „липсващ“");
+});
+
+Deno.test("т.6 overview: „Служители“ го брои, „Активни“ — не", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["П"]) }, { staff_id: ids[1], letters: L30(["П"]) }] });
+  r.staff.filter((s) => s.id === ids[1])[0].not_in_store_hours = true;
   const k = ((await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores as { store: string; staff: number; active: number | null }[]).filter((s) => s.store === "Кърджали")[0];
   eq([k.staff, k.active], [2, 1], "2 служители, 1 активен");
 });

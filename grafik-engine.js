@@ -676,7 +676,8 @@
       E.restWarnings(days, M, !!PP).forEach(function (w) { x.warnings.push(w); });
       x.warnings.sort(function (a, b) { return a.day - b.day; });
       out.push(x);
-      tot.manDays += x.manDays; tot.manHours += x.official;
+      // Т.6 (02.12.2026): „Не влиза в човекочасовете на обекта“ — редът остава (нормата, ТРЗ), сборът — не.
+      if (!(r.staff && r.staff.not_in_store_hours === true)) { tot.manDays += x.manDays; tot.manHours += x.official; }
       if (x.diff !== 0) tot.offNorm++;
       x.codes.forEach(function (c) { if (c === 'О') tot.o++; else if (c === 'Б') tot.b++; else if (c === 'Н') tot.n++; });
     });

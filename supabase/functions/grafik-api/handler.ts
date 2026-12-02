@@ -120,7 +120,7 @@ export interface Repo {
   upsertRows(rows: RowRec[]): Promise<void>;
   listStaff(store: string): Promise<Staff[]>;
   // Датите на назначаване / напускане (и майчинство — т.3, 02.12.2026) по обект — броят в месеца се смята тук (staffInMonth).
-  staffDates(stores: string[] | null): Promise<{ id?: string; store_name: string; hired_on: string | null; left_on: string | null; maternity_from?: string | null; maternity_to?: string | null }[]>;
+  staffDates(stores: string[] | null): Promise<{ id?: string; store_name: string; hired_on: string | null; left_on: string | null; maternity_from?: string | null; maternity_to?: string | null; not_in_store_hours?: boolean }[]>;
   // Пакет 1, т.4 — буквите и промените на месеците за „Активни“ (без съдържание към браузъра).
   monthLetters(monthIds: string[]): Promise<{ month_id: string; staff_id: string; letters: string[] }[]>;
   monthChanges(monthIds: string[]): Promise<{ month_id: string; staff_id: string; day: number; actual: string }[]>;
@@ -331,7 +331,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 // Бели списъци.
 // sector — старият текст от бланката (история на импорта); екранът пише sector_id (grafik_sectors).
-export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note", "maternity_from", "maternity_to"] as const;
+export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note", "maternity_from", "maternity_to", "not_in_store_hours"] as const;
 
 // Секторът трябва да е от същия магазин и активен.
 async function checkSector(repo: Repo, v: unknown, store: string): Promise<void> {
@@ -380,6 +380,9 @@ export function inMaternity(s: Record<string, unknown>, date: string): boolean {
   const f = typeof s.maternity_from === "string" ? s.maternity_from : null, t = typeof s.maternity_to === "string" ? s.maternity_to : null;
   return !!f && date >= f && !(t && date > t);
 }
+// Т.6 (02.12.2026): „Не влиза в човекочасовете на обекта“ (регионален, назначен на обекта). Такъв човек
+// не е в „Активни“, не се отбелязва в „✅ Днес“ и не е „липсващ“ там; остава в графика, ТРЗ и нормата.
+export const outOfStoreHours = (s: Record<string, unknown>) => s.not_in_store_hours === true;
 // Проверката на периода (ограничението в базата е grafik_staff_maternity_check — тук с ясен текст).
 export function maternityError(f: unknown, t: unknown): string | null {
   for (const v of [f, t]) {
@@ -713,6 +716,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
     const sid = String(sr.staff_id), st = byStaff[sid] || {} as Staff;
     inSnap[sid] = true;
     if (!employed(st) || inMaternity(st, date)) continue;   // т.3: в майчинство не се отбелязва
+    if (outOfStoreHours(st)) continue;                        // т.6: не е в човекочасовете на обекта
     const L = letters[sid] || [], pl = typeof L[day - 1] === "string" ? L[day - 1] : "";
     const code = Array.isArray(sr.codes) && typeof sr.codes[day - 1] === "string" ? sr.codes[day - 1] as string : "";
     const cd = setup.codes.filter((c) => c.code === code)[0];
@@ -729,7 +733,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   }
   people.sort((a, b) => a.sector_order - b.sector_order || a.sector.localeCompare(b.sector, "bg") || a.name.localeCompare(b.name, "bg"));
   // Решение 4: нов човек, който не е в подадения график, не се отбелязва — „върни графика“ (името на екрана).
-  const missing = staff.filter((s) => !inSnap[s.id] && employed(s) && !inMaternity(s, date)).map((s) => String(s.full_name || s.short_name || ""));
+  const missing = staff.filter((s) => !inSnap[s.id] && employed(s) && !inMaternity(s, date) && !outOfStoreHours(s)).map((s) => String(s.full_name || s.short_name || ""));
   // Пакет 2Б, т.1 — сигнал за нормата и ВТР чл. 19 в „✅ Днес“: браузърът смята с GrafikEngine.presence
   // (същото като „Проверка — реално“) — кодовете за месеца от снимката, нормата, промените за месеца.
   // Само за хората на екрана; без имена (те са в people).
@@ -1191,6 +1195,18 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const store = await needStore(repo, acc, b.store, "edit");
       const fields = pick(b.fields, STAFF_FIELDS);
       await checkSector(repo, fields.sector_id, store);
+      // Т.6: отметката слага / маха САМО admin (canAdmin). Другите може да я пратят само непроменена
+      // (формулярът я носи) — тогава отпада от записа; промяна → 403.
+      if ("not_in_store_hours" in fields) {
+        if (typeof fields.not_in_store_hours !== "boolean") throw new HttpError(400, "bad_request", "not_in_store_hours трябва да е да / не.");
+        if (!acc.canAdmin) {
+          const cur1 = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
+          if (fields.not_in_store_hours !== (cur1 ? cur1.not_in_store_hours === true : false)) {
+            throw new HttpError(403, "forbidden", "„Не влиза в човекочасовете на обекта“ слага и маха само admin.");
+          }
+          delete fields.not_in_store_hours;
+        }
+      }
       // Т.3: майчинство — „до“ иска „от“, не преди него. При редакция липсващото поле е текущото.
       if ("maternity_from" in fields || "maternity_to" in fields) {
         const cur0 = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
@@ -1635,6 +1651,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         inMonth.forEach((s) => {
           staffN[s.store_name] = (staffN[s.store_name] || 0) + 1;
           const mo = byStore[s.store_name], k = mo ? mo.id + "|" + s.id : "";
+          if (outOfStoreHours(s)) return;   // т.6: в „Служители“ — да, в „Активни“ — не
           if (activeInMonth(s, mo ? L[k] : [], mo ? C[k] || {} : {}, m.start, m.days)) activeN[s.store_name] = (activeN[s.store_name] || 0) + 1;
         });
       }
