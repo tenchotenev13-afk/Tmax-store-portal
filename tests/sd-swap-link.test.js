@@ -46,6 +46,11 @@ const L_SH = line({ id: 'l-sh', report_id: 'rep-sh', store_name: 'Петрич',
    на записите в "Приключи" зависи от бланката, а не от размяната. */
 const L_EX2 = line({ id: 'l-ex2', report_id: 'rep-ex', store_name: 'Гоце Делчев', material_code: '999', material_name: 'ДРУГ' });
 const L_SH2 = line({ id: 'l-sh2', report_id: 'rep-sh', store_name: 'Петрич', material_code: '888', material_name: 'ТРЕТИ' });
+/* Излишък точно 20 (10 по док., 30 реално) — размяна от 20 го покрива изцяло.
+   От 02.12.2026 (razliki-razmyana-ostatak) приключването затваря САМО покрития
+   ред; за „и двата реда стават received" излишъкът трябва да е равен на
+   размяната (L_EX е 40 — с размяна 20 остават 20 и редът остава отворен). */
+const L_EX20 = line(Object.assign({}, L_EX, { quantity: 10, quantity_received: 30 }));
 
 const WAREHOUSE = { email: 'sklad.tg@temax.bg', display_name: 'Склад Търговище', role: 'sklad', store_name: WH, assigned_stores: [] };
 const PETRICH = { email: 'petrich@temax.bg', display_name: 'Управител Петрич', role: 'manager', store_name: 'Петрич', assigned_stores: [] };
@@ -195,26 +200,31 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
     }
   }
   {
-    /* Излишък 40, две отворени размени по 15 → третата има налично 10. */
+    /* Излишък 40, две отворени размени по 15 и приключена 5 → третата има
+       налично 5. От 02.12.2026 (razliki-razmyana-ostatak) приключената СЕ
+       брои: тя е разменено количество, а не отменено — отменената се трие. */
     const o1 = swap({ id: 'sw-a', to_line_id: 'l-a', to_store: 'Сливен', qty: 15 });
     const o2 = swap({ id: 'sw-b', to_line_id: 'l-b', to_store: 'Троян', qty: 15, status: 'sent' });
-    const closed = swap({ id: 'sw-c', to_line_id: 'l-c', to_store: 'Раднево', qty: 30, status: 'closed' });
+    const closed = swap({ id: 'sw-c', to_line_id: 'l-c', to_store: 'Раднево', qty: 5, status: 'closed' });
     const h = env(WAREHOUSE, { swaps: [o1, o2, closed] });
     h.w.renderStockDiff();
     realClick(h.w, btn(rowOf(h, 'l-sh'), 'Свържи'));
     const m = modal(h);
     if (ok('модалът е отворен', !!m)) {
-      ok('налично = 40 − 15 − 15 = 10 (затворената не се брои)', h.doc.getElementById('sdswap-nums').textContent.indexOf('Налично за размяна: 10') >= 0,
+      ok('налично = 40 − 15 − 15 − 5 = 5 (и приключената се брои)', h.doc.getElementById('sdswap-nums').textContent.indexOf('Налично за размяна: 5') >= 0,
         h.doc.getElementById('sdswap-nums').textContent);
-      ok('подразбиране = min(10, 20) = 10', h.doc.getElementById('sdswap-qty').value === '10');
+      ok('подразбиране = min(5, 20) = 5', h.doc.getElementById('sdswap-qty').value === '5');
     }
   }
   {
-    /* Налично ≤ 0 → бутонът е disabled с причина. */
+    /* Налично ≤ 0. От 02.12.2026 изцяло покритият излишък изобщо не дава
+       бутон (сигналът смята с остатъка); модалът, отворен направо, пак е
+       disabled с причина — предпазителят остава. */
     const full = swap({ id: 'sw-f', to_line_id: 'l-a', to_store: 'Сливен', qty: 40 });
     const h = env(WAREHOUSE, { swaps: [full] });
     h.w.renderStockDiff();
-    realClick(h.w, btn(rowOf(h, 'l-sh'), 'Свържи'));
+    ok('излишък изцяло покрит → нула "Свържи" на липсата', !btn(rowOf(h, 'l-sh'), 'Свържи'));
+    h.w.openSwapLinkModal('l-ex', 'l-sh');
     const m = modal(h);
     const b = m && btnExact(m, '🔗 Свържи');
     ok('налично 0 → "Свържи" е disabled', !!b && b.disabled === true);
@@ -321,7 +331,7 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
        няма. Форматът на ред 2 се смени на 20.09.2026: иконка превоз · дата ·
        „док. N" за physical, „док. N · дата" за doc. */
     const rec = swap({ status: 'received', kind: 'physical', transport_mode: 'van', received_at: '2026-09-14T10:00:00.000Z', sap_doc_num: '4900123' });
-    const h = env(WAREHOUSE, { lines: [L_EX, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2], swaps: [rec] });
+    const h = env(WAREHOUSE, { lines: [L_EX20, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2], swaps: [rec] });
     h.w.renderStockDiff();
     const b = btn(lastCell(rowOf(h, 'l-sh')), '🏁 Приключи размяната');
     ok('received: панелът показва превоз, дата и документ', lastCell(rowOf(h, 'l-sh')).textContent.indexOf('🚐 бус · 14.09.2026 · док. 4900123') >= 0,
@@ -344,7 +354,7 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
   {
     /* Провал на втория запис → toast казва КОЙ ред, третият не тръгва. */
     const rec = swap({ status: 'received' });
-    const h = env(WAREHOUSE, { lines: [L_EX, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2],
+    const h = env(WAREHOUSE, { lines: [L_EX20, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2],
       swaps: [rec], fail: { PATCH: /stock_differences\?id=eq\.l-ex$/ } });
     h.w.renderStockDiff();
     realClick(h.w, btn(h.doc, '🏁 Приключи размяната'));
@@ -354,9 +364,11 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
     ok('редът с липсата НЕ е пипан след провала', !h.calls.patch.some(p => /id=eq\.l-sh$/.test(p.url)));
   }
   {
-    /* Излишъкът захранва и друга отворена размяна → неговият ред остава отворен. */
+    /* Излишъкът (40) е покрит от двете размени (20 + 20), но другата е още
+       отворена → редът му чака нея (sdCloseSwapLineFate 'wait'): нито
+       received, нито нулиран отговор — нула записи по него. */
     const rec = swap({ status: 'received' });
-    const other = swap({ id: 'sw-2', to_line_id: 'l-a', to_store: 'Сливен', qty: 10 });
+    const other = swap({ id: 'sw-2', to_line_id: 'l-a', to_store: 'Сливен', qty: 20 });
     const h = env(WAREHOUSE, { lines: [L_EX, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2], swaps: [rec, other] });
     h.w.renderStockDiff();
     realClick(h.w, btn(lastCell(rowOf(h, 'l-sh')), '🏁 Приключи размяната'));
@@ -367,7 +379,7 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
   {
     /* Бланка само с този ред → затваря се (reviewed), като при sdConfirmInterstore. */
     const rec = swap({ status: 'received' });
-    const h = env(WAREHOUSE, { lines: [L_EX, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2], swaps: [rec] });
+    const h = env(WAREHOUSE, { lines: [L_EX20, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2], swaps: [rec] });
     h.w.renderStockDiff();
     realClick(h.w, btn(h.doc, '🏁 Приключи размяната'));
     await settle(); await settle();

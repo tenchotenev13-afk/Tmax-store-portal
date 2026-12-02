@@ -689,7 +689,7 @@ function renderStockDiff() {
           /* Под отговора на склада - отговорът на магазина. Само при зададен
              store_response: без него sdStoreResponseLabel казва "чака магазина",
              а тук стоят доставчикови и вече приключени редове. */
-          (showWh ? '<td class="sd-c-wh" style="padding:7px 10px;font-size:11px;">'+(r.warehouse_response?('<span style="color:#16a34a;font-weight:600;">'+sdWhResponseLabel(r)+'</span>'+(r.warehouse_comment?'<div style="font-size:10px;color:#64748b;">💬 '+esc(r.warehouse_comment)+'</div>':'')):'<span style="color:#cbd5e1;">—</span>')+(r.store_response?sdStoreResponseLabel(r):'')+sdSwapSummary(r)+sdToCOHtml(r)+'</td>' : '')+
+          (showWh ? '<td class="sd-c-wh" style="padding:7px 10px;font-size:11px;">'+(r.warehouse_response?('<span style="color:#16a34a;font-weight:600;">'+sdWhResponseLabel(r)+'</span>'+(r.warehouse_comment?'<div style="font-size:10px;color:#64748b;">💬 '+esc(r.warehouse_comment)+'</div>':'')):'<span style="color:#cbd5e1;">—</span>'+(r.warehouse_comment&&sdSwapsForLine(r).length?'<div style="font-size:10px;color:#64748b;">💬 '+esc(r.warehouse_comment)+'</div>':''))+(r.store_response?sdStoreResponseLabel(r):'')+sdSwapSummary(r)+sdToCOHtml(r)+'</td>' : '')+
           '<td class="sd-c-act" style="padding:7px 10px;">';
 
         /* status='received' е КРАЯТ на междускладовия поток. Такъв ред няма
@@ -812,6 +812,8 @@ function sdExcelRows(list){
     var q = parseFloat(r.quantity);
     var wh = [];
     if(r.warehouse_response) wh.push(sdWhResponseLabel(r, rep.id!=null?rep:null)+(r.warehouse_comment?' — '+r.warehouse_comment:''));
+    /* Отворен отново след частична размяна — отговорът е нулиран, бележката остава. */
+    else if(r.warehouse_comment && sdSwapsForLine(r).length) wh.push(String(r.warehouse_comment).replace(/\s*\n\s*/g,' · '));
     if(r.store_response) wh.push(sdHtmlText(sdStoreResponseLabel(r)));
     var sw = sdHtmlText(sdSwapSummary(r)); if(sw) wh.push(sw);
     aoa.push([
@@ -1497,6 +1499,11 @@ function diffWarehouseResolveButtons(l, rep){
   }
   /* Приключен от ЦО без отговор на склада — „чака склада" би излъгал. */
   if(sdClosedByCO(l)) return '';
+  /* Ред, отворен отново след частична размяна (02.12.2026): отговорът е
+     нулиран, но бележката „🔁 … остават K" е за всички, не само за склада. */
+  if(l.warehouse_comment && sdSwapsForLine(l).length){
+    return '<span style="color:#94a3b8;">чака склада</span><div style="margin-top:3px;font-size:11px;color:#1e293b;border:1px solid #cbd5e1;background:#f8fafc;border-radius:5px;padding:3px 6px;white-space:normal;">💬 '+esc(l.warehouse_comment)+'</div>';
+  }
   return '<span style="color:#94a3b8;">чака склада</span>';
 }
 /* Кой потвърждава получаването по междускладов ред - стои ПОД отговора на
@@ -1787,7 +1794,13 @@ function sdInterstoreTurn(l, rep){
   if(l.to_co_at) return { who: 'co', text: 'ЦО — предаден от склада ' + sdFmtDayMonth(l.to_co_at) };
   if(sdLineHasOpenSwap(l)) return { who: 'swap', text: 'по размяната' };
   var w = String(l.warehouse_response || ''), s = String(l.store_response || '');
-  if(!w) return { who: 'warehouse', text: 'склада — да отговори' };
+  if(!w){
+    /* Остатък след приключена частична размяна (02.12.2026) — sdCloseSwap
+       нулира отговора, тоест ходът и чипът „📝 Без отговор" идват оттук. */
+    var sw = sdSwapsForLine(l), rr = sw.length ? sdSwapRemainder(l, sw) : null;
+    if(rr && rr.left > 0) return { who: 'warehouse', text: 'склада — да отговори за остатъка ('+rr.left+' бр.)' };
+    return { who: 'warehouse', text: 'склада — да отговори' };
+  }
   if(w === 'will_send' && !s) return { who: 'warehouse', text: 'склада — да изпрати стоката' };
   if(w === 'sent' && !s) return { who: 'store', text: 'обекта — да потвърди ПРИЕТО, когато стоката пристигне' };
   if(w === 'sent_sap' && !s) return { who: 'store', text: 'обекта — да потвърди в SAP' };
@@ -3937,6 +3950,24 @@ function sdSwapCandidates(line){
   };
   if(!line || line.status==='received') return [];
   if(sdLineDirection(line)!=='interstore') return [];
+  /* С остатъка (02.12.2026): ред, изцяло покрит от размени, няма какво да
+     разменя повече — нито като свой сигнал, нито като кандидат на друг. */
+  var spent = function(l){
+    var sw = sdSwapsForLine(l);
+    if(!sw.length) return false;
+    /* Отворена размяна, чиято липса не носи swap_id (вторият ход на
+       свързването е паднал) — бутонът „Свържи" е повторният опит
+       (sdSwapLinkState 'retry') и не бива да изчезва. */
+    var unmarked = sw.some(function(s){
+      if(s.status==='closed') return false;
+      var t = sdData.find(function(x){ return String(x.id)===String(s.to_line_id); });
+      return !!t && String(t.swap_id||'')!==String(s.id);
+    });
+    if(unmarked) return false;
+    var r = sdSwapRemainder(l, sw);
+    return r.left!==null && !(r.left > 0);
+  };
+  if(spent(line)) return [];
   var code = norm(line.material_code);
   if(!code) return [];
   var myRep = diffReports.find(function(x){return x.id===line.report_id;});
@@ -3956,6 +3987,7 @@ function sdSwapCandidates(line){
     if(!oRep || oRep.counterpart!==myCp) return;
     var oTs = other.created_at ? Date.parse(other.created_at) : NaN;
     if(isNaN(oTs) || Math.abs(oTs-myTs) > WINDOW) return;
+    if(spent(other)) return;
     /* Плитко копие - флагът не бива да сяда върху самия ред в sdData. */
     var c = {};
     for(var k in other){ if(Object.prototype.hasOwnProperty.call(other,k)) c[k]=other[k]; }
@@ -3986,6 +4018,12 @@ function sdSwapBadge(line){
   if(opp.length){
     var parts = opp.map(function(c){
       var qty = (c.quantity!=null) ? c.quantity : (c.quantity_received!=null ? c.quantity_received : '—');
+      /* Частично разменен кандидат — остатъкът, не количеството по документ. */
+      var cSw = sdSwapsForLine(c);
+      if(cSw.length){
+        var cr = sdSwapRemainder(c, cSw);
+        if(cr.left!==null) qty = 'остават '+cr.left;
+      }
       return esc(c.store_name||'')+' ('+esc(diffCategoryLabel(c.difference_category))+', '+esc(String(qty))+' бр., '+esc(sdFmtDateTime(c.created_at))+')';
     }).join(' · ');
     /* Бутоните стоят ИЗВЪН кутията на сигнала - тя е текст за оглед, а
@@ -4064,6 +4102,44 @@ function sdSwapsForLine(line){
   var id = String(line.id);
   return sdSwaps.filter(function(s){ return String(s.from_line_id)===id || String(s.to_line_id)===id; });
 }
+/* ══ Остатък по реда след размените (решение на Тенчо 02.12.2026) ══
+   Частична размяна НЕ затваря реда. Остатък = разликата на реда (излишък при
+   excess, липса иначе — sdLineDelta) минус сумата на ВСИЧКИ размени по реда
+   (linked / sent / received / closed). Отменената („✖ Развържи") се трие от
+   stock_diff_swaps, затова в sdSwaps я няма и не се брои. Без колона в
+   базата — смята се всеки път оттук: картата, главната таблица, Excel,
+   „🏁 Приключи", модалът „🔗 Свържи" и сигналът „⚠️ Възможна размяна".
+   swaps — по избор (иначе sdSwapsForLine). left === null — разликата е
+   непозната (няма количества); на такъв ред не се гадае. */
+function sdLineSwapQty(line){
+  if(!line) return null;
+  var d = sdLineDelta(line);
+  var isEx = line.difference_category==='excess';
+  if(!isEx && line.difference_category!=='undelivered'){
+    var id = String(line.id);
+    isEx = sdSwapsForLine(line).some(function(s){ return String(s.from_line_id)===id; });
+  }
+  return isEx ? d.excess : d.shortage;
+}
+function sdSwapRemainder(line, swaps){
+  var list = swaps || sdSwapsForLine(line);
+  /* Закръгляне до 0.001 — дробни мерни единици (кг, м) иначе дават 0.30000000000000004. */
+  var r3 = function(n){ return Math.round(n*1000)/1000; };
+  var swapped = r3(list.reduce(function(sum, s){ return sum + (Number(s.qty)||0); }, 0));
+  var diff = sdLineSwapQty(line);
+  return { diff: diff, swapped: swapped, left: diff===null ? null : Math.max(0, r3(diff - swapped)),
+           open: list.some(function(s){ return s.status!=='closed'; }) };
+}
+/* „🔗 разменени N · остават M" — неприключен ред с размени и остатък > 0.
+   Общ за панела на картата и за главната таблица (оттам — и за Excel). */
+function sdSwapRemainderHtml(line){
+  if(!line || line.status==='received') return '';
+  var list = sdSwapsForLine(line);
+  if(!list.length) return '';
+  var r = sdSwapRemainder(line, list);
+  if(r.left===null || !(r.left > 0)) return '';
+  return '<div class="sd-swap-left" data-left="'+esc(String(r.left))+'" style="margin-top:3px;font-size:10.5px;color:#b45309;font-weight:700;white-space:normal;">🔗 разменени '+esc(String(r.swapped))+' · остават '+esc(String(r.left))+'</div>';
+}
 /* Може ли складът да свърже двойката излишък -> липса:
      'new'   - няма отворена размяна по липсата, двата реда не са приключени;
      'retry' - двойката ВЕЧЕ е записана, но липсата не е маркирана (swap_id) -
@@ -4081,11 +4157,14 @@ function sdSwapLinkState(ex, sh){
    разминат показаното и валидираното. */
 function sdSwapLinkInfo(ex, sh){
   var dEx = sdLineDelta(ex), dSh = sdLineDelta(sh);
-  var openSum = sdSwaps.filter(function(s){
-    return s.status!=='closed' && String(s.from_line_id)===String(ex.id);
-  }).reduce(function(sum, s){ return sum + (Number(s.qty)||0); }, 0);
-  var available = (dEx.excess===null ? 0 : dEx.excess) - openSum;
-  return {excess:dEx.excess, shortage:dSh.shortage, openSum:openSum, available:available,
+  /* От 02.12.2026 — с остатъка, не с цялата разлика: броят се и приключените
+     размени (sdSwapRemainder), иначе частично разменен ред би предложил пак
+     цялото количество. shortage = остатъкът на липсата (по него е и
+     проверката при запис), shortageFull — цялата. */
+  var rEx = sdSwapRemainder(ex), rSh = sdSwapRemainder(sh);
+  var available = rEx.left===null ? 0 : rEx.left;
+  return {excess:dEx.excess, shortage:rSh.left, shortageFull:dSh.shortage,
+          swapped:rEx.swapped, shSwapped:rSh.swapped, available:available,
           suspect:dEx.suspect || dSh.suspect};
 }
 /* Вид на размяната. doc = само по документи (трансфер магазин→магазин в SAP,
@@ -4131,10 +4210,11 @@ function openSwapLinkModal(excessLineId, shortageLineId){
     '<div style="font-size:12px;color:#64748b;margin-bottom:10px;">'+esc(ex.material_code||'')+' · '+esc(ex.material_name||sh.material_name||'')+'</div>'+
     '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">'+side(ex,'Излишък (изпраща)')+side(sh,'Липса (получава)')+'</div>'+
     '<div style="font-size:12px;margin-bottom:6px;">Посока: <b>'+esc(ex.store_name||'')+'</b> → <b>'+esc(sh.store_name||'')+'</b></div>'+
-    '<div id="sdswap-nums" style="font-size:12px;margin-bottom:8px;">Излишък: '+fmtN(info.excess)+' · Липса: '+fmtN(info.shortage)+
-      ' · В отворени размени: '+info.openSum+' · <b>Налично за размяна: '+info.available+'</b></div>'+
+    '<div id="sdswap-nums" style="font-size:12px;margin-bottom:8px;">Излишък: '+fmtN(info.excess)+' · Липса: '+fmtN(info.shortageFull)+
+      (info.shSwapped>0 ? ' (разменени '+info.shSwapped+', остават '+fmtN(info.shortage)+')' : '')+
+      ' · Вече разменени от излишъка: '+info.swapped+' · <b>Налично за размяна: '+info.available+'</b></div>'+
     (info.suspect ? '<div id="sdswap-suspect" style="color:#dc2626;font-weight:700;font-size:12px;margin-bottom:8px;">Проверете количеството по документ</div>' : '')+
-    (!canLink ? '<div id="sdswap-why" style="color:#dc2626;font-size:12px;margin-bottom:8px;">Няма налично за размяна: излишък '+fmtN(info.excess)+', вече в отворени размени '+info.openSum+'.</div>' : '')+
+    (!canLink ? '<div id="sdswap-why" style="color:#dc2626;font-size:12px;margin-bottom:8px;">Няма налично за размяна: излишък '+fmtN(info.excess)+', вече разменени '+info.swapped+'.</div>' : '')+
     '<label class="fl">Вид размяна</label>'+
     '<div id="sdswap-kind" style="display:flex;gap:16px;margin-bottom:4px;font-size:12.5px;">'+
       '<label style="display:flex;align-items:center;gap:5px;cursor:pointer;"><input type="radio" name="sdswap-kind" value="doc" checked> 📄 Документална</label>'+
@@ -4284,18 +4364,52 @@ function sdUnlinkSwap(swapId){
     loadStockDiff();
   });
 }
-/* Приключване от склада, само при received: размяната -> closed, после двата
-   реда -> received (като "Прието обратно"; store_response не се пипа).
+/* Приключване от склада, само при received: размяната -> closed, после
+   всеки ред по sdCloseSwapLineFate — покритият -> received (като „Прието
+   обратно"; store_response не се пипа), непокритият остава 'new' с остатък
+   (02.12.2026), покритият с друга отворена размяна чака нея.
    Всеки провал спира веригата с червен toast, който казва КОЙ запис падна.
-   Ред с излишък, който захранва и друга отворена размяна, остава отворен.
    Бланка, чиито редове са вече всички received, се затваря (reviewed) -
    същото правило като sdConfirmInterstore. */
+/* Какво става с ЕДИН ред при приключване на размяна s (02.12.2026):
+     'close' — разликата е покрита от сумата на всички размени по реда и
+               друга отворена размяна по него няма → received;
+     'open'  — непокрит (остатък > 0) → остава 'new', ходът е на склада;
+     'wait'  — покрит, но има и друга отворена размяна → остава, докато и
+               тя не се приключи (тогава тя го затваря);
+     'gone'  — редът не е зареден → старото поведение (received), защото
+               остатъкът е непроверим, а складът е потвърдил размяната.
+   left — остатъкът при 'open'. */
+function sdCloseSwapLineFate(s, l, id){
+  /* Другата отворена размяна се търси в целия sdSwaps по id — и за незареден
+     ред (старата защита за излишък, който захранва и друга размяна). */
+  var mine = function(x){ return String(x.id)!==String(s.id) && x.status!=='closed'; };
+  if(!l){
+    var gid = String(id), gOpen = sdSwaps.some(function(x){ return mine(x) && (String(x.from_line_id)===gid || String(x.to_line_id)===gid); });
+    return { fate: gOpen ? 'wait' : 'gone', left: null };
+  }
+  var list = sdSwapsForLine(l);
+  var otherOpen = list.some(mine);
+  var r = sdSwapRemainder(l, list);
+  if(r.left!==null && r.left > 0) return { fate: 'open', left: r.left, swapped: r.swapped, diff: r.diff };
+  return { fate: otherOpen ? 'wait' : 'close', left: 0 };
+}
 function sdCloseSwap(swapId){
   var s = sdSwaps.find(function(x){ return String(x.id)===String(swapId); });
   if(!s || s.status!=='received' || !isLogisticsWarehouseUser()) return;
-  if(!confirm('Приключи размяната '+s.from_store+' → '+s.to_store+'? И двата реда стават приключени.')) return;
   var find = function(id){ return sdData.find(function(x){ return String(x.id)===String(id); }); };
   var fromL = find(s.from_line_id), toL = find(s.to_line_id);
+  var fFrom = sdCloseSwapLineFate(s, fromL, s.from_line_id), fTo = sdCloseSwapLineFate(s, toL, s.to_line_id);
+  /* Потвърждението казва какво ще стане с всеки ред — не „и двата". */
+  var says = function(f, store){
+    if(f.fate==='open') return 'Редът на '+store+' остава отворен — остават '+f.left+' бр.';
+    if(f.fate==='wait') return 'Редът на '+store+' остава отворен до приключване на другата му размяна.';
+    return 'Редът на '+store+' става приключен.';
+  };
+  var msg = (fFrom.fate!=='open' && fFrom.fate!=='wait' && fTo.fate!=='open' && fTo.fate!=='wait')
+    ? 'И двата реда стават приключени.'
+    : says(fFrom, s.from_store)+'\n'+says(fTo, s.to_store);
+  if(!confirm('Приключи размяната '+s.from_store+' → '+s.to_store+'?\n'+msg)) return;
   sdKeepScroll(toL ? toL.report_id : null);
   var at = new Date().toISOString(), by = sdActor();
   var STOP = {};
@@ -4306,15 +4420,33 @@ function sdCloseSwap(swapId){
       if(l){ l.status='received'; l.completed_by=by; l.completed_at=at; }
     });
   };
+  /* Непокрит ред: остава 'new', а отговорът на склада отпреди размяната се
+     нулира (решение на Тенчо 02.12.2026) — той е бил за ЦЯЛАТА разлика, а за
+     остатъка складът отговаря наново. Така „Ход", „📝 Без отговор", чиповете,
+     баджът и неделният отчет го броят като чакащ склада без отделно правило.
+     Старият отговор се дописва в warehouse_comment. */
+  var reopenLine = function(id, l, store, f){
+    var prev = l && l.warehouse_response ? sdWhResponseLabel(l, diffReports.find(function(x){ return x.id===l.report_id; }) || null) : '';
+    var note = '🔁 '+sdFmtDayMonth(at)+': размяната покрива '+f.swapped+' от '+f.diff+', остават '+f.left+
+      (prev ? ' · предишен отговор: '+sdHtmlText(prev) : '');
+    var old = l && l.warehouse_comment ? String(l.warehouse_comment).trim() : '';
+    var body = {warehouse_response:null, warehouse_comment: old ? old+'\n'+note : note};
+    return sbPatch('stock_differences', 'id=eq.'+id, body).then(function(res){
+      if(!res.ok) fail('Размяната е приключена, но редът на '+store+' НЕ е върнат към склада', res);
+      if(l){ l.warehouse_response=null; l.warehouse_comment=body.warehouse_comment; }
+    });
+  };
+  var act = function(id, l, store, f){
+    if(f.fate==='open') return reopenLine(id, l, store, f);
+    if(f.fate==='wait') return null;
+    return markLine(id, l, store);
+  };
   sbPatch('stock_diff_swaps', 'id=eq.'+s.id, {status:'closed', closed_by:by, closed_at:at}).then(function(res){
     if(!res.ok) fail('Размяната НЕ е приключена', res);
     s.status='closed'; s.closed_by=by; s.closed_at=at;
-    var otherOpen = sdSwaps.some(function(x){
-      return x.id!==s.id && x.status!=='closed' && String(x.from_line_id)===String(s.from_line_id);
-    });
-    return otherOpen ? null : markLine(s.from_line_id, fromL, s.from_store);
+    return act(s.from_line_id, fromL, s.from_store, fFrom);
   }).then(function(){
-    return markLine(s.to_line_id, toL, s.to_store);
+    return act(s.to_line_id, toL, s.to_store, fTo);
   }).then(function(){
     /* ЕДВА ТУК: трите PATCH-а (размяната + двата реда) са минали. Падне ли
        някой от тях, fail() хвърля STOP и дотук изобщо не се стига — тоест
@@ -4328,7 +4460,11 @@ function sdCloseSwap(swapId){
     }));
   }).then(function(results){
     if(results.some(function(r){ return !r.ok; })) toast('Размяната е приключена, но бланката НЕ е затворена','#dc2626');
-    else toast('🏁 Размяната е приключена');
+    else {
+      var left = [[fFrom, s.from_store], [fTo, s.to_store]].filter(function(x){ return x[0].fate==='open'; })
+        .map(function(x){ return 'остават '+x[0].left+' при '+x[1]; });
+      toast('🏁 Размяната е приключена'+(left.length ? ' · '+left.join(' · ') : ''));
+    }
     loadStockDiff();
   }).catch(function(e){ if(e!==STOP) toast('Грешка при приключване: '+e,'#dc2626'); });
 }
@@ -4567,13 +4703,14 @@ function sdSwapPanel(line){
       h += '<button data-sid="'+esc(String(s.id))+'" onclick="sdCloseSwap(this.dataset.sid)" style="margin-top:3px;border:none;background:#16a34a;color:#fff;border-radius:5px;padding:2px 8px;font-size:10.5px;font-weight:600;cursor:pointer;">🏁 Приключи размяната</button>';
     }
     return h + '</div>';
-  }).join('');
+  }).join('') + sdSwapRemainderHtml(line);
 }
-/* Главната таблица: само текстов ред за всяка размяна, без бутони. */
+/* Главната таблица: само текстов ред за всяка размяна, без бутони; накрая —
+   остатъкът (оттук и в Excel, през sdHtmlText). */
 function sdSwapSummary(line){
   return sdSwapsForLine(line).map(function(s){
     return '<div style="margin-top:3px;font-size:10.5px;color:#92400e;font-weight:600;white-space:normal;">'+sdSwapHeadline(s)+'</div>';
-  }).join('');
+  }).join('') + sdSwapRemainderHtml(line);
 }
 
 /* ══ „Действия на магазините" — работен изглед САМО за логистичния склад ══
