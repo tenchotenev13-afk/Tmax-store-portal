@@ -3241,10 +3241,14 @@ function grExportModel(){
   var season = setup.season || (h.season || ''), sl = (setup.season_label || season);
   /* Легендата — за ДВАТА сезона, както под графика в бланката (решение 05.11.2026): лятото и
      зимата поотделно (кодовете без сезон — и в двете), после О / Н / Б. */
+  /* Код от другия сезон, ползван в месеца (изключение „⚠ извън сезона“ — Д4/Л за Монтана през зимата,
+     02.12.2026), излиза и в списъка на сезона на месеца — ТРЗ го търси там. */
+  var monthCh = String(season || '').charAt(0), usedCodes = {};
+  rows.forEach(function(r){ (r.codes || []).forEach(function(c){ if(c) usedCodes[c] = 1; }); });
   var bySeason = function(ch){
     return (setup.codes || []).filter(function(c){
       var k = P.codes[c.code];
-      return k && k.kind === 'work' && c.legend && (!c.seasons || !c.seasons.length || c.seasons.indexOf(ch) >= 0);
+      return k && k.kind === 'work' && c.legend && (!c.seasons || !c.seasons.length || c.seasons.indexOf(ch) >= 0 || (ch === monthCh && !!usedCodes[c.code]));
     }).map(function(c){ return c.code + ' – ' + c.legend; });
   };
   var absences = [];

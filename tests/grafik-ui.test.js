@@ -786,6 +786,25 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const lt = Array.from(leg.querySelectorAll('.grp-leg-title')).map(d => d.textContent);
     ok('печат: легендата — заглавие за лятото, после за зимата; кодове и от двата сезона', lt.length === 2 && /^Работните смени при лятно/.test(lt[0]) && /^Работните смени при зимно/.test(lt[1]) &&
       /Д4\/Л – /.test(leg.textContent) && /Д5\/З – /.test(leg.textContent) && /О – ПЛАТЕН/.test(leg.textContent), lt.join(' | '));
+    // ⚠ извън сезона (02.12.2026): код от другия сезон, ползван в месеца — и в списъка на сезона на месеца.
+    {
+      const W = x.w, su = W.grData.setup, ch = String(su.season || '').charAt(0), other = ch === 'Л' ? 'З' : 'Л';
+      const leg2 = () => W.grExportModel().legend.map(g => g.items.map(t => t.split(' – ')[0]));
+      const offCode = (su.codes || []).filter(c => c.legend && c.kind === 'work' && c.seasons && c.seasons.length === 1 && c.seasons[0] === other)[0];
+      const mi = ch === 'Л' ? 0 : 1, oi = 1 - mi;
+      ok('легенда: кодът от другия сезон (' + (offCode && offCode.code) + ') НЕ е в списъка на месеца, докато не се ползва', !!offCode && leg2()[mi].indexOf(offCode.code) < 0 && leg2()[oi].indexOf(offCode.code) >= 0, JSON.stringify(leg2()));
+      const lm0 = su.letter_map.slice(), id0 = W.grCalc.rows[0].staff.id, r0 = W.grRows[id0];
+      su.letter_map = su.letter_map.filter(l => !(l.letter === 'ЛД' && l.day_kind === su.season)).concat([{ letter: 'ЛД', day_kind: su.season, code: offCode.code, hours_per_day: null, store_name: 'Кърджали', internal_hours: offCode.hours }]);
+      W.grRows[id0] = { letters: ['', 'ЛД'].concat(new Array(28).fill('')), locked: {} };   // 2-ри — делник (1-ви е неделя)
+      W.grRecalc();
+      ok('ползван в месеца → и в списъка на сезона на месеца (и в своя остава)', leg2()[mi].indexOf(offCode.code) >= 0 && leg2()[oi].indexOf(offCode.code) >= 0, JSON.stringify(leg2()));
+      const own = (su.codes || []).filter(c => c.legend && c.kind === 'work' && c.seasons && c.seasons.length === 1 && c.seasons[0] === other && c.code !== offCode.code);
+      const usedOwn = W.grCalc.rows.reduce((u, r) => u.concat(r.codes || []), []).filter((c, i, z) => c && z.indexOf(c) === i && (su.codes || []).some(k => k.code === c && k.seasons && k.seasons.length === 1 && k.seasons[0] === ch));
+      ok('…а ползваните кодове от сезона на месеца НЕ отиват в другия списък', usedOwn.length > 0 && usedOwn.every(c => leg2()[oi].indexOf(c) < 0), JSON.stringify([usedOwn, leg2()[oi]]));
+      ok('…само той — другите кодове от другия сезон не влизат', own.every(c => leg2()[mi].indexOf(c.code) < 0), JSON.stringify([own.map(c => c.code), leg2()]));
+      su.letter_map = lm0; W.grRows[id0] = r0; W.grRecalc();
+      ok('махнат → пак само в своя', leg2()[mi].indexOf(offCode.code) < 0);
+    }
     ok('печат CSS: блокът не се къса (break-inside:avoid)', /#grp-foot\{break-inside:avoid;page-break-inside:avoid;\}/.test(pcss));
     ok('печат CSS: редовете с отстъп 0.15mm (досега 0.4mm → легендата падаше на втори лист)', /\.grp-tbl th,\.grp-tbl td\{[^}]*padding:0\.15mm 0\.2mm;/.test(pcss));
     ok('печат CSS: обвивката без отстъп при печат', /@media print\{#grp-page\{padding:0 !important;\}\}/.test(pcss) && !!x.doc.getElementById('grp-page'));
