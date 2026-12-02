@@ -14,6 +14,10 @@
 
 ## Чака изпращане
 
+(grafik-staff-pair-schema.sql — миграция grafik_staff_pair, версия 20261202104556, приложена 02.12.2026, т.5 човек с 2 договора; „Работен график“ не е в огледалото — редовете са само за записа)
+- 02.12 · grafik_staff.pair_id — uuid, NULL, без default (общ за двата реда на човек с 2 договора)
+- 02.12 · grafik_staff.pair_part — smallint, NULL, без default (1 — сутрешният договор, 2 — следобедният)
+
 (grafik-store-hours-schema.sql — миграция grafik_store_hours, версия 20261202095606, приложена 02.12.2026, т.6; „Работен график“ не е в огледалото — редът е само за записа)
 - 02.12 · grafik_staff.not_in_store_hours — boolean, NOT NULL, default false (не влиза в човекочасовете на обекта)
 
