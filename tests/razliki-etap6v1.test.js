@@ -232,8 +232,8 @@ const anyWhChipBtn = h => Array.prototype.some.call(h.doc.querySelectorAll('butt
     const rowOf = id => Array.prototype.find.call(h.doc.querySelectorAll('[id^="diff-rep-"] tr'), tr => { const td = tr.querySelectorAll('td')[1]; return td && td.textContent.replace(/[^\wА-я ]/g, '').trim() === 'АРТ ' + id; });
     const btns = id => { const r = rowOf(id); return r ? Array.prototype.map.call(r.querySelectorAll('button[data-val]'), b => b.textContent.trim()) : null; };
     ok('6б: липса a1 → 3 бутона', JSON.stringify(btns('a1')) === JSON.stringify(['📤 Изпратено', '⏳ Ще се изпрати със следващ транспорт', '📄 Приемете по документи, пускам нова заявка']), JSON.stringify(btns('a1')));
-    ok('6б: излишък e1 → 2 бутона', JSON.stringify(btns('e1')) === JSON.stringify(['📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система']), JSON.stringify(btns('e1')));
-    ok('6б: „Ход: ЦО“ a3 → 0 бутона', JSON.stringify(btns('a3')) === '[]');
+    ok('6б: излишък e1 → 3 бутона (+ „↩️ Върнете…“, 02.12.2026)', JSON.stringify(btns('e1')) === JSON.stringify(['📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система', '↩️ Върнете към склада по документ']), JSON.stringify(btns('e1')));
+    ok('6б: „Ход: ЦО“ a3 (излишък) → само „↩️ Върнете към склада по документ“ (02.12.2026)', JSON.stringify(btns('a3')) === JSON.stringify(['↩️ Върнете към склада по документ']), JSON.stringify(btns('a3')));
     realClick(h.w, chip(h, 'noanswer')); await settle();
     ok('6б: бутоните остават и при активен чип', JSON.stringify(btns('a1')).indexOf('📤 Изпратено') >= 0);
     h.close();

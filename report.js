@@ -2429,7 +2429,7 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
          редът минава в друга колона, сборът е същият. */
       if (reportDiffCOTurn(d)) {
         dsBucket(m.store, m.age).coSide++;
-      } else if (noWr || wr === 'will_send' || (wr === 'return' && sr === 'sap_done') || sr === 'no_stock') {
+      } else if (noWr || wr === 'will_send' || (wr === 'return' && sr === 'sap_done') || (wr === 'send_back' && sr === 'sent_back') || sr === 'no_stock') {
         dsBucket(m.store, m.age).warehouse++;
       } else if (diffLineWaitsStore(d)) {
         dsBucket(m.store, m.age).storeSide++;
@@ -3665,6 +3665,7 @@ function reportWhDiffKind(l, rep, openSwap, nowMs){
     return (!isNaN(at) && now - at >= 7 * 86400000) ? 'willsend7' : null;
   }
   if (w === 'return' && s === 'sap_done') return 'takeback';
+  if (w === 'send_back' && s === 'sent_back') return 'takeback';
   return null;
 }
 /* Трите броя и най-старата дата на подаване (created_at на реда, местна
@@ -4676,6 +4677,7 @@ function reportMinusOdTurn(l, swaps, store){
   if (w === 'will_send' && !s) return 'warehouse';
   if ((w === 'sent' || w === 'sent_sap') && !s) return 'transit';
   if (w === 'return' && s === 'sap_done') return 'warehouse';
+  if (w === 'send_back' && s === 'sent_back') return 'warehouse';
   return 'co';
 }
 /* Надписът на статуса — като баджа на реда в Разлики (sdRowStatusBadge), без цвят. */

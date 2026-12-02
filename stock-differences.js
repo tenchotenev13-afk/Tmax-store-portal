@@ -293,7 +293,7 @@ function sdMarkDiffTask(store){
 function isLogisticsWarehouseUser(){
   return currentUser && LOGISTICS_WAREHOUSES.indexOf(currentUser.store_name) >= 0;
 }
-var WH_RESPONSE_LABELS = {sent:'📤 Изпратено',sent_sap:'📄 Изпратено по система',will_send:'⏳ Ще се изпрати','return':'↩️ Обратно движение'};
+var WH_RESPONSE_LABELS = {sent:'📤 Изпратено',sent_sap:'📄 Изпратено по система',will_send:'⏳ Ще се изпрати','return':'↩️ Обратно движение',send_back:'↩️ Върнете към склада по документ'};
 
 /* ══ Регистър на посоките ══
    ЕДИН източник за подтабовете, броячите и всеки етикет по посока. Преди трета
@@ -680,7 +680,9 @@ function renderStockDiff() {
           '<td class="sd-c-qty" style="padding:7px 10px;text-align:right;font-weight:600;">'+sdQtyCell(r.quantity,(r.quantity)||'')+'</td>'+
           '<td class="sd-c-ord" style="padding:7px 10px;'+MONO+'">'+
             '<div><span style="'+LB+'">Поръчка</span>'+(r.order_number?esc(r.order_number):DASH)+'</div>'+
-            '<div><span style="'+LB+'">За връщ.</span>'+(r.return_order_number?esc(r.return_order_number):DASH)+'</div>'+
+            /* Междускладов: return_order_number е документът „изписано към
+               склада“ — показва се при отговора на обекта, не тук (02.12.2026). */
+            '<div><span style="'+LB+'">За връщ.</span>'+(r.return_order_number&&sdLineDirection(r)!=='interstore'?esc(r.return_order_number):DASH)+'</div>'+
             '<div><span style="'+LB+'">Потвърд.</span>'+(r.confirmed_date?fmtDate(r.confirmed_date):DASH)+'</div>'+
           '</td>'+
           '<td class="sd-c-status" style="padding:7px 10px;"><div class="sd-st">'+statusBadge+'</div>'+sdReturnSyncedHtml(r)+(creditCell?'<div class="sd-credit" style="margin-top:4px;">'+creditCell+'</div>':'')+'</td>'+
@@ -829,7 +831,9 @@ function sdExcelRows(list){
       SD_TYPE_PLAIN[r.type] || txt(r.type),
       txt(r.store_name), txt(r.supplier), txt(r.material_code), txt(r.material_name),
       isNaN(q) ? '' : q,
-      txt(r.order_number), txt(r.return_order_number),
+      /* Междускладов — номерът на документа е в „Отговор на склада“ (през
+         sdStoreResponseLabel), не в „Поръчка за връщане“ (02.12.2026). */
+      txt(r.order_number), rep.direction==='interstore' ? '' : txt(r.return_order_number),
       fd(r.confirmed_date),
       /* Думата от значката на екрана, без иконата отпред (както при Тип):
          „⏳ НЕВЗЕТА" → „НЕВЗЕТА". Реже всичко до първата буква. */
@@ -967,7 +971,7 @@ function sdBulWaitingReportIds(){
    място за бутоните (sdInterstoreConfirmButton) и за банера, който казва
    „отговорете с …": иначе банерът би посочил бутон, какъвто вече няма. */
 var SD_STORE_BTN = { sap_done:'📄 ПУСНАТО В SAP', no_stock:'⛔ НЯМА НАЛИЧНОСТ В ЛОГИСТИКА',
-  sent:'✅ ПРИЕТО', sent_sap:'📄 ПРИЕТО В SAP' };
+  sent:'✅ ПРИЕТО', sent_sap:'📄 ПРИЕТО В SAP', sent_back:'📄 ИЗПИСАНО КЪМ СКЛАДА' };
 /* ══ Надписи по категория (етап 6б, 18.11.2026; среща 12.11 — С5; решение Б
    на Тенчо 18.11: при излишък „📤 Изпратено“ го няма) ══
    Само междускладов ред с категория „липса“ (undelivered) или „излишък“
@@ -979,9 +983,18 @@ var SD_STORE_BTN = { sap_done:'📄 ПУСНАТО В SAP', no_stock:'⛔ НЯМ
    sdWhResponseLabel / sdStoreBtnLabel / sdStoreResponseLabelFor.
    Извън този файл надписи по отговор няма (report.js, send-scheduled-report,
    shared.js, bulletin.js само броят по стойност) — 6в. */
+/* ══ „↩️ Върнете към склада по документ“ (02.12.2026, razliki-vrashtane-kam-sklad;
+   решение на Тенчо) ══ Излишък, а складът няма наличност → иска излишъкът да
+   му се върне ПО ДОКУМЕНТ (без физическо връщане), за да си създаде наличност.
+   warehouse_response 'send_back' → обектът „📄 ИЗПИСАНО КЪМ СКЛАДА“ с номер на
+   документа (store_response 'sent_back'; номерът — в return_order_number,
+   който при междускладов ред иначе не се ползва и затова там НЕ се показва
+   като „Поръчка за връщане“) → складът „📬 Прието обратно“ (sdConfirmInterstore).
+   Изборът е и на ред return + „Няма наличност“ (sdCanSendBackFromNoStock). */
+var SD_SEND_BACK_LBL = '↩️ Върнете към склада по документ';
 var SD_WH_BY_CAT = {
   undelivered: { sent: '📤 Изпратено', will_send: '⏳ Ще се изпрати със следващ транспорт', 'return': '📄 Приемете по документи, пускам нова заявка' },
-  excess: { 'return': '📝 Пуснете заявка ZSTR тип 4', sent_sap: '📄 Изписано по система' }
+  excess: { 'return': '📝 Пуснете заявка ZSTR тип 4', sent_sap: '📄 Изписано по система', send_back: SD_SEND_BACK_LBL }
 };
 var SD_STORE_BTN_BY_CAT = {
   undelivered: { sap_done: '📄 ИЗПИСАНО В SAP', no_stock: '⛔ НЕ МОГА ДА ИЗПИША' },
@@ -993,7 +1006,7 @@ var SD_STORE_RESP_BY_CAT = {
   excess: { sap_done: '📝 Заявката е пусната', no_stock: '⛔ Няма наличност в логистика' }
 };
 var SD_STORE_RESP_OLD = { sap_done: '📄 Пуснато в SAP', no_stock: '⛔ Няма наличност в логистика',
-  sap_accepted: '📄 Прието в SAP', accepted: '✅ Прието' };
+  sap_accepted: '📄 Прието в SAP', accepted: '✅ Прието', sent_back: '📄 Изписано към склада' };
 /* 'undelivered' | 'excess' | '' (без/друга категория или не е междускладов). */
 function sdRespCat(l, rep){
   if(!l) return '';
@@ -1103,7 +1116,7 @@ function sdStoreBannerHtml(){
   if(n && typeof autoCompleteActive==='function' && autoCompleteActive('stock-diff')){
     h += '<div id="sd-waiting-note" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;padding:10px 14px;margin-bottom:8px;font-size:12.5px;color:#92400e;">'+
       '<span>📝 <b>'+n+'</b> '+(n===1?'ред чака':'реда чакат')+' вашия отговор. Отговорете с '+
-      sdQuoteLabels(hs.wait.reduce(function(a, l){ return a.concat([sdStoreBtnLabel(l, null, 'sap_done'), sdStoreBtnLabel(l, null, 'no_stock')]); }, []))+
+      sdQuoteLabels(hs.wait.reduce(function(a, l){ return a.concat(l.warehouse_response==='send_back' ? [SD_STORE_BTN.sent_back] : [sdStoreBtnLabel(l, null, 'sap_done'), sdStoreBtnLabel(l, null, 'no_stock')]); }, []))+
       '. Задачата в Бюлетина се отмята сама, когато няма такива редове.</span>'+
       '<button id="sd-waiting-show" data-linked="stock-diff" onclick="bulOpenPending(this.dataset.linked)" style="border:1px solid #f59e0b;background:#fff;color:#92400e;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:700;cursor:pointer;">Покажи ги →</button></div>';
   }
@@ -1480,7 +1493,7 @@ function diffWarehouseResolveButtons(l, rep){
       var active=l.warehouse_response===val;
       return '<button data-lid="'+l.id+'" data-val="'+val+'" onclick="openWarehouseResponseModal(this.dataset.lid,this.dataset.val)" style="border:none;background:'+(active?color:color+'1a')+';color:'+(active?'#fff':color)+';border-radius:5px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">'+(active?'✓ ':'')+label+'</button>';
     };
-    var WH_COL = { sent: '#16a34a', sent_sap: '#0d9488', will_send: '#d97706', 'return': '#7c3aed' };
+    var WH_COL = { sent: '#16a34a', sent_sap: '#0d9488', will_send: '#d97706', 'return': '#7c3aed', send_back: '#0369a1' };
     var cat = sdRespCat(l, rep), btns = '';
     if(cat){
       /* Липса / излишък — само позволените бутони; заварен отговор извън
@@ -1581,9 +1594,97 @@ function sdInterstoreConfirmButton(l, rep){
     }
     var isMyWh = isLogisticsWarehouseUser() && rep.counterpart===currentUser.store_name;
     var lbl = sdStoreResponseLabel(l);
-    return ((isMyWh && l.store_response==='sap_done') ? lbl+mk('📬 Прието обратно','#7c3aed','warehouse') : lbl)+sdStockFixedBtnHtml(l, rep);
+    return ((isMyWh && l.store_response==='sap_done') ? lbl+mk('📬 Прието обратно','#7c3aed','warehouse') : lbl)+sdStockFixedBtnHtml(l, rep)+sdSendBackBtnHtml(l, rep);
+  }
+  /* „↩️ Върнете към склада по документ“ (02.12.2026): обектът изписва с номер
+     на документа, складът — „📬 Прието обратно“. Бутонът на обекта остава
+     кликаем и след записа — за поправка на номера. */
+  if(l.warehouse_response==='send_back'){
+    if(isStoreSide){
+      var sbActive = l.store_response==='sent_back';
+      var sbh = '<div style="margin-top:3px;"><button class="sd-sent-back" data-lid="'+l.id+'" onclick="openStoreSentBackModal(this.dataset.lid)" style="border:none;background:'+(sbActive?'#0369a1':'#0369a11a')+';color:'+(sbActive?'#fff':'#0369a1')+';border-radius:5px;padding:3px 7px;font-size:10.5px;font-weight:600;cursor:pointer;">'+(sbActive?'✓ ':'')+SD_STORE_BTN.sent_back+'</button></div>';
+      if(sbActive && sdSentBackDocText(l)) sbh += '<div class="sd-sent-back-doc" style="margin-top:3px;font-size:11px;color:#0369a1;font-weight:600;">'+esc(sdSentBackDocText(l))+'</div>';
+      if(sbActive && String(l.store_response_comment||'').trim()) sbh += '<div style="margin-top:3px;font-size:11px;color:#1e293b;white-space:normal;">💬 '+esc(l.store_response_comment)+'</div>';
+      return sbh;
+    }
+    var isMyWh2 = isLogisticsWarehouseUser() && rep.counterpart===currentUser.store_name;
+    var lbl2 = sdStoreResponseLabel(l, rep);
+    return (isMyWh2 && l.store_response==='sent_back') ? lbl2+mk('📬 Прието обратно','#7c3aed','warehouse') : lbl2;
   }
   return '';
+}
+/* ══ „↩️ Върнете към склада по документ“ — склад и обект ══ */
+function sdSentBackDocText(l){
+  var n = l ? String(l.return_order_number || '').trim() : '';
+  return n ? '· документ № ' + n : '';
+}
+/* Ред return + „Няма наличност“ при излишък: до „✅ Наличността е оправена“
+   складът може да поиска и връщане по документ. Същите изключения като там. */
+function sdCanSendBackFromNoStock(l, rep){
+  return sdCanStockFixed(l, rep) && sdRespCat(l, rep) === 'excess';
+}
+function sdSendBackBtnHtml(l, rep){
+  if(!sdCanSendBackFromNoStock(l, rep)) return '';
+  return '<div style="margin-top:3px;"><button class="sd-send-back" data-lid="'+l.id+'" data-val="send_back" onclick="openWarehouseResponseModal(this.dataset.lid,this.dataset.val)" style="border:none;background:#0369a1;color:#fff;border-radius:5px;padding:3px 8px;font-size:10.5px;font-weight:600;cursor:pointer;white-space:normal;text-align:left;">'+SD_SEND_BACK_LBL+'</button></div>';
+}
+/* Историята при смяна от „Няма наличност“ — по образеца на sdStockFixedComment. */
+function sdSendBackComment(l, by, at, comment){
+  var line = '↩️ Върнете към склада по документ '+sdFmtDayMonth(at)+' ('+by+') — обектът беше отговорил „Няма наличност“'+
+    (l.store_response_at ? ' '+sdFmtDayMonth(l.store_response_at) : '')+
+    (String(l.store_response_comment||'').trim() ? ': '+String(l.store_response_comment).trim() : '')+
+    (comment ? ' · '+comment : '');
+  var prev = String(l.warehouse_comment||'').trim();
+  return prev ? prev+'\n'+line : line;
+}
+/* Обектът може да изпише към склада: междускладов ред, отговор send_back,
+   неприключен, не е предаден на ЦО, обектът е страната на бланката. */
+function sdCanSentBack(l, rep){
+  if(!currentUser || !l || !rep || rep.direction !== 'interstore' || l.status === 'received' || sdIsLateReceive(l)) return false;
+  if(l.warehouse_response !== 'send_back' || sdLineToCO(l) || sdLineHasOpenSwap(l)) return false;
+  return sdIsInterstoreStoreSide(l, rep);
+}
+function openStoreSentBackModal(lineId){
+  var l = sdData.find(function(x){ return String(x.id) === String(lineId); });
+  var rep = l ? diffReports.find(function(x){ return x.id === l.report_id; }) : null;
+  if(!l || !sdCanSentBack(l, rep)) return;
+  var old = document.getElementById('sdsentback-ov'); if(old) old.remove();
+  var div = document.createElement('div');
+  div.innerHTML = '<div class="bov open" id="sdsentback-ov"><div class="bmod" style="width:380px;">'+
+    '<div style="font-size:15px;font-weight:600;margin-bottom:4px;">'+SD_STORE_BTN.sent_back+'</div>'+
+    '<div style="font-size:12px;color:#64748b;margin-bottom:14px;">'+esc(l.material_code||'')+' · '+esc(l.material_name||'')+' · '+esc(rep.counterpart||'')+'</div>'+
+    '<label class="fl">Номер на документа *</label>'+
+    '<input class="fi" id="sdsentback-number" value="'+escVal(l.store_response==='sent_back'?l.return_order_number:'')+'" placeholder="номерът на документа от SAP">'+
+    '<label class="fl">Коментар към склада (по избор)</label>'+
+    '<textarea class="fi" id="sdsentback-comment" rows="2">'+esc(l.store_response==='sent_back'?(l.store_response_comment||''):'')+'</textarea>'+
+    '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">'+
+    '<button onclick="document.getElementById(\'sdsentback-ov\').remove()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;">Откажи</button>'+
+    '<button id="sdsentback-save" data-lid="'+l.id+'" onclick="submitStoreSentBack(this.dataset.lid)" style="border:none;background:#0369a1;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">💾 Запази</button>'+
+    '</div></div></div>';
+  document.body.appendChild(div.firstChild);
+}
+function submitStoreSentBack(lineId){
+  var line = sdData.find(function(x){ return String(x.id) === String(lineId); });
+  var rep = line ? diffReports.find(function(x){ return x.id === line.report_id; }) : null;
+  if(!line || !sdCanSentBack(line, rep)) return Promise.resolve(false);
+  var nEl = document.getElementById('sdsentback-number'), cEl = document.getElementById('sdsentback-comment');
+  var num = nEl ? String(nEl.value || '').trim() : '';
+  if(!num){ toast('Впиши номера на документа','#dc2626'); if(nEl) nEl.focus(); return Promise.resolve(false); }
+  var comment = cEl ? String(cEl.value || '').trim() : '';
+  sdKeepScroll(line.report_id);
+  var at = new Date().toISOString(), by = sdActor();
+  var data = { store_response: 'sent_back', store_response_by: by, store_response_at: at,
+    store_response_comment: comment || null, return_order_number: num, zstr_number: null };
+  return sbPatch('stock_differences', 'id=eq.' + line.id, data).then(function(res){
+    if(!res.ok){ toast('Грешка при запис','#dc2626'); return false; }
+    var ov = document.getElementById('sdsentback-ov'); if(ov) ov.remove();
+    Object.assign(line, data);
+    toast('✅ Записано — складът ще потвърди „📬 Прието обратно“');
+    sdMarkDiffTask(line.store_name || rep.store_name);
+    sdNotifyInterstore(rep.counterpart, '↩️ Разлика: изписано към склада в '+(rep.store_name||'')+' · документ № '+num,
+      (line.material_code ? line.material_code+' ' : '')+(line.material_name||''));
+    loadStockDiff();
+    return true;
+  });
 }
 /* ══ Етап 6б, бутон „✅ Наличността е оправена“ (19.11.2026; решения т.4 от
    срещата 12.11; писмо на Миглена 20.10 — задънена улица) ══
@@ -1824,6 +1925,11 @@ function sdInterstoreTurn(l, rep){
     if(s === 'sap_done') return { who: 'warehouse', text: 'склада — „📬 Прието обратно“' };
     if(s === 'no_stock') return { who: 'co', text: 'ЦО — или складът, ако оправи наличността' };
   }
+  /* „↩️ Върнете към склада по документ“ (02.12.2026). */
+  if(w === 'send_back'){
+    if(!s) return { who: 'store', text: 'обекта — да изпише количеството към склада по документ' };
+    if(s === 'sent_back') return { who: 'warehouse', text: 'склада — „📬 Прието обратно“' };
+  }
   return null;
 }
 function sdInterstoreTurnHtml(l, rep){
@@ -1896,6 +2002,7 @@ function sdWhChipKind(l, rep){
     return (!isNaN(at) && Date.now() - at >= SD_WH_CHIP_DAYS * 86400000) ? 'willsend7' : null;
   }
   if(w === 'return' && s === 'sap_done') return 'takeback';
+  if(w === 'send_back' && s === 'sent_back') return 'takeback';
   return null;
 }
 function sdWhChipsHere(){ return isLogisticsWarehouseUser() && sdOnlyWaitingHere(); }
@@ -2124,6 +2231,16 @@ function sdStoreResponseLabel(l, rep){
       (l.store_response_by?' · '+esc(l.store_response_by):'')+
       (l.store_response_at?' · '+sdFmtDateTime(l.store_response_at):'')+'</div>';
   }
+  /* „📄 Изписано към склада · документ № …“ (02.12.2026) — номерът е тук, не
+     в „Поръчка за връщане“; оттук го взимат и Excel, и печатът. */
+  if(l.store_response==='sent_back'){
+    return '<div class="sd-sent-back-lbl" style="margin-top:3px;font-size:10.5px;color:#0369a1;font-weight:600;">'+
+      sdStoreResponseLabelFor(l, rep)+
+      (sdSentBackDocText(l) ? ' '+esc(sdSentBackDocText(l)) : '')+
+      (l.store_response_by?' · '+esc(l.store_response_by):'')+
+      (l.store_response_at?' · '+sdFmtDateTime(l.store_response_at):'')+'</div>'+
+      (String(l.store_response_comment||'').trim()?'<div style="margin-top:2px;font-size:11px;color:#1e293b;white-space:normal;">💬 '+esc(l.store_response_comment)+'</div>':'');
+  }
   return '<div style="margin-top:3px;font-size:10.5px;color:#94a3b8;">чака магазина</div>';
 }
 /* ══ "Получено междувременно" — магазинът закрива липсата сам ══
@@ -2318,13 +2435,17 @@ function sdSetStoreResponse(lineId,val,comment,zstr){
 function openWarehouseResponseModal(lineId,val){
   var l = sdData.find(function(x){return String(x.id)===String(lineId);});
   if(!l)return;
+  /* От „Няма наличност“ (02.12.2026): полето е празно — досегашният коментар
+     остава отгоре, а историята се дописва при запис (sdSendBackComment). */
+  var fromNs = val==='send_back' && sdCanSendBackFromNoStock(l, diffReports.find(function(x){ return x.id===l.report_id; }) || null);
   var existing = document.getElementById('whr-ov'); if(existing) existing.remove();
   var div = document.createElement('div');
   div.innerHTML = '<div class="bov open" id="whr-ov"><div class="bmod" style="width:380px;">'+
     '<div style="font-size:15px;font-weight:600;margin-bottom:4px;">'+sdWhResponseLabel(l, null, val)+'</div>'+
     '<div style="font-size:12px;color:#64748b;margin-bottom:14px;">'+esc(l.material_name||'')+'</div>'+
+    (val==='send_back'?'<div style="font-size:12px;color:#1e293b;margin-bottom:12px;">Обектът изписва количеството към склада по документ (без физическо връщане) и вписва номера му.</div>':'')+
     '<label class="fl">Коментар към магазина (по избор)</label>'+
-    '<input class="fi" id="whr-comment" value="'+escVal(l.warehouse_comment)+'" placeholder="напр. Ще стигне до вторник с редовния курс">'+
+    '<input class="fi" id="whr-comment" value="'+(fromNs?'':escVal(l.warehouse_comment))+'" placeholder="напр. Ще стигне до вторник с редовния курс">'+
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">'+
     '<button onclick="document.getElementById(\'whr-ov\').remove()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;">Откажи</button>'+
     '<button data-lid="'+lineId+'" data-val="'+val+'" onclick="submitWarehouseResponse(this.dataset.lid,this.dataset.val)" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">💾 Запази</button>'+
@@ -2337,14 +2458,20 @@ function sdStoreResponseCompatible(wr, sr){
   if(wr==='sent') return sr==='accepted';
   if(wr==='return') return sr==='sap_done' || sr==='no_stock';
   if(wr==='sent_sap') return sr==='sap_accepted';
+  if(wr==='send_back') return sr==='sent_back';
   return false;
 }
 function submitWarehouseResponse(lineId,val){
   var commentEl = document.getElementById('whr-comment');
   var whLine = sdData.find(function(x){return String(x.id)===String(lineId);});
   if(whLine && sdLineToCO(whLine)) return;
+  var whRep0 = whLine ? (diffReports.find(function(x){return x.id===whLine.report_id;}) || null) : null;
+  /* „↩️ Върнете към склада“ — само при излишък (02.12.2026). */
+  if(val==='send_back' && (!whLine || sdRespCat(whLine, whRep0)!=='excess')) return;
+  var fromNs = val==='send_back' && sdCanSendBackFromNoStock(whLine, whRep0);
   sdKeepScroll(whLine?whLine.report_id:null);
   var whData = {warehouse_response:val,warehouse_comment:commentEl?commentEl.value:''};
+  if(fromNs) whData.warehouse_comment = sdSendBackComment(whLine, sdActor(), new Date().toISOString(), String(whData.warehouse_comment||'').trim());
   /* Смяна на отговора на склада не бива да оставя store_response от старата
      посока - иначе никой няма бутон за приключване. Съвместимата двойка се
      пази (Троян: sent -> return при sap_done). Приключени и "получено
@@ -2352,11 +2479,15 @@ function submitWarehouseResponse(lineId,val){
   var resetSr = !!whLine && whLine.status!=='received' && !sdIsLateReceive(whLine) &&
     !!whLine.store_response && !sdStoreResponseCompatible(val, whLine.store_response);
   if(resetSr){ whData.store_response=null; whData.store_response_by=null; whData.store_response_at=null; whData.store_response_comment=null; whData.zstr_number=null; }
+  /* Номерът на документа (return_order_number) е част от отговора „изписано
+     към склада“ — пада заедно с него. */
+  if(resetSr && whLine.store_response==='sent_back') whData.return_order_number=null;
   sbPatch('stock_differences','id=eq.'+lineId,whData).then(function(res){
     if(!res.ok){toast('Грешка при запис','#dc2626');return;}
     if(whLine){
       whLine.warehouse_response=val; whLine.warehouse_comment=whData.warehouse_comment;
       if(resetSr){ whLine.store_response=null; whLine.store_response_by=null; whLine.store_response_at=null; whLine.store_response_comment=null; whLine.zstr_number=null; }
+      if(whData.hasOwnProperty('return_order_number')) whLine.return_order_number=null;
     }
     var el=document.getElementById('whr-ov'); if(el)el.remove();
     toast('✅ Отговорът е запазен!');
@@ -2449,7 +2580,9 @@ function autoCreateReturnFromDiff(line,cb){
          order_number) → „Поръчка"; поръчката ЗА ВРЪЩАНЕ (42…,
          return_order_number) → ПВ-ЕВР (purchase_order) в „За връщане". */
       order_number:line.order_number||null,
-      purchase_order:line.return_order_number||null,
+      /* Междускладов ред: return_order_number е документът „изписано към
+         склада“ (02.12.2026), не поръчка за връщане — не отива в ПВ-ЕВР. */
+      purchase_order:(line.report_id && sdLineDirection(line)==='interstore') ? null : (line.return_order_number||null),
       reason:'Излишък от разлика'+(line.supplier?' — '+line.supplier:''),
       status:'pending',
       source:'diff',
@@ -3454,7 +3587,13 @@ function sdModalHtml() {
   /* „Поръчка за връщане" (42…) - отделно от „Поръчка" (order_number, 41… от
      доставчика). Пише я само ЦО (canReviewDiff); за магазина се вижда, ако
      е попълнена, и не се праща при запис (виж submitSD). */
-  if(canReview){
+  /* Междускладов ред (02.12.2026): return_order_number там е номерът на
+     документа от „📄 ИЗПИСАНО КЪМ СКЛАДА“ — пише го само обектът; полето го
+     няма и submitSD не го праща (retOrderEl липсва). */
+  var roIs = isEdit && sdLineDirection(r)==='interstore';
+  if(roIs){
+    /* нищо */
+  } else if(canReview){
     h += '<label class="fl">Поръчка за връщане</label>'+
       '<input class="fi" id="sd-return-order" value="'+escVal(r.return_order_number)+'" placeholder="напр. 4200017097">';
   } else if(r.return_order_number){
@@ -3983,9 +4122,9 @@ function sdSwapCandidates(line){
   var myRep = diffReports.find(function(x){return x.id===line.report_id;});
   var myCp = myRep ? myRep.counterpart : null;
   if(!myCp) return [];
-  var myTs = line.created_at ? Date.parse(line.created_at) : NaN;
-  if(isNaN(myTs)) return []; /* без дата прозорецът е непроверим - не гадаем */
-  var WINDOW = 14*24*60*60*1000;
+  /* Без прозорец по дати (02.12.2026, решение на Тенчо): 14-дневният скриваше
+     реални двойки (93334/93335/93338/93341, Карлово 17.11 ↔ Враца 01.12) и
+     водеше до повторно подаване. Датите остават само в текста на сигнала. */
   var out = [];
   sdData.forEach(function(other){
     if(String(other.id)===String(line.id)) return;
@@ -3995,8 +4134,6 @@ function sdSwapCandidates(line){
     if(sdLineDirection(other)!=='interstore') return;
     var oRep = diffReports.find(function(x){return x.id===other.report_id;});
     if(!oRep || oRep.counterpart!==myCp) return;
-    var oTs = other.created_at ? Date.parse(other.created_at) : NaN;
-    if(isNaN(oTs) || Math.abs(oTs-myTs) > WINDOW) return;
     if(spent(other)) return;
     /* Плитко копие - флагът не бива да сяда върху самия ред в sdData. */
     var c = {};
@@ -4437,13 +4574,20 @@ function sdCloseSwap(swapId){
      Старият отговор се дописва в warehouse_comment. */
   var reopenLine = function(id, l, store, f){
     var prev = l && l.warehouse_response ? sdWhResponseLabel(l, diffReports.find(function(x){ return x.id===l.report_id; }) || null) : '';
+    /* „📄 Изписано към склада“ (02.12.2026) е бил за цялата разлика — пада
+       заедно с отговора на склада, номерът остава в бележката. Иначе нов
+       „↩️ Върнете към склада“ би заварил стария документ и редът веднага би
+       чакал „📬 Прието обратно“. */
+    var sentBack = !!l && l.store_response==='sent_back';
     var note = '🔁 '+sdFmtDayMonth(at)+': размяната покрива '+f.swapped+' от '+f.diff+', остават '+f.left+
-      (prev ? ' · предишен отговор: '+sdHtmlText(prev) : '');
+      (prev ? ' · предишен отговор: '+sdHtmlText(prev) : '')+
+      (sentBack ? ' · обектът беше изписал към склада'+(sdSentBackDocText(l)?' '+sdSentBackDocText(l):'') : '');
     var old = l && l.warehouse_comment ? String(l.warehouse_comment).trim() : '';
     var body = {warehouse_response:null, warehouse_comment: old ? old+'\n'+note : note};
+    if(sentBack){ body.store_response=null; body.store_response_by=null; body.store_response_at=null; body.store_response_comment=null; body.return_order_number=null; }
     return sbPatch('stock_differences', 'id=eq.'+id, body).then(function(res){
       if(!res.ok) fail('Размяната е приключена, но редът на '+store+' НЕ е върнат към склада', res);
-      if(l){ l.warehouse_response=null; l.warehouse_comment=body.warehouse_comment; }
+      if(l){ Object.assign(l, body); }
     });
   };
   var act = function(id, l, store, f){
@@ -4777,14 +4921,14 @@ function sdCollectActions(){
     if(isNaN(t.getTime()) || t.getTime() < cut) return;
     out.push({at:at, ms:t.getTime(), repId:repId, who:who, what:what, red:!!red});
   };
-  var SR = {accepted:'✅ ПРИЕТО', sap_accepted:'📄 Прието в SAP', sap_done:'📄 Пуснато в SAP', no_stock:'⛔ Няма наличност в логистика'};
+  var SR = {accepted:'✅ ПРИЕТО', sap_accepted:'📄 Прието в SAP', sap_done:'📄 Пуснато в SAP', no_stock:'⛔ Няма наличност в логистика', sent_back:'📄 Изписано към склада'};
   sdData.forEach(function(l){
     var rp = repOf(l.report_id);
     if(!mineRep(rp) || sdWhHidesLine(l, rp)) return;
     var art = l.material_name || l.material_code || '';
     if(l.store_response && l.store_response_at){
       add(l.store_response_at, l.report_id, rp.store_name,
-          (sdIsLateReceive(l) ? '📦 получено междувременно' : (SR[l.store_response]||l.store_response))+' · '+art+(l.store_response_by?' · '+l.store_response_by:''),
+          (sdIsLateReceive(l) ? '📦 получено междувременно' : (SR[l.store_response]||l.store_response))+(l.store_response==='sent_back'&&sdSentBackDocText(l)?' '+sdSentBackDocText(l):'')+' · '+art+(l.store_response_by?' · '+l.store_response_by:''),
           l.store_response==='no_stock');
     }
     /* „Приел е МАГАЗИНЪТ" — не складът. Разпознава се по данните, които има:
@@ -7702,6 +7846,7 @@ function renderDiffPrint(rep){
          заявката ZSTR и „Към Контролинг“ стоят под коментара (25.11.2026). */
       '<td>'+esc(l.comment||'')+(att?' 📎'+att:'')+
         (l.store_response==='sap_done' && sdZstrText(l)?'<div class="dp-extra dp-zstr">'+esc(sdStoreResponseLabelFor(l, rep)+' '+sdZstrText(l))+'</div>':'')+
+        (l.store_response==='sent_back'?'<div class="dp-extra dp-sentback">'+esc(sdStoreResponseLabelFor(l, rep)+(sdSentBackDocText(l)?' '+sdSentBackDocText(l):''))+'</div>':'')+
         (l.to_co_at?'<div class="dp-extra dp-toco">'+esc(sdToCOText(l))+'</div>':'')+'</td>'+
     '</tr>';
   }).join('');
@@ -7899,7 +8044,7 @@ function sdUnreviewedCountFor(reports, lines, swaps){
         if(sdLineToCO(l)) return false;
         /* Насочен ред (етап 5а — към ЦО / регионалния) не чака склада. */
         if(!l.warehouse_response) return !sdLineRoutedHere(l, r);
-        return (l.store_response==='sap_done' || l.store_response==='no_stock') && l.status!=='received';
+        return (l.store_response==='sap_done' || l.store_response==='no_stock' || l.store_response==='sent_back') && l.status!=='received';
       });
     }).length;
   }

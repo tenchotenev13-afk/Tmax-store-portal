@@ -14,6 +14,9 @@
 
 ## Чака изпращане
 
+(razliki-vrashtane-kam-sklad-schema.sql — миграция razliki_vrashtane_kam_sklad, версия 20261202140149, приложена 02.12.2026; само CHECK и функция, без нова колона)
+- 02.12 · stock_differences.warehouse_response — нова стойност 'send_back'; stock_differences.store_response — нова стойност 'sent_back'
+
 (grafik-staff-pair-schema.sql — миграция grafik_staff_pair, версия 20261202104556, приложена 02.12.2026, т.5 човек с 2 договора; „Работен график“ не е в огледалото — редовете са само за записа)
 - 02.12 · grafik_staff.pair_id — uuid, NULL, без default (общ за двата реда на човек с 2 договора)
 - 02.12 · grafik_staff.pair_part — smallint, NULL, без default (1 — сутрешният договор, 2 — следобедният)

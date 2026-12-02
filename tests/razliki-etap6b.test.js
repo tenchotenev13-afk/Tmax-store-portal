@@ -53,7 +53,8 @@ const line = (id, cat, extra) => Object.assign({ id, report_id: 'r1', store_name
 
 const OLD4 = ['📤 Изпратено', '📄 Изпратено по система', '⏳ Ще изпрати', '↩️ Обратно'];
 const U3 = ['📤 Изпратено', '⏳ Ще се изпрати със следващ транспорт', '📄 Приемете по документи, пускам нова заявка'];
-const E2 = ['📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система'];
+/* + „↩️ Върнете към склада по документ“ (razliki-vrashtane-kam-sklad, 02.12.2026). */
+const E2 = ['📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система', '↩️ Върнете към склада по документ'];
 
 const L = {
   u0: line('u0', 'undelivered'),
@@ -148,7 +149,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     const h = env(U.wh);
     await render(h);
     ok('липса без отговор → точно 3', same(whBtns(h, 'u0'), U3), JSON.stringify(whBtns(h, 'u0')));
-    ok('излишък без отговор → точно 2', same(whBtns(h, 'e0'), E2), JSON.stringify(whBtns(h, 'e0')));
+    ok('излишък без отговор → точно 3 (с „↩️ Върнете…“)', same(whBtns(h, 'e0'), E2), JSON.stringify(whBtns(h, 'e0')));
     ok('без категория → старите 4', same(whBtns(h, 'x0'), OLD4), JSON.stringify(whBtns(h, 'x0')));
     ok('друга категория → старите 4', same(whBtns(h, 'o0'), OLD4), JSON.stringify(whBtns(h, 'o0')));
     ok('излишък без „📤 Изпратено“ бутон', !whBtn(h, 'e0', 'sent'));
@@ -157,28 +158,28 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     ok('липса + return → активният е „✓ 📄 Приемете по документи…“',
       same(whBtns(h, 'ur'), ['📤 Изпратено', '⏳ Ще се изпрати със следващ транспорт', '✓ 📄 Приемете по документи, пускам нова заявка']), JSON.stringify(whBtns(h, 'ur')));
     ok('излишък + return → активният е „✓ 📝 Пуснете заявка ZSTR тип 4“',
-      same(whBtns(h, 'er'), ['✓ 📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система']), JSON.stringify(whBtns(h, 'er')));
-    ok('излишък + sent_sap → „✓ 📄 Изписано по система“', same(whBtns(h, 'ew'), ['📝 Пуснете заявка ZSTR тип 4', '✓ 📄 Изписано по система']));
+      same(whBtns(h, 'er'), ['✓ 📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система', '↩️ Върнете към склада по документ']), JSON.stringify(whBtns(h, 'er')));
+    ok('излишък + sent_sap → „✓ 📄 Изписано по система“', same(whBtns(h, 'ew'), ['📝 Пуснете заявка ZSTR тип 4', '✓ 📄 Изписано по система', '↩️ Върнете към склада по документ']));
     ok('липса + will_send → „✓ ⏳ Ще се изпрати със следващ транспорт“',
       same(whBtns(h, 'uw'), ['📤 Изпратено', '✓ ⏳ Ще се изпрати със следващ транспорт', '📄 Приемете по документи, пускам нова заявка']));
     /* заварен отговор извън списъка */
     const es = row(h, 'es'), lg = es && es.querySelector('.sd-wh-legacy');
     ok('излишък + заварен sent → надпис „✓ 📤 Изпратено“', !!lg && txt(lg) === '✓ 📤 Изпратено', lg && txt(lg));
     ok('… надписът не е бутон', !!lg && lg.tagName !== 'BUTTON' && !lg.closest('button'));
-    ok('… до него само двата позволени бутона', same(whBtns(h, 'es'), E2), JSON.stringify(whBtns(h, 'es')));
+    ok('… до него само трите позволени бутона', same(whBtns(h, 'es'), E2), JSON.stringify(whBtns(h, 'es')));
     ok('… коментарът на склада остава', /пуснете заявка/.test(cellText(h, 'es')));
     const us = row(h, 'us'), lg2 = us && us.querySelector('.sd-wh-legacy');
     ok('липса + заварен sent_sap → „✓ 📄 Изпратено по система“ + трите', !!lg2 && txt(lg2) === '✓ 📄 Изпратено по система' && same(whBtns(h, 'us'), U3),
       (lg2 && txt(lg2)) + ' ' + JSON.stringify(whBtns(h, 'us')));
     ok('без категория — без надпис-заместител', !row(h, 'x0').querySelector('.sd-wh-legacy') && !row(h, 'xr').querySelector('.sd-wh-legacy'));
     /* „Ход: ЦО“ — нула бутона на склада */
-    ok('„Ход: ЦО“ излишък (return + no_stock) → 0 бутона на склада', same(whBtns(h, 'ec'), []), JSON.stringify(whBtns(h, 'ec')));
+    ok('„Ход: ЦО“ излишък (return + no_stock) → само „↩️ Върнете към склада по документ“ (02.12.2026)', same(whBtns(h, 'ec'), ['↩️ Върнете към склада по документ']), JSON.stringify(whBtns(h, 'ec')));
     ok('… надписът на отговора остава', /📝 Пуснете заявка ZSTR тип 4/.test(cellText(h, 'ec')), cellText(h, 'ec'));
     ok('… и „Ход: ЦО“ е там', /^Ход: ЦО/.test(turn(h, 'ec') || ''), turn(h, 'ec'));
     ok('„Ход: ЦО“ без категория → 0 бутона на склада', same(whBtns(h, 'xc'), []), JSON.stringify(whBtns(h, 'xc')));
     ok('… надписът „↩️ Обратно движение“ остава', /↩️ Обратно движение/.test(cellText(h, 'xc')));
     ok('„Ход: ЦО“ липса (un) → 0 бутона на склада', same(whBtns(h, 'un'), []));
-    ok('ред с отговор на обекта sap_done → бутоните на склада са там (ходът е негов)', same(whBtns(h, 'ed'), ['✓ 📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система']));
+    ok('ред с отговор на обекта sap_done → бутоните на склада са там (ходът е негов)', same(whBtns(h, 'ed'), ['✓ 📝 Пуснете заявка ZSTR тип 4', '📄 Изписано по система', '↩️ Върнете към склада по документ']));
     ok('… и „📬 Прието обратно“', /📬 Прието обратно/.test(cellText(h, 'ed')));
     ok('насочен по 5а (pack_mismatch) → редът не е на екрана на склада', row(h, 'pm') === null);
     h.close();

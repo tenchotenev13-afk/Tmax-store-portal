@@ -196,25 +196,22 @@ function badgeIn(doc, lineId, kind) {
     ok('нула баджа', badges(h.doc).length === 0, String(badges(h.doc).length));
   }
 
-  section('f) Прозорецът от 14 дни — точно на границата и един ден отвъд');
+  section('f) Без прозорец по дати (02.12.2026) — 14, 15 и 60 дни дават сигнал');
   {
+    /* До 02.12.2026 сигналът гледаше само редове до 14 дни един от друг;
+       прозорецът е махнат (решение на Тенчо — Карлово 17.11 ↔ Враца 01.12).
+       Същата сила: и кандидатът, и баджът на двата реда. */
     const at = d => line({ id: 'l-g', report_id: 'rep-g', store_name: 'Гоце Делчев',
       material_code: '123', difference_category: 'excess', created_at: d });
-    const h15 = env(WAREHOUSE, [L_PETRICH, at('2026-09-14T09:00:00.000Z')],
-      [REP_PETRICH, REP_GOTSE]);
-    ok('15 дни — нула кандидати', h15.w.sdSwapCandidates(h15.w.sdData[0]).length === 0,
-      String(h15.w.sdSwapCandidates(h15.w.sdData[0]).length));
-    h15.w.renderStockDiff();
-    ok('и нула баджа', badges(h15.doc).length === 0, String(badges(h15.doc).length));
-
-    const h14 = env(WAREHOUSE, [L_PETRICH, at('2026-09-13T09:00:00.000Z')],
-      [REP_PETRICH, REP_GOTSE]);
-    ok('точно 14 дни — кандидатът е вътре',
-      h14.w.sdSwapCandidates(h14.w.sdData[0]).length === 1,
-      String(h14.w.sdSwapCandidates(h14.w.sdData[0]).length));
-    h14.w.renderStockDiff();
-    ok('и баджът се показва', badges(h14.doc, 'opposite').length === 2,
-      String(badges(h14.doc, 'opposite').length));
+    [['14 дни', '2026-09-13T09:00:00.000Z'], ['15 дни', '2026-09-14T09:00:00.000Z'],
+     ['60 дни', '2026-10-29T09:00:00.000Z']].forEach(function (c) {
+      const hx = env(WAREHOUSE, [L_PETRICH, at(c[1])], [REP_PETRICH, REP_GOTSE]);
+      ok(c[0] + ' — кандидатът е вътре', hx.w.sdSwapCandidates(hx.w.sdData[0]).length === 1,
+        String(hx.w.sdSwapCandidates(hx.w.sdData[0]).length));
+      hx.w.renderStockDiff();
+      ok(c[0] + ' — баджът е на двата реда', badges(hx.doc, 'opposite').length === 2,
+        String(badges(hx.doc, 'opposite').length));
+    });
   }
 
   section('g) Два реда със същия код в ЕДИН магазин — не е размяна');
@@ -249,13 +246,17 @@ function badgeIn(doc, lineId, kind) {
         ok('нула баджа при ' + c[0], badges(h.doc).length === 0, String(badges(h.doc).length));
       }
     });
-    /* Ред без created_at — прозорецът е непроверим, не гадаем. */
+    /* Ред без created_at — от 02.12.2026 прозорец няма, значи датата не е
+       условие: кандидатът се намира, рендерът не гърми. */
     const hn = env(WAREHOUSE,
       [line({ id: 'l-p', report_id: 'rep-p', created_at: null }), L_GOTSE],
       [REP_PETRICH, REP_GOTSE]);
-    ok('ред без created_at не дава кандидати',
-      hn.w.sdSwapCandidates(hn.w.sdData[0]).length === 0,
-      JSON.stringify(hn.w.sdSwapCandidates(hn.w.sdData[0])));
+    ok('ред без created_at пак дава кандидата',
+      hn.w.sdSwapCandidates(hn.w.sdData[0]).length === 1,
+      JSON.stringify(hn.w.sdSwapCandidates(hn.w.sdData[0]).length));
+    if (guard('renderStockDiff() не хвърля при ред без created_at', () => hn.w.renderStockDiff())) {
+      ok('и баджът е на двата реда', badges(hn.doc, 'opposite').length === 2, String(badges(hn.doc, 'opposite').length));
+    }
   }
 
   section('i) Доставковата посока не участва изобщо');

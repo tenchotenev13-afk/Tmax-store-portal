@@ -1175,7 +1175,9 @@ function diffLineWaitsStore(l){
   if(!l) return false;
   if(String(l.status||'')==='received') return false;
   if(l.store_response) return false;
-  if(String(l.warehouse_response||'')!=='return') return false;
+  /* 'send_back' (02.12.2026) — обектът изписва към склада по документ. */
+  var w=String(l.warehouse_response||'');
+  if(w!=='return' && w!=='send_back') return false;
   var c=String(l.difference_category||'');
   return c!=='wrong_barcode' && c!=='similar_item';
 }

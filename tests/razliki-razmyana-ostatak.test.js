@@ -200,6 +200,32 @@ async function closeVia(h, repId) {
     ok('чип „📝 Без отговор" го брои', h.w.sdWhChipKind(l, h.w.diffReports.find(x => x.id === 'rep-ex')) === 'noanswer');
   }
 
+  section('2в. Частична върху излишък „📄 Изписано към склада“ (razliki-vrashtane-kam-sklad, 02.12.2026)');
+  {
+    /* Обектът е изписал целия излишък към склада по документ 4900777; размяната
+       покрива 5 от 20 → отговорът на обекта и номерът падат, номерът остава в
+       бележката. Иначе нов „↩️ Върнете…“ заварва стария документ. */
+    const lines = pair([60, 80], [60, 55], { warehouse_response: 'send_back', store_response: 'sent_back', store_response_by: 'Козлодуй',
+      store_response_at: '2026-11-25T09:00:00.000Z', store_response_comment: 'изписано', return_order_number: '4900777' });
+    const h = env(WAREHOUSE, { lines: lines, swaps: [swap({ qty: 5 })] });
+    ok('бутонът е натиснат', await closeVia(h, 'rep-sh'));
+    const pEx = patchesOf(h, /stock_differences\?id=eq\.l-ex$/)[0];
+    const b = pEx ? pEx.body : {};
+    ok('PATCH: warehouse_response, store_response* и return_order_number → null',
+      b.warehouse_response === null && b.store_response === null && b.store_response_by === null && b.store_response_at === null &&
+      b.store_response_comment === null && b.return_order_number === null, JSON.stringify(b));
+    ok('бележката пази документа', /обектът беше изписал към склада · документ № 4900777/.test(rowDb(h, 'l-ex').warehouse_comment || ''), rowDb(h, 'l-ex').warehouse_comment);
+    ok('излишъкът остава new', rowDb(h, 'l-ex').status === 'new');
+  }
+  {
+    /* Контрола: без sent_back store_response не се праща (поведението отпреди). */
+    const lines = pair([60, 80], [60, 55], { warehouse_response: 'return', store_response: 'sap_done' });
+    const h = env(WAREHOUSE, { lines: lines, swaps: [swap({ qty: 5 })] });
+    await closeVia(h, 'rep-sh');
+    const pEx = patchesOf(h, /stock_differences\?id=eq\.l-ex$/)[0];
+    ok('return + sap_done: store_response не се праща', !!pEx && !('store_response' in pEx.body) && !('return_order_number' in pEx.body), pEx && JSON.stringify(pEx.body));
+  }
+
   section('3. Обратното: липса 130, излишък 10 → излишъкът received, липсата new „остават 120"');
   {
     /* Като Карлово 85641: 130 по док., реално празно, „Ще изпрати" отпреди. */
