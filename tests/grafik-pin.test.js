@@ -84,7 +84,10 @@ function makeServer(opt) {
       case 'admin_get': return out({ companies: [], grafik_store_company: [], grafik_company_terms: [], grafik_extra_days: [], grafik_letter_map: [], vtrs: [], stores: ['Кърджали'] });
       case 'audit_list': return out({ days: b.days, rows: [
         { id: 2, at: '2026-11-27T09:15:00Z', event: 'grafik_view_month', user_email: TEO.email, grafik_kind: 'view', store_name: 'Кърджали', month: '2026-11', success: true },
-        { id: 1, at: '2026-11-27T09:10:00Z', event: 'grafik_view_month', user_email: MGR.email, grafik_kind: 'manager', store_name: 'Шумен', month: '2026-11', success: false }] });
+        { id: 1, at: '2026-11-27T09:10:00Z', event: 'grafik_view_month', user_email: MGR.email, grafik_kind: 'manager', store_name: 'Шумен', month: '2026-11', success: false },
+        { id: 3, at: '2026-12-02T10:00:00Z', event: 'grafik_letter_create', user_email: ADM.email, grafik_kind: 'admin', store_name: 'Монтана', month: null, success: true,
+          details: { letter: 'ЛД', code: 'Д4/Л', off_season: true, off_season_reason: 'Работи до 20:00 <i>и</i> през зимата' } },
+        { id: 4, at: '2026-12-02T10:01:00Z', event: 'grafik_letter_create', user_email: ADM.email, grafik_kind: 'admin', store_name: 'Враца', month: null, success: true, details: { letter: 'ЗД' } }] });
       case 'overview': return out({ month: '2026-11-01', stores: [], no_company: [] });
       case 'log': return out({});
       default: return { status: 404, body: { ok: false, reason: 'not_found', message: 'Няма го в макета (' + b.action + ').' } };
@@ -262,7 +265,9 @@ const ss = h => { try { return JSON.parse(h.w.sessionStorage.getItem('gr-pin') |
     const al = calls(h, 'audit_list').slice(-1)[0];
     ok('Покажи → audit_list { email, days }', !!al && al.email === 'T.Tenev@temax.bg' && al.days === 7, JSON.stringify(al));
     const tr = h.doc.querySelectorAll('#gr-aud-tbl tbody tr');
-    ok('таблица: кой, роля, какво, обект, месец; отказът — червено', tr.length === 2 && /t\.tenev@temax\.bg/.test(tr[0].textContent) && /👁 график/.test(tr[0].textContent) && /отказ/.test(tr[1].textContent) && /dc2626/.test(tr[1].getAttribute('style') || ''));
+    ok('т.4: „⚠ извън сезона“ с причината (екранирана) — само на реда с отметка', tr.length === 4 && tr[2].textContent.indexOf("⚠ извън сезона: Работи до 20:00 <i>и</i> през зимата") >= 0 &&
+      !tr[2].querySelector('i') && !!tr[2].querySelector('.gr-aud-os') && !tr[3].querySelector('.gr-aud-os') && !tr[0].querySelector('.gr-aud-os'));
+    ok('таблица: кой, роля, какво, обект, месец; отказът — червено', tr.length === 4 && /t\.tenev@temax\.bg/.test(tr[0].textContent) && /👁 график/.test(tr[0].textContent) && /отказ/.test(tr[1].textContent) && /dc2626/.test(tr[1].getAttribute('style') || ''));
   }
 
   section('9. Теодор (view + can_reset_pin) — картата е само „ПИН-ове“');

@@ -1077,11 +1077,17 @@ const seasonOf = (dk: string) => dk.charAt(0); // З1 / З2 → З (сезонъ
 // Проверката на ред буква → код спрямо кода на ТРЗ. Връща текста на грешката или null.
 // Тук е „ЛД 11 ч. през зимата не се позволява“ (решение 02.12.2026): вътрешните часове не надхвърлят
 // часовете на кода, а 11-часовият код (Д4/Л) е само за лятото — докато ТРЗ не даде зимен код.
+// Кодът е за друг сезон от вида ден (неделя — без сезон). Т.4 (02.12.2026): такъв ред на магазин се записва
+// само като изключение „извън сезона“ (admin, с причина) — виж letter_save; екранът го смята по същото правило.
+export function offSeason(dayKind: string, code: { seasons: string[] | null } | null): boolean {
+  return !!code && !!code.seasons && code.seasons.length > 0 && dayKind !== "Н" && code.seasons.indexOf(seasonOf(dayKind)) < 0;
+}
+export const OFF_SEASON_REASON_MIN = 5;
 export function letterRowError(r: { day_kind: string; hours_per_day: number | null; internal_hours: number | null; code: string },
-  code: { hours: number | string | null; kind: string; seasons: string[] | null } | null, requireHours: boolean): string | null {
+  code: { hours: number | string | null; kind: string; seasons: string[] | null } | null, requireHours: boolean, allowOffSeason = false): string | null {
   if (!code) return "Кодът „" + r.code + "“ го няма за това ВТР към датата.";
-  if (code.seasons && code.seasons.length && r.day_kind !== "Н" && code.seasons.indexOf(seasonOf(r.day_kind)) < 0) {
-    return "Кодът „" + r.code + "“ е само за сезон " + code.seasons.join(", ") + " — не и за „" + r.day_kind + "“.";
+  if (!allowOffSeason && offSeason(r.day_kind, code)) {
+    return "Кодът „" + r.code + "“ е само за сезон " + code.seasons!.join(", ") + " — не и за „" + r.day_kind + "“.";
   }
   const ch = code.hours === null || code.hours === undefined ? null : +code.hours;
   if (requireHours && code.kind === "work" && r.internal_hours === null) return "Вътрешните часове са задължителни за работна буква.";
@@ -1844,8 +1850,19 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const at = (r.valid_from as string | null) || new Date().toISOString().slice(0, 10);
       const codes = (await repo.adminList("grafik_vtr_codes")) as (Dated & { vtr_id: string; code: string; hours: number | null; kind: string; seasons: string[] | null })[];
       const code = codes.filter((c) => c.vtr_id === r.vtr_id && c.code === r.code && validAt(c, at))[0] || null;
+      // Изключение „извън сезона“: само admin, само ред на магазин, с отметка и причина (≥ 5 знака).
+      const os = offSeason(String(r.day_kind), code);
+      const osReason = typeof b.off_season_reason === "string" ? b.off_season_reason.trim() : "";
+      if (os && b.off_season === true) {
+        if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Код извън сезона — само admin.");
+        if (!r.store_name) throw new HttpError(400, "off_season_general", "Код извън сезона — само за ред на магазин, не за общия.");
+        if (osReason.length < OFF_SEASON_REASON_MIN) throw new HttpError(400, "off_season_reason", "Код извън сезона — напиши причина (поне " + OFF_SEASON_REASON_MIN + " знака).");
+      } else if (os && acc.canAdmin && r.store_name) {
+        throw new HttpError(400, "off_season", "Кодът „" + r.code + "“ е само за сезон " + code!.seasons!.join(", ") + " — не и за „" + r.day_kind + "“. За магазина може като изключение: отметка „извън сезона“ и причина.");
+      }
+      const osOk = os && b.off_season === true;
       const err = letterRowError({ day_kind: String(r.day_kind), hours_per_day: r.hours_per_day === null || r.hours_per_day === undefined ? null : +(r.hours_per_day as number),
-        internal_hours: r.internal_hours === null || r.internal_hours === undefined ? null : +(r.internal_hours as number), code: String(r.code) }, code, isNew);
+        internal_hours: r.internal_hours === null || r.internal_hours === undefined ? null : +(r.internal_hours as number), code: String(r.code) }, code, isNew, osOk);
       // Нов работен ред — с вътрешни часове; заварен ред с NULL (подразбирането в кода) може да се редактира и без тях.
       if (err) throw new HttpError(400, "bad_request", err);
       const nowIso = new Date().toISOString();
@@ -1859,7 +1876,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           if (e instanceof HttpError && e.reason === "db_constraint") throw new HttpError(409, "duplicate", "Ред за „" + r.letter + "“ / " + r.day_kind + (r.store_name ? " / " + r.store_name : " (общ)") + " със същия договор и „валиден от“ вече го има — редактирай него.");
           throw e;
         }
-        await audit(repo, acc, "grafik_letter_create", (r.store_name as string) || null, fields);
+        await audit(repo, acc, "grafik_letter_create", (r.store_name as string) || null, osOk ? { ...fields, off_season: true, off_season_reason: osReason } : fields);
       } else {
         const upd: Record<string, unknown> = { updated_at: nowIso, updated_by: acc.email };
         for (const k of EDIT) upd[k] = r[k] ?? null;
@@ -1867,7 +1884,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         if (!row) throw new HttpError(404, "not_found", "Редът не е намерен.");
         const was: Record<string, unknown> = {};
         for (const k of EDIT) was[k] = cur![k] ?? null;
-        await audit(repo, acc, "grafik_letter_update", (cur!.store_name as string) || null, { id, letter: cur!.letter, day_kind: cur!.day_kind, was, fields: upd });
+        await audit(repo, acc, "grafik_letter_update", (cur!.store_name as string) || null, { id, letter: cur!.letter, day_kind: cur!.day_kind, was, fields: upd,
+          ...(osOk ? { off_season: true, off_season_reason: osReason } : {}) });
       }
       return { row };
     }

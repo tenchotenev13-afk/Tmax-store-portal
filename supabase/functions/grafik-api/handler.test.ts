@@ -6,7 +6,7 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
-  letterRows, letterRowError,
+  letterRows, letterRowError, offSeason,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
@@ -2232,4 +2232,74 @@ Deno.test("т.4 code_save: нов код, записан не се пипа ос
   eq([st.status, st.body.row.valid_to, st.body.row.legend, st.body.row.sort_order, st.body.row.hours], [200, "2027-03-31", "до края на зимата", 45, 11], "спиране + легенда, часовете същите");
   eq((await call(r, U.admin, { action: "admin_save", table: "grafik_vtr_codes", fields: { hours: 12 } })).status, 400, "admin_save не пише в кодовете");
   eq((await call(r, U.admin, { action: "admin_save", table: "grafik_vtr_codes", id, fields: { hours: 12 } })).status, 400, "и при редакция");
+});
+
+// ── Т.4 „извън сезона“ (решение на Тенчо 02.12.2026 — Монтана работи до 20:00 и през зимата):
+// само admin, само ред на магазин, с отметка и причина; одит. Общите редове и ТРЗ — досегашната проверка.
+const MLD = { ...ZD, letter: "ЛД", code: "Д4/Л", internal_hours: 11, internal_start: "08:00", internal_end: "20:00" };
+const OS = (f: Record<string, unknown>, reason?: unknown, id?: string) => ({ ...LS(f, id), off_season: true, off_season_reason: reason });
+
+Deno.test("т.4 offSeason: Д4/Л през зимата — да; лятото, неделята, код без сезон — не", () => {
+  const d4l = { seasons: ["Л"] };
+  eq([offSeason("З1", d4l), offSeason("З2", d4l), offSeason("Л", d4l), offSeason("Н", d4l)], [true, true, false, false], "Д4/Л");
+  eq([offSeason("З1", { seasons: null }), offSeason("З1", { seasons: [] }), offSeason("З1", null)], [false, false, false], "без сезон / без код");
+  eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д4/Л" }, { hours: 11, kind: "work", seasons: ["Л"] }, true, true), null, "позволено → без грешка");
+  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11.5, code: "Д4/Л" }, { hours: 11, kind: "work", seasons: ["Л"] }, true, true)!.indexOf("повече от часовете") >= 0,
+    "извън сезона не пуска часове над кода");
+});
+
+Deno.test("т.4 извън сезона: admin записва ЛД · З1 → Д4/Л за магазина, с причина; одит", async () => {
+  const r = vr(new MemRepo());
+  const x = await call(r, U.admin, OS(MLD, "  Работи до 20:00 и през зимата  "));
+  eq(x.status, 200, "записано: " + JSON.stringify(x.body));
+  eq([x.body.row.store_name, x.body.row.letter, x.body.row.day_kind, x.body.row.code, x.body.row.internal_hours], ["Враца", "ЛД", "З1", "Д4/Л", 11], "редът");
+  eq("off_season" in x.body.row || "off_season_reason" in x.body.row, false, "отметката не е колона — смята се от кода и вида ден");
+  const a = r.gaudits.filter((e) => e.event === "grafik_letter_create").pop()!;
+  const d = a.details as Record<string, unknown>;
+  eq([d.off_season, d.off_season_reason, a.store_name], [true, "Работи до 20:00 и през зимата", "Враца"], "одит: отметка, причина (без интервалите), магазин");
+  const y = await call(r, U.admin, OS({ ...MLD, day_kind: "З2" }, "Работи до 20:00"));
+  eq(y.status, 200, "З2 — също");
+  // редакция на същия ред: пак с отметка и причина
+  eq((await call(r, U.admin, LS({ valid_to: "2027-02-28" }, x.body.row.id))).status, 400, "редакция без отметка — отказ (кодът още е извън сезона)");
+  const e = await call(r, U.admin, OS({ valid_to: "2027-02-28" }, "Краят на зимата", x.body.row.id));
+  eq(e.status, 200, "редакция с отметка и причина");
+  const u = r.gaudits.filter((g) => g.event === "grafik_letter_update").pop()!.details as Record<string, unknown>;
+  eq([u.off_season, u.off_season_reason], [true, "Краят на зимата"], "одит на редакцията");
+});
+
+Deno.test("т.4 извън сезона: отказите — без отметка, без причина, общ ред, ТРЗ, регионален", async () => {
+  const r = vr(new MemRepo());
+  const st = async (u: User, body: Record<string, unknown>): Promise<[number, string]> => { const x = await call(r, u, body); return [x.status, String(x.body.reason || "") + " " + String(x.body.error || x.body.message || "")]; };
+  const [s1, t1] = await st(U.admin, LS(MLD));
+  eq(s1, 400, "admin без отметка"); assert(t1.indexOf("извън сезона") >= 0 && t1.indexOf("само за сезон Л") >= 0, "текстът подсказва изключението: " + t1);
+  for (const reason of [undefined, "", "    ", "абв", "1234", 12345]) {
+    const [s] = await st(U.admin, OS(MLD, reason));
+    eq(s, 400, "причина " + JSON.stringify(reason));
+  }
+  for (const flag of ["true", 1, "да"]) {
+    const [sf, tf] = await st(U.admin, { ...LS(MLD), off_season: flag, off_season_reason: "Работи до 20:00" });
+    eq(sf, 400, "отметка " + JSON.stringify(flag) + " — само true");
+    assert(tf.indexOf("изключение") >= 0, "…и се смята за липсваща отметка: " + tf);
+  }
+  eq((await st(U.admin, OS(MLD, "12345")))[0], 200, "точно 5 знака — може");
+  const r2 = vr(new MemRepo());
+  const g = await call(r2, U.admin, OS({ ...MLD, store_name: null }, "Работи до 20:00"));
+  eq(g.status, 400, "общ ред — не"); assert(JSON.stringify(g.body).indexOf("само за ред на магазин") >= 0, "текст за общия ред");
+  const g2 = await call(r2, U.admin, LS({ ...MLD, store_name: null }));
+  assert(JSON.stringify(g2.body).indexOf("само за сезон Л") >= 0 && JSON.stringify(g2.body).indexOf("изключение") < 0, "общ ред без отметка — досегашният текст");
+  eq((await call(r2, U.trz, OS(MLD, "Работи до 20:00"))).status, 403, "ТРЗ с отметка — само admin");
+  const t = await call(r2, U.trz, LS(MLD));
+  eq(t.status, 400, "ТРЗ без отметка — досегашната проверка");
+  assert(JSON.stringify(t.body).indexOf("изключение") < 0, "на ТРЗ не се подсказва изключението");
+  eq((await call(r2, U.admReg, OS(MLD, "Работи до 20:00"))).status, 403, "регионален admin");
+  eq(r2.admin.grafik_letter_map.filter((x) => x.code === "Д4/Л" && x.day_kind === "З1").length, 0, "нищо не е записано");
+});
+
+Deno.test("т.4 извън сезона: отметка при код В сезона — нищо не се отбелязва; часовете над кода — пак отказ", async () => {
+  const r = vr(new MemRepo());
+  const x = await call(r, U.trz, OS(ZD, "без значение"));
+  eq(x.status, 200, "ТРЗ, кодът е в сезона — отметката не пречи");
+  const d = r.gaudits.filter((e) => e.event === "grafik_letter_create").pop()!.details as Record<string, unknown>;
+  eq("off_season" in d, false, "одитът без отметка");
+  eq((await call(r, U.admin, OS({ ...MLD, internal_hours: 11.5, valid_from: "2027-01-01" }, "Работи до 20:00"))).status, 400, "11,5 върху Д4/Л — пак не");
 });

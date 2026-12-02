@@ -2,7 +2,8 @@
    index.html. grafik-api е фалшив сървър в паметта (същите действия и отговори като handler.ts —
    shifts_get / letter_save / letter_delete / code_save); проверките на сървъра са в handler.test.ts.
    Тук: кой вижда бутона, кой пише, обхват общо / магазин, „➕ За магазина“, редакция само на
-   позволените полета, ✕ само на магазинен ред, кодовете на ТРЗ, нова буква = смяна в броенето.
+   позволените полета, ✕ само на магазинен ред, кодовете на ТРЗ, нова буква = смяна в броенето,
+   ⚠ извън сезона (само admin, за магазин, с причина).
    node tests/grafik-shifts-ui.test.js . */
 'use strict';
 const path = require('path');
@@ -247,6 +248,65 @@ async function openShifts(h, pre) {
     h.w.grData = { setup: { season: 'З1', codes: [], letter_map: [] } };
     ok('grIsWork: друг месец (друга настройка) — смята наново', !h.w.grIsWork('ДЗ') && h.w.grIsWork('ЛД'));
     ok('одит: имената на новите събития', ['grafik_letter_create', 'grafik_letter_update', 'grafik_letter_delete', 'grafik_code_create', 'grafik_code_update'].every(k => /🕐/.test(h.w.GR_AUDIT_LABEL[k] || '')));
+  }
+
+  section('8. ⚠ извън сезона (02.12.2026): само admin, само за магазин, с причина');
+  {
+    const h = env(ADM);
+    h.S.letters.push(L('l6', 'ЛД', 'З1', 'Д4/Л', { store_name: 'Враца', internal_hours: '11', internal_start: '08:00:00', internal_end: '20:00:00' }), L('l7', 'ЛД', 'Н', 'Д4/Л'));
+    await openShifts(h, true);
+    realClick(h.w, h.doc.getElementById('gr-sh-add'), '➕ Буква');
+    ok('общо: формулярът е без отметката „извън сезона“', !!h.doc.getElementById('gr-sh-f-code') && !h.doc.getElementById('gr-sh-f-os') && !h.doc.getElementById('gr-sh-f-osr'));
+    h.w.closeModal('gr-sh-modal');
+    setVal(h, 'gr-sh-scope', 'Враца'); fire(h.w, h.doc.getElementById('gr-sh-scope'), 'change');
+    const os = row(h, 'ЛД', 'З1', true);
+    ok('Враца: ЛД · З1 → Д4/Л — ясно „⚠ извън сезона“', !!os && !!os.querySelector('.gr-sh-os') && /⚠ извън сезона/.test(os.textContent) && /сезон Л/.test(os.querySelector('.gr-sh-os').getAttribute('title')));
+    ok('другите редове — без значката (общите, вкл. Д4/Л в неделя, + ЗД на Враца)', h.doc.querySelectorAll('#gr-sh-letters .gr-sh-os').length === 1 && !row(h, 'ЗД', 'З1', true).querySelector('.gr-sh-os'));
+    // нов ред за магазина от общия ЛД
+    realClick(h.w, row(h, 'П', 'З1').querySelector('.gr-sh-over'), 'За магазина');
+    const box = () => h.doc.getElementById('gr-sh-f-os');
+    const opts = () => Array.from(h.doc.getElementById('gr-sh-f-code').options).map(o => o.value).filter(Boolean).join();
+    ok('Враца, нов ред: отметката е там, неотметната; изборът — само зимните', !!box() && !box().checked && !!h.doc.getElementById('gr-sh-f-osr') && opts() === 'Д1/З,Д4/З,Д5/З,Б', opts());
+    box().checked = true; fire(h.w, box(), 'change');
+    ok('отметнато → и кодовете от другия сезон (Д4/Л)', opts() === 'Д1/З,Д4/З,Д5/З,Д4/Л,Б', opts());
+    setVal(h, 'gr-sh-f-code', 'Д4/Л'); setVal(h, 'gr-sh-f-ih', '11'); setVal(h, 'gr-sh-f-st', '08:00'); setVal(h, 'gr-sh-f-en', '20:00');
+    const n0 = h.S.calls.length;
+    realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(3);
+    ok('без причина — отказ преди сървъра', h.S.calls.length === n0 && /причина/.test(h.doc.getElementById('gr-sh-f-err').textContent));
+    setVal(h, 'gr-sh-f-osr', '  абвг  '); realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(3);
+    ok('4 знака (след интервалите) — отказ', h.S.calls.length === n0);
+    setVal(h, 'gr-sh-f-osr', '  Работи до 20:00 и през зимата '); realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
+    const s = last(h, 'letter_save');
+    ok('letter_save: off_season + причината (без интервалите), полетата — без тях', !!s && s.off_season === true && s.off_season_reason === 'Работи до 20:00 и през зимата' &&
+      s.fields.code === 'Д4/Л' && s.fields.store_name === 'Враца' && !('off_season' in s.fields), JSON.stringify(s));
+    // редакция на реда извън сезона: отметката е отметната, кодът е избран
+    realClick(h.w, row(h, 'ЛД', 'З1', true).querySelector('.gr-sh-edit'), '✏️ ЛД');
+    ok('✏️ на реда извън сезона: отметнато, Д4/Л избран', box().checked && h.doc.getElementById('gr-sh-f-code').value === 'Д4/Л');
+    setVal(h, 'gr-sh-f-to', '2027-02-28');
+    const n1 = h.S.calls.length;
+    realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(3);
+    ok('редакция без причина — отказ', h.S.calls.length === n1);
+    setVal(h, 'gr-sh-f-osr', 'Краят на зимата'); realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
+    const e = last(h, 'letter_save');
+    ok('редакция: с id, отметка и причина', e.id === 'l6' && e.off_season === true && e.off_season_reason === 'Краят на зимата' && e.fields.valid_to === '2027-02-28', JSON.stringify(e));
+    // отметнато, но кодът е в сезона — нищо допълнително
+    realClick(h.w, row(h, 'ЗД', 'З1', true).querySelector('.gr-sh-edit'), '✏️ ЗД');
+    ok('ред в сезона: отметката е там, неотметната', !!box() && !box().checked);
+    box().checked = true; fire(h.w, box(), 'change'); setVal(h, 'gr-sh-f-code', 'Д5/З');
+    realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
+    const z = last(h, 'letter_save');
+    ok('отметнато при код в сезона — без off_season и без причина', z.id === 'l5' && !('off_season' in z) && !('off_season_reason' in z), JSON.stringify(z));
+  }
+  {
+    const h = env(TRZ);
+    h.S.letters.push(L('l6', 'ЛД', 'З1', 'Д4/Л', { store_name: 'Враца', internal_hours: '11' }));
+    await openShifts(h);
+    setVal(h, 'gr-sh-scope', 'Враца'); fire(h.w, h.doc.getElementById('gr-sh-scope'), 'change');
+    ok('ТРЗ вижда „⚠ извън сезона“', !!row(h, 'ЛД', 'З1', true).querySelector('.gr-sh-os'));
+    realClick(h.w, row(h, 'П', 'З1').querySelector('.gr-sh-over'), 'За магазина');
+    ok('ТРЗ: формулярът за магазин е без отметката (само admin)', !!h.doc.getElementById('gr-sh-f-code') && !h.doc.getElementById('gr-sh-f-os'));
+    h.w.grShDkChange();
+    ok('ТРЗ: изборът остава само зимните', Array.from(h.doc.getElementById('gr-sh-f-code').options).map(o => o.value).filter(Boolean).join() === 'Д1/З,Д4/З,Д5/З,Б');
   }
 
   report();
