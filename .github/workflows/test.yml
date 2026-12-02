@@ -7,6 +7,10 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    # Порталът се ползва само в България; локалните пускания са в същата зона.
+    # Без това runner-ът е в UTC и тестовете с местен час падат (grafik-ui).
+    env:
+      TZ: Europe/Sofia
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
