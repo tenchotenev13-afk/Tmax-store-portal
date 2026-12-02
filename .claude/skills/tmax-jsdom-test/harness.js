@@ -412,6 +412,34 @@ function boot(opts) {
       case 'storno_delete':
         out = { id: b.id, deleted: 1 };
         break;
+      /* Вечерен оборот (етап 3в, 02.12.2026): записът се отразява в calls.post /
+         calls.patch с таблица daily_turnover и синтетичен URL …&via=kasa-api —
+         тялото е каквото сървърът би записал (обект и дата: обект → своя и днес,
+         ЦО → избраните; created_by от потребителя). opts.fail.POST / PATCH
+         важат за тези URL-и (напр. {status:409} → 409 conflict от kasa-api). */
+      case 'oborot_save':
+      case 'oborot_edit': {
+        const save = b.action === 'oborot_save';
+        const co = typeof w.isCentralOfficeUser === 'function' && w.isCentralOfficeUser();
+        const td = typeof w.dtToday === 'function' ? w.dtToday() : new Date().toISOString().slice(0, 10);
+        const body = Object.assign({}, b.fields || {});
+        if (save) {
+          body.store_name = co ? b.store : user.store_name;
+          body.date = co ? (b.date || td) : td;
+          body.created_by = user.display_name || user.email || null;
+        } else if (b.date) body.date = b.date;
+        const url = SB + '/rest/v1/daily_turnover?' + (save ? '' : 'id=eq.' + enc(b.id) + '&') + 'via=kasa-api';
+        (save ? calls.post : calls.patch).push({ url, table: 'daily_turnover', body, via: 'kasa-api' });
+        const f = failureFor(save ? 'POST' : 'PATCH', url);
+        if (f) {
+          calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: f.status });
+          const msg = f.status === 409 ? 'За тази дата вече има подаден оборот от този обект.'
+            : ((f.body && f.body.message) || 'Вътрешна грешка.');
+          return reply(f.status, { ok: false, reason: f.status === 409 ? 'conflict' : 'internal', message: msg });
+        }
+        out = save ? { store: body.store_name, date: body.date, saved: 1 } : { id: b.id, saved: 1 };
+        break;
+      }
       default:
         return reply(400, { ok: false, reason: 'bad_action', message: 'Непознато действие.' });
     }

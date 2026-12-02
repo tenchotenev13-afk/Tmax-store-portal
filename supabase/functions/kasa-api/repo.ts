@@ -2,7 +2,7 @@
 // Repo на kasa-api върху supabase-js със service ключа. Отделно от index.ts,
 // за да се тества handler.ts без мрежа (handler.test.ts) и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import type { AuditEntry, Query, Repo, Row, User } from "./handler.ts";
+import type { AuditEntry, Query, Repo, Row, User, WriteResult } from "./handler.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
 const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_stores,active";
@@ -11,10 +11,22 @@ const PAGE = 1000;
 
 // Етап 2 (26.11.2026): записът е САМО за сторно — бял списък таблица → колона
 // за изтриване. Всичко друго гърми, преди да стигне до базата.
+// Етап 3в (02.12.2026): + daily_turnover — запис и корекция по id, без
+// изтриване (празен списък колони → deleteEq гърми).
 export const STORNO_WRITE_TABLES: Record<string, string[]> = {
   kasa_storno: ["id"],
   kasa_storno_items: ["storno_id"],
+  daily_turnover: [],
 };
+// deno-lint-ignore no-explicit-any
+function writeResult(err: any, count: number | null | undefined, fallback: number): WriteResult {
+  if (err) {
+    if (err.code === "23505") return "conflict";
+    if (err.code === "23514") return "check";
+    throw new Error(err.message);
+  }
+  return count ?? fallback;
+}
 export function guardWrite(table: string, col?: string): void {
   const cols = STORNO_WRITE_TABLES[table];
   if (!cols) throw new Error("kasa-api: запис в непозволена таблица " + table);
@@ -92,6 +104,18 @@ export function makeRepo(): Repo {
       const r = await db.from(table).insert(rows, { count: "exact" });
       if (r.error) throw new Error(r.error.message);
       return r.count ?? rows.length;
+    },
+    async insertRow(table, row) {
+      guardWrite(table);
+      const r = await db.from(table).insert(row, { count: "exact" });
+      return writeResult(r.error, r.count, 1);
+    },
+    async updateById(table, id, patch) {
+      guardWrite(table);
+      // Корекция без конкретен id би била „поправи всичко“ — не тръгва.
+      if (!UUID.test(String(id))) throw new Error("kasa-api: корекция без валиден id");
+      const r = await db.from(table).update(patch, { count: "exact" }).eq("id", id);
+      return writeResult(r.error, r.count, 0);
     },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });

@@ -762,48 +762,49 @@ function submitOborot(){
   }
 
   var note=v('dt-note');
-  var body={
-    store_name:currentUser.store_name,
-    date:dtToday(),
+  /* kasa-api (етап 3в, 02.12.2026): обектът, датата (днес по София) и
+     created_by ги слага сървърът — тук са само числата и забележката. */
+  var fields={
     total_turnover:total,
     cash_turnover:cash,
     card_turnover:card,
     bank_turnover:bank,
     customers:cust,
-    note:note||null,
-    created_by:currentUser.display_name
+    note:note||null
   };
 
   oborotSubmitting=true;
-  sbPost('daily_turnover',body).then(function(res){
+  kasaApi('oborot_save',{fields:fields}).then(function(){
     oborotSubmitting=false;
-    if(res&&res.ok){
-      /* Разминаването влиза и в съобщението за успех. Предупреждението отпреди
-         записа живее 2.5 секунди и зеленият toast го припокрива — човекът
-         иначе остава с впечатление, че всичко се е вързало. */
-      if(softMismatch) toast('Оборотът е записан с разминаване '+dtMoney(Math.abs(diff))+
-                             ' — ще се отрази в отчета.','#d97706');
-      else toast('Оборотът е записан');
-      /* Отмятането е СЛЕД зеления toast и преди презареждането, за да е
-         маркерът вече вдигнат, когато изгледът се рендира наново.
-         false = въвежда МАГАЗИНЪТ, тоест задачата се отмята. */
-      dtAfterSave(false);
-      return;
-    }
-    var status=res&&res.status;
+    /* Разминаването влиза и в съобщението за успех. Предупреждението отпреди
+       записа живее 2.5 секунди и зеленият toast го припокрива — човекът
+       иначе остава с впечатление, че всичко се е вързало. */
+    if(softMismatch) toast('Оборотът е записан с разминаване '+dtMoney(Math.abs(diff))+
+                           ' — ще се отрази в отчета.','#d97706');
+    else toast('Оборотът е записан');
+    /* Отмятането е СЛЕД зеления toast и преди презареждането, за да е
+       маркерът вече вдигнат, когато изгледът се рендира наново.
+       false = въвежда МАГАЗИНЪТ, тоест задачата се отмята. */
+    dtAfterSave(false);
+  },function(e){
+    oborotSubmitting=false;
     /* 409 = UNIQUE (store_name,date). Двоен клик или втори отворен таб.
        Презарежда, за да се види вече записаното — не се игнорира мълчаливо. */
-    if(status===409){
+    if(e&&e.status===409){
       toast('Оборотът за днес вече е записан','#d97706');
       loadOborot();
       return;
     }
-    /* Причината стига до потребителя, а формата остава попълнена, за да не
-       се въвежда наново. Виж „Тихи откази при запис" в docs/PATTERNS.md. */
-    var msg=(res&&res.error&&(res.error.message||res.error.hint))||('HTTP '+(status||'—'));
-    try{console.error('submitOborot daily_turnover → '+(status||'мрежов срив')+': '+msg);}catch(e){}
-    toast('Грешка при запис: '+msg,'#dc2626');
+    dtSaveFail('submitOborot',e,'Грешка при запис: ');
   });
+}
+/* Отказ от kasa-api при запис: причината стига до потребителя с червен toast,
+   а формата остава попълнена, за да не се въвежда наново (без резервен път с
+   публичния ключ). Виж „Тихи откази при запис" в docs/PATTERNS.md. */
+function dtSaveFail(where,e,prefix){
+  var msg=(e&&e.message)||'неизвестна грешка';
+  try{console.error(where+' kasa-api → '+((e&&e.status)||'мрежов срив')+': '+msg);}catch(x){}
+  toast(prefix+msg,'#dc2626');
 }
 
 /* ─── ЧАСТ 1: ЗАПИС ОТ ЦЕНТРАЛЕН ОФИС ───────────────────────── */
@@ -838,38 +839,33 @@ function submitOborotCO(){
   /* Следата казва, че числото идва от офиса, а не от обекта. Оттук се ражда
      и баджът „ЦО" в справката, без втора заявка. */
   var line=DT_CO_MARK+fmtDate(dtToday())+' от '+dtWho();
-  var body={
-    store_name:store,
-    date:date,
+  /* kasa-api: обектът и датата се проверяват и на сървъра (в обхвата, ден ≤
+     днес по София); created_by е от users. */
+  var fields={
     total_turnover:total,
     cash_turnover:cash,
     card_turnover:card,
     bank_turnover:bank,
     customers:cust,
-    note:dtBuildNote(null,v('dtco-note'),line),
-    created_by:dtWho()
+    note:dtBuildNote(null,v('dtco-note'),line)
   };
 
   oborotSubmitting=true;
-  sbPost('daily_turnover',body).then(function(res){
+  kasaApi('oborot_save',{store:store,date:date,fields:fields}).then(function(){
     oborotSubmitting=false;
-    if(res&&res.ok){
-      if(chk.soft) toast('Оборотът е записан с разминаване '+dtMoney(Math.abs(chk.diff))+
-                         ' — ще се отрази в отчета.','#d97706');
-      else toast('Оборотът за '+esc(store)+' е записан');
-      /* true = въвежда ЦО → задачата в Бюлетина НЕ се отмята. */
-      dtAfterSave(true);
-      return;
-    }
-    var status=res&&res.status;
-    if(status===409){
+    if(chk.soft) toast('Оборотът е записан с разминаване '+dtMoney(Math.abs(chk.diff))+
+                       ' — ще се отрази в отчета.','#d97706');
+    else toast('Оборотът за '+esc(store)+' е записан');
+    /* true = въвежда ЦО → задачата в Бюлетина НЕ се отмята. */
+    dtAfterSave(true);
+  },function(e){
+    oborotSubmitting=false;
+    if(e&&e.status===409){
       toast('За тази дата вече има подаден оборот от този обект.','#d97706');
       loadOborot();
       return;
     }
-    var msg=sbErrMsg(res);
-    try{console.error('submitOborotCO daily_turnover → '+(status||'мрежов срив')+': '+msg);}catch(e){}
-    toast('Грешка при запис: '+msg,'#dc2626');
+    dtSaveFail('submitOborotCO',e,'Грешка при запис: ');
   });
 }
 
@@ -1002,26 +998,27 @@ function submitOborotEdit(){
       toast('За тази дата вече има подаден оборот от този обект.','#dc2626');
       return;
     }
-    return sbPatch('daily_turnover','id=eq.'+encodeURIComponent(r.id),body).then(function(res){
+    /* kasa-api (етап 3в): корекцията — по id; обектът е от реда в базата,
+       смяната на дата към заета се проверява и на сървъра (409). */
+    var params={id:r.id,fields:body};
+    if(body.date){ params.date=body.date; delete body.date; }
+    return kasaApi('oborot_edit',params).then(function(){
       oborotSubmitting=false;
-      if(res&&res.ok){
-        closeOborotEdit();
-        oborotEditRow=null;
-        toast('Корекцията е записана');
-        /* true = пипа ЦО → отметката в Бюлетина остава каквато е. */
-        dtAfterSave(true);
-        return;
-      }
-      var status=res&&res.status;
+      closeOborotEdit();
+      oborotEditRow=null;
+      toast('Корекцията е записана');
+      /* true = пипа ЦО → отметката в Бюлетина остава каквато е. */
+      dtAfterSave(true);
+    },function(e){
+      oborotSubmitting=false;
       /* 409 пак е възможен: някой е записал същия ден между проверката и
-         PATCH-а. Съобщението е същото, за да не се учи потребителят на две. */
-      if(status===409){
+         записа. Съобщението е същото, за да не се учи потребителят на две.
+         Модалът остава отворен с въведеното. */
+      if(e&&e.status===409){
         toast('За тази дата вече има подаден оборот от този обект.','#d97706');
         return;
       }
-      var msg=sbErrMsg(res);
-      try{console.error('submitOborotEdit daily_turnover → '+(status||'мрежов срив')+': '+msg);}catch(e){}
-      toast('Грешка при корекция: '+msg,'#dc2626');
+      dtSaveFail('submitOborotEdit',e,'Грешка при корекция: ');
     });
   },function(e){
     /* kasa-api: проверката не мина → корекцията НЕ се записва (без PATCH

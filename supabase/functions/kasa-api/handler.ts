@@ -12,9 +12,15 @@
 // storno_items_save (артикулите на сторно — изтриване + запис, като
 // stornoSaveItems днес) и storno_delete (бележката; артикулите — ON DELETE
 // CASCADE). Останалите записи (W1–W23) — етап 3.
+//
+// Етап 3в (02.12.2026): Вечерният оборот — oborot_save (W21 обект, W22 ЦО) и
+// oborot_edit (W23 ЦО). Числата се приемат от браузъра, проверката е същата
+// dtValidate (копие в oborot-rule.js); audit_log — не (решение 4 от 02.12).
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
+// @ts-ignore — обикновен JS модул (копие от daily-turnover.js), без типове.
+import { dtValidate } from "./oborot-rule.js";
 
 // ── Типове ────────────────────────────────────────────────────────────────
 export type User = {
@@ -43,18 +49,26 @@ export interface Repo {
   signUrl(path: string, seconds: number): Promise<string | null>;
   deleteEq(table: string, col: string, val: string): Promise<number>;
   insertRows(table: string, rows: Row[]): Promise<number>;
+  // Един ред / един ред по id. "conflict" = UNIQUE (23505), "check" = CHECK (23514).
+  insertRow(table: string, row: Row): Promise<WriteResult>;
+  updateById(table: string, id: string, patch: Row): Promise<WriteResult>;
   audit(e: AuditEntry): Promise<void>;
 }
+export type WriteResult = number | "conflict" | "check";
 
 export class HttpError extends Error {
   constructor(public status: number, public reason: string, message: string) { super(message); }
 }
 
-export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_delete";
-export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_delete"];
+export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_delete"
+  | "oborot_save" | "oborot_edit";
+export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_delete",
+  "oborot_save", "oborot_edit"];
 export type Scope = {
   role: string;
   email: string;                      // за audit_log при запис
+  name: string;                       // created_by на оборота (display_name || email)
+  oborot: "store" | "co" | null;      // „store“ — своя обект, днес; „co“ — избран обект в обхвата, ден ≤ днес
   own: string | null;                 // users.store_name
   stores: string[] | "all";           // обхват за day / range / storno_items / doc_url
   reportStores: string[] | "all";     // обхват за report_rows
@@ -72,6 +86,19 @@ const STORNO_KINDS = ["returned", "replacement"];
 // Сторно се пише от kasa, manager, admin (canEdit в kasa.js — loadStorno);
 // accounting само връща за коментар (W11, етап 3), не пише артикули и не трие.
 const STORNO_WRITE = ["storno_items_save", "storno_delete"] as Action[];
+// Вечерен оборот (daily-turnover.js): ПОДАВА обектът — kasa, admin, manager
+// извън ЦО (OBOROT_ROLES); въвежда за минал ден и коригира ЦО — admin,
+// accounting със store_name = Централен офис (OBOROT_CO_ROLES +
+// isCentralOfficeUser в shared.js: trim + без значение главни/малки букви).
+export const CENTRAL_OFFICE = "Централен офис";
+const OBOROT_ROLES = ["kasa", "admin", "manager"];
+const OBOROT_CO_ROLES = ["admin", "accounting"];
+export function isCentralOffice(name: string | null | undefined): boolean {
+  if (!name) return false;
+  return String(name).trim().toLowerCase() === CENTRAL_OFFICE.toLowerCase();
+}
+export const OBOROT_FIELDS = ["total_turnover", "cash_turnover", "card_turnover", "bank_turnover", "customers", "note"];
+export const OBOROT_NOTE_MAX = 2000;
 
 const STORE_ROLES = ["kasa", "manager"];
 const DENOM_COLS = ["bills_500", "bills_200", "bills_100", "bills_50", "bills_20", "bills_10", "bills_5", "bills_2", "bills_1",
@@ -102,32 +129,43 @@ export function assignedList(v: User["assigned_stores"]): string[] {
 }
 
 export function resolveScope(u: User): Scope {
+  const sc = resolveScopeBase(u);
+  const co = isCentralOffice(u.store_name);
+  const oborot: Scope["oborot"] = co
+    ? (OBOROT_CO_ROLES.indexOf(u.role) >= 0 ? "co" : null)
+    : (OBOROT_ROLES.indexOf(u.role) >= 0 && u.store_name ? "store" : null);
+  sc.oborot = oborot;
+  sc.name = String(u.display_name || u.email || "");
+  if (oborot) sc.actions = sc.actions.concat(oborot === "co" ? ["oborot_save", "oborot_edit"] : ["oborot_save"]);
+  return sc;
+}
+function resolveScopeBase(u: User): Scope {
   const own = u.store_name || null;
   const email = String(u.email || "");
   const ownList = own ? [own] : [];
   const assigned = assignedList(u.assigned_stores);
   // 3) admin — всички обекти, винаги (assigned не го ограничава).
   if (u.role === "admin") {
-    return { role: u.role, email, own, stores: "all", reportStores: "all",
+    return { role: u.role, email, name: "", oborot: null, own, stores: "all", reportStores: "all",
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE), stornoBanner: true };
   }
   // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
-    return { role: u.role, email, own, stores: s, reportStores: s,
+    return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
       actions: ["day", "range", "storno_items", "banner", "report_rows", "doc_url"], stornoBanner: true };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
-    return { role: u.role, email, own, stores: ownList, reportStores: "all", actions: ["report_rows", "banner"], stornoBanner: false };
+    return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: "all", actions: ["report_rows", "banner"], stornoBanner: false };
   }
   // Обектът — само своя.
   if (STORE_ROLES.indexOf(u.role) >= 0) {
-    return { role: u.role, email, own, stores: ownList, reportStores: ownList,
+    return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList,
       actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE), stornoBanner: false };
   }
   // 4) logistics и всички останали — само банерът за своя обект.
-  return { role: u.role, email, own, stores: ownList, reportStores: ownList, actions: ["banner"], stornoBanner: false };
+  return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList, actions: ["banner"], stornoBanner: false };
 }
 
 export function inScope(stores: string[] | "all", store: string): boolean {
@@ -165,6 +203,40 @@ export function daysBetween(from: string, to: string): number {
 }
 function isoDaysAgo(n: number, now: number): string {
   return new Date(now - n * 86400000).toISOString().slice(0, 10);
+}
+// Днешният ден по българско време — решава сървърът, не браузърът.
+export function sofiaToday(now: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(now));
+}
+
+// Полетата на оборота от тялото — бял списък; store_name, date, created_by
+// се слагат от сървъра. Проверката на числата — dtValidate (копие), „крайно
+// число“ — тук (JSON не носи NaN, но носи низ и null).
+export function needOborotFields(v: unknown): Row {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "bad_request", "Невалидни полета.");
+  const f = v as Record<string, unknown>;
+  const extra = Object.keys(f).filter((k) => OBOROT_FIELDS.indexOf(k) < 0);
+  if (extra.length) throw new HttpError(400, "bad_request", "Непозволено поле: " + extra.join(", ") + ".");
+  const num = (k: string, def?: number): number => {
+    const x = f[k] === undefined && def !== undefined ? def : f[k];
+    if (typeof x !== "number" || !Number.isFinite(x)) throw new HttpError(400, "bad_request", "Невалидно число (" + k + ").");
+    return x;
+  };
+  const total = num("total_turnover"), cash = num("cash_turnover"), card = num("card_turnover");
+  const bank = num("bank_turnover", 0), cust = num("customers");
+  const chk = dtValidate(total, cash, card, bank, cust) as { ok: boolean; error?: string };
+  if (!chk.ok) throw new HttpError(400, "invalid_numbers", String(chk.error || "Невалидни числа."));
+  const n = f.note;
+  if (n !== undefined && n !== null && typeof n !== "string") throw new HttpError(400, "bad_request", "Невалидна забележка.");
+  const note = typeof n === "string" && n.length ? n : null;
+  if (note && note.length > OBOROT_NOTE_MAX) throw new HttpError(400, "bad_request", "Забележката е твърде дълга.");
+  return { total_turnover: total, cash_turnover: cash, card_turnover: card, bank_turnover: bank, customers: cust, note };
+}
+const OBOROT_TAKEN = "За тази дата вече има подаден оборот от този обект.";
+function oborotWriteFail(r: WriteResult): never {
+  if (r === "conflict") throw new HttpError(409, "conflict", OBOROT_TAKEN);
+  if (r === "check") throw new HttpError(400, "invalid_numbers", "Базата отказа числата — провери ги.");
+  throw new HttpError(500, "internal", "Вътрешна грешка.");
 }
 
 // ── Заявка с обхват ───────────────────────────────────────────────────────
@@ -375,6 +447,52 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
       await auditSafe(repo, { event: "kasa_storno_delete", user_email: sc.email, user_role: sc.role,
         store_name: String(parent[0].store_name), details: { ...parent[0], deleted } });
       return { id, deleted };
+    }
+
+    // Вечерен оборот — нов запис (W21 обект, W22 ЦО). Без audit_log (решение 4).
+    case "oborot_save": {
+      const today = sofiaToday(now);
+      const fields = needOborotFields(b.fields);
+      let store: string, date: string;
+      if (sc.oborot === "co") {
+        if (typeof b.store !== "string" || !b.store) throw new HttpError(400, "bad_request", "Избери обект.");
+        const st = needStore(sc.stores, b.store);
+        if (st === "all" || isCentralOffice(st[0])) throw new HttpError(400, "bad_request", "Този обект не подава оборот.");
+        store = st[0];
+        date = b.date === undefined || b.date === null || b.date === "" ? today : needDate(b.date, "date");
+        if (date > today) throw new HttpError(400, "future_date", "Денят още не е настъпил.");
+      } else {
+        // Обектът: само своя обект и само днес — подадена дата не се чете.
+        const st = needStore([String(sc.own)], b.store);
+        store = (st as string[])[0];
+        date = today;
+      }
+      const row: Row = { store_name: store, date, ...fields, created_by: sc.name || null };
+      const r = await repo.insertRow("daily_turnover", row);
+      if (typeof r !== "number") oborotWriteFail(r);
+      return { store, date, saved: r };
+    }
+
+    // Вечерен оборот — корекция от ЦО (W23). Обектът на реда е от базата.
+    case "oborot_edit": {
+      const id = needId(b.id, "id");
+      const today = sofiaToday(now);
+      const fields = needOborotFields(b.fields);
+      const cur = await fetchRows(repo, scopedQuery(sc.stores, { table: "daily_turnover", select: "id,store_name,date", eq: { id }, order: ["id.asc"], cap: 1 }));
+      if (!cur.length) throw new HttpError(404, "not_found", "Няма такъв запис във вашия обхват.");
+      const store = String(cur[0].store_name);
+      const patch: Row = { ...fields };
+      if (b.date !== undefined && b.date !== null && b.date !== "" && b.date !== cur[0].date) {
+        const date = needDate(b.date, "date");
+        if (date > today) throw new HttpError(400, "future_date", "Денят още не е настъпил.");
+        const taken = await fetchRows(repo, scopedQuery([store], { table: "daily_turnover", select: "id", eq: { date }, order: ["id.asc"], cap: 5 }));
+        if (taken.some((x) => String(x.id) !== id)) throw new HttpError(409, "conflict", OBOROT_TAKEN);
+        patch.date = date;
+      }
+      const r = await repo.updateById("daily_turnover", id, patch);
+      if (typeof r !== "number") oborotWriteFail(r);
+      if (!r) throw new HttpError(404, "not_found", "Записът вече го няма.");
+      return { id, store, date: patch.date || cur[0].date, saved: r };
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

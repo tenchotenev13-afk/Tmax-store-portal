@@ -477,6 +477,12 @@ service_role, тяло jsonb), `storno_return`, `storno_resubmit`,
   детайла) и на ключа `app_settings.kasa_api_stores`. Без миграция.
   **Готова 02.12.2026** (сесия kasa-etap3g).
 - **3в** — Вечерен оборот (W21–W23): `oborot_save`, `oborot_edit`.
+  **Код готов 02.12.2026** (сесия kasa-etap3v): обектът — своя обект и днес
+  по София (подадена дата се игнорира); ЦО (admin / accounting със
+  store_name = Централен офис) — обект в обхвата и ден ≤ днес; заета дата →
+  409; `dtValidate` — копие в `oborot-rule.js`; бял списък на полетата;
+  без `audit_log`. 3д за `daily_turnover` — отделно, след 2 работни дни без
+  anon записи (`claude/open/02-12-kasa-3d-daily-turnover.md`).
 - **3б-1** — Сторно (W11–W13, + W14–W16 в `storno_save`): RPC
   `kasa_storno_save`; `submitStornoForm` да НЕ праща `store_name` при
   редакция (отворена точка `02-12-storno-store-name.md`).

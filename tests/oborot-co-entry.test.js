@@ -745,8 +745,9 @@ function toastColor(h) {
       /markLinkedRecurringTask\('oborot'/.test(code));
     ok('и няма PATCH/DELETE по нея',
       !/sbPatch\('task_completions'|sbDelete\('task_completions'/.test(code));
-    ok('корекцията минава през sbPatch, не през sbPost',
-      /sbPatch\('daily_turnover'/.test(code));
+    /* Етап 3в (02.12.2026): записите са през kasa-api — корекцията е oborot_edit. */
+    ok('корекцията минава през kasa-api oborot_edit, без REST запис в daily_turnover',
+      /kasaApi\('oborot_edit'/.test(code) && !/sbPatch\('daily_turnover'|sbPost\('daily_turnover'/.test(code));
     ok('проверката за числата е ЕДНА функция',
       (code.match(/function dtValidate/g) || []).length === 1);
     ok('и се ползва от трите пътя',

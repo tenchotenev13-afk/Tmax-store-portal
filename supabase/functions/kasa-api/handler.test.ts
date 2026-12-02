@@ -4,7 +4,7 @@
 // (вкл. липсващ филтър по обект), затова „обект А не получава ред на Б“ се
 // проверява от самата функция, не от фикстурата.
 import { handleKasa, resolveScope, needStore, daysBetween, HttpError, ROW_CAP, DOC_URL_SECONDS, STORNO_ITEMS_MAX,
-  type AuditEntry, type Query, type Repo, type Row, type User } from "./handler.ts";
+  type AuditEntry, type Query, type Repo, type Row, type User, type WriteResult } from "./handler.ts";
 import { guardQuery, guardWrite } from "./repo.ts";
 import { signSession } from "../_shared/session.ts";
 
@@ -101,6 +101,24 @@ class MemRepo implements Repo {
     return rows.length;
   }
   async audit(e: AuditEntry) { this.calls++; this.audits.push(e); }
+  // UNIQUE (store_name, date) на daily_turnover — като в базата.
+  private taken(table: string, r: Row, exceptId?: unknown) {
+    return table === "daily_turnover" && this.t[table].some((x) => x.store_name === r.store_name && x.date === r.date && x.id !== exceptId);
+  }
+  async insertRow(table: string, row: Row): Promise<WriteResult> {
+    this.calls++; guardWrite(table); this.writes.push("INSERT " + table);
+    if (this.taken(table, row)) return "conflict";
+    this.t[table].push({ id: nid(), ...row });
+    return 1;
+  }
+  async updateById(table: string, id: string, patch: Row): Promise<WriteResult> {
+    this.calls++; guardWrite(table); this.writes.push("UPDATE " + table + " " + id);
+    const r = this.t[table].find((x) => x.id === id);
+    if (!r) return 0;
+    if (this.taken(table, { ...r, ...patch }, id)) return "conflict";
+    Object.assign(r, patch);
+    return 1;
+  }
 }
 
 async function call(repo: MemRepo, who: User | null, body: Record<string, unknown>, opts: { token?: string; now?: number } = {}) {
@@ -447,4 +465,138 @@ Deno.test("guardQuery: заявка без обхват, без таван ил�
     try { guardQuery(q as Query); } catch { threw = true; }
     assert(threw, name);
   }
+});
+
+// ── Вечерен оборот (етап 3в, 02.12.2026) ──────────────────────────────────
+// NOW = 19.11.2026 12:00 по София. В seed всеки обект има ред за 18.11.
+const F = { total_turnover: 1000, cash_turnover: 600, card_turnover: 400, bank_turnover: 0, customers: 50, note: "н" };
+const accK: User = { ...U.accAll, id: nid(), email: "acck@x", store_name: K };
+const kasaCO: User = { ...U.kasaR, id: nid(), email: "kco@x", store_name: CO };
+const oborotOf = (repo: MemRepo, s: string, d: string) => repo.t.daily_turnover.filter((r) => r.store_name === s && r.date === d);
+
+Deno.test("oborot_save обект: своя обект, днес по София; подадена стара дата се игнорира; created_by от users", async () => {
+  const repo = new MemRepo();
+  const r = await call(repo, U.mgrK, { action: "oborot_save", date: "2026-11-10", fields: F });
+  eq(r.status, 200, "записано");
+  eq([r.data.store, r.data.date], [K, "2026-11-19"], "обект и дата от сървъра");
+  eq(oborotOf(repo, K, "2026-11-10").length, 0, "старата дата не е записана");
+  const row = oborotOf(repo, K, "2026-11-19")[0];
+  eq([row.total_turnover, row.customers, row.note, row.created_by], [1000, 50, "н", "Управител К"], "полетата");
+  eq(repo.audits.length, 0, "без audit_log (решение 4)");
+  // kasa на своя обект — също; след полунощ по София (22:30 UTC) денят е следващият.
+  const t2 = Math.floor(Date.parse("2026-11-19T22:30:00Z") / 1000);
+  const tok = await signSession({ uid: U.kasaR.id, role: U.kasaR.role, email: U.kasaR.email }, t2 - 60);
+  const r2 = await call(repo, U.kasaR, { action: "oborot_save", fields: F }, { now: t2, token: tok });
+  eq([r2.status, r2.data.date], [200, "2026-11-20"], "kasa, денят по София");
+});
+
+Deno.test("oborot_save обект: чужд обект → 403, нищо не се записва", async () => {
+  const repo = new MemRepo();
+  const r = await call(repo, U.mgrK, { action: "oborot_save", store: R, fields: F });
+  eq([r.status, r.data.reason], [403, "forbidden_store"], "чужд обект");
+  eq(repo.writes.length, 0, "без запис");
+});
+
+Deno.test("oborot_save: заета дата → 409 (обект втори път; ЦО за ден със запис)", async () => {
+  const repo = new MemRepo();
+  eq((await call(repo, U.mgrK, { action: "oborot_save", fields: F })).status, 200, "първият");
+  const r = await call(repo, U.mgrK, { action: "oborot_save", fields: F });
+  eq([r.status, r.data.reason], [409, "conflict"], "вторият — 409");
+  const c = await call(repo, U.accAll, { action: "oborot_save", store: R, date: "2026-11-18", fields: F });
+  eq(c.status, 409, "ЦО за 18.11 на Раднево — 409");
+  eq(oborotOf(repo, R, "2026-11-18").length, 1, "редът е един");
+});
+
+Deno.test("oborot_save ЦО: избран обект и минал ден; бъдеща дата / без обект / ЦО / извън обхвата → отказ", async () => {
+  const repo = new MemRepo();
+  const ok = await call(repo, U.accAll, { action: "oborot_save", store: R, date: "2026-11-17", fields: F });
+  eq([ok.status, ok.data.store, ok.data.date], [200, R, "2026-11-17"], "минал ден за Раднево");
+  eq(oborotOf(repo, R, "2026-11-17")[0].created_by, "Счетоводство", "created_by");
+  const fut = await call(repo, U.admin, { action: "oborot_save", store: R, date: "2026-11-20", fields: F });
+  eq([fut.status, fut.data.reason], [400, "future_date"], "бъдеща дата");
+  eq((await call(repo, U.admin, { action: "oborot_save", fields: F })).status, 400, "без обект");
+  eq((await call(repo, U.admin, { action: "oborot_save", store: CO, fields: F })).status, 400, "Централен офис не подава");
+  eq((await call(repo, U.accAsg, { action: "oborot_save", store: K, date: "2026-11-17", fields: F })).status, 403, "accounting с assigned — чужд");
+  eq(repo.writes.length, 1, "само един запис");
+});
+
+Deno.test("oborot_*: accounting извън ЦО, kasa в ЦО, controlling, logistics, склад → 403", async () => {
+  const repo = new MemRepo();
+  repo.users.push(accK, kasaCO);
+  for (const who of [accK, kasaCO, U.ctrl, U.logi, U.sklK]) {
+    const r = await call(repo, who, { action: "oborot_save", store: K, fields: F });
+    eq(r.status, 403, who.email + " oborot_save");
+  }
+  const id = oborotOf(repo, K, "2026-11-18")[0].id;
+  for (const who of [accK, U.mgrK, U.kasaR]) {
+    const r = await call(repo, who, { action: "oborot_edit", id, fields: F });
+    eq(r.status, 403, who.email + " oborot_edit");
+  }
+  eq(repo.writes.length, 0, "без запис");
+});
+
+Deno.test("oborot_save: числата — dtValidate (10%), крайно число, бял списък на полетата", async () => {
+  const repo = new MemRepo();
+  const bad = async (fields: Record<string, unknown>) => (await call(repo, U.mgrK, { action: "oborot_save", fields })).status;
+  eq(await bad({ ...F, cash_turnover: 400 }), 400, "разминаване 200 при праг 100");
+  eq(await bad({ ...F, total_turnover: "1000" }), 400, "низ вместо число");
+  eq(await bad({ ...F, customers: 1.5 }), 400, "дробни клиенти");
+  eq(await bad({ ...F, store_name: R }), 400, "store_name в полетата");
+  eq(await bad({ ...F, created_by: "x" }), 400, "created_by в полетата");
+  eq(await bad({ ...F, note: 5 }), 400, "забележка число");
+  eq(repo.writes.length, 0, "без запис");
+  const r = await call(repo, U.mgrK, { action: "oborot_save", fields: { ...F, cash_turnover: 550, bank_turnover: undefined } });
+  eq(r.status, 200, "разминаване 50 (< 100) минава; банката по подразбиране 0");
+  eq(oborotOf(repo, K, "2026-11-19")[0].bank_turnover, 0, "bank_turnover 0");
+  const msg = (await call(repo, U.kasaR, { action: "oborot_save", fields: { ...F, cash_turnover: 400 } })).data.message;
+  assert(String(msg).indexOf("допустимо е до 100.00 EUR") >= 0, "съобщението е от dtValidate: " + msg);
+});
+
+Deno.test("oborot_edit ЦО: числа + забележка, дата към свободна → минава; към заета → 409; бъдеща → 400", async () => {
+  const repo = new MemRepo();
+  const row = oborotOf(repo, K, "2026-11-18")[0];
+  const note = "x\nКоригирано 19.11.2026 от С: общ";
+  const r = await call(repo, U.accAll, { action: "oborot_edit", id: row.id, fields: { ...F, total_turnover: 1200, cash_turnover: 800, note } });
+  eq(r.status, 200, "корекция");
+  eq([row.total_turnover, row.note, row.date, row.store_name], [1200, note, "2026-11-18", K], "полетата");
+  const mv = await call(repo, U.admin, { action: "oborot_edit", id: row.id, date: "2026-11-15", fields: F });
+  eq([mv.status, row.date], [200, "2026-11-15"], "дата към свободна");
+  repo.t.daily_turnover.push({ id: nid(), store_name: K, date: "2026-11-16", total_turnover: 1 });
+  const w0 = repo.writes.length;
+  const tk = await call(repo, U.admin, { action: "oborot_edit", id: row.id, date: "2026-11-16", fields: F });
+  eq([tk.status, tk.data.reason, row.date], [409, "conflict", "2026-11-15"], "заета дата — 409, без промяна");
+  eq(repo.writes.length, w0, "заета дата — проверката е ПРЕДИ записа (UPDATE не тръгва)");
+  const fu = await call(repo, U.admin, { action: "oborot_edit", id: row.id, date: "2026-11-20", fields: F });
+  eq([fu.status, row.date], [400, "2026-11-15"], "бъдеща дата");
+  const same = await call(repo, U.admin, { action: "oborot_edit", id: row.id, date: "2026-11-15", fields: F });
+  eq(same.status, 200, "същата дата не е заета от самия ред");
+});
+
+Deno.test("oborot_edit: ред извън обхвата → 404; невалиден id → 400; бял списък", async () => {
+  const repo = new MemRepo();
+  const rowK = oborotOf(repo, K, "2026-11-18")[0];
+  const r = await call(repo, U.accAsg, { action: "oborot_edit", id: rowK.id, fields: F });
+  eq(r.status, 404, "accounting с assigned [Шумен] — ред на Кърджали");
+  eq((await call(repo, U.admin, { action: "oborot_edit", id: "abc", fields: F })).status, 400, "невалиден id");
+  eq((await call(repo, U.admin, { action: "oborot_edit", id: rowK.id, fields: { ...F, store_name: R } })).status, 400, "store_name в полетата");
+  eq(repo.writes.length, 0, "без запис");
+  eq(rowK.store_name, K, "обектът непокътнат");
+});
+
+Deno.test("oborot_*: изтекъл пропуск → 401 при 0 обръщения към repo", async () => {
+  const repo = new MemRepo();
+  const id = oborotOf(repo, K, "2026-11-18")[0].id;
+  const cases: [User, Record<string, unknown>][] = [[U.mgrK, { action: "oborot_save", fields: F }], [U.admin, { action: "oborot_edit", id, fields: F }]];
+  for (const [who, body] of cases) {
+    const r = await call(repo, who, body, { now: NOW + 13 * 3600 });
+    eq(r.status, 401, String(body.action));
+  }
+  eq(repo.calls, 0, "repo не се пипа");
+});
+
+Deno.test("guardWrite: daily_turnover — запис да, изтриване не", () => {
+  guardWrite("daily_turnover");
+  let threw = false;
+  try { guardWrite("daily_turnover", "id"); } catch { threw = true; }
+  assert(threw, "изтриване по id");
 });

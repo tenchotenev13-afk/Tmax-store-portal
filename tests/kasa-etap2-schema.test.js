@@ -204,8 +204,16 @@ const addUse = (t, c, where) => { (used[t] = used[t] || new Set()).add(c); };
   }
 });
 ok('намерени са записите с филтър (W1–W23: поне 20 места)', sites.length >= 20, sites.length + ': ' + sites.join(' ; '));
+/* Таблици, чиито записи вече са само през kasa-api (етап 3): браузърът не
+   филтрира по тях с публичния ключ, а колонният SELECT остава до 3д за
+   таблицата (revoke след 2 работни дни без anon записи — решение 6 от 02.12). */
+const VIA_API = { daily_turnover: '3в, 02.12.2026 — 3д: claude/open/02-12-kasa-3d-daily-turnover.md' };
 TABLES.forEach(t => {
   const u = Array.from(used[t] || []).sort().join(',');
+  if (VIA_API[t]) {
+    ok(t + ': записите са през kasa-api (' + VIA_API[t] + ') — нула филтри с публичния ключ', u === '', 'филтри: ' + u);
+    return;
+  }
   ok(t + ': колоните във филтрите (' + (u || 'нищо') + ') = колонният SELECT', u === WANT_COLS[t].join(','), 'филтри: ' + u + ' · grant: ' + WANT_COLS[t].join(','));
 });
 

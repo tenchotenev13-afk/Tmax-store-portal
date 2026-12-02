@@ -327,18 +327,21 @@ const RED = /#dc2626|rgb\(220,\s*38,\s*38\)/;
   {
     const h = await view();
     await submit(h, '100.00', '60.00', '40.00', '25', 'тест');
-    const p = posts(h);
-    if (ok('тръгва POST към daily_turnover', p.length === 1)) {
-      const b = p[0].body;
-      ok('store_name е обектът на потребителя', b.store_name === 'Троян');
-      ok('date е локалната днешна дата (не toISOString)',
-        b.date === h.w.toLocalISO(new Date()), b.date);
+    /* Етап 3в (02.12.2026): записът е kasa-api oborot_save. Обектът, датата
+       (днес по София) и created_by ги слага СЪРВЪРЪТ — заковани в
+       supabase/functions/kasa-api/handler.test.ts. Тук се проверява
+       самото тяло от браузъра, не емулацията на harness-а. */
+    const p = h.calls.kasaApi.filter(x => x && x.action === 'oborot_save');
+    if (ok('тръгва едно oborot_save към kasa-api', p.length === 1 && posts(h).length === 1)) {
+      const b = p[0].fields || {};
+      ok('браузърът НЕ праща обект, дата и created_by',
+        p[0].store === undefined && p[0].date === undefined && !('store_name' in b) && !('date' in b) && !('created_by' in b),
+        JSON.stringify(p[0]));
       ok('total_turnover = 100', b.total_turnover === 100);
       ok('cash_turnover = 60', b.cash_turnover === 60);
       ok('card_turnover = 40', b.card_turnover === 40);
       ok('customers = 25 (число, не низ)', b.customers === 25);
       ok('note се записва', b.note === 'тест');
-      ok('created_by е display_name', b.created_by === 'Мария Иванова');
     }
     ok('зелен toast за успех', h.calls.toast.some(t => /записан/.test(t)));
     ok('toast-ът наистина е ЗЕЛЕН', GREEN.test(toastColor(h)), toastColor(h));

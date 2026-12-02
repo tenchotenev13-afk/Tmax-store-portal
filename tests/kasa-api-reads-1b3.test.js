@@ -168,6 +168,15 @@ const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 const err = (status, reason, message) => ({ status: status, body: { ok: false, reason: reason, message: message } });
 function apiReply(body, user) {
   const sc = scopeOf(user);
+  /* Етап 3в (02.12.2026): корекцията на оборота — ЦО admin/accounting; заета дата → 409. */
+  if (body.action === "oborot_edit" && (user.role === "admin" || user.role === "accounting") && user.store_name === "Централен офис") {
+    const row = F.daily_turnover.find(x => x.id === body.id && inS(sc.stores, x.store_name));
+    if (!row) return err(404, "not_found", "Няма такъв запис във вашия обхват.");
+    if (body.date && F.daily_turnover.some(x => x.store_name === row.store_name && x.date === body.date && x.id !== row.id)) {
+      return err(409, "conflict", "За тази дата вече има подаден оборот от този обект.");
+    }
+    return { status: 200, body: { ok: true, id: row.id, store: row.store_name, date: body.date || row.date, saved: 1 } };
+  }
   if (sc.acts.indexOf(body.action) < 0) return err(403, 'forbidden', 'Нямате достъп до касовите данни.');
   const copy = r => JSON.parse(JSON.stringify(r));
   if (body.action === 'range') {
@@ -516,25 +525,27 @@ async function histSearch(user, f, opts) {
       await until(() => !!h.doc.getElementById('dt-ed-date'));
       h.doc.getElementById('dt-ed-date').value = newDate;
       if (fail) h.api.fail = fail;
-      const n0 = h.api.calls.length, p0 = h.calls.patch.length;
+      const n0 = h.api.calls.length;
       h.w.submitOborotEdit();
-      await until(() => h.calls.patch.length > p0 || h.calls.toast.some(m => /вече има подаден|не се заредиха|Корекцията/.test(m)));
+      await until(() => h.calls.toast.some(m => /вече има подаден|не се заредиха|Корекцията/.test(m)));
       await until(() => false, 40);
-      h.newApi = h.api.calls.slice(n0); h.newPatch = h.calls.patch.slice(p0);
+      /* Етап 3в: корекцията е oborot_edit през kasa-api, не PATCH към REST. */
+      h.newApi = h.api.calls.slice(n0); h.newPatch = h.newApi.filter(c => c.action === "oborot_edit");
       return h;
     }
     const e1 = await edit(D1);
     /* след успешен PATCH справката се презарежда (втори range за деня) — броим само проверката */
-    ok('свободна дата → проверката през kasa-api (store=Раднево, from=to=новата дата), после PATCH с новата дата',
-      e1.newApi.length >= 1 && e1.newApi[0].store === RD && e1.newApi[0].from === D1 && e1.newApi[0].to === D1 && e1.newPatch.length === 1 &&
-      e1.newPatch[0].body.date === D1 && noKasaRest(e1), JSON.stringify(e1.newApi) + ' patch=' + JSON.stringify(e1.newPatch.map(p => p.body)));
+    ok('свободна дата → проверката през kasa-api (store=Раднево, from=to=новата дата), после oborot_edit с новата дата',
+      e1.newApi.length >= 2 && e1.newApi[0].store === RD && e1.newApi[0].from === D1 && e1.newApi[0].to === D1 && e1.newPatch.length === 1 &&
+      e1.newPatch[0].date === D1 && e1.newPatch[0].id === ID(64) && !("store_name" in e1.newPatch[0].fields) && noKasaRest(e1),
+      JSON.stringify(e1.newApi));
     F.daily_turnover.push({ id: ID(67), store_name: RD, date: D2, total_turnover: 1, cash_turnover: 1, card_turnover: 0, bank_turnover: 0, customers: 1, created_at: D2 + 'T17:00:00Z' });
     const e2 = await edit(D2);
-    ok('заета дата → „вече има подаден оборот“, PATCH НЯМА',
+    ok('заета дата → „вече има подаден оборот“, oborot_edit НЯМА',
       e2.newPatch.length === 0 && e2.calls.toast.some(m => /вече има подаден/.test(m)) && e2.newApi.some(c => c.store === RD && c.from === D2));
     F.daily_turnover.pop();
     const e3 = await edit(D1, ERR500);
-    ok('грешка при проверката → PATCH НЯМА, toast с причината, формата остава, бутонът се отключва',
+    ok('грешка при проверката → oborot_edit НЯМА, toast с причината, формата остава, бутонът се отключва',
       e3.newPatch.length === 0 && e3.calls.toast.some(m => /не се заредиха: Вътрешна грешка/.test(m)) && !!e3.doc.getElementById('dt-ed-date') && e3.w.oborotSubmitting === false);
     ok('…и при грешката — 0 REST към daily_turnover', noKasaRest(e3), kasaRestInfo(e3));
   }
