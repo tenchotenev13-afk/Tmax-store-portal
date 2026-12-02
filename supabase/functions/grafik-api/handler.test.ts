@@ -5,7 +5,7 @@
 import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
-  sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS,
+  sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
@@ -145,7 +145,7 @@ class MemRepo implements Repo {
     }
   }
   async listStaff(store: string) { return this.staff.filter((s) => s.store_name === store); }
-  async staffDates(stores: string[] | null) { return this.staff.filter((s) => !stores || stores.indexOf(s.store_name) >= 0).map((s) => ({ id: s.id, store_name: s.store_name, hired_on: (s.hired_on as string) || null, left_on: (s.left_on as string) || null })); }
+  async staffDates(stores: string[] | null) { return this.staff.filter((s) => !stores || stores.indexOf(s.store_name) >= 0).map((s) => ({ id: s.id, store_name: s.store_name, hired_on: (s.hired_on as string) || null, left_on: (s.left_on as string) || null, maternity_from: (s.maternity_from as string) || null, maternity_to: (s.maternity_to as string) || null })); }
   async monthLetters(ids: string[]) { return this.rows.filter((x) => ids.indexOf(x.month_id) >= 0).map((x) => ({ month_id: x.month_id, staff_id: x.staff_id, letters: x.letters })); }
   async monthChanges(ids: string[]) { return this.changes.filter((c) => ids.indexOf(c.month_id) >= 0).map((c) => ({ month_id: c.month_id, staff_id: c.staff_id, day: c.day, actual: c.actual })); }
   // Пакет 1, т.7 — писмата (вместо resend-email); mailOk = false — пада.
@@ -1923,4 +1923,89 @@ Deno.test("2Б daily_range: седмица през границата на ме
   assert(r.gaudits.some((e) => e.event === "grafik_view_daily_range" && e.store_name === "Кърджали" && e.success), "четенето — в одита");
   eq((await call(r, U.mgrK, { action: "log", what: "print_daily", store: "Кърджали", month: "2026-11" }, { now: D3 })).status, 200, "log print_daily");
   assert(r.gaudits.some((e) => e.event === "grafik_print_daily"), "печатът — в одита");
+});
+
+// ── Т.3 майчинство (решение на Тенчо 02.12.2026, избор 1 — А, избор 2 — А) ─────────────────
+Deno.test("т.3 inMaternity / maternityError: граници, без край, проверки", () => {
+  const s = { maternity_from: "2026-11-10", maternity_to: "2026-11-20" };
+  eq(["2026-11-09", "2026-11-10", "2026-11-20", "2026-11-21"].map((d) => inMaternity(s, d)), [false, true, true, false], "от и до — включително");
+  eq(inMaternity({ maternity_from: "2026-11-10", maternity_to: null }, "2027-05-01"), true, "без „до“ — без край");
+  eq(inMaternity({}, "2026-11-15"), false, "без период");
+  eq(inMaternity({ maternity_to: "2026-11-20" }, "2026-11-15"), false, "„до“ без „от“ — не важи");
+  eq(maternityError(null, null), null, "празно");
+  eq(maternityError("2026-11-10", null), null, "само от");
+  eq(maternityError("2026-11-10", "2026-11-10"), null, "един ден");
+  eq(maternityError(null, "2026-11-10") !== null, true, "до без от");
+  eq(maternityError("2026-11-10", "2026-11-09") !== null, true, "до преди от");
+  eq(maternityError("2026-02-30", null) !== null, true, "несъществуваща дата");
+  eq(maternityError(5, null) !== null, true, "не е текст");
+});
+
+Deno.test("т.3 staff_save: майчинство — запис, изчистване, отказ при „до“ преди „от“ / без „от“", async () => {
+  const r = new MemRepo();
+  const [id] = kStaff(r);
+  const save = (fields: Record<string, unknown>) => call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id, fields });
+  const a = await save({ maternity_from: "2026-11-10", maternity_to: "" });
+  eq([a.status, a.body.staff.maternity_from, a.body.staff.maternity_to], [200, "2026-11-10", null], "от без до; празното → null");
+  const b = await save({ maternity_to: "2026-11-05" });
+  eq([b.status, b.body.reason], [400, "maternity"], "до преди текущото от");
+  eq((await save({ maternity_to: "2027-03-31" })).body.staff.maternity_to, "2027-03-31", "до спрямо текущото от");
+  eq((await save({ maternity_from: "" })).body.reason, "maternity", "махнато „от“ при останало „до“");
+  const c = await save({ maternity_from: null, maternity_to: null });
+  eq([c.status, c.body.staff.maternity_from, c.body.staff.maternity_to], [200, null, null], "изчистено");
+  const n = await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", fields: { short_name: "МАЙКА", full_name: "Нова Майка", maternity_to: "2026-12-01" } });
+  eq(n.body.reason, "maternity", "нов служител: до без от");
+});
+
+Deno.test("т.3 activeInMonth: целият месец в майчинство → не; частично със смени → да; промяната бие", () => {
+  const S = "2026-11-01", D = 30, fill = (v: string) => new Array(30).fill(v);
+  eq(activeInMonth({ maternity_from: "2026-10-01" }, fill(""), {}, S, D), false, "целият месец (без край)");
+  eq(activeInMonth({ maternity_from: "2026-11-01", maternity_to: "2026-11-30" }, fill("П"), {}, S, D), false, "периодът бие буквите");
+  eq(activeInMonth({ maternity_from: "2026-11-16" }, fill("П"), {}, S, D), true, "до 15-и на смяна");
+  eq(activeInMonth({ maternity_from: "2026-10-01" }, fill(""), { 10: "ЛД" }, S, D), true, "промяна ЛД бие майчинството");
+  eq(activeInMonth({ maternity_from: "2026-12-01" }, fill(""), {}, S, D), true, "започва след месеца — празен ред, активен");
+});
+
+Deno.test("т.3 submit: целият месец в майчинство — празен ред не спира; смяна в ден на майчинство — спира", async () => {
+  const r = new MemRepo();
+  const ids = await filled(r);
+  const st = r.staff.filter((s) => s.id === ids[1])[0];
+  st.maternity_from = "2026-10-15";
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[1], letters: L30() }] });
+  const s = snap(ids); s.rows[1].norm = 88;   // дори с грешна норма от браузъра — целият месец е майчинство
+  const ok = await sub(r, s);
+  eq([ok.status, ok.body.status], [200, "submitted"], "подаден");
+  const r2 = new MemRepo();
+  const ids2 = await filled(r2);
+  r2.staff.filter((x) => x.id === ids2[0])[0].maternity_from = "2026-11-01";
+  r2.staff.filter((x) => x.id === ids2[0])[0].maternity_to = "2026-11-10";
+  const x = await sub(r2, snap(ids2));
+  eq([x.status, x.body.reason], [409, "off_norm"], "отказ");
+  eq(x.body.issues, [nm(r2, ids2[0]) + ": 01.11 е в майчинство — махни „П“"], "денят и буквата");
+});
+
+Deno.test("т.3 daily_get: в майчинство на датата — не се отбелязва и не е в missing", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  const st = r.staff.filter((s) => s.id === ids[1])[0];
+  st.maternity_from = "2026-11-03"; st.maternity_to = "2026-11-03";
+  const g = await dget(r, U.mgrK, { date: "2026-11-03" });
+  eq(g.body.people.map((p: { staff_id: string }) => p.staff_id), [ids[0]], "само другият");
+  eq(g.body.norm_ctx.rows.length, 1, "и в norm_ctx — само хората на екрана");
+  const sv = await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "present" }]);
+  eq(sv.status, 200, "записът не иска отметка за човека в майчинство");
+  const g2 = await dget(r, U.mgrK, { date: "2026-11-02" });
+  eq(g2.body.people.length, 2, "ден преди майчинството — и двамата");
+  const nw = nid();
+  r.staff.push({ id: nw, store_name: "Кърджали", short_name: "НМ", full_name: "Нова В Майчинство", sort_order: 0, left_on: null, maternity_from: "2026-11-01" });
+  eq((await dget(r, U.mgrK, { date: "2026-11-03" })).body.missing, [], "нов човек в майчинство — не е „липсващ“");
+});
+
+Deno.test("т.3 overview: „Активни“ — целият месец в майчинство не се брои", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["П"]) }, { staff_id: ids[1], letters: L30() }] });
+  r.staff.filter((s) => s.id === ids[1])[0].maternity_from = "2026-09-01";
+  const k = ((await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores as { store: string; staff: number; active: number | null }[]).filter((s) => s.store === "Кърджали")[0];
+  eq([k.staff, k.active], [2, 1], "2 служители, 1 активен");
 });

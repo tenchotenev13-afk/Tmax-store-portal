@@ -724,7 +724,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       ok('редовете: трите служители в графика (без напусналия)', v('B12') === 'Иван Иванов Иванов' && v('B13') === "Мария Д'Анджело" && v('B14') === 'Петя Петрова' && v('B15') === 'ВСИЧКО за обекта:');
       ok('кодовете са след превода/изравняването (Д3/З при В)', v('E13') === 'Д3/З');
       ok('празен ден — наистина празна клетка (без стойност)', ws.getCell('D13').value === null && ws.getCell('D14').value === null);
-      ok('човекодни: COUNTIFS с "?*" и без О/Б/Н', f('AH13') === 'COUNTIFS(D13:AG13,"?*",D13:AG13,"<>О",D13:AG13,"<>Б",D13:AG13,"<>Н")', f('AH13'));
+      ok('човекодни: COUNTIFS с "?*" и без О/Б/Н/Майч (т.3)', f('AH13') === 'COUNTIFS(D13:AG13,"?*",D13:AG13,"<>О",D13:AG13,"<>Б",D13:AG13,"<>Н",D13:AG13,"<>Майч")', f('AH13'));
       ok('човекочасове: буквални кодове × часове, само изработени, К по пълната смяна', /^COUNTIF\(D13:AG13,"Д1\/Л"\)\*8\+/.test(f('AI13')) &&
         /COUNTIF\(D13:AG13,"Д5\/З"\)\*10\.5/.test(f('AI13')) && /COUNTIF\(D13:AG13,"К"\)\*10\.5/.test(f('AI13')) && !/"О"|"Б"|"Н"/.test(f('AI13')), f('AI13').slice(0, 90));
       let bang = 0, star = 0, n = 0;
@@ -1805,6 +1805,70 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grRender();
     ok('изравняването не сменя А1 / А2 / А3', row('st-1').codes[23] === 'А1' && row('st-1').codes[24] === 'А2' && row('st-1').codes[30] === 'А3' &&
       !row('st-1').changed.some(c => [24, 25, 31].indexOf(c.day) >= 0), JSON.stringify(row('st-1').changed));
+  }
+
+
+  section('23г. Майчинство (т.3, 02.12.2026): „👥 Персонал“ от – до, блок „🍼 В майчинство“, сиви „Майч“, „Подай“');
+  {
+    const S = makeServer();
+    S.staff.filter(x => x.id === 'st-2')[0].maternity_from = '2026-10-01';                                 // целия ноември, без край
+    Object.assign(S.staff.filter(x => x.id === 'st-1')[0], { maternity_from: '2026-11-16', maternity_to: '2026-11-30' });   // от 16-и
+    const x = env(MGR, { server: S }); await load(x);
+    const d = x.doc, W = x.w, row = id => W.grCalc.rows.filter(r => r.staff.id === id)[0];
+    ok('целия месец в майчинство — не е ред в мрежата', !d.getElementById('gr-row-st-2') && !!d.getElementById('gr-row-st-1') && !!d.getElementById('gr-row-st-3'));
+    const blk = d.getElementById('gr-maternity');
+    ok('под мрежата: „🍼 В майчинство (1)“, сгънат', !!blk && blk.textContent.indexOf('🍼 В майчинство (1)') >= 0 && !d.getElementById('gr-maternity-list'), blk && blk.textContent);
+    realClick(W, d.getElementById('gr-maternity-toggle')); await ticks(2);
+    const ml = d.getElementById('gr-maternity-list');
+    ok('клик → разгърнат: името и периодът „без край“', !!ml && /Мария Д'Анджело/.test(ml.textContent) && /без край/.test(ml.textContent), ml && ml.textContent);
+    ok('в изчислението — норма 0, цел 0, разлика 0; не е „извън нормата“', row('st-2').norm === 0 && row('st-2').diff === 0 && !W.grEmptyRow(row('st-2')));
+    ok('частично (от 16.11): 17.11 — „Майч“ в клетката, с периода в подсказката', cellText(x, 0, 16) === 'Майч' && d.getElementById('gr-c-0-16').getAttribute('title').indexOf('майчинство от 16.11.2026 до 30.11.2026') >= 0,
+      cellText(x, 0, 16) + ' | ' + d.getElementById('gr-c-0-16').getAttribute('title'));
+    ok('частично: нормата — само до 15.11 (10 делника × 8 = 80)', row('st-1').norm === 80, row('st-1').norm);
+    const n0 = (W.grRows['st-1'] || { letters: [] }).letters[16] || '';
+    W.grSelect(0, 16); typeIn(x, 'П'); key(x, 'Enter');
+    ok('буква в ден на майчинство → отказ със съобщение, клетката остава', ((W.grRows['st-1'] || { letters: [] }).letters[16] || '') === n0 && x.calls.toast.some(t => /в майчинство/.test(t)), x.calls.toast.slice(-1)[0]);
+    W.grSelect(0, 16); W.grToggleLock();
+    ok('🔒 в ден на майчинство → отказ', !Object.keys((W.grRows['st-1'] || { locked: {} }).locked || {}).length && x.calls.toast.some(t => /заключен е сам/.test(t)));
+    // Буква, влязла отпреди периода (майчинството е въведено по-късно) — „Подай“ спира.
+    W.grRows['st-1'] = { letters: Object.assign(new Array(30).fill(''), { 16: 'П' }), locked: {} }; W.grRecalc(); W.grRender();
+    const iss = W.grSubmitIssues();
+    ok('„Подай“ спира: „Иван Иванов Иванов: 17.11 е в майчинство — махни „П““ (същият текст като grafik-api)', iss.indexOf('Иван Иванов Иванов: 17.11 е в майчинство — махни „П“') >= 0, iss.join(' | '));
+    ok('… а Мария (целия месец) не е в списъка', !iss.some(t => /Мария/.test(t)), iss.join(' | '));
+    const sn = W.grSnapshot(), m2 = sn.rows.filter(r => r.staff_id === 'st-2')[0];
+    ok('снимката: Мария е вътре — 30 × „Майч“, норма 0 (за графика за явяване и ТРЗ)', !!m2 && m2.codes.length === 30 && m2.codes.every(c => c === 'Майч') && m2.norm === 0, m2 && JSON.stringify(m2.codes.slice(0, 3)));
+    // Кръстосан преглед 02.12: износът, таблицата с предупреждения, броенето, старата буква.
+    const em = W.grExportModel();
+    ok('Excel / печат: „Майч“ НЕ спира износа (не е код на ВТР, но не е грешка)', !em.blocking.some(t => t.indexOf('Майч') >= 0), em.blocking.join(' | '));
+    const emM = em.rows.filter(r => r.name === "Мария Д'Анджело")[0];
+    ok('Excel: Мария — 0 човекодни, сиви клетки с бележка „майчинство“', !!emM && emM.days === 0 && !!emM.cell[1] && emM.cell[1].note.indexOf('майчинство') === 0, emM && JSON.stringify([emM.days, emM.cell[1]]));
+    const wi = W.grWarnItems().filter(w => w.t === 'maternity');
+    ok('„⚠ Предупреждения“: буквата в майчинство е с 🚫 (спира „Подай“) и с указание', wi.length === 1 && wi[0].block === true && wi[0].todo.indexOf('майчинство') >= 0, JSON.stringify(wi));
+    ok('буквата в майчинство не е „на смяна“: покритие и дневни сборове на 17.11 — 0 от Иван',
+      W.grDaily().by['П'][16] === 0 && Object.keys(W.grCoverage().sec).every(k => W.grCoverage().sec[k][16] === 0), JSON.stringify([W.grDaily().by['П'][16]]));
+    W.grRows['st-2'] = { letters: Object.assign(new Array(30).fill(''), { 4: 'П' }), locked: {} }; W.grRecalc(); W.grRender();
+    ok('целият месец, но със стара буква → редът е в мрежата (за да се махне), извън блока', !!d.getElementById('gr-row-st-2') && !d.getElementById('gr-maternity'));
+    W.grRows['st-2'] = { letters: [], locked: {} }; W.grRecalc(); W.grRender();
+    ok('… изчистена → пак в блока', !d.getElementById('gr-row-st-2') && !!d.getElementById('gr-maternity'));
+    // Персонал: колоната и формата.
+    realClick(W, btn(mod(x), 'Персонал'));
+    ok('списъкът: 🍼 до името (Мария — без край, Иван — от – до)', d.getElementById('gr-st-st-2').textContent.indexOf('🍼 от 01.10.2026 (без край)') >= 0 && d.getElementById('gr-st-st-1').textContent.indexOf('🍼 от 16.11.2026 до 30.11.2026') >= 0, d.getElementById('gr-st-st-1').textContent);
+    realClick(W, d.querySelector('#gr-st-st-3 button'));
+    const dlg = d.getElementById('gr-staff-modal');
+    ok('формата има „Майчинство от – до“ (празни)', d.getElementById('gr-sf-mat-from').value === '' && d.getElementById('gr-sf-mat-to').value === '');
+    const c0 = S.calls.filter(c => c.action === 'staff_save').length;
+    d.getElementById('gr-sf-mat-to').value = '2026-12-31';
+    realClick(W, btn(dlg, 'Запиши'));
+    ok('„до“ без „от“ → отказ, без заявка', x.calls.toast.some(t => /без „от“/.test(t)) && S.calls.filter(c => c.action === 'staff_save').length === c0);
+    d.getElementById('gr-sf-mat-from').value = '2027-01-10';
+    realClick(W, btn(dlg, 'Запиши'));
+    ok('„до“ преди „от“ → отказ, без заявка', x.calls.toast.some(t => /свършва преди да започне/.test(t)) && S.calls.filter(c => c.action === 'staff_save').length === c0);
+    d.getElementById('gr-sf-mat-from').value = '2026-12-01'; d.getElementById('gr-sf-mat-to').value = '';
+    realClick(W, btn(dlg, 'Запиши')); await ticks(8);
+    const sv = S.calls.filter(c => c.action === 'staff_save').slice(-1)[0];
+    ok('запис: maternity_from 2026-12-01, maternity_to null', !!sv && sv.id === 'st-3' && sv.fields.maternity_from === '2026-12-01' && sv.fields.maternity_to === null, sv && JSON.stringify(sv.fields));
+    realClick(W, d.querySelector('#gr-st-st-1 button'));
+    ok('редакция: полетата носят периода', d.getElementById('gr-sf-mat-from').value === '2026-11-16' && d.getElementById('gr-sf-mat-to').value === '2026-11-30');
   }
 
 

@@ -115,8 +115,8 @@ export interface Repo {
   listRows(monthId: string): Promise<RowRec[]>;
   upsertRows(rows: RowRec[]): Promise<void>;
   listStaff(store: string): Promise<Staff[]>;
-  // Датите на назначаване / напускане по обект — броят в месеца се смята тук (staffInMonth).
-  staffDates(stores: string[] | null): Promise<{ id?: string; store_name: string; hired_on: string | null; left_on: string | null }[]>;
+  // Датите на назначаване / напускане (и майчинство — т.3, 02.12.2026) по обект — броят в месеца се смята тук (staffInMonth).
+  staffDates(stores: string[] | null): Promise<{ id?: string; store_name: string; hired_on: string | null; left_on: string | null; maternity_from?: string | null; maternity_to?: string | null }[]>;
   // Пакет 1, т.4 — буквите и промените на месеците за „Активни“ (без съдържание към браузъра).
   monthLetters(monthIds: string[]): Promise<{ month_id: string; staff_id: string; letters: string[] }[]>;
   monthChanges(monthIds: string[]): Promise<{ month_id: string; staff_id: string; day: number; actual: string }[]>;
@@ -304,7 +304,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 // Бели списъци.
 // sector — старият текст от бланката (история на импорта); екранът пише sector_id (grafik_sectors).
-export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note"] as const;
+export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note", "maternity_from", "maternity_to"] as const;
 
 // Секторът трябва да е от същия магазин и активен.
 async function checkSector(repo: Repo, v: unknown, store: string): Promise<void> {
@@ -341,6 +341,25 @@ function uuid(v: unknown, what: string): string {
 export function staffInMonth(s: Record<string, unknown>, start: string, end: string): boolean {
   const left = typeof s.left_on === "string" ? s.left_on : null, hired = typeof s.hired_on === "string" ? s.hired_on : null;
   return !(left && left < start) && !(hired && hired > end);
+}
+
+// ── Майчинство (т.3, решение на Тенчо 02.12.2026, избор 1 — А) ──────────────────────────
+// Един период в grafik_staff: от – до вкл.; без „до“ — без известен край. Дните в него: код „Майч“,
+// извън нормата, „Подай“ и „Активни“; в „✅ Днес“ човекът не се отбелязва. Същото като
+// GrafikEngine.inMaternity в браузъра.
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+export function inMaternity(s: Record<string, unknown>, date: string): boolean {
+  const f = typeof s.maternity_from === "string" ? s.maternity_from : null, t = typeof s.maternity_to === "string" ? s.maternity_to : null;
+  return !!f && date >= f && !(t && date > t);
+}
+// Проверката на периода (ограничението в базата е grafik_staff_maternity_check — тук с ясен текст).
+export function maternityError(f: unknown, t: unknown): string | null {
+  for (const v of [f, t]) {
+    if (v !== null && v !== undefined && (typeof v !== "string" || !DATE_RE.test(v) || new Date(v + "T00:00:00Z").toISOString().slice(0, 10) !== v)) return "Невалидна дата за майчинство.";
+  }
+  if (t && !f) return "Майчинство „до“ без „от“ — попълни началото.";
+  if (f && t && (t as string) < (f as string)) return "Майчинството свършва преди да започне.";
+  return null;
 }
 
 export const SNAPSHOT_MAX_BYTES = 512 * 1024;
@@ -386,8 +405,19 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
     const letters = (r && Array.isArray(r.letters) ? r.letters : []).slice(0, days);
     const any = letters.some((v) => !!v) || (!!r && Object.keys(r.locked || {}).length > 0);
     const norm = typeof sr.norm === "number" ? sr.norm : null;
+    // Т.3 (02.12.2026): целият месец (дните на работа) в майчинство → нищо не се иска; смяна в ден на майчинство → спира.
+    let workDays = 0, matDays = 0;
+    for (let d = 1; d <= days; d++) {
+      const date = addDay(start, d);
+      if ((typeof s.hired_on === "string" && date < s.hired_on) || (typeof s.left_on === "string" && date > s.left_on)) continue;
+      workDays++;
+      if (inMaternity(s, date)) {
+        matDays++;
+        if (letters[d - 1]) out.push(name + ": " + p2(d) + "." + p2(month) + " е в майчинство — махни „" + letters[d - 1] + "“");
+      }
+    }
     if (!any) {
-      if (norm !== 0) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
+      if (norm !== 0 && !(workDays > 0 && matDays === workDays)) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
     } else if (sr.diff !== 0) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
     letters.forEach((v, i) => {
       if (typeof v === "string" && HOURS_RE.test(v)) out.push(name + ": " + p2(i + 1) + "." + p2(month) + " — написано е число " + v + ", избери смяна (П, ЛД…)");   // етап Б (24.11.2026): като grSubmitIssues в grafik.js
@@ -412,14 +442,15 @@ export const CHANGE_ACTUALS = ["ЛД", "ЗД", "П", "В", "М", "К", "почи
 // Промяната за деня (подаден / одобрен месец) има предимство пред буквата в графика.
 const ACTIVE_WORK = ["ЛД", "ЗД", "П", "В", "М", "К", "О", "О4"];
 const ACTIVE_OFF = ["Б", "НО", "Н", "Майч"];
-export function activeInMonth(s: { hired_on?: unknown; left_on?: unknown }, letters: unknown, changes: Record<number, string>, start: string, days: number): boolean {
+// Т.3 (02.12.2026): ден в периода на майчинство е „Майч“ (промяната за деня пак има предимство).
+export function activeInMonth(s: { hired_on?: unknown; left_on?: unknown; maternity_from?: unknown; maternity_to?: unknown }, letters: unknown, changes: Record<number, string>, start: string, days: number): boolean {
   const L = Array.isArray(letters) ? letters : [];
   let off = false;
   for (let d = 1; d <= days; d++) {
     const date = addDay(start, d);
     if (typeof s.hired_on === "string" && date < s.hired_on) continue;
     if (typeof s.left_on === "string" && date > s.left_on) continue;
-    const v = changes[d] !== undefined ? changes[d] : (typeof L[d - 1] === "string" ? L[d - 1] as string : "");
+    const v = changes[d] !== undefined ? changes[d] : inMaternity(s as Record<string, unknown>, date) ? "Майч" : (typeof L[d - 1] === "string" ? L[d - 1] as string : "");
     if (ACTIVE_WORK.indexOf(v) >= 0 || HOURS_RE.test(v)) return true;
     if (ACTIVE_OFF.indexOf(v) >= 0) off = true;
   }
@@ -653,7 +684,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   for (const sr of snap) {
     const sid = String(sr.staff_id), st = byStaff[sid] || {} as Staff;
     inSnap[sid] = true;
-    if (!employed(st)) continue;
+    if (!employed(st) || inMaternity(st, date)) continue;   // т.3: в майчинство не се отбелязва
     const L = letters[sid] || [], pl = typeof L[day - 1] === "string" ? L[day - 1] : "";
     const code = Array.isArray(sr.codes) && typeof sr.codes[day - 1] === "string" ? sr.codes[day - 1] as string : "";
     const cd = setup.codes.filter((c) => c.code === code)[0];
@@ -670,7 +701,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   }
   people.sort((a, b) => a.sector_order - b.sector_order || a.sector.localeCompare(b.sector, "bg") || a.name.localeCompare(b.name, "bg"));
   // Решение 4: нов човек, който не е в подадения график, не се отбелязва — „върни графика“ (името на екрана).
-  const missing = staff.filter((s) => !inSnap[s.id] && employed(s)).map((s) => String(s.full_name || s.short_name || ""));
+  const missing = staff.filter((s) => !inSnap[s.id] && employed(s) && !inMaternity(s, date)).map((s) => String(s.full_name || s.short_name || ""));
   // Пакет 2Б, т.1 — сигнал за нормата и ВТР чл. 19 в „✅ Днес“: браузърът смята с GrafikEngine.presence
   // (същото като „Проверка — реално“) — кодовете за месеца от снимката, нормата, промените за месеца.
   // Само за хората на екрана; без имена (те са в people).
@@ -1086,6 +1117,16 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const store = await needStore(repo, acc, b.store, "edit");
       const fields = pick(b.fields, STAFF_FIELDS);
       await checkSector(repo, fields.sector_id, store);
+      // Т.3: майчинство — „до“ иска „от“, не преди него. При редакция липсващото поле е текущото.
+      if ("maternity_from" in fields || "maternity_to" in fields) {
+        const cur0 = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
+        const mf = "maternity_from" in fields ? (fields.maternity_from === "" ? null : fields.maternity_from) : cur0 ? cur0.maternity_from : null;
+        const mt = "maternity_to" in fields ? (fields.maternity_to === "" ? null : fields.maternity_to) : cur0 ? cur0.maternity_to : null;
+        const me = maternityError(mf, mt);
+        if (me) throw new HttpError(400, "maternity", me);
+        if ("maternity_from" in fields) fields.maternity_from = mf;
+        if ("maternity_to" in fields) fields.maternity_to = mt;
+      }
       // „Име в графика“ е уникално в обекта (бланката: Персонал!B — оцветява дубликата; 05.11.2026 — отказ).
       // Сравнява се без главни/малки букви и интервали в краищата; напусналите също се броят.
       if (typeof fields.short_name === "string" && fields.short_name.trim()) {

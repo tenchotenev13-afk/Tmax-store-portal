@@ -240,12 +240,31 @@
     return out;
   };
 
+  /* ── Майчинство (т.3, решение на Тенчо 02.12.2026) ───────────────────────
+     staff.maternity_from – maternity_to (вкл.; без „до“ — без край). Дните в периода: заключен код
+     „Майч“ (не е код на ВТР → 0 ч., не е човекоден), извън нормата и изравняването; буква в такъв
+     ден е грешка (спира „Подай“). Същото като inMaternity в grafik-api. */
+  E.MATERNITY = 'Майч';
+  E.inMaternity = function (staff, date) {
+    var f = staff && staff.maternity_from ? String(staff.maternity_from).slice(0, 10) : '';
+    var t = staff && staff.maternity_to ? String(staff.maternity_to).slice(0, 10) : '';
+    return !!f && date >= f && !(t && date > t);
+  };
+  // Заключените кодове + „Майч“ в дните на майчинство (то бие ръчното заключване).
+  E.withMaternity = function (M, staff, locked) {
+    var out = {}, k;
+    for (k in (locked || {})) if (Object.prototype.hasOwnProperty.call(locked, k)) out[k] = locked[k];
+    if (!staff || !staff.maternity_from) return out;
+    for (var i = 0; i < M.days; i++) if (E.inMaternity(staff, M.dates[i])) out[i + 1] = E.MATERNITY;
+    return out;
+  };
+
   /* ── Един служител за месеца ─────────────────────────────────────────── */
-  // staff: {hours_per_day, hired_on, left_on}; letters: масив до 31; locked: {"5":"Д1/З"}
+  // staff: {hours_per_day, hired_on, left_on, maternity_from, maternity_to}; letters: масив до 31; locked: {"5":"Д1/З"}
   E.computeRow = function (P, M, staff, letters, locked) {
     var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8;
     var codes = [], internal = 0, abs = 0, any = false, notes = [], warn = [];
-    locked = locked || {};
+    locked = E.withMaternity(M, staff, locked);
     var noLetters = !E.lettersFor(P, hpd);
     // Нормата е само за дните на работа: назначен / напуснал в месеца → работните дни от
     // hired_on до left_on (вкл.) × договора; отсъствията извън тях не я намаляват (04.11.2026).
@@ -254,6 +273,12 @@
     var wd = 0, absIn = 0, unpaidIn = 0;
     for (var i = 0; i < M.days; i++) {
       var L = (letters && letters[i]) || '';
+      var mat = locked[i + 1] === E.MATERNITY;
+      if (mat) {                                                    // майчинство: без норма, без часове
+        codes.push(E.MATERNITY);
+        if (L) warn.push({ day: i + 1, type: 'maternity', text: '„' + L + '“ в майчинство — махни буквата' });
+        continue;
+      }
       if (L || locked[i + 1]) any = true;
       // ЛД в неделя е грешка (бланката: червено + ПРОВЕРКА „ЛД в неделя“; неделята е ЗД) — не се
       // превежда тихо към Д6/1: кодът остава празен, докато не се смени буквата (05.11.2026).
@@ -326,6 +351,7 @@
     var base = [];
     for (var i = 0; i < M.days; i++) base.push((letters && letters[i]) || '');
     if (E.computeRow(P, M, staff, base, locked).diff === 0) return null;
+    locked = E.withMaternity(M, staff, locked);                     // т.3: дните на майчинство не са свободни
     var lo = staff && staff.hired_on && staff.hired_on > M.start ? staff.hired_on : M.start;
     var hi = staff && staff.left_on && staff.left_on < M.end ? staff.left_on : M.end;
     var free = [];
@@ -656,6 +682,7 @@
           }
         } else if (!code) v = '';
         else if (code === 'О' || code === 'Б' || code === 'Н') v = code;
+        else if (code === E.MATERNITY) v = 'М';                    // т.3: майчинство от „👥 Персонал“
         else if (P.codes[code]) v = E.codeHours(P, code);
         else { v = code + '?'; issues.push(dd(d) + ': кодът „' + code + '“ липсва в настройката на ВТР'); }
         cells.push({ v: v, code: code, change: ch || null });

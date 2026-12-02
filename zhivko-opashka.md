@@ -14,6 +14,10 @@
 
 ## Чака изпращане
 
+(grafik-maternity-schema.sql — т.3 майчинство; миграцията ЧАКА „давай“ от Тенчо; „Работен график“ не е в огледалото — редовете са само за записа)
+- 02.12 · grafik_staff.maternity_from — date, NULL, без default (майчинство от, вкл.)
+- 02.12 · grafik_staff.maternity_to — date, NULL, без default (майчинство до, вкл.; NULL при попълнено „от“ — без известен край)
+
 (grafik-daily-schema.sql — миграция grafik_daily, версия 20261128073108, приложена 28.11.2026, пакет 2А „✅ Днес“; „Работен график“ не е в огледалото — редовете са само за записа)
 - 28.11 · grafik_changes.source — text, NOT NULL, default 'manual' (стойности 'manual' / 'daily' — „✎ Промени“ / „✅ Днес“)
 (razliki-id-nomer-schema.sql — миграция razliki_id_nomer, версия 20261128152633, приложена 28.11.2026)
