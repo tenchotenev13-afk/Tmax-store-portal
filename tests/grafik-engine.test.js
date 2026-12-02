@@ -734,5 +734,90 @@ check('В: без нито едно О в месеца — нищо (и без �
   check('т.4 договор 4 ч.: П → вътрешни 3,5 от реда за 4 ч.; при 8 ч. — пак 8', E.internalHours(P4, 'П', 4, 1) === 3.5 && E.internalHours(P4, 'П', 8, 1) === 8);
 })();
 
+
+// ── 13. Т.5 — човек с 2 договора (02.12.2026) ───────────────────────────────────────────────
+(function () {
+  console.log('\n── 13. Т.5: човек с 2 договора');
+  check('т.5 PAIR_SPLIT: П → В, О / Б / НО — същите, празно — празно', JSON.stringify(E.PAIR_SPLIT) === JSON.stringify({ '': '', 'П': 'В', 'О': 'О', 'Б': 'Б', 'НО': 'НО' }));
+  check('т.5 pairLetters: ЛД / ЗД / В / 9 → празно', E.pairLetters(['П', 'ЛД', 'О', 'ЗД', 'В', '9', '', 'НО', 'Б']).join() === 'В,,О,,,,,НО,Б');
+  check('т.5 pairPart: 1 / 2 / текст „2“ / без pair_id / 3 → 0', E.pairPart({ pair_id: 'p', pair_part: 1 }) === 1 && E.pairPart({ pair_id: 'p', pair_part: '2' }) === 2 &&
+    E.pairPart({ pair_part: 1 }) === 0 && E.pairPart({ pair_id: 'p', pair_part: 3 }) === 0 && E.pairPart(null) === 0);
+  var A = { id: 'a', hours_per_day: 4, pair_id: 'p', pair_part: 1, full_name: 'Иван Петров', contract_title: 'Склад' };
+  var B = { id: 'b', hours_per_day: 4, pair_id: 'p', pair_part: 2, full_name: 'Иван Петров', contract_title: 'Каса' };
+  var C = { id: 'c', hours_per_day: 8 };
+  var La = workdayLetters('П');                                       // 21 делника × П
+  var res = E.computeMonth(S11, '2026-11', [{ staff: A, letters: La, locked: {} }, { staff: B, letters: ['П', 'ЛД'], locked: { '3': 'Д1/З' } }, { staff: C, letters: La, locked: {} }]);
+  var ra = res.rows[0], rb = res.rows[1], rc = res.rows[2];
+  check('т.5 първият: П → Д5/1, 21 × 4 = 84 ч., норма 84, разлика 0', ra.codes[1] === 'Д5/1' && ra.official === 84 && ra.target === 84 && ra.diff === 0, ra.official + '/' + ra.target);
+  check('т.5 вторият: буквите — от първия (своите и 🔒 се пренебрегват): П → В → Д5/2, 84 ч., разлика 0',
+    rb.codes[1] === 'Д5/2' && rb.codes[0] === '' && rb.codes[2] === 'Д5/2' && rb.official === 84 && rb.diff === 0 && rb.pair.letters[1] === 'В', rb.codes.slice(0, 3).join() + ' ' + rb.official);
+  check('т.5 x.pair: id и част', ra.pair.id === 'p' && ra.pair.part === 1 && rb.pair.part === 2 && !rc.pair);
+  check('т.5 сборовете: човекочасове = 84 + 84 + 168', res.totals.manHours === 84 + 84 + 168, res.totals.manHours);
+  // Отсъствие — и на двата: нормата на всеки пада с неговия договор.
+  var Lo = La.slice(); Lo[1] = 'О';
+  var ro = E.computeMonth(S11, '2026-11', [{ staff: A, letters: Lo, locked: {} }, { staff: B, letters: [], locked: {} }]);
+  check('т.5 О на първия → О и на втория; нормата на всеки 84 − 4 = 80', ro.rows[0].codes[1] === 'О' && ro.rows[1].codes[1] === 'О' && ro.rows[0].target === 80 && ro.rows[1].target === 80 && ro.rows[1].diff === 0,
+    ro.rows[1].codes[1] + ' ' + ro.rows[0].target + '/' + ro.rows[1].target);
+  // ЛД / ЗД на първия — предупреждение pair_letter; на втория — празно.
+  var Ll = La.slice(); Ll[1] = 'ЛД'; Ll[2] = 'ЗД';
+  var rl = E.computeMonth(S11, '2026-11', [{ staff: A, letters: Ll, locked: {} }, { staff: B, letters: [], locked: {} }]);
+  var pw = rl.rows[0].warnings.filter(function (w) { return w.type === 'pair_letter'; });
+  check('т.5 ЛД / ЗД на първия → „не става за човек с 2 договора“ (2 бр.); вторият — празно в тези дни',
+    pw.length === 2 && pw[0].day === 2 && /„ЛД“ не става за човек с 2 договора/.test(pw[0].text) && rl.rows[1].codes[1] === '' && rl.rows[1].codes[2] === '', JSON.stringify(pw));
+  check('т.5 обикновеният ред с ЛД — без pair_letter', !E.computeMonth(S11, '2026-11', [{ staff: C, letters: Ll, locked: {} }]).rows[0].warnings.some(function (w) { return w.type === 'pair_letter'; }));
+  // ВТР чл. 19 върху сбора: 7 поредни дни П — 08–12 + 13–17 = 08–17, всеки ден → няма 36 ч.; на първия ред, не на втория.
+  var S7 = clone(S11);                                               // неделя при 4 ч. — няма ред в ноември; тук — за теста
+  S7.letter_map = S7.letter_map.concat([{ letter: 'П', day_kind: 'Н', code: 'Д5/1', hours_per_day: 4 }, { letter: 'В', day_kind: 'Н', code: 'Д5/2', hours_per_day: 4 }]);
+  var L7 = L30(onDays(2, 8, 'П'));
+  var r7 = E.computeMonth(S7, '2026-11', [{ staff: A, letters: L7, locked: {} }, { staff: B, letters: [], locked: {} }]);
+  var wa = r7.rows[0].warnings.filter(function (w) { return w.type === 'no_weekly_rest'; }), wb = r7.rows[1].warnings.filter(function (w) { return w.type === 'no_weekly_rest' || w.type === 'daily_rest' || w.type === 'week_over_56'; });
+  check('т.5 чл. 19: 7 поредни дни — на първия ред (веднъж), вторият — без', wa.length === 1 && wb.length === 0, JSON.stringify([wa, wb]));
+  // Сборът над 56 ч. в седмицата — само сборът го показва (поотделно 28 ч.).
+  var S56 = clone(S11);
+  S56.codes = S56.codes.map(function (c) { var x = clone(c); if (x.code === 'Д5/1' || x.code === 'Д5/2') x.hours = 6; return x; });
+  var r56 = E.computeMonth(S56, '2026-11', [{ staff: A, letters: L30(onDays(2, 6, 'П')), locked: {} }, { staff: B, letters: [], locked: {} }]);
+  var r56s = E.computeMonth(S56, '2026-11', [{ staff: { id: 'x', hours_per_day: 4 }, letters: L30(onDays(2, 6, 'П')), locked: {} }]);
+  check('т.5 чл. 19: 5 × (6 + 6) = 60 ч. в седмицата → „над 56 ч.“ на първия; сам човек с 5 × 6 = 30 — не',
+    r56.rows[0].warnings.some(function (w) { return w.type === 'week_over_56' && /^60 ч\./.test(w.text); }) && !r56s.rows[0].warnings.some(function (w) { return w.type === 'week_over_56'; }),
+    JSON.stringify(r56.rows[0].warnings.map(function (w) { return w.type + ':' + w.text; })));
+  // pairDays: часовникът на деня.
+  var dA = [{ date: 'd', worked: true, hours: 4, shift: 4, start: 480, end: 720, own: true }], dB = [{ date: 'd', worked: true, hours: 4, shift: 4, start: 780, end: 1020, own: true }];
+  var pd = E.pairDays(dA, dB)[0];
+  check('т.5 pairDays: 08–12 + 13–17 → 08–17, 8 ч.', pd.worked && pd.start === 480 && pd.end === 1020 && pd.hours === 8 && pd.shift === 8, JSON.stringify(pd));
+  var pd2 = E.pairDays([{ date: 'd', worked: false, hours: 0, shift: 0, start: null, end: null, own: true }], dB)[0];
+  check('т.5 pairDays: само вторият → неговият часовник', pd2.worked && pd2.start === 780 && pd2.end === 1020 && pd2.hours === 4, JSON.stringify(pd2));
+  var pd3 = E.pairDays(dA, [{ date: 'd', worked: true, hours: 4, shift: 4, start: null, end: null, own: true }])[0];
+  check('т.5 pairDays: без часовник на някой от работните → без часовник за деня', pd3.worked && pd3.start === null && pd3.end === null && pd3.hours === 8);
+  var pd4 = E.pairDays([{ date: 'd', worked: false, hours: 0, shift: 0, start: null, end: null, own: false }], [])[0];
+  check('т.5 pairDays: почивка + липсващ втори → почивка', !pd4.worked && pd4.start === null && pd4.hours === 0 && pd4.own === false);
+  // Вторият извън месеца (назначен след него) — първият сам, с обикновените проверки.
+  var Bout = clone(B); Bout.hired_on = '2026-12-05';
+  var rout = E.computeMonth(S7, '2026-11', [{ staff: A, letters: L7, locked: {} }, { staff: Bout, letters: [], locked: {} }]);
+  check('т.5 вторият извън месеца → само първият, чл. 19 — както досега', rout.rows.length === 1 && rout.rows[0].warnings.some(function (w) { return w.type === 'no_weekly_rest'; }));
+  // Вторият без първия в месеца — буквите си остават неговите.
+  var Aout = clone(A); Aout.left_on = '2026-10-31';
+  var rno = E.computeMonth(S11, '2026-11', [{ staff: Aout, letters: La, locked: {} }, { staff: B, letters: L30({ 3: 'В' }), locked: {} }]);
+  check('т.5 първият извън месеца → вторият със своите букви (не с тези на първия)', rno.rows.length === 1 && rno.rows[0].codes[1] === '' && rno.rows[0].codes[2] === 'Д5/2', rno.rows[0].codes.slice(0, 3).join());
+  // 💡: при двойка — само П; решението — вярно и за двата.
+  var Lh = La.slice(); Lh[1] = '';                                    // 20 × П → по 80 ч. при норма 84
+  var h = E.normHint(P11, M11, A, Lh, {}, B);
+  check('т.5 💡 на първия: „добави 1 П“ (и двата стигат 84)', !!h && h.kind === 'add' && h.letter === 'П' && h.count === 1, JSON.stringify(h));
+  var Lx = La.concat([]); Lx[6] = 'П'; Lx[13] = 'П';                 // + 2 съботи П (7 и 14.11) → 92 ч.
+  var hx = E.normHint(P11, M11, A, Lx, {}, B);
+  check('т.5 💡 при „над нормата“: „махни 2 П“', !!hx && hx.kind === 'remove' && hx.from === 'П' && hx.count === 2, JSON.stringify(hx));
+  check('т.5 💡 на втория — няма (той следва първия)', E.normHint(P11, M11, B, Lh, {}, A) === null);
+  check('т.5 💡 когато и двата са в нормата — няма', E.normHint(P11, M11, A, La, {}, B) === null);
+  var Pz = E.prepare(S11); Pz.hint = ['ЛД', 'ЗД', 'П'];
+  var hz = E.normHint(Pz, M11, A, Lh, {}, B);
+  check('т.5 💡 при двойка не предлага ЛД / ЗД, дори да са в списъка', !!hz && hz.letter === 'П', JSON.stringify(hz));
+  var Pv = E.prepare(S11); Pv.hint = ['В', 'П'];                     // В стига за първия сам, но не е буква за двойка
+  var hv = E.normHint(Pv, M11, A, Lh, {});
+  check('т.5 💡 при двойка без mate също не предлага В (само П)', !!hv && hv.letter === 'П', JSON.stringify(hv));
+  var Lk = La.slice(); Lk[1] = ''; Lk[2] = '';                         // 3-ти — 🔒 Д5/1 само на първия: той 80, вторият 76
+  var hk = E.normHint(P11, M11, A, Lk, { 3: 'Д5/1' }, B);
+  check('т.5 💡 гледа и втория: „добави 1 П“ стига за първия, не и за втория → не го предлага', !(hk && hk.kind === 'add' && hk.count === 1), JSON.stringify(hk));
+  check('т.5 💡 без ограничение от втория същият ред би получил „добави 1 П“', JSON.stringify(E.normHint(P11, M11, A, Lk, { 3: 'Д5/1' })).indexOf('"count":1') >= 0);
+  check('т.5 💡 без mate (стар извикващ) — както преди, по реда', !!E.normHint(P11, M11, A, Lh, {}) && E.normHint(P11, M11, A, Lh, {}).letter === 'П');
+})();
 console.log('\n' + ok + ' успешни, ' + fail + ' неуспешни');
 process.exit(fail ? 1 : 0);

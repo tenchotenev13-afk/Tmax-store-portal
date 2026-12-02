@@ -6,7 +6,7 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
-  letterRows, letterRowError, offSeason,
+  letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
@@ -2302,4 +2302,150 @@ Deno.test("т.4 извън сезона: отметка при код В сез�
   const d = r.gaudits.filter((e) => e.event === "grafik_letter_create").pop()!.details as Record<string, unknown>;
   eq("off_season" in d, false, "одитът без отметка");
   eq((await call(r, U.admin, OS({ ...MLD, internal_hours: 11.5, valid_from: "2027-01-01" }, "Работи до 20:00"))).status, 400, "11,5 върху Д4/Л — пак не");
+});
+
+// ── Т.5 — човек с 2 договора (02.12.2026): „➕ Втори договор“, буквата на втория — от първия, отказите.
+const SEC = (f: Record<string, unknown> = {}) => ({ contract_title: "Касиер", short_name: "ЛИЦЕ (каса)", hours_per_day: 4, ...f });
+const second = (r: MemRepo, u: User, id: string, f: Record<string, unknown> = {}, hf: unknown = 4) =>
+  call(r, u, { action: "staff_second", store: "Кърджали", id, fields: SEC(f), ...(hf === undefined ? {} : { hours_first: hf }) });
+async function paired(r: MemRepo) {
+  const [a] = kStaff(r);
+  const st = r.staff.filter((s) => s.id === a)[0];
+  Object.assign(st, { full_name: "Иван Петров Иванов", contract_title: "Работник склад", hours_per_day: 8, hired_on: "2026-01-10", sector_id: null, position: "Склад" });
+  const x = await second(r, U.mgrK, a);
+  eq(x.status, 200, "staff_second: " + JSON.stringify(x.body));
+  return { a, b: ((x.body.staff as Staff[])[1].id) as string };
+}
+
+Deno.test("т.5 pairLetters / pairBadCells / PAIR_SPLIT: П → В, отсъствията — същите, ЛД / ЗД / В — не", () => {
+  eq(PAIR_SPLIT, { "": "", "П": "В", "О": "О", "Б": "Б", "НО": "НО" }, "разделянето");
+  eq(pairLetters(["П", "", "О", "Б", "НО", "ЛД"]), ["В", "", "О", "Б", "НО", ""], "част 2");
+  eq(pairLetters(null), [], "не е масив");
+  const t = (n: number, v: string) => n + ": „" + v + "“ не става за човек с 2 договора (само П, О, Б, НО — до отговор от ТРЗ)";
+  eq(pairBadCells(["П", "ЛД", "", "ЗД", "В", "М", "К", "9", "О4", "О"]), [t(2, "ЛД"), t(4, "ЗД"), t(5, "В"), t(6, "М"), t(7, "К"), t(8, "9"), t(9, "О4")], "отказите по клетка");
+});
+
+Deno.test("т.5 staff_second: нов ред със същите три имена, своята длъжност; сдвоени 1 / 2; одит", async () => {
+  const r = new MemRepo();
+  const { a, b } = await paired(r);
+  const A = r.staff.filter((s) => s.id === a)[0], B = r.staff.filter((s) => s.id === b)[0];
+  eq([A.pair_part, B.pair_part, A.pair_id === B.pair_id, typeof A.pair_id], [1, 2, true, "string"], "връзката");
+  eq([A.hours_per_day, B.hours_per_day], [4, 4], "4 + 4 (първият е сменен от 8 на 4)");
+  eq([B.full_name, B.contract_title, B.short_name, B.hired_on, B.position, B.store_name], ["Иван Петров Иванов", "Касиер", "ЛИЦЕ (каса)", "2026-01-10", "Склад", "Кърджали"], "вторият ред");
+  eq(A.contract_title, "Работник склад", "длъжността на първия — непипната");
+  assert(r.audits.some((e) => e.event === "grafik_staff_pair" && e.store_name === "Кърджали"), "одит");
+  eq((await second(r, U.mgrK, a, { short_name: "Х1" })).status, 409, "вече сдвоен");
+  eq((await second(r, U.mgrK, b, { short_name: "Х2" })).status, 409, "вторият — също");
+});
+
+Deno.test("т.5 staff_second: отказите — часове, длъжност, име, напуснал, чужд обект, склад", async () => {
+  const r = new MemRepo();
+  const [a] = kStaff(r);
+  const bad = async (f: Record<string, unknown>, hf: unknown, st: number, what: string) => eq((await second(r, U.mgrK, a, f, hf)).status, st, what);
+  await bad({ hours_per_day: 5 }, 4, 400, "4 + 5 > 8");
+  await bad({ hours_per_day: 4 }, 4.5, 400, "4,5 + 4 > 8");
+  await bad({ hours_per_day: 8 }, 0.5, 400, "втори 8 ч.");
+  await bad({ hours_per_day: 0 }, 4, 400, "0 ч.");
+  await bad({ hours_per_day: 4.3 }, 3, 400, "не през 0,5");
+  await bad({ hours_per_day: "4" }, 4, 400, "текст вместо число");
+  await bad({ hours_per_day: 4 }, null, 400, "без часове на първия (null) → неговите (8) + 4 > 8");
+  await bad({ contract_title: "  " }, 4, 400, "без длъжност");
+  await bad({ short_name: "" }, 4, 400, "без име в графика");
+  const other = String(r.staff.filter((s) => s.store_name === "Кърджали" && s.id !== a)[0].short_name);
+  await bad({ short_name: " " + other.toLowerCase() + " " }, 4, 409, "дублирано име (без главни / малки, интервали)");
+  eq(r.staff.filter((s) => s.pair_id).length, 0, "нищо не е записано");
+  const r2 = new MemRepo();
+  eq((await second(r2, U.mgrK, kStaff(r2)[0], {}, 3.5)).status, 200, "3,5 + 4 = 7,5 — може");
+  const r4 = new MemRepo();
+  eq((await second(r4, U.mgrK, kStaff(r4)[0], { hours_per_day: 4 }, 4)).status, 200, "точно 8 — може");
+  const r3 = new MemRepo();
+  const [a3, c3] = kStaff(r3);
+  r3.staff.filter((s) => s.id === a3)[0].left_on = "2026-10-31";
+  eq((await second(r3, U.mgrK, a3)).status, 400, "напуснал");
+  eq((await second(r3, U.sklK, c3)).status, 403, "склад — само чете");
+  const sh = r3.staff.filter((s) => s.store_name === "Шумен")[0].id;
+  eq((await call(r3, U.mgrK, { action: "staff_second", store: "Кърджали", id: sh, fields: SEC(), hours_first: 4 })).status, 404, "чужд обект");
+});
+
+Deno.test("т.5 save_rows: част 1 → част 2 сама (П → В, О / Б / НО — същите); част 2 не се праща; ЛД / ЗД / 🔒 — отказ", async () => {
+  const r = new MemRepo();
+  const { a, b } = await paired(r);
+  const x = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["", "П", "П", "О", "Б", "НО"]) }] });
+  eq(x.status, 200, "записано: " + JSON.stringify(x.body));
+  const row = (id: string) => r.rows.filter((q) => q.staff_id === id)[0];
+  eq(row(a).letters.slice(0, 7), ["", "П", "П", "О", "Б", "НО", ""], "първият — както е въведен");
+  eq(row(b).letters.slice(0, 7), ["", "В", "В", "О", "Б", "НО", ""], "вторият — сметнат");
+  eq([row(b).locked, row(b).updated_by], [{}, "tencho.tenev13@gmail.com"], "без 🔒, кой");
+  eq(x.body.derived, [{ staff_id: b, letters: L30(["", "В", "В", "О", "Б", "НО"]) }], "отговорът казва какво е сметнато");
+  const p2 = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: b, letters: L30(["П"]) }] });
+  eq([p2.status, p2.body.reason], [400, "pair_part2"], "вторият ред не се пише отвън");
+  const ld = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П", "ЛД", "ЗД"]) }] });
+  eq([ld.status, ld.body.reason], [400, "bad_cells"], "ЛД / ЗД — отказ по клетка");
+  assert(JSON.stringify(ld.body).indexOf("2: „ЛД“ не става за човек с 2 договора") >= 0 && JSON.stringify(ld.body).indexOf("3: „ЗД“") >= 0, "текстът по клетка");
+  eq([row(a).letters[1], row(b).letters[1]], ["П", "В"], "нищо не е записано наполовина");
+  const lk = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П"]), locked: { "1": "Д5/1" } }] });
+  eq([lk.status, lk.body.reason], [400, "pair_locked"], "🔒 — не");
+  const c = kStaff(r).filter((id) => id !== a && id !== b)[0];
+  const mix = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: c, letters: L30(["ЛД"]), locked: { "1": "Д4/З" } }, { staff_id: a, letters: L30(["П"]) }] });
+  eq([mix.status, row(c).letters[0], row(c).locked, row(b).letters.slice(0, 2)], [200, "ЛД", { "1": "Д4/З" }, ["В", ""]], "обикновеният — с ЛД и 🔒; вторият — пресметнат наново");
+  r.staff = r.staff.filter((s) => s.id !== b);
+  eq((await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П"]) }] })).body.reason, "pair_broken", "вторият липсва");
+});
+
+Deno.test("т.5 staff_save: сборът до 8 ч.; три имена и „напуснал на“ — и на двата реда; staff_move / unpair", async () => {
+  const r = new MemRepo();
+  const { a, b } = await paired(r);
+  const save = (id: string, f: Record<string, unknown>) => call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id, fields: f });
+  const S = (id: string) => r.staff.filter((s) => s.id === id)[0];
+  eq((await save(a, { hours_per_day: 5 })).status, 400, "5 + 4 > 8");
+  eq((await save(b, { hours_per_day: 4.5 })).status, 400, "4 + 4,5 > 8");
+  eq((await save(a, { hours_per_day: 0 })).status, 400, "0 ч.");
+  eq((await save(a, { hours_per_day: 3.5 })).status, 200, "3,5 + 4 — може");
+  eq((await save(a, { hours_per_day: 4 })).status, 200, "4 + 4 — точно 8");
+  eq((await save(a, { full_name: "Иван Петров Иванов-Георгиев", left_on: "2026-12-31", contract_title: "Склад 2" })).status, 200, "имената / напуснал");
+  eq([S(b).full_name, S(b).left_on, S(b).contract_title], ["Иван Петров Иванов-Георгиев", "2026-12-31", "Касиер"], "вторият — имената и датата; длъжността — своя");
+  eq((await save(b, { note: "x" })).status, 200, "друго поле — само на реда");
+  eq([S(a).note, S(a).full_name], [undefined, "Иван Петров Иванов-Георгиев"], "първият — непипнат");
+  eq((await call(r, U.admin, { action: "staff_move", id: a, to_store: "Шумен", date: "2026-12-01" })).status, 409, "преместване — първо раздели");
+  eq((await call(r, U.sklK, { action: "staff_unpair", store: "Кърджали", id: a })).status, 403, "склад не разделя");
+  const u = await call(r, U.mgrK, { action: "staff_unpair", store: "Кърджали", id: b });
+  eq([u.status, (u.body.ids as string[]).slice().sort()], [200, [a, b].sort()], "разделени");
+  eq([S(a).pair_id, S(a).pair_part, S(b).pair_id, S(b).pair_part], [null, null, null, null], "без връзка");
+  assert(r.audits.some((e) => e.event === "grafik_staff_unpair"), "одит");
+  eq((await call(r, U.mgrK, { action: "staff_unpair", store: "Кърджали", id: a })).status, 400, "вече разделен");
+  eq((await save(a, { hours_per_day: 8 })).status, 200, "разделен — пак 8 ч.");
+  eq((await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: b, letters: L30(["П"]) }] })).status, 200, "вторият — вече обикновен ред");
+});
+
+Deno.test("т.5 submit: вторият ред трябва да е сметнатият от първия", async () => {
+  const r = new MemRepo();
+  const { a, b } = await paired(r);
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: ids.filter((id) => id !== b).map((id) => ({ staff_id: id, letters: L30(["П"]) })) });
+  r.rows.filter((q) => q.staff_id === b)[0].letters = L30(["П"]);     // разминат (напр. ръчно в базата)
+  const x = await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
+  eq(x.body.reason, "off_norm", "спира");
+  assert(((x.body.issues as string[]) || []).some((t) => t.indexOf("Иван Петров Иванов (Касиер): редът не е сметнат от първия договор") === 0), JSON.stringify(x.body.issues));
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П"]) }] });
+  eq((await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) })).status, 200, "след запис — подаден");
+  const staff = [{ id: a, store_name: "К", pair_id: "p", pair_part: 1 }, { id: b, store_name: "К", pair_id: "p", pair_part: 2, full_name: "Х" }] as Staff[];
+  eq(pairIssues(staff, [{ staff_id: a, letters: L30(["О"]) } as RowRec, { staff_id: b, letters: L30(["О"]) } as RowRec], 30), [], "отсъствието — и на двата");
+  eq(pairIssues(staff, [{ staff_id: a, letters: L30(["П"]) } as RowRec], 30).length, 1, "вторият без ред");
+  eq(pairIssues(staff, [{ staff_id: a, letters: L30() } as RowRec], 30), [], "празен първи, без втори — нищо за сверяване");
+  eq(pairIssues(staff, [{ staff_id: a, letters: L30() } as RowRec, { staff_id: b, letters: L30(["", "В"]) } as RowRec], 30).length, 1, "излишна буква във втория");
+  eq(pairIssues(staff, [{ staff_id: a, letters: ["П"] } as RowRec, { staff_id: b, letters: ["В", "В"] } as RowRec], 30).length, 1, "излишна буква след сметнатото (първият е по-къс)");
+  eq(pairIssues([staff[1]], [], 30)[0].indexOf("без първия") > 0, true, "вторият без първия");
+  eq(pairIssues([{ id: "z", store_name: "К", pair_id: "q", pair_part: "2" } as unknown as Staff, { id: "y", store_name: "К", pair_id: "q", pair_part: "1" } as unknown as Staff], [{ staff_id: "y", letters: L30(["П"]) } as RowRec], 30).length, 1, "pair_part като текст (от PostgREST) — пак двойка");
+});
+
+Deno.test("т.5 daily_get: при двойка — contract_title на реда (двата реда са с едно име); иначе null", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  Object.assign(r.staff.filter((s) => s.id === ids[0])[0], { pair_id: "pp-1", pair_part: 1, contract_title: "Работник склад" });
+  Object.assign(r.staff.filter((s) => s.id === ids[1])[0], { contract_title: "Продавач" });
+  const g = await dget(r, U.mgrK, { date: "2026-11-03" });
+  eq(g.status, 200, "200");
+  const by: Record<string, { contract_title: string | null }> = {};
+  (g.body.people as { staff_id: string; contract_title: string | null }[]).forEach((p) => { by[p.staff_id] = p; });
+  eq([by[ids[0]].contract_title, by[ids[1]].contract_title], ["Работник склад", null], "сдвоеният — с длъжността; другият — null (екранът не я показва)");
 });

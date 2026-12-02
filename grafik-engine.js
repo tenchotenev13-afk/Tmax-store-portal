@@ -92,6 +92,20 @@
   // в grafik_letter_map няма стойност. Нова буква (извън списъка) е смяна, ако кодът ѝ е работен / командировка.
   E.KNOWN_LETTERS = E.WORK_LETTERS.concat(['О', 'О4', 'Б', 'НО']);
   E.isWork = function (P, L) { return !!L && (E.WORK_LETTERS.indexOf(L) >= 0 || !!(P && P.extraWork && P.extraWork[L])); };
+  /* Т.5 (02.12.2026) — човек с 2 договора (едно дружество, едно ВТР, 2 реда за ТРЗ, норма по договор):
+     два реда в grafik_staff с общ pair_id; буквата за деня е на първия (pair_part 1), вторият (pair_part 2)
+     я получава оттук. П → П на първия (Д5/1) + В на втория (Д5/2); отсъствието — на двата реда.
+     ЛД / ЗД / В / М / К / свободни часове / 🔒 — не, до отговор от ТРЗ (въпроси 11, 13).
+     Същото като PAIR_SPLIT в grafik-api. */
+  E.PAIR_SPLIT = { '': '', 'П': 'В', 'О': 'О', 'Б': 'Б', 'НО': 'НО' };
+  E.pairPart = function (staff) {
+    var n = staff && staff.pair_id ? +staff.pair_part : 0;
+    return n === 1 || n === 2 ? n : 0;
+  };
+  E.pairOk = function (L) { return Object.prototype.hasOwnProperty.call(E.PAIR_SPLIT, L || ''); };
+  E.pairLetters = function (letters) {
+    return (letters || []).map(function (L) { return E.pairOk(L) ? E.PAIR_SPLIT[L || ''] : ''; });
+  };
   E.HOURS_RE = /^(?:[1-9]|1[0-2])$/;                           // „свободни часове“ (колона BD)
   E.isHours = function (v) { return typeof v === 'string' && E.HOURS_RE.test(v); };
   E.dayKind = function (season, w) { return w === 7 ? 'Н' : season; };
@@ -381,12 +395,15 @@
     if (hpd >= 8) moves(P, code, w).forEach(function (m) { lo = Math.min(lo, h + m[0]); hi = Math.max(hi, h + m[0]); });
     return [lo, hi];
   };
-  E.normHint = function (P, M, staff, letters, locked) {
+  E.normHint = function (P, M, staff, letters, locked, mate) {
     locked = locked || {};
+    if (E.pairPart(staff) === 2) return null;                       // т.5: вторият следва първия — 💡 е там
     var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8;
     var base = [];
     for (var i = 0; i < M.days; i++) base.push((letters && letters[i]) || '');
-    if (E.computeRow(P, M, staff, base, locked).diff === 0) return null;
+    var pair = E.pairPart(staff) === 1 && mate ? mate : null;      // т.5: и вторият договор трябва да стигне нормата
+    var both = function (arr) { return E.computeRow(P, M, staff, arr, locked).diff === 0 && (!pair || E.computeRow(P, M, pair, E.pairLetters(arr), {}).diff === 0); };
+    if (both(base)) return null;
     locked = E.withMaternity(M, staff, locked);                     // т.3: дните на майчинство не са свободни
     var lo = staff && staff.hired_on && staff.hired_on > M.start ? staff.hired_on : M.start;
     var hi = staff && staff.left_on && staff.left_on < M.end ? staff.left_on : M.end;
@@ -406,9 +423,10 @@
         if (e.to === 'ЛД' && M.dow[e.i] === 7) return false;                 // ЛД в неделя — грешка
         arr[e.i] = e.to;
       }
-      return E.computeRow(P, M, staff, arr, locked).diff === 0;
+      return both(arr);
     };
     var HL = P.hint || E.HINT_LETTERS;                               // т.4: in_hint от екрана
+    if (E.pairPart(staff)) HL = HL.filter(function (Y) { return !!E.PAIR_SPLIT[Y]; });   // т.5: двойка — само П
     var present = HL.filter(function (Y) { return base.indexOf(Y) >= 0; }), b, Y, ds;
     for (var n = 1; n <= 4; n++) {
       // добави n еднакви
@@ -656,10 +674,18 @@
     if (firstMon < M.start && !PP) {
       notes.push('Седмицата ' + ddmm(firstMon) + '–' + ddmm(addDays(firstMon, 6)) + ' е непълна — няма данни за предходния месец; проверките за 56 ч. и за поредните дни ползват само дните от този месец.');
     }
+    var firstOf = {}, pairDays = {};                                // т.5: двойките — първият ред по pair_id
+    rows.forEach(function (r) { if (E.pairPart(r.staff) === 1 && E.inMonth(M, r.staff)) firstOf[r.staff.pair_id] = r; });
     rows.forEach(function (r) {
       if (!E.inMonth(M, r.staff)) return;
+      var part = E.pairPart(r.staff), mate1 = part === 2 ? firstOf[r.staff.pair_id] : null;
+      if (mate1) r = { staff: r.staff, letters: E.pairLetters(mate1.letters), locked: {} };   // вторият — само от първия
       var x = E.computeRow(P, M, r.staff, r.letters, r.locked);
       x.staff = r.staff;
+      if (part) x.pair = { id: r.staff.pair_id, part: part, letters: (r.letters || []).slice() };
+      if (part === 1) (r.letters || []).forEach(function (L, i) {
+        if (L && !E.pairOk(L)) x.warnings.push({ day: i + 1, type: 'pair_letter', text: '„' + L + '“ не става за човек с 2 договора (само П, О, Б, НО)' });
+      });
       var days = [];
       if (PP) {
         var pr = (prev.rows && r.staff && prev.rows[r.staff.id]) || { letters: [], locked: {} };
@@ -673,7 +699,8 @@
         var di = dayInfo(P, x.codes[d], (r.letters || [])[d] || '');
         days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true });
       }
-      E.restWarnings(days, M, !!PP).forEach(function (w) { x.warnings.push(w); });
+      if (part) (pairDays[r.staff.pair_id] = pairDays[r.staff.pair_id] || {})[part] = { x: x, days: days };
+      else E.restWarnings(days, M, !!PP).forEach(function (w) { x.warnings.push(w); });
       x.warnings.sort(function (a, b) { return a.day - b.day; });
       out.push(x);
       // Т.6 (02.12.2026): „Не влиза в човекочасовете на обекта“ — редът остава (нормата, ТРЗ), сборът — не.
@@ -681,7 +708,30 @@
       if (x.diff !== 0) tot.offNorm++;
       x.codes.forEach(function (c) { if (c === 'О') tot.o++; else if (c === 'Б') tot.b++; else if (c === 'Н') tot.n++; });
     });
+    // Т.5: ВТР чл. 19 върху СБОРА на двата договора (един човек) — предупрежденията са на първия ред;
+    // ред без двойка в месеца (другият е извън месеца) — сам.
+    Object.keys(pairDays).forEach(function (pid) {
+      var a = pairDays[pid][1], b = pairDays[pid][2];
+      var host = a || b, days = a && b ? E.pairDays(a.days, b.days) : host.days;
+      E.restWarnings(days, M, !!PP).forEach(function (w) { host.x.warnings.push(w); });
+      host.x.warnings.sort(function (p1, p2) { return p1.day - p2.day; });
+    });
     return { month: M, rows: out, totals: tot, notes: notes };
+  };
+  // Денят на човек с 2 договора: работил — ако е работил по някой от тях; часове — сборът; от — най-ранното
+  // начало, до — най-късният край (без начало/край на някой от работните → без часовник за деня).
+  E.pairDays = function (da, db) {
+    return da.map(function (a, i) {
+      var b = db[i] || { worked: false, hours: 0, shift: 0, start: null, end: null };
+      var w = a.worked || b.worked;
+      var untimed = (a.worked && a.start === null) || (b.worked && b.start === null);
+      var st = null, en = null;
+      if (w && !untimed) {
+        st = Math.min(a.worked ? a.start : Infinity, b.worked ? b.start : Infinity);
+        en = Math.max(a.worked ? a.end : -Infinity, b.worked ? b.end : -Infinity);
+      }
+      return { date: a.date, worked: w, hours: a.hours + b.hours, shift: a.shift + b.shift, start: st, end: en, own: a.own };
+    });
   };
 
   /* ── ПРИСЪСТВЕНА ФОРМА (П3, план одобрен 05.11.2026) ─────────────────────

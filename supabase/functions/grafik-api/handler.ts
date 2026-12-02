@@ -425,6 +425,50 @@ export const SUBMIT_HINT = "Сложи кодове за дните или О/Б
 function hrs(n: number): string { return String(Math.round(n * 10) / 10).replace(".", ","); }
 function p2(n: number): string { return (n < 10 ? "0" : "") + n; }
 // От 05.11.2026 и ЛД в неделя (бланката: червено + ПРОВЕРКА „ЛД в неделя“) — по grafik_rows и датата.
+// ── Т.5 — човек с 2 договора (02.12.2026, план одобрен от Тенчо; отговори на ТРЗ 02.12) ──────────────
+// Два реда в grafik_staff в ЕДИН обект (едно дружество → едно ВТР) с общ pair_id: част 1 — сутрешният
+// договор (буквата за деня се въвежда тук), част 2 — следобедният (буквата се смята от част 1). Сборът на
+// договорите — до 8 ч. Нормата е за всеки ред поотделно (договор × работните дни). П (08–17) → П на
+// сутрешния (Д5/1, 08–12) + В на следобедния (Д5/2, 13–17); отсъствието (О / Б / НО) — на двата реда.
+// ЛД / ЗД / В / М / К / свободни часове / 🔒 — НЕ, до отговор от ТРЗ (въпроси 11 и 13).
+// Същото като GrafikEngine.PAIR_SPLIT в браузъра.
+export const PAIR_SPLIT: Record<string, string> = { "": "", "П": "В", "О": "О", "Б": "Б", "НО": "НО" };
+export const PAIR_MAX_HOURS = 8;
+export const isPaired = (s: Record<string, unknown>) => typeof s.pair_id === "string" && !!s.pair_id && (+(s.pair_part as number) === 1 || +(s.pair_part as number) === 2);
+export const pairPart = (s: Record<string, unknown>) => isPaired(s) ? +(s.pair_part as number) : 0;
+// Буквите на част 2 от тези на част 1 (непозволената буква → празно; отказът е от pairBadCells).
+export function pairLetters(letters: unknown): string[] {
+  if (!Array.isArray(letters)) return [];
+  return letters.map((v) => typeof v === "string" && Object.prototype.hasOwnProperty.call(PAIR_SPLIT, v) ? PAIR_SPLIT[v] : "");
+}
+// Клетките на част 1, които не стават за човек с 2 договора — с ясен текст.
+export function pairBadCells(letters: unknown): string[] {
+  if (!Array.isArray(letters)) return [];
+  const out: string[] = [];
+  letters.forEach((v, i) => {
+    if (typeof v === "string" && v !== "" && !Object.prototype.hasOwnProperty.call(PAIR_SPLIT, v)) {
+      out.push((i + 1) + ": „" + v + "“ не става за човек с 2 договора (само П, О, Б, НО — до отговор от ТРЗ)");
+    }
+  });
+  return out;
+}
+// Подаване: вторият ред трябва да е точно сметнатият от първия (иначе — запис наново).
+export function pairIssues(staff: Staff[], rows: RowRec[], days: number): string[] {
+  const byRow: Record<string, RowRec> = {};
+  rows.forEach((r) => { byRow[r.staff_id] = r; });
+  const out: string[] = [];
+  for (const b of staff.filter((x) => pairPart(x) === 2)) {
+    const a = staff.filter((x) => pairPart(x) === 1 && x.pair_id === b.pair_id)[0];
+    const name = String(b.full_name || b.short_name || "");
+    if (!a) { out.push(name + ": вторият договор е без първия в графика — поправи връзката в 👥 Персонал"); continue; }
+    const want = pairLetters(((byRow[a.id] && byRow[a.id].letters) || []).slice(0, days));
+    const got = ((byRow[b.id] && byRow[b.id].letters) || []).slice(0, days);
+    const same = want.every((v, i) => (got[i] || "") === v) && got.every((v, i) => !v || v === want[i]);
+    if (!same) out.push(name + " (" + String(b.contract_title || "втори договор") + "): редът не е сметнат от първия договор — запиши графика пак");
+  }
+  return out;
+}
+
 export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<string, unknown>[], days: number, start: string): string[] {
   const month = +start.slice(5, 7), dow0 = new Date(start + "T00:00:00Z").getUTCDay();   // 0 = неделя
   const byRow: Record<string, RowRec> = {}, bySnap: Record<string, Record<string, unknown>> = {};
@@ -688,6 +732,7 @@ function needDate(v: unknown, m: { start: string; end: string }): string {
 // само назначените и ненапусналите към датата; секторът и името — от персонала.
 type DailyPerson = {
   staff_id: string; name: string; short_name: string; position: string | null; sector: string; sector_order: number; hpd: number;
+  contract_title: string | null;   // т.5: само при човек с 2 договора — двата реда са с едно име
   planned_letter: string; planned_code: string; planned_legend: string | null; on_shift: boolean;
   change: ChangeRow | null; mark: MarkRow | null;
 };
@@ -724,6 +769,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
     people.push({
       staff_id: sid, name: String(sr.full_name || st.full_name || sr.short_name || ""), short_name: String(st.short_name || sr.short_name || ""),
       position: typeof st.position === "string" ? st.position : null,
+      contract_title: isPaired(st) ? String(sr.contract_title || st.contract_title || "") || null : null,
       sector: sec ? sec.name : "Без сектор", sector_order: sec ? sec.sort_order : 100000,
       hpd: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
       planned_letter: pl, planned_code: code, planned_legend: cd && cd.legend ? cd.legend : null, on_shift: onShift(pl),
@@ -1242,9 +1288,66 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const id = uuid(b.id, "id");
       const cur = (await repo.getStaff([id]))[0];
       if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
+      // Т.5: при човек с 2 договора — сборът до 8 ч.; трите имена и „напуснал на“ важат и за другия ред.
+      const mate = isPaired(cur) ? (await repo.listStaff(store)).filter((x) => x.id !== id && x.pair_id === cur.pair_id)[0] || null : null;
+      if (mate && "hours_per_day" in fields) {
+        const h = +(fields.hours_per_day as number), hm = +(mate.hours_per_day as number) || 0;
+        if (!halfStep(h, PAIR_MAX_HOURS) || h + hm > PAIR_MAX_HOURS) {
+          throw new HttpError(400, "pair_hours", "Човек с 2 договора: сборът на договорите е до " + PAIR_MAX_HOURS + " ч. (другият е " + hm + " ч.).");
+        }
+      }
       const s = await repo.updateStaff(id, { ...fields, updated_by: acc.email, updated_at: new Date().toISOString() });
-      await audit(repo, acc, "grafik_staff_update", store, { id, fields });
+      const share: Record<string, unknown> = {};
+      for (const k of ["full_name", "left_on"]) if (k in fields) share[k] = fields[k];
+      if (mate && Object.keys(share).length) await repo.updateStaff(mate.id, { ...share, updated_by: acc.email, updated_at: new Date().toISOString() });
+      await audit(repo, acc, "grafik_staff_update", store, mate && Object.keys(share).length ? { id, fields, pair_mate: mate.id, shared: share } : { id, fields });
       return { staff: s };
+    }
+
+    // Т.5: „➕ Втори договор“ — нов ред за същия човек (три имена, дата на назначаване, сектор — от първия),
+    // своя длъжност по договор и часове; първият става сутрешният (част 1), новият — следобедният (част 2).
+    case "staff_second": {
+      const store = await needStore(repo, acc, b.store, "edit");
+      const id = uuid(b.id, "id");
+      const A = (await repo.getStaff([id]))[0];
+      if (!A || A.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
+      if (isPaired(A)) throw new HttpError(409, "paired", "Човекът вече е с 2 договора.");
+      if (A.left_on) throw new HttpError(400, "pair_left", "Напуснал — без втори договор.");
+      const f = isObj(b.fields) ? b.fields : {};
+      const ha = b.hours_first === undefined || b.hours_first === null ? +(A.hours_per_day as number) || 8 : b.hours_first;
+      const hb = f.hours_per_day;
+      if (!halfStep(ha, PAIR_MAX_HOURS - 0.5) || !halfStep(hb, PAIR_MAX_HOURS - 0.5) || (ha as number) + (hb as number) > PAIR_MAX_HOURS) {
+        throw new HttpError(400, "pair_hours", "Двата договора — всеки от 0,5 ч., сборът до " + PAIR_MAX_HOURS + " ч. (напр. 4 + 4).");
+      }
+      const title = typeof f.contract_title === "string" ? f.contract_title.trim() : "";
+      if (!title) throw new HttpError(400, "bad_request", "Длъжността по втория договор е задължителна (във формата за ТРЗ човекът е на 2 реда — по длъжност).");
+      const short = typeof f.short_name === "string" ? f.short_name.trim() : "";
+      if (!short) throw new HttpError(400, "bad_request", "„Име в графика“ за втория ред е задължително (напр. „ИВАН (шофьор)“).");
+      const all = await repo.listStaff(store);
+      const dup = all.filter((x) => String(x.short_name || "").trim().toLowerCase() === short.toLowerCase())[0];
+      if (dup) throw new HttpError(409, "duplicate", "„" + short + "“ вече е в графика на обекта — сложи различно име в графика.");
+      const pid = crypto.randomUUID(), at = new Date().toISOString();
+      const copy: Record<string, unknown> = {};
+      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
+      if (typeof f.position === "string" && f.position.trim()) copy.position = f.position.trim();
+      const B = await repo.insertStaff({ ...copy, short_name: short, contract_title: title, hours_per_day: hb, sort_order: (+(A.sort_order as number) || 0),
+        store_name: store, pair_id: pid, pair_part: 2, created_by: acc.email, updated_by: acc.email });
+      const A2 = await repo.updateStaff(id, { pair_id: pid, pair_part: 1, hours_per_day: ha, updated_by: acc.email, updated_at: at });
+      await audit(repo, acc, "grafik_staff_pair", store, { pair_id: pid, first: id, second: B.id, hours: [ha, hb], title });
+      return { pair_id: pid, staff: [A2, B] };
+    }
+    // ✂ Раздели: двата реда остават, без връзка (вторият става обикновен ред — буквите му се пишат на ръка).
+    case "staff_unpair": {
+      const store = await needStore(repo, acc, b.store, "edit");
+      const id = uuid(b.id, "id");
+      const cur = (await repo.getStaff([id]))[0];
+      if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
+      if (!isPaired(cur)) throw new HttpError(400, "bad_request", "Редът не е с 2 договора.");
+      const both = (await repo.listStaff(store)).filter((x) => x.pair_id === cur.pair_id);
+      const at = new Date().toISOString();
+      for (const x of both) await repo.updateStaff(x.id, { pair_id: null, pair_part: null, updated_by: acc.email, updated_at: at });
+      await audit(repo, acc, "grafik_staff_unpair", store, { pair_id: cur.pair_id, ids: both.map((x) => x.id) });
+      return { ids: both.map((x) => x.id) };
     }
 
     case "staff_move": {
@@ -1254,6 +1357,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (typeof b.date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(b.date)) throw new HttpError(400, "bad_request", "Невалидна дата.");
       const cur = (await repo.getStaff([id]))[0];
       if (!cur) throw new HttpError(404, "not_found", "Служителят не е намерен.");
+      if (isPaired(cur)) throw new HttpError(409, "paired", "Човек с 2 договора — първо раздели договорите (👥 Персонал → ✂), после премести.");
       if (cur.store_name === to) throw new HttpError(400, "bad_request", "Служителят вече е в този обект.");
       const d = new Date(b.date + "T00:00:00Z");
       const leftOn = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
@@ -1280,11 +1384,28 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       }
       const allowed = await repo.letterSet(store);
       const errors: { staff_id: string; cells: string[] }[] = [];
+      const byId: Record<string, Staff> = {};
+      staff.forEach((x) => { byId[x.id] = x; });
+      const derived: Record<string, unknown>[] = [];   // т.5: редовете на втория договор — смятат се тук
+      let storeStaff: Staff[] | null = null;
       for (const r of b.rows as Record<string, unknown>[]) {
         const bad = badCells(r.letters, m.days, allowed);
         if (bad === null) throw new HttpError(400, "bad_request", "letters трябва да е масив до 31 елемента.");
         if (bad.length) errors.push({ staff_id: r.staff_id as string, cells: bad });
         if (!checkLocked(r.locked, m.days)) throw new HttpError(400, "bad_request", "Невалидни заключени кодове.");
+        const st = byId[r.staff_id as string];
+        if (st && pairPart(st) === 2) {
+          throw new HttpError(400, "pair_part2", "Редът на втория договор се попълва сам от първия — пиши в реда на " + String(st.full_name || st.short_name || "") + " (първия договор).");
+        }
+        if (st && pairPart(st) === 1) {
+          if (isObj(r.locked) && Object.keys(r.locked).length) throw new HttpError(400, "pair_locked", "Заключен код (🔒) при човек с 2 договора — още не (до отговор от ТРЗ).");
+          const pb = pairBadCells(r.letters);
+          if (pb.length) { errors.push({ staff_id: r.staff_id as string, cells: pb }); continue; }
+          if (!storeStaff) storeStaff = await repo.listStaff(store);
+          const other = storeStaff.filter((x) => x.pair_id === st.pair_id && pairPart(x) === 2)[0];
+          if (!other) throw new HttpError(409, "pair_broken", "Вторият договор на " + String(st.full_name || "") + " липсва — поправи връзката в 👥 Персонал.");
+          derived.push({ staff_id: other.id, letters: pairLetters(r.letters), locked: {} });
+        }
       }
       if (errors.length) {
         // Изрично, по клетка — нищо не се записва наполовина и нищо не се губи тихо.
@@ -1293,12 +1414,12 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!month) month = await repo.ensureMonth(store, m.start);
       if (month.status !== "draft") throw new HttpError(409, "submitted", "Графикът е подаден — промени само след връщане в чернова.");
       const nowIso = new Date().toISOString();
-      await repo.upsertRows((b.rows as Record<string, unknown>[]).map((r) => ({
+      await repo.upsertRows((b.rows as Record<string, unknown>[]).concat(derived).map((r) => ({
         month_id: month!.id, staff_id: r.staff_id as string, letters: r.letters as string[],
         locked: (r.locked as Record<string, string>) || {},
         updated_at: nowIso, updated_by: acc.email,
       })));
-      return { month_id: month.id, saved: b.rows.length, updated_at: nowIso };
+      return { month_id: month.id, saved: b.rows.length, derived: derived.map((r) => ({ staff_id: r.staff_id, letters: r.letters })), updated_at: nowIso };
     }
 
     case "submit": {
@@ -1318,7 +1439,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const inMonthIds = monthStaff.map((s) => s.id);
       const err = checkSnapshot(b.snapshot, m.days, inMonthIds);
       if (err) throw new HttpError(400, "bad_snapshot", err);
-      const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start);
+      const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start).concat(pairIssues(monthStaff, rows, m.days));
       if (issues.length) {
         throw new HttpError(409, "off_norm", "Графикът не може да се подаде:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
       }
