@@ -7,3 +7,6 @@
 - send-scheduled-report: бележка v80 (v79 е на kasa-etap3b1b, a2160809); dry_run weekly приема по избор `from` / `to` и връща `ll_nodoc` и `window`.
 - Тест `tests/weekly-ll-no-doc.test.js` (55 проверки), мутации 6/6 (в хедъра); report-edge-sync хваща разминаване на копието (проверено с мутация в index.ts); transfers-stale — защитата изрязва и новата секция.
 - Без схема, без миграция, без ред за Живко.
+- Комит `2b09feab` (push 03.12 по SHA, родител `765f5d04` = origin/main при fetch веднага преди push-а); пакет 576/576 (32 642 проверки, exit 0) върху същия SHA. Pages: `report.js` байт в байт = `2b09feab` (маркер `reportLlNoDocHtml` — 0 в старата, 2 в новата).
+- Деплой 03.12: преди — живата send-scheduled-report версия 93 (`ezbr 2d0c5c07…`) байт в байт = `2b09feab~1` (v79 на kasa-etap3b1b). CLI от `2b09feab` → **версия 94** (`ezbr b4135afd…`, `verify_jwt` true). Обратно четене през `functions download --use-api` — `cmp` байт в байт = `2b09feab` (497 357 байта); носи v80, `reportLlNoDocHtml`, `ll_nodoc`, `wkWin`, слот `loading_lists` r[19].
+- dry_run weekly (жив, 03.12, `from` 2026-11-30, `to` 2026-12-06, без писмо): `ll_nodoc.total` 3 = очакваното — Логистичен склад Търговище → Троян 2 палета (01.12), Сливен 1 палет (02.12); прочетени 10 листа, `partial` празно. SQL в същия момент: 10 листа, 3 реда.

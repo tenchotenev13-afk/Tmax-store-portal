@@ -765,6 +765,10 @@ list_date в седмицата, по склад → обект, брой по �
 дневния, в неделния складов, в „Днес“ и в Бюлетина; в личните седмични копия
 — само за обектите в обхвата. Правилото — `reportLlNoDoc` (report.js, копие
 в send-scheduled-report v80) — claude/log/2026-12-03-weekly-ll-no-doc.md.
+Код `2b09feab` (Pages сверен 03.12); send-scheduled-report **версия 94**
+деплойната 03.12, обратно четене байт в байт; dry_run weekly 30.11–06.12 —
+3 (Търговище → Троян 2, Сливен 1). Остава първото истинско писмо (06.12) —
+claude/open/03-12-weekly-ll-no-doc-first-mail.md.
 
 **Сутрешно писмо „Незавършено за обекта"** (сесия sutreshno-obekt-1, 16.11) —
 тема `store_open_items` в `bulletin-notify` (бележка v19, версия 34, комит
