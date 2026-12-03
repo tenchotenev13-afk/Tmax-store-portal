@@ -110,6 +110,11 @@ const SHARED_FNS = [
      писмото брои застояли по друго правило от екрана. */
   'reportTransferAge', 'reportTransferUnits', 'reportTransferOpenStates', 'reportTransferStale',
   'reportTransferStaleDays', 'reportTransfersStaleHtml',
+  /* 📦 „Товарни листи — стока без документ" (v80, 03.12.2026) — правило,
+     групиране, брой по вид и секцията. Разминае ли се копието, писмото от
+     крона брои друго от „Тест до мен". REPORT_LL_KINDS (етикетите) се
+     сверява отделно в weekly-ll-no-doc.test.js. */
+  'reportLlRowNoDoc', 'reportLlNoDoc', 'reportLlKindsText', 'reportLlNoDocHtml',
   'reportChecklistCellValue', 'reportChecklistSectionHtml',
   /* Чек лист, етап 3Б (v57): поредни седмици с „не" и становищата за
      предходната седмица. Разминае ли се копието, писмото брои поредиците по

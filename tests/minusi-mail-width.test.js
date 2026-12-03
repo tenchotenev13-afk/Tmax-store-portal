@@ -83,8 +83,12 @@ const ROWS = ['mm-item', 'mm-od-item', 'mm-pr-item', 'mm-co-item', 'mm-common-it
   const ts = fs.readFileSync(path.join(REPO, 'supabase/functions/send-scheduled-report/index.ts'), 'utf8');
   const js = fs.readFileSync(path.join(REPO, 'report.js'), 'utf8');
   const cnt = (s, x) => s.split(x).length - 1;
-  ok('report.js: 5 td помощника с пречупване', cnt(js, WRAP) === 5, cnt(js, WRAP));
-  ok('send-scheduled-report: 5 td помощника с пречупване', cnt(ts, WRAP) === 5, cnt(ts, WRAP));
+  /* Броят се САМИТЕ td помощници (… + (extra || '')), не всяко срещане на
+     WRAP: от 03.12.2026 същото пречупване ползва и секцията „📦 Товарни
+     листи — стока без документ“ (weekly-ll-no-doc) в седмичния отчет. */
+  const HELPER = WRAP + "' + (extra";
+  ok('report.js: 5 td помощника с пречупване', cnt(js, HELPER) === 5, cnt(js, HELPER));
+  ok('send-scheduled-report: 5 td помощника с пречупване', cnt(ts, HELPER) === 5, cnt(ts, HELPER));
   const OLD = "td(esc(it.real), 'white-space:nowrap;')";
   ok('и в двата файла „Заметнат код“ е без nowrap', cnt(js, OLD) === 0 && cnt(ts, OLD) === 0);
 

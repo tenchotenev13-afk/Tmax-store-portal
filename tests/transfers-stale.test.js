@@ -389,6 +389,11 @@ function withoutChecklistTable(newHtml, oldHtml, tbl) {
        Пази се в kasa-etap3b1b-storno-reason.test.js; тук се изрязва (точно веднъж). */
     const tagged = h.w.reportStornoTaggedHtml(data.cross);
     if (tagged && cut !== null) cut = cut.split(tagged).length === 2 ? cut.replace(tagged, () => '') : null;
+    /* От 03.12.2026 (weekly-ll-no-doc) „📦 Товарни листи — стока без
+       документ" стои винаги в седмичния — при 0 сив ред. Пази се в
+       weekly-ll-no-doc.test.js; тук се изрязва (точно веднъж). */
+    const llnd = h.w.reportLlNoDocHtml ? h.w.reportLlNoDocHtml(data.cross) : '';
+    if (llnd && cut !== null) cut = cut.split(llnd).length === 2 ? cut.replace(llnd, () => '') : null;
     let before0 = fs.existsSync(FIXTURE) ? fs.readFileSync(FIXTURE, 'utf8') : null;
     [cut, before0] = withoutChecklistTable(cut, before0, h.w.reportChecklistSectionHtml(data.cross));
     const rest = cut === null ? null : withoutDiffStale(cut);

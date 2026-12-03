@@ -170,7 +170,10 @@ function env(failGet) {
     ok('клонът за weekly dry_run съществува', start > 0);
     const end = ts.indexOf('\n    }\n', start);
     const block = ts.slice(start, end);
-    ok('вика само кросмодулния колектор', /collectCrossModuleWeeklySummary\(resolve, null, null\)/.test(block) &&
+    /* От v80 (03.12.2026, weekly-ll-no-doc) прозорецът е по избор (from/to →
+       wkWin, иначе null); обхватът остава null — цялата верига. */
+    ok('вика само кросмодулния колектор', /collectCrossModuleWeeklySummary\(resolve, wkWin, null\)/.test(block) &&
+       /var wkWin: any = \(body\.from && body\.to [^\n]*: null;/.test(block) &&
        !/collectWeeklyReportData/.test(block));
     ok('не праща писмо и не пише никъде',
        !/resend-email|sbPost|sbPatch|notification_log|reportSaveSnapshot|fetch\(/.test(block), block.slice(0, 120));

@@ -2051,7 +2051,11 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
     W.toISO ? sbGet('transfers','select=id,transfer_num,from_store,mode,depart_date,departed_at,created_at') : Promise.resolve([]),
     W.toISO ? sbGet('transfer_cargo','select=id,transfer_id,position,kind,qty,recipient_store,transfer_points,prev_cargo_id') : Promise.resolve([]),
     W.toISO ? sbGet('transfer_cargo_events','select=id,cargo_id,transfer_id,store_name,event,unit,resolves_id,created_at') : Promise.resolve([]),
-    W.toISO ? sbGet('app_settings','key=eq.transfer_stale_days&select=key,value&limit=1') : Promise.resolve([])
+    W.toISO ? sbGet('app_settings','key=eq.transfer_stale_days&select=key,value&limit=1') : Promise.resolve([]),
+    /* 📦 „Товарни листи — стока без документ" (03.12.2026, Теодор) — само в
+       седмичния отчет (W.toISO): листовете с list_date в отчетната седмица,
+       без черновите, заедно с редовете им. Правилото е reportLlNoDoc(). r[19]. */
+    W.toISO ? reportGetAll('loading_lists','list_date=gte.'+W.fromISO+'&list_date=lte.'+W.toISO+'&status=neq.draft&select=id,warehouse,list_date,status,loading_list_items(store_name,kind,purchase_doc,clears_doc,added_by_store,approval_status)&order=id.asc') : Promise.resolve([])
   ]).then(function(r){
     /* Всеки набор минава през ЕДИН предикат. Отделни филтри на отделни места
        се разминават — точно това правеше сторната по грешен прием да се брои
@@ -2059,7 +2063,8 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
     /* Непълно четене на страница (reportGetAll) — не се премълчава. */
     var partial = [], rowsRead = {};
     [['goods_transit', r[4]], ['differences_reports', r[12]], ['stock_differences', r[13]],
-     ['stock_returns', r[1]], ['kasa_storno', r[2]], ['kasa_storno_week', r[11]]].forEach(function(p){
+     ['stock_returns', r[1]], ['kasa_storno', r[2]], ['kasa_storno_week', r[11]],
+     ['loading_lists', r[19]]].forEach(function(p){
       rowsRead[p[0]] = Array.isArray(p[1]) ? p[1].length : 0;
       if (Array.isArray(p[1]) && p[1].partial) partial.push({ table: p[0], rows: p[1].length });
     });
@@ -2511,6 +2516,9 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
       transfersStale = { days: tsDays, byStore: tsList, total: tsTotal };
     }
 
+    /* 📦 Товарни листи — стока без документ: само при седмица (W.toISO). */
+    var llNoDoc = W.toISO ? reportLlNoDoc(r[19], W.fromISO, W.toISO, inScope) : null;
+
     cb({
       diffs: diffs, wrongReceipt: wrongReceipt,
       returns: ret, storno: stornoSummary, stornoShort: stornoShort, stornoTagged: stornoTagged, zoborot: zoborotSummary,
@@ -2518,6 +2526,7 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
       diffStale: diffStale,
       partial: partial, rowsRead: rowsRead,
       transfersStale: transfersStale,
+      llNoDoc: llNoDoc,
       lateOrders: lateOrders, lateOrdersByStore: lateOrdersByStore,
       lateTransport: lateTransport,
       transitStale: transitStale, transitByStore: transitByStore,
@@ -3277,6 +3286,97 @@ function reportTransfersStaleHtml(cross){
     '</div>';
 }
 
+/* ── 📦 ТОВАРНИ ЛИСТИ — СТОКА БЕЗ ДОКУМЕНТ (03.12.2026, Теодор, писма 02.12 и
+   03.12) — само в седмичния отчет до ръководството (не в дневния, не в
+   неделния складов, не в „Днес", не в Бюлетина). Изпращачът е логистичният
+   склад (loading_lists.warehouse); стока без документ = ред с празна
+   стокова (purchase_doc, trim) и без clears_doc. Седмицата е по list_date
+   (сверено 03.12.2026: за последните 4 седмици sent_at дава същите числа).
+   Вън остават: листовете чернова, редовете, добавени от обекта
+   (added_by_store), и отхвърлените (approval_status 'rejected'). */
+/* [вид, единствено, множествено] — видовете и редът им са от LL_KINDS /
+   LL_KIND_WORD в loading.js (едж функцията не може да го зареди). */
+var REPORT_LL_KINDS = [
+  ['pallet', 'палет', 'палета'],
+  ['oversize', 'извънгабаритен', 'извънгабаритни'],
+  ['roll', 'руло', 'рула'],
+  ['bulk', 'насип', 'насипа']
+];
+function reportLlRowNoDoc(it){
+  if (!it || it.added_by_store || it.approval_status === 'rejected') return false;
+  var doc = String(it.purchase_doc == null ? '' : it.purchase_doc).trim();
+  var clr = String(it.clears_doc == null ? '' : it.clears_doc).trim();
+  return !doc && !clr;
+}
+function reportLlNoDoc(lists, fromISO, toISO, inScope){
+  var whMap = {}, whList = [], total = 0;
+  (Array.isArray(lists) ? lists : []).forEach(function(l){
+    if (!l || l.status === 'draft' || !l.list_date) return;
+    var d = String(l.list_date).slice(0, 10);
+    if (d < fromISO || d > toISO) return;
+    (Array.isArray(l.loading_list_items) ? l.loading_list_items : []).forEach(function(it){
+      if (!reportLlRowNoDoc(it)) return;
+      if (inScope && !inScope(it.store_name)) return;
+      var wn = l.warehouse || '—', sn = it.store_name || '—';
+      var w = whMap[wn];
+      if (!w) { w = { warehouse: wn, total: 0, stores: [], byStore: {} }; whMap[wn] = w; whList.push(w); }
+      var s = w.byStore[sn];
+      if (!s) { s = { store: sn, total: 0, kinds: {}, dates: [] }; w.byStore[sn] = s; w.stores.push(s); }
+      s.kinds[it.kind] = (s.kinds[it.kind] || 0) + 1;
+      if (s.dates.indexOf(d) < 0) s.dates.push(d);
+      s.total++; w.total++; total++;
+    });
+  });
+  whList.forEach(function(w){
+    w.stores.forEach(function(s){ s.dates.sort(); });
+    w.stores.sort(function(a, b){ return b.total - a.total || String(a.store).localeCompare(String(b.store)); });
+  });
+  whList.sort(function(a, b){ return String(a.warehouse).localeCompare(String(b.warehouse)); });
+  return { byWarehouse: whList, total: total };
+}
+/* „3 палета, 1 руло" — в реда на LL_KINDS; непознат вид — накрая с ключа си. */
+function reportLlKindsText(kinds){
+  var out = [], known = {};
+  REPORT_LL_KINDS.forEach(function(k){
+    known[k[0]] = 1;
+    var n = kinds && kinds[k[0]];
+    if (n) out.push(n + ' ' + (n === 1 ? k[1] : k[2]));
+  });
+  Object.keys(kinds || {}).sort().forEach(function(k){
+    if (!known[k] && kinds[k]) out.push(kinds[k] + ' ' + k);
+  });
+  return out.join(', ');
+}
+function reportLlNoDocHtml(cross){
+  var nd = cross && cross.llNoDoc;
+  if (!nd) return '';
+  var title = '📦 Товарни листи — стока без документ';
+  if (!nd.total) {
+    return '<div style="margin-top:12px;font-size:12px;color:#94a3b8;">' + title + ' · Няма стока без документ</div>';
+  }
+  var TH = 'padding:6px 8px;font-size:10px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.3px;background:#F9FAFC;border-bottom:1px solid #e2e8f0;';
+  var TD = 'padding:6px 8px;font-size:12px;border-bottom:1px solid #eef1f6;vertical-align:top;overflow-wrap:anywhere;word-break:break-word;';
+  var dm = function(d){ return d.slice(8, 10) + '.' + d.slice(5, 7); };
+  var rows = nd.byWarehouse.map(function(w){
+    return w.stores.map(function(s, k){
+      return '<tr>' +
+        (k === 0 ? '<td rowspan="' + w.stores.length + '" style="' + TD + 'font-weight:700;color:#1E2761;">' + esc(w.warehouse) + ' (' + w.total + ')</td>' : '') +
+        '<td style="' + TD + '">' + reportStoreLinkHtml(s.store, '#1E2761') + '</td>' +
+        '<td style="' + TD + '">' + esc(reportLlKindsText(s.kinds)) + '</td>' +
+        '<td style="' + TD + '">' + esc(s.dates.map(dm).join(', ')) + '</td></tr>';
+    }).join('');
+  }).join('');
+  return '<div style="margin-top:12px;">' +
+    '<div style="font-size:11px;font-weight:700;color:#475569;margin-bottom:6px;">' + title + ' (' + nd.total + ')</div>' +
+    '<div style="background:#FFFFFF;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' +
+    '<table role="presentation" style="width:100%;border-collapse:collapse;">' +
+    '<tr><th style="' + TH + 'text-align:left;">Склад</th><th style="' + TH + 'text-align:left;">Обект</th>' +
+    '<th style="' + TH + 'text-align:left;">Брой</th><th style="' + TH + 'text-align:left;">Лист (дата)</th></tr>' +
+    rows + '</table></div>' +
+    '<div style="margin-top:4px;font-size:11px;color:#94a3b8;">Редове в изпратените товарни листи на седмицата без стокова (и без „изчиства документ“); без добавените от обекта.</div>' +
+    '</div>';
+}
+
 function buildCrossModuleSectionHtml(cross, scoped){
   if (!cross) return '';
   var h = '<div style="margin-top:18px;padding-top:14px;border-top:2px solid #eef1f6;">';
@@ -3337,6 +3437,8 @@ function buildCrossModuleSectionHtml(cross, scoped){
   h += reportPartialHtml(cross, ['goods_transit']);
   h += reportTransitListHtml(cross, scoped);
   h += reportTransfersStaleHtml(cross);
+  h += reportPartialHtml(cross, ['loading_lists']);
+  h += reportLlNoDocHtml(cross);
 
   h += crossModuleRow('📦','Палети',
     crossMetricCard(cross.pallets.missing,'обекта без данни', cross.pallets.missing>0) +

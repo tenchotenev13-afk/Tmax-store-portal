@@ -512,6 +512,7 @@ const TESTS = [
   'transfers-reload-search.test.js',
   'transfers-reship.test.js',
   'transfers-stale.test.js',
+  'weekly-ll-no-doc.test.js',
   'transfers-delete.test.js',
   'transfers-truck.test.js',
   'trf-edit-plate.test.js',
