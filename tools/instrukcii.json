@@ -18,7 +18,6 @@
   { "file": "Клиентски-заявки-инструкция.pdf", "path": "instrukcii/klientski-palna.pdf", "title": "Клиентски — пълна справка", "category": "Само за офиса", "description": "Пълна справка за офиса" },
   { "file": "График-ТРЗ.pdf", "path": "instrukcii/grafik-trz.pdf", "title": "График — ТРЗ", "category": "Само за офиса", "description": "Кратка инструкция за ТРЗ" },
   { "file": "График-инструкция.pdf", "path": "instrukcii/grafik-palna.pdf", "title": "График — пълна справка", "category": "Само за офиса", "description": "Пълна справка за офиса" },
-  { "file": "График-обект.pdf", "path": "instrukcii/grafik-obekt.pdf", "title": "График — за обекта", "category": "Процедури", "description": "Кратка инструкция за управителите на обекти" },
   { "file": "Каса-обекти.pdf", "path": "instrukcii/kasa-obekti.pdf", "title": "Каса — обекти", "category": "Само за офиса", "description": "Кратка инструкция за обекти" },
   { "file": "Каса-инструкция.pdf", "path": "instrukcii/kasa-palna.pdf", "title": "Каса — пълна справка", "category": "Само за офиса", "description": "Пълна справка за офиса" },
   { "file": "Преоценка-обекти.pdf", "path": "instrukcii/preocenka-obekti.pdf", "title": "Ревизии и преоценка — Преоценка — обекти", "category": "Само за офиса", "description": "Кратка инструкция за обекти" },
