@@ -14,6 +14,8 @@
 
 ## Чака изпращане
 
+## Изпратено 03.12.2026
+
 (users-co-fulfiller-schema.sql — миграция users_co_fulfiller, версия 20261202125526, приложена 02.12.2026; grant select (co_fulfiller) и за mirror_reader)
 - 02.12 · users.co_fulfiller — boolean, NULL, без default (NULL/true = изпълнител на заявките към ЦО, false = не — Отдел внос)
 
@@ -29,9 +31,11 @@
 - 03.12 · нова таблица grafik_sector_store — sector_id uuid NOT NULL (→ grafik_sectors.id), store_name text NOT NULL, hidden boolean NOT NULL default false, track_coverage boolean NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL; PK (sector_id, store_name)
 - 03.12 · нова таблица grafik_sector_merge — staff_id uuid NOT NULL (→ grafik_staff.id), old_sector_id uuid NOT NULL (→ grafik_sectors.id), new_sector_id uuid NOT NULL (→ grafik_sectors.id), merged_at timestamptz NOT NULL default now(); PK (staff_id, old_sector_id)
 
-## Изпратено 02.12.2026
++ отделно: нов път в kasa-docs (s/<id на обекта>/…) и лимит JPG/PNG/PDF 15 MB
 
-Редовете за Работния график (grafik_*) не са в писмото — графикът не е в огледалото; остават само за записа. Касата и mirror_reader — потвърдено от Живко на 27.11 (93 таблици, 0 грешки).
+## Потвърдено 03.12.2026
+
+Живко, имейл 03.12: приложено и проверено в огледалото — outbound_doc (54/1508 попълнени), stores.unit_prefix (19/23), revaluation_units.unit_no новите стойности (19 реда), app_settings 2 нови реда (25 общо), stock_differences send_back / sent_back / pallet_inbound; пълен цикъл 89 успешни + 4 празни, 93 таблици.
 
 (razliki-vrashtane-kam-sklad-schema.sql — миграция razliki_vrashtane_kam_sklad, версия 20261202140149, приложена 02.12.2026; само CHECK и функция, без нова колона)
 - 02.12 · stock_differences.warehouse_response — нова стойност 'send_back'; stock_differences.store_response — нова стойност 'sent_back'
@@ -94,6 +98,10 @@
 
 (в базата от миграцията revaluation_valid_from, revaluation-valid-from-schema.sql, версия 20261126062108, приложена 26.11.2026)
 - 26.11 · revaluation_submissions.prices_valid_from — date, NULL, без default
+
+## Изпратено 02.12.2026
+
+Редовете за Работния график (grafik_*) не са в писмото — графикът не е в огледалото; остават само за записа. Касата и mirror_reader — потвърдено от Живко на 27.11 (93 таблици, 0 грешки).
 
 (в базата от миграцията mirror_reader, mirror-reader-schema.sql, версия 20261125122939, приложена 25.11.2026)
 - 25.11 · роля mirror_reader само за четене (седемте касови таблици, storage_files_index, файловете в kasa-docs) — ключ се дава лично; таблиците остават отворени за anon до твоето потвърждение
