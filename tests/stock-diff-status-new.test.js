@@ -94,7 +94,9 @@ function statusOptions(doc) {
           ok('избраната стойност е "new", не "pending"', sel.value === 'new', sel.value);
           ok('опцията "new" присъства', statusOptions(doc).indexOf('new') >= 0,
             statusOptions(doc).join(','));
-          ok('опцията "received" НЕ е махната', statusOptions(doc).indexOf('received') >= 0,
+          /* „📬 ПРИЕТА“ — само на междускладов ред (03.12.2026, razliki-zatvaryane);
+             бланката тук е към доставчик. */
+          ok('опцията "received" я няма (бланка към доставчик)', statusOptions(doc).indexOf('received') < 0,
             statusOptions(doc).join(','));
 
           const hint = doc.getElementById('sd-ov').textContent;
@@ -179,8 +181,8 @@ function statusOptions(doc) {
           const opts = statusOptions(doc);
           /* + „completed" от 29.09.2026: тип „Връщане" и admin (canCompleteSR) —
              виж diff-return-completed.test.js. Трите стари са на мястото си. */
-          ok('опциите са трите стари + „completed" (Връщане, admin)',
-            opts.join(',') === 'pending,taken,received,completed', opts.join(','));
+          ok('опциите са pending/taken + „completed" (Връщане, admin; без received — доставчик)',
+            opts.join(',') === 'pending,taken,completed', opts.join(','));
           ok('избрано е pending', sel.value === 'pending', sel.value);
 
           sel.value = 'taken';
@@ -244,8 +246,8 @@ function statusOptions(doc) {
           ok('селектът НЕ е disabled (типът вече е зададен)', sel.disabled === false,
             String(sel.disabled));
           ok('опцията "new" присъства и е избрана', sel.value === 'new', sel.value);
-          ok('и трите стари опции са налични',
-            statusOptions(doc).join(',') === 'new,pending,taken,received',
+          ok('и старите опции са налични (без received — доставчик)',
+            statusOptions(doc).join(',') === 'new,pending,taken',
             statusOptions(doc).join(','));
           ok('подсказката за заключване НЕ се показва',
             doc.getElementById('sd-ov').textContent.indexOf('Статусът се отключва') < 0);

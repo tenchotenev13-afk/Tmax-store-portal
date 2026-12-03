@@ -88,7 +88,9 @@ function stubNewRowId(w, id) {
   const real = w.sbPostReturn;
   w.sbPostReturn = function (t, b) {
     return real(t, b).then(function (res) {
-      if (t === 'stock_differences' && res && res.ok && !(res.row && res.row.id)) {
+      /* Безусловно: от 03.12.2026 harness-ът сам връща id
+         ('stock_differences-new-N') — тестът държи своето. */
+      if (t === 'stock_differences' && res && res.ok) {
         return { ok: true, row: { id: id } };
       }
       return res;

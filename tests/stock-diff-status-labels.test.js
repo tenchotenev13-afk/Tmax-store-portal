@@ -173,8 +173,10 @@ function chipCount(doc, which) {
       const sel = doc.getElementById('sd-status');
       const vals = Array.prototype.map.call(sel.options, o => o.value);
       ok('няма опция със стойност "capitalized"', vals.indexOf('capitalized') < 0, vals.join(','));
-      ok('стойностите са само pending/taken/received',
-        vals.join(',') === 'pending,taken,received', vals.join(','));
+      /* „📬 ПРИЕТА“ — само на междускладов ред (03.12.2026, razliki-zatvaryane);
+         редът тук е без бланка → посока доставчик. */
+      ok('стойностите са само pending/taken (без received — не е междускладов)',
+        vals.join(',') === 'pending,taken', vals.join(','));
       ok('етикетът за taken е "📥 ЗАПРИХОДЕНА"',
         sel.options[1].textContent.indexOf('ЗАПРИХОДЕНА') >= 0, sel.options[1].textContent);
       ok('етикетът за pending е "НЕЗАПРИХОДЕНА"',

@@ -209,6 +209,7 @@ function boot(opts) {
   /* Един и същ строеж на отговора за GET и за пишещите методи.
      text() връща реалното тяло, а не празен низ — stub, чийто text() лъже,
      вече веднъж скри разлика между теста и браузъра. */
+  let postSeq = 0;
   function mkRes(f, okBody) {
     if (!f) return {
       ok: true, status: 200,
@@ -529,6 +530,16 @@ function boot(opts) {
     else if (method === 'DELETE') calls.del.push(url);
     if (failThis) calls.notOk.push({ method, url, status: failThis.status });
 
+    /* POST с Prefer: return=representation (sbPostReturn) — като PostgREST:
+       масив със създадените редове, всеки с id (подаденото или
+       '<таблица>-new-<n>'). Дотогава отговорът беше {} без id, а
+       submitDiffReport го взима от отговора от 03.12.2026. */
+    const hdrs = (init && init.headers) || {};
+    const prefer = String(hdrs.Prefer || hdrs.prefer || '');
+    if (method === 'POST' && /return=representation/.test(prefer) && parsed && typeof parsed === 'object') {
+      const made = (Array.isArray(parsed) ? parsed : [parsed]).map(r => Object.assign({ id: table + '-new-' + (++postSeq) }, r));
+      return Promise.resolve(mkRes(failThis, made));
+    }
     return Promise.resolve(mkRes(failThis, {}));
   };
 

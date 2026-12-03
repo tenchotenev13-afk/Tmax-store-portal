@@ -108,7 +108,7 @@ function env(user, opts) {
     return out;
   };
   const reps = () => (h ? h.calls.post : []).filter(p => p.table === 'differences_reports')
-    .map((p, i) => Object.assign({ id: 'rep-' + (i + 1), created_at: '2026-10-23T10:0' + i + ':00Z', photos: [] }, p.body))
+    .map((p, i) => Object.assign({ id: 'differences_reports-new-' + (i + 1) /* = id-то от POST-а (harness, return=representation), 03.12.2026 */, created_at: '2026-10-23T10:0' + i + ':00Z', photos: [] }, p.body))
     .reverse();
   const byStore = (rows, url) => {
     const eq = /store_name=eq\.([^&]+)/.exec(url);
@@ -250,7 +250,7 @@ async function reply(h, id, text) {
       h.calls.toast.join(' | '));
     const pt = patches(h, 'storno_notes')[0];
     ok('PATCH storno_notes {status:storno, report_id:rep-1}', !!pt && /id=eq\.n-troyan/.test(pt.url) &&
-      pt.body.status === 'storno' && pt.body.report_id === 'rep-1', JSON.stringify(pt));
+      pt.body.status === 'storno' && pt.body.report_id === 'differences_reports-new-1', JSON.stringify(pt));
     ok('последният toast е успех', /^✅ Бланката е подадена, съобщението е пуснато за сторно/.test(h.calls.toast[h.calls.toast.length - 1]),
       h.calls.toast.join(' | '));
     ok('съобщението вече не е в отворените', !mod(h).querySelector('#sd-notes-open #sd-note-n-troyan'));
@@ -258,7 +258,7 @@ async function reply(h, id, text) {
     const c = card(h, 'n-troyan');
     ok('през „Затворени" — бадж „Пуснато за сторно" и линк към бланката', !!c &&
       c.querySelector('.sd-note-status').textContent.indexOf('Пуснато за сторно') >= 0 &&
-      !!c.querySelector('.sd-note-report-link[data-rid="rep-1"]'), c && c.innerHTML.slice(0, 300));
+      !!c.querySelector('.sd-note-report-link[data-rid="differences_reports-new-1"]'), c && c.innerHTML.slice(0, 300));
     ok('на пуснатото няма „Направи сторно"', !!c && !btn(c, '🧾 Направи сторно'));
     h.close();
   }
@@ -281,7 +281,7 @@ async function reply(h, id, text) {
     if (ok('провал: бутон „Опитай пак"', !!retry)) {
       realClick(h.w, retry); await settle();
       const ps = patches(h, 'storno_notes');
-      ok('„Опитай пак" праща същия PATCH отново', ps.length === 2 && ps[1].body.report_id === 'rep-1', JSON.stringify(ps.map(p => p.body)));
+      ok('„Опитай пак" праща същия PATCH отново', ps.length === 2 && ps[1].body.report_id === 'differences_reports-new-1', JSON.stringify(ps.map(p => p.body)));
     }
     h.close();
   }
@@ -299,7 +299,7 @@ async function reply(h, id, text) {
     ok('бланката е създадена', posts(h, 'differences_reports').length === 1);
     ok('артикулите паднаха', h.calls.notOk.some(x => /stock_differences/.test(x.url)));
     const pt = patches(h, 'storno_notes')[0];
-    ok('PATCH {storno, report_id:rep-1} въпреки частичния запис', !!pt && pt.body.status === 'storno' && pt.body.report_id === 'rep-1',
+    ok('PATCH {storno, report_id:rep-1} въпреки частичния запис', !!pt && pt.body.status === 'storno' && pt.body.report_id === 'differences_reports-new-1',
       JSON.stringify(pt && pt.body) + ' | ' + h.calls.toast.join(' | '));
     const last = h.calls.toast[h.calls.toast.length - 1] || '';
     ok('последният toast е червеното за артикулите', /артикулите не се записаха/.test(last), h.calls.toast.join(' | '));

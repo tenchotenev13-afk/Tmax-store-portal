@@ -724,7 +724,7 @@ function renderStockDiff() {
         if (canEdit && sdRowAwaitsMark(r) && sdReturnMarkElsewhere(r)) {
           h += '<button data-id="'+r.id+'" data-return-link="1" onclick="sdOpenReturnFor(this.dataset.id)" title="Връщането се отбелязва в „За връщане → По разлики“ — редът тук се обновява сам" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#7c3aed;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;white-space:nowrap;">↪ Отбележете във „За връщане“</button>';
         } else if (canEdit && sdRowAwaitsMark(r) && !sdStoreLockedMissing(r)) {
-          var takenLabel = r.type==='return' ? '✅ Върната' : r.type==='missing' ? '✅ Изписана' : r.type==='writein' ? '📥 Заприходена' : r.type==='not_invoiced' ? '🧾 Приключена' : '✅ Приета';
+          var takenLabel = sdMarkTakenLabel(r.type);
           h += '<button data-id="'+r.id+'" onclick="sdMarkTaken(this.dataset.id)" style="border:1px solid #bbf7d0;background:#f0fdf4;color:#16a34a;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">'+takenLabel+'</button>';
         }
         if (canEdit) {
@@ -2827,14 +2827,25 @@ function sdToggleCreditNote(id){
     renderStockDiff();
   });
 }
+/* Бутонът за отметка в таблицата и въпросът в sdMarkTaken — от ЕДНО място,
+   за да не пита „ВЗЕТА?“ след клик на „📥 Заприходена“ (03.12.2026). */
+var SD_MARK_TAKEN_WORDS = {
+  'return':       ['✅', 'Върната'],
+  'missing':      ['✅', 'Изписана'],
+  'writein':      ['📥', 'Заприходена'],
+  'not_invoiced': ['🧾', 'Приключена']
+};
+function sdMarkTakenWord(type){ return SD_MARK_TAKEN_WORDS[type] || ['✅', 'Приета']; }
+function sdMarkTakenLabel(type){ var w = sdMarkTakenWord(type); return w[0] + ' ' + w[1]; }
+function sdMarkTakenQuestion(type){ return 'Маркирай стоката като ' + sdMarkTakenWord(type)[1].toLowerCase() + '?'; }
 function sdMarkTaken(id) {
   var line=sdData.find(function(x){return String(x.id)===String(id);});
   if (sdStoreLockedMissing(line)) { toast('Липсите се изписват от Контролинга','#dc2626'); return; }
   if (sdReturnMarkElsewhere(line)) { toast('Отбележете връщането във „За връщане → По разлики“ — редът тук се обновява сам','#d97706'); return; }
-  if (!confirm('Маркирай стоката като ВЗЕТА?')) return;
+  if (!confirm(sdMarkTakenQuestion(line && line.type))) return;
   sbPatch('stock_differences','id=eq.'+id,{status:'taken',completed_by:sdActor(),completed_at:new Date().toISOString()}).then(function(r){
     if(!r.ok){toast('Грешка','#dc2626');return;}
-    toast('✅ Маркирана като взета!'); loadStockDiff();
+    toast('✅ Маркирана като '+sdMarkTakenWord(line && line.type)[1].toLowerCase()+'!'); loadStockDiff();
   });
 }
 
@@ -3485,7 +3496,8 @@ function sdModalHtml() {
   /* Статус - думата зависи от типа на решението, за да не се бърка магазинът:
      при "Заприхождаване" завършващото състояние е "Заприходена", при "Връщане"
      е "Взета" (куриерът взима стоката). "Приета" е за отделния поток на
-     междускладовите (логистичен склад), винаги достъпна.
+     междускладовите (логистичен склад) — само на междускладов ред или на ред,
+     който вече е „Приета“ (03.12.2026).
      "ВЗЕТА" и "ЗАПРИХОДЕНА" са ЕДНО И СЪЩО състояние в схемата - status='taken';
      разликата е само в думата според типа. Преди тук се записваше отделна
      стойност 'capitalized', която броячите и чиповете не филтрират, така че
@@ -3522,7 +3534,10 @@ function sdModalHtml() {
       : '')+
     '<option value="pending"'+(r.status==='pending'||!r.status?' selected':'')+'>'+sw.pIcon+' '+sw.pending.toUpperCase()+'</option>'+
     '<option value="taken"'+(r.status==='taken'||r.status==='capitalized'?' selected':'')+'>'+sw.tIcon+' '+sw.taken.toUpperCase()+'</option>'+
-    '<option value="received"'+(r.status==='received'?' selected':'')+'>📬 ПРИЕТА</option>'+
+    /* „📬 ПРИЕТА“ е краят на междускладовия поток — само там; ред, който вече
+       е с него, я пази, иначе запазването би сменило статуса тихо (03.12.2026). */
+    ((r.status==='received' || (isEdit && sdLineDirection(r)==='interstore'))
+      ? '<option value="received"'+(r.status==='received'?' selected':'')+'>📬 ПРИЕТА</option>' : '')+
     (sdShowCompleted ? '<option value="completed"'+(sdIsCompleted(r)?' selected':'')+'>🏁 ПРИКЛЮЧЕНА</option>' : '')+
     '</select>'+
     (sdCompletedLocked
@@ -7233,12 +7248,15 @@ function submitDiffReport(){
     reviewed:false
   };
 
-  sbPost('differences_reports',reportData).then(function(res){
+  /* id-то на бланката — от отговора на самия POST (return=representation).
+     Дотогава се взимаше „последната бланка на обекта“ (GET по store_name):
+     при две едновременни подавания от един обект редовете можеха да се
+     закачат към чуждата бланка (03.12.2026). */
+  sbPostReturn('differences_reports',reportData).then(function(res){
     if(!res.ok){toast('Грешка при запис на бланката','#dc2626');return;}
-    /* PostgREST с Prefer:return=minimal не връща id - взимаме последния запис по store+created_at */
-    sbGet('differences_reports','store_name=eq.'+encodeURIComponent(store)+'&order=created_at.desc&limit=1').then(function(rows){
-      var report=Array.isArray(rows)&&rows[0]?rows[0]:null;
-      if(!report){toast('Бланката е записана, но има забавяне при синхронизация - опреснете страницата','#d97706');closeDiffSubmitModal();loadStockDiff();return;}
+    Promise.resolve(res.row).then(function(row){
+      var report=(row&&row.id!=null)?row:null;
+      if(!report){toast('Бланката е записана, но сървърът не върна номера ѝ — артикулите НЕ са записани. Опреснете и проверете бланката.','#dc2626');closeDiffSubmitModal();loadStockDiff();return;}
       var lines=items.map(function(it){
         return {
           report_id:report.id,
@@ -8289,17 +8307,35 @@ function sdPaFetchLines(ids){
     return m;
   }, function(){ return null; });
 }
+/* Потребител, който НЕ вижда всички обекти (sdData е по storeQ — обект или
+   назначени обекти), стига само до редовете в своя sdData. Ред извън него е
+   „на друг обект“, не „изтрит“: от неговото място двете не се различават, а
+   скокът (sdJumpToLine) би отворил празен изглед (03.12.2026). Офисът
+   (sdIsCOViewer / без списък обекти) — по четенето от базата, както досега. */
+function sdPaSeesAllStores(){
+  return sdIsCOViewer() || (typeof assignedStores === 'function' && assignedStores() === null);
+}
+function sdPaSrcState(lid){
+  lid = String(lid);
+  if(!sdPaSeesAllStores()){
+    return sdData.some(function(x){ return x && String(x.id) === lid; }) ? 'ok' : 'other';
+  }
+  return (!sdPaSrcFailed && !sdPaSrc[lid]) ? 'gone' : 'ok';
+}
+var SD_PA_SRC_OFF_TXT = { gone: 'Бланката е изтрита', other: 'Бланката е на друг обект' };
 function sdPaSrcBtnHtml(p){
   if(!p || p.source_line_id == null) return '';
   var lid = String(p.source_line_id);
-  var gone = !sdPaSrcFailed && !sdPaSrc[lid];
-  return '<div style="margin-top:4px;"><button class="sd-pa-src" data-lid="' + escVal(lid) + '"' +
-    (gone ? ' disabled title="Бланката е изтрита" style="border:1px solid #e2e8f0;background:#f1f5f9;color:#94a3b8;border-radius:5px;padding:2px 7px;font-size:11px;cursor:not-allowed;"'
+  var st = sdPaSrcState(lid);
+  var gone = st !== 'ok';
+  return '<div style="margin-top:4px;"><button class="sd-pa-src" data-lid="' + escVal(lid) + '"' + (gone ? ' data-off="' + st + '"' : '') +
+    (gone ? ' disabled title="' + SD_PA_SRC_OFF_TXT[st] + '" style="border:1px solid #e2e8f0;background:#f1f5f9;color:#94a3b8;border-radius:5px;padding:2px 7px;font-size:11px;cursor:not-allowed;"'
           : ' onclick="sdPaOpenSource(this.dataset.lid)" title="Отвори бланката на този ред в Разлики" style="border:1px solid #2563eb;background:#eff6ff;color:#1d4ed8;border-radius:5px;padding:2px 7px;font-size:11px;font-weight:600;cursor:pointer;"') +
     '>📄 Бланката</button></div>';
 }
 /* Скокът — по пътя на Минуси (sdJumpToLine); правата по бланката не се пипат. */
 function sdPaOpenSource(lid){
+  if(sdPaSrcState(lid) === 'other'){ toast(SD_PA_SRC_OFF_TXT.other, '#64748b'); return Promise.resolve(false); }
   var have = sdPaSrc[String(lid)];
   var get = have ? Promise.resolve(have) : sdPaFetchLines([String(lid)]).then(function(m){ return m ? (m[String(lid)] || false) : null; });
   return get.then(function(l){

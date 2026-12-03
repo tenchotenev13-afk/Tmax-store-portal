@@ -12,7 +12,8 @@
       кутийката във формата.
    2. „📄 Бланката“: реален клик → бланката (горе — „Бланки за преглед“;
       приключена — „Решени редове“ с подчертан ред), за обекта също; изтрит
-      ред → сив бутон с title „Бланката е изтрита“, без onclick.
+      ред → сив бутон с title „Бланката е изтрита“ (офис) / „Бланката е на
+      друг обект“ (обект, от 03.12.2026), без onclick.
    3. „✅ Приключи реда с това указание“: без право (razliki_barcode без
       насочване, ред от доставчик) — няма блок; с отметка → POST + PATCH на
       реда със същите полета като бутона и известия към обекта и склада;
@@ -260,8 +261,17 @@ const clickSave = h => realClick(h.w, h.doc.getElementById('sdpa-save'));
     const b5 = h.doc.querySelector('#sd-pa-body tr[data-id="p2"] button.sd-pa-src');
     const bg = h.doc.querySelector('#sd-pa-body tr[data-id="p3"] button.sd-pa-src');
     ok('обектът вижда „📄 Бланката“', !!b5 && b5.textContent.trim() === '📄 Бланката' && !b5.disabled);
-    ok('изтрит ред → сив бутон, title „Бланката е изтрита“, без onclick', !!bg && bg.disabled && bg.getAttribute('title') === 'Бланката е изтрита' && !bg.getAttribute('onclick'));
+    /* От 03.12.2026 (razliki-zatvaryane): обектът не различава изтрит ред от
+       ред на друг обект — сивият бутон казва „на друг обект“. */
+    ok('обект: неоткрит ред → сив бутон, title „Бланката е на друг обект“, без onclick', !!bg && bg.disabled && bg.getAttribute('title') === 'Бланката е на друг обект' && !bg.getAttribute('onclick'));
     ok('записът без source_line_id — без бутон', !h.doc.querySelector('#sd-pa-body tr[data-id="p1"] button.sd-pa-src'));
+    h.close();
+  }
+  {
+    const h = env(U.migl);
+    await openPa(h);
+    const bg = h.doc.querySelector('#sd-pa-body tr[data-id="p3"] button.sd-pa-src');
+    ok('офис: изтрит ред → сив бутон, title „Бланката е изтрита“, без onclick', !!bg && bg.disabled && bg.getAttribute('title') === 'Бланката е изтрита' && !bg.getAttribute('onclick'));
     h.close();
   }
   {

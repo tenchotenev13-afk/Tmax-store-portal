@@ -36,7 +36,9 @@ function env(user) {
     const out = [{ id: 'rep-co', store_name: 'Гоце Делчев', direction: 'wrong_receipt', reviewed: false,
       counterpart: 'ТЕСИ ООД', submitted_by: 'А. Симеонова', created_at: '2026-09-20T08:00:00Z', photos: [] }];
     (h ? h.calls.post : []).filter(p => p.table === 'differences_reports').forEach((p, i) => {
-      out.push(Object.assign({ id: 'rep-' + (i + 1), created_at: '2026-09-28T10:0' + i + ':00Z' }, p.body));
+      /* id — същото, което harness-ът връща на POST-а (return=representation):
+         от 03.12.2026 submitDiffReport закача редовете по него. */
+      out.push(Object.assign({ id: 'differences_reports-new-' + (i + 1), created_at: '2026-09-28T10:0' + i + ':00Z' }, p.body));
     });
     return out.sort((a, b) => b.created_at.localeCompare(a.created_at));
   };
