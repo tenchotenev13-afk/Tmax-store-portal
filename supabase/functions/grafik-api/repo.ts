@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
 const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_stores,active";
@@ -187,7 +187,7 @@ export function makeRepo(): Repo {
       return ok<Staff | null>(await db.from("grafik_staff").update(fields).eq("id", id).select("*").maybeSingle());
     },
     async setupRaw(store) {
-      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst] = await Promise.all([
+      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst, pos, pst] = await Promise.all([
         db.from("grafik_store_company").select("*").eq("store_name", store),
         db.from("companies").select("id,name,eik,mol,addr"),
         db.from("grafik_company_terms").select("*"),
@@ -200,6 +200,9 @@ export function makeRepo(): Repo {
         // Т.7: общите сектори (store_name NULL) — отделна заявка, не .or(), заради имената с интервал
         db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").is("store_name", null),
         db.from("grafik_sector_store").select("sector_id,store_name,hidden,track_coverage").eq("store_name", store),
+        // Длъжности (03.12.2026): без таблиците (преди миграцията grafik_positions) — null / [].
+        db.from("grafik_positions").select("id,name,sort_order,daily_group_id,active"),
+        db.from("grafik_position_store").select("position_id,store_name,hidden").eq("store_name", store),
       ]);
       // Празничните смени (01.12.2026): JSON [{day, code}]; липсва / повреден → без тях (буквите — по сезона).
       let dayCodes: { day: string; code: string }[] = [];
@@ -218,6 +221,8 @@ export function makeRepo(): Repo {
         extraDays: ok<{ day: string; store_name: string | null; note: string | null }[]>(ex).filter((e) => !e.store_name || e.store_name === store),
         sectors: ok<Sector[]>(csecs).concat(ok<Sector[]>(secs)),
         sectorStore: okOrMissing<SectorStore[]>(sst, []),
+        positions: okOrMissing<Position[] | null>(pos, null),
+        positionStore: okOrMissing<PositionStore[]>(pst, []),
         dayCodes,
       };
     },
@@ -253,6 +258,36 @@ export function makeRepo(): Repo {
       rows.forEach((x) => {
         if (x.left_on && x.left_on < today) return;
         const m = out[x.sector_id] || (out[x.sector_id] = {});
+        m[x.store_name] = (m[x.store_name] || 0) + 1;
+      });
+      return out;
+    },
+    async listPositions() {
+      const r = await db.from("grafik_positions").select("id,name,sort_order,daily_group_id,active");
+      return okOrMissing<Position[] | null>(r, null);
+    },
+    async insertPosition(fields) {
+      return ok<Position>(await db.from("grafik_positions").insert(fields).select("id,name,sort_order,daily_group_id,active").single());
+    },
+    async updatePosition(id, fields) {
+      return ok<Position | null>(await db.from("grafik_positions").update(fields).eq("id", id).select("id,name,sort_order,daily_group_id,active").maybeSingle());
+    },
+    async listPositionStore(store) {
+      let q = db.from("grafik_position_store").select("position_id,store_name,hidden");
+      if (store !== undefined) q = q.eq("store_name", store);
+      return okOrMissing<PositionStore[]>(await q, []);
+    },
+    async upsertPositionStore(fields) {
+      return ok<PositionStore>(await db.from("grafik_position_store").upsert(fields, { onConflict: "position_id,store_name" })
+        .select("position_id,store_name,hidden").single());
+    },
+    async positionStaffCounts(today) {
+      const rows = ok<{ position: string; store_name: string; left_on: string | null }[]>(
+        await db.from("grafik_staff").select("position,store_name,left_on").not("position", "is", null));
+      const out: Record<string, Record<string, number>> = {};
+      rows.forEach((x) => {
+        if (x.left_on && x.left_on < today) return;
+        const m = out[x.position] || (out[x.position] = {});
         m[x.store_name] = (m[x.store_name] || 0) + 1;
       });
       return out;

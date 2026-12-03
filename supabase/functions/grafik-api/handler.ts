@@ -91,11 +91,17 @@ export type SetupRaw = {
   sectorStore?: SectorStore[];
   // Празнични смени по дата (01.12.2026, app_settings.grafik_day_codes): работна буква на този ден → кодът.
   dayCodes?: { day: string; code: string }[];
+  // Длъжности (03.12.2026): null — таблицата я няма (преди миграцията); изключенията на магазина.
+  positions?: Position[] | null;
+  positionStore?: PositionStore[];
 };
 // Т.7 (03.12.2026): store_name NULL → общ сектор за веригата (поддържа admin); иначе — собствен на магазина.
 export type Sector = { id: string; store_name: string | null; name: string; sort_order: number; active: boolean; track_coverage?: boolean };
 // Изключение за общ сектор в магазин: hidden — скрит за магазина; track_coverage NULL → общото.
 export type SectorStore = { sector_id: string; store_name: string; hidden: boolean; track_coverage: boolean | null };
+// Длъжности (Станислава, 03.12.2026, т.1): общ списък; grafik_staff.position = name (текст).
+export type Position = { id: string; name: string; sort_order: number; daily_group_id: string | null; active: boolean };
+export type PositionStore = { position_id: string; store_name: string; hidden: boolean };
 export type AdminTable = "companies" | "grafik_company_terms" | "grafik_store_company" | "grafik_extra_days" | "grafik_letter_map" | "grafik_vtr_codes";
 
 export interface Repo {
@@ -153,6 +159,14 @@ export interface Repo {
   upsertSectorStore(fields: Record<string, unknown>): Promise<SectorStore>;
   // Т.7: кой сектор в кой магазин колко НЕНАПУСНАЛИ души има (left_on NULL или ≥ today).
   sectorStaffCounts(today: string): Promise<Record<string, Record<string, number>>>;
+  // Длъжности (03.12.2026): без таблицата (преди миграцията grafik_positions) — null → твърдият списък в екрана.
+  listPositions(): Promise<Position[] | null>;
+  insertPosition(fields: Record<string, unknown>): Promise<Position>;
+  updatePosition(id: string, fields: Record<string, unknown>): Promise<Position | null>;
+  listPositionStore(store?: string): Promise<PositionStore[]>;
+  upsertPositionStore(fields: Record<string, unknown>): Promise<PositionStore>;
+  // Колко души по длъжност (името) × магазин: ненапуснали към today (left_on NULL или ≥ today).
+  positionStaffCounts(today: string): Promise<Record<string, Record<string, number>>>;
   adminList(table: AdminTable): Promise<unknown[]>;
   adminInsert(table: AdminTable, fields: Record<string, unknown>): Promise<unknown>;
   adminUpdate(table: AdminTable, id: string, fields: Record<string, unknown>): Promise<unknown | null>;
@@ -294,6 +308,8 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     day_codes: vtr ? (raw.dayCodes || []).filter((d) => d.day >= start && d.day <= end &&
       raw.codes.some((c) => c.vtr_id === vtr && c.code === d.code && validAt(c, start))).map((d) => ({ day: d.day, code: d.code })) : [],
     sectors: storeSectors(raw.sectors || [], raw.sectorStore || []),
+    // Длъжности (03.12.2026): null → екранът ползва твърдия списък (GR_POSITIONS).
+    positions: raw.positions ? storePositions(raw.positions, raw.positionStore || []) : null,
     missing,
   };
 }
@@ -315,6 +331,33 @@ export function storeSectors(secs: Sector[], ov: SectorStore[]) {
       if (!x.active) r.inactive = true;
       return r;
     });
+}
+// Длъжностите на магазина (Станислава, 03.12.2026, т.1): общият списък с изключението на магазина.
+// Скрита / изключена остава в списъка (hidden) — за името на заварен човек; екранът не я предлага.
+// daily_group — името на длъжността, в чийто ред се брои в дневните сборове (едно ниво).
+export function storePositions(list: Position[], ov: PositionStore[]) {
+  const by: Record<string, PositionStore> = {}; ov.forEach((o) => { by[o.position_id] = o; });
+  const nm: Record<string, string> = {}; list.forEach((p) => { nm[p.id] = p.name; });
+  return list.slice().sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "bg")).map((p) => {
+    const r: { id: string; name: string; sort_order: number; daily_group: string | null; hidden: boolean; inactive?: true } =
+      { id: p.id, name: p.name, sort_order: p.sort_order, daily_group: p.daily_group_id ? nm[p.daily_group_id] || null : null, hidden: !!(by[p.id] && by[p.id].hidden) || !p.active };
+    if (!p.active) r.inactive = true;
+    return r;
+  });
+}
+// Длъжността на човек: от списъка, видима в магазина. Непроменената (curName) минава винаги —
+// заварен човек с изключена / скрита длъжност се записва, без да я сменя. Без таблицата — без проверка.
+async function checkPosition(repo: Repo, v: unknown, store: string, curName: string | null): Promise<void> {
+  if (v === undefined || v === null || v === "") return;
+  if (typeof v !== "string") throw new HttpError(400, "bad_request", "Длъжността е текст.");
+  const name = v.trim();
+  if (name === (curName || "").trim()) return;
+  const list = await repo.listPositions();
+  if (list === null) return;
+  const p = list.filter((x) => x.name === name)[0];
+  if (!p) throw new HttpError(400, "bad_request", "Длъжност „" + name + "“ няма в списъка (Администрация → „📆 График“ → длъжности).");
+  if (!p.active) throw new HttpError(400, "bad_request", "Длъжност „" + name + "“ е изключена.");
+  if ((await repo.listPositionStore(store)).some((o) => o.position_id === p.id && o.hidden)) throw new HttpError(400, "bad_request", "Длъжност „" + name + "“ е скрита за този магазин.");
 }
 const sectorKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
 const sectorName = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
@@ -1410,6 +1453,11 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     case "staff_save": {
       const store = await needStore(repo, acc, b.store, "edit");
       const fields = pick(b.fields, STAFF_FIELDS);
+      if (fields.position !== undefined && fields.position !== null && fields.position !== "") {
+        const cp = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
+        await checkPosition(repo, fields.position, store, cp && typeof cp.position === "string" ? cp.position : null);
+        if (typeof fields.position === "string") fields.position = fields.position.trim();
+      }
       if (fields.sector_id !== undefined && fields.sector_id !== null) {
         const cs = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
         await checkSector(repo, fields.sector_id, store, cs && typeof cs.sector_id === "string" ? cs.sector_id : null);
@@ -1496,7 +1544,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const pid = crypto.randomUUID(), at = new Date().toISOString();
       const copy: Record<string, unknown> = {};
       for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
-      if (typeof f.position === "string" && f.position.trim()) copy.position = f.position.trim();
+      if (typeof f.position === "string" && f.position.trim()) {
+        await checkPosition(repo, f.position, store, typeof A.position === "string" ? A.position : null);
+        copy.position = f.position.trim();
+      }
       const B = await repo.insertStaff({ ...copy, short_name: short, contract_title: title, hours_per_day: hb, sort_order: (+(A.sort_order as number) || 0),
         store_name: store, pair_id: pid, pair_part: 2, created_by: acc.email, updated_by: acc.email });
       const A2 = await repo.updateStaff(id, { pair_id: pid, pair_part: 1, hours_per_day: ha, updated_by: acc.email, updated_at: at });
@@ -1536,6 +1587,15 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const sec = await repo.getSector(cur.sector_id);
         if (sec && sec.active && sec.store_name === null &&
             !(await repo.listSectorStore(to)).some((o) => o.sector_id === sec.id && o.hidden)) copy.sector_id = sec.id;
+      }
+      // Длъжности (03.12.2026): като общия сектор — минава с човека, освен ако в новия обект е скрита или е
+      // изключена (тогава без длъжност — новият обект я избира). Без списъка (преди миграцията) — както досега.
+      if (typeof copy.position === "string" && copy.position) {
+        const pl = await repo.listPositions();
+        if (pl !== null) {
+          const p = pl.filter((x) => x.name === copy.position)[0];
+          if (!p || !p.active || (await repo.listPositionStore(to)).some((o) => o.position_id === p.id && o.hidden)) delete copy.position;
+        }
       }
       const s = await repo.insertStaff({ ...copy, store_name: to, hired_on: b.date, prev_staff_id: id, created_by: acc.email, updated_by: acc.email });
       await audit(repo, acc, "grafik_staff_move", to, { from_id: id, from_store: cur.store_name, to_id: s.id, date: b.date });
@@ -2059,6 +2119,99 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       await audit(repo, acc, isNew ? "grafik_common_sector_create" : "grafik_common_sector_update", null,
         { id: sec.id, name: sec.name, fields: f, was: cur ? { name: cur.name, sort_order: cur.sort_order, track_coverage: cur.track_coverage !== false, active: cur.active } : null });
       return { sector: sec };
+    }
+
+    case "position_list": {
+      // Длъжности (Станислава, 03.12.2026, т.1): общият списък — admin; хората по магазин (ненапуснали) и
+      // изключенията на всички магазини. missing — таблицата още я няма (преди миграцията).
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const list = await repo.listPositions();
+      if (list === null) return { positions: [], counts: {}, overrides: [], stores: [], missing: true };
+      return { positions: list.slice().sort((x, y) => x.sort_order - y.sort_order || x.name.localeCompare(y.name, "bg")),
+        counts: await repo.positionStaffCounts(sofiaToday(nowS)), overrides: await repo.listPositionStore(), stores: await repo.storeNames(), missing: false };
+    }
+
+    case "position_save": {
+      // Нова длъжност (без id) или промяна (id): name, sort_order, daily_group_id, active — само admin.
+      // Име на длъжност, която някой има (и напуснал — името стои в редовете му), не се сменя; изключване —
+      // не и докато има ненапуснали с нея. Групата — длъжност без своя група, не самата тя, и не на длъжност,
+      // която е група на друга (едно ниво).
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const list = await repo.listPositions();
+      if (list === null) throw new HttpError(409, "not_ready", "Списъкът с длъжности още не е в базата (миграцията grafik_positions).");
+      const f: Record<string, unknown> = {};
+      if (b.name !== undefined) {
+        const name = sectorName(b.name);
+        if (!name || name.length > 60) throw new HttpError(400, "bad_request", "Име на длъжността: от 1 до 60 знака.");
+        f.name = name;
+      }
+      if (b.sort_order !== undefined) {
+        if (typeof b.sort_order !== "number" || !isFinite(b.sort_order)) throw new HttpError(400, "bad_request", "Редът е число.");
+        f.sort_order = Math.round(b.sort_order);
+      }
+      if (b.active !== undefined) {
+        if (typeof b.active !== "boolean") throw new HttpError(400, "bad_request", "active е true или false.");
+        f.active = b.active;
+      }
+      if (b.daily_group_id !== undefined) f.daily_group_id = b.daily_group_id === null || b.daily_group_id === "" ? null : uuid(b.daily_group_id, "daily_group_id");
+      const isNew = b.id === undefined || b.id === null;
+      const cur = isNew ? null : list.filter((x) => x.id === uuid(b.id, "id"))[0] || null;
+      if (!isNew && !cur) throw new HttpError(404, "not_found", "Длъжността не е намерена.");
+      if (isNew && !f.name) throw new HttpError(400, "bad_request", "Име на длъжността: от 1 до 60 знака.");
+      if (!isNew && !Object.keys(f).length) throw new HttpError(400, "bad_request", "Няма какво да се промени.");
+      if (typeof f.name === "string" && list.some((x) => x.id !== (cur && cur.id) && sectorKey(x.name) === sectorKey(f.name as string))) {
+        throw new HttpError(409, "duplicate", "Длъжност „" + f.name + "“ вече има.");
+      }
+      if (cur && typeof f.name === "string" && f.name !== cur.name) {
+        const all = (await repo.positionStaffCounts("0000-00-00"))[cur.name] || {};   // и напусналите
+        const n = Object.keys(all).reduce((s, k) => s + all[k], 0);
+        if (n) throw new HttpError(409, "in_use", "„" + cur.name + "“ я имат " + n + " души — името не се сменя (изключи я и добави нова).");
+      }
+      if (f.daily_group_id) {
+        const g = list.filter((x) => x.id === f.daily_group_id)[0];
+        if (!g || !g.active) throw new HttpError(400, "bad_request", "Групата е активна длъжност от списъка.");
+        if (cur && g.id === cur.id) throw new HttpError(400, "bad_request", "Длъжността не е група на себе си.");
+        if (g.daily_group_id) throw new HttpError(400, "bad_request", "„" + g.name + "“ сама се брои в друг ред — избери длъжност без група.");
+        if (cur && list.some((x) => x.daily_group_id === cur.id && x.active)) throw new HttpError(409, "is_group", "В реда на „" + cur.name + "“ се броят други длъжности — тя не може да има своя група.");
+      }
+      if (cur && f.active === false && cur.active) {
+        const by = (await repo.positionStaffCounts(sofiaToday(nowS)))[cur.name] || {};
+        const used = Object.keys(by).filter((k) => by[k] > 0).sort((x, y) => x.localeCompare(y, "bg"));
+        if (used.length) throw new HttpError(409, "in_use", "„" + cur.name + "“ я имат хора (" + used.map((k) => k + " " + by[k]).join(", ") + ") — първо им смени длъжността.");
+        if (list.some((x) => x.daily_group_id === cur.id && x.active)) throw new HttpError(409, "is_group", "В реда на „" + cur.name + "“ се броят други длъжности — първо им смени групата.");
+      }
+      let pos: Position | null;
+      try {
+        pos = isNew ? await repo.insertPosition({ name: f.name, sort_order: f.sort_order ?? 500, daily_group_id: f.daily_group_id ?? null, created_by: acc.email, updated_by: acc.email })
+          : await repo.updatePosition(cur!.id, { ...f, updated_by: acc.email, updated_at: new Date().toISOString() });
+      } catch (e) {
+        if (e instanceof HttpError && e.reason === "db_constraint") throw new HttpError(409, "duplicate", "Длъжност „" + f.name + "“ вече има.");
+        throw e;
+      }
+      if (!pos) throw new HttpError(404, "not_found", "Длъжността не е намерена.");
+      await audit(repo, acc, isNew ? "grafik_position_create" : "grafik_position_update", null,
+        { id: pos.id, name: pos.name, fields: f, was: cur ? { name: cur.name, sort_order: cur.sort_order, daily_group_id: cur.daily_group_id, active: cur.active } : null });
+      return { position: pos };
+    }
+
+    case "position_store": {
+      // Изключение по магазин: hidden — длъжността не се предлага в „Персонал“ на магазина. Скриване — не и
+      // докато в магазина има ненапуснали с нея. Само admin.
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const list = await repo.listPositions();
+      if (list === null) throw new HttpError(409, "not_ready", "Списъкът с длъжности още не е в базата (миграцията grafik_positions).");
+      const p = list.filter((x) => x.id === uuid(b.position_id, "position_id"))[0];
+      if (!p) throw new HttpError(404, "not_found", "Длъжността не е намерена.");
+      const store = typeof b.store === "string" ? b.store : "";
+      if ((await repo.storeNames()).indexOf(store) < 0) throw new HttpError(400, "bad_request", "Няма такъв обект: „" + store + "“.");
+      if (typeof b.hidden !== "boolean") throw new HttpError(400, "bad_request", "hidden е true или false.");
+      if (b.hidden) {
+        const n = ((await repo.positionStaffCounts(sofiaToday(nowS)))[p.name] || {})[store] || 0;
+        if (n) throw new HttpError(409, "in_use", "В " + store + " „" + p.name + "“ я имат " + n + " души — първо им смени длъжността.");
+      }
+      const o = await repo.upsertPositionStore({ position_id: p.id, store_name: store, hidden: b.hidden, updated_by: acc.email, updated_at: new Date().toISOString() });
+      await audit(repo, acc, "grafik_position_store", store, { id: p.id, name: p.name, hidden: b.hidden });
+      return { override: o };
     }
 
     case "overview": {

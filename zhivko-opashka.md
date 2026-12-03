@@ -14,6 +14,10 @@
 
 ## Чака изпращане
 
+(grafik-positions-schema.sql — миграция grafik_positions, ЧАКА прилагане, т.1 общ списък с длъжности; „Работен график“ не е в огледалото — редовете са само за записа)
+- 03.12 · нова таблица grafik_positions — id uuid NOT NULL default gen_random_uuid(), name text NOT NULL, sort_order integer NOT NULL default 500, daily_group_id uuid NULL (→ grafik_positions.id), active boolean NOT NULL default true, created_at timestamptz NOT NULL default now(), created_by text NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL
+- 03.12 · нова таблица grafik_position_store — position_id uuid NOT NULL (→ grafik_positions.id), store_name text NOT NULL, hidden boolean NOT NULL default false, updated_at timestamptz NOT NULL default now(), updated_by text NULL
+
 ## Изпратено 03.12.2026
 
 (users-co-fulfiller-schema.sql — миграция users_co_fulfiller, версия 20261202125526, приложена 02.12.2026; grant select (co_fulfiller) и за mirror_reader)

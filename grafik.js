@@ -54,7 +54,17 @@ var GR_LEGEND_TITLE = {
 };
 /* Цветовете в мрежата — от условното форматиране на бланката v70 (месечния лист). */
 var GR_GRID_FILL = { o: '#FFF2CC', b: '#B4C6E7', outside: '#D9D9D9', maternity: '#E5E7EB', leaving: '#BDD7EE', bad: '#FF8080', under: '#FF8080', over: '#FFC000' };
-var GR_POSITIONS = ['Каса','Продавач','ОТЗ','Склад','Шофьор','Снабдител','Ръководител'];
+var GR_POSITIONS = ['Каса','Продавач','ОТЗ','Склад','Шофьор','Снабдител','Ръководител'];   // без списъка в базата (преди миграцията)
+/* Длъжности (Станислава, 03.12.2026, т.1): общият списък идва с настройката на месеца (setup.positions —
+   [{ name, sort_order, daily_group, hidden }]); скритите за магазина / изключените не се предлагат, но
+   сегашната длъжност на човека остава в падащото меню. Без списъка (стар grafik-api) — GR_POSITIONS. */
+function grPositionList(){ var s = grData && grData.setup; return s && Array.isArray(s.positions) ? s.positions : null; }
+function grPositions(cur){
+  var L = grPositionList();
+  var out = L ? L.filter(function(p){ return !p.hidden; }).map(function(p){ return p.name; }) : GR_POSITIONS.slice();
+  if(cur && out.indexOf(cur) < 0) out.push(cur);
+  return out;
+}
 var GR_MONTHS = ['януари','февруари','март','април','май','юни','юли','август','септември','октомври','ноември','декември'];
 var GR_DOW = ['','Пн','Вт','Ср','Чт','Пт','Сб','Нд'];
 /* Фонетична кирилица: магазинът пише и на латиница (p → П, ld → ЛД). */
@@ -1489,6 +1499,13 @@ function grDaily(){
   var M = grCalc.month, zero = function(){ return new Array(M.days).fill(0); };
   var by = {}, pos = {}, total = zero(), morning = zero(), evening = zero();
   var ex = grDailyExtra(), k0 = GR_DAILY_LETTERS.indexOf('К') + 1;
+  /* Длъжности (03.12.2026): „по позиция“ — по групата от списъка (Управител → Ръководител и т.н.), редът —
+     по списъка. Без списъка — както досега (GR_DAILY_POSITIONS). */
+  var PL = grPositionList(), grp = {}, order = GR_DAILY_POSITIONS;
+  if(PL){
+    PL.forEach(function(q){ if(q.daily_group) grp[q.name] = q.daily_group; });
+    order = PL.filter(function(q){ return !q.daily_group; }).map(function(q){ return q.name; });
+  }
   var letters = GR_DAILY_LETTERS.slice(0, k0).concat(ex.list.filter(function(l){ return GR_DAILY_LETTERS.indexOf(l) < 0; }), GR_DAILY_LETTERS.slice(k0));
   letters.forEach(function(l){ by[l] = zero(); });
   grCalc.rows.forEach(function(x){
@@ -1499,10 +1516,10 @@ function grDaily(){
       if(by[v]){ by[v][d]++; total[d]++; }
       if(v === 'ЛД' || v === 'ЗД' || v === 'П' || (v && ex.morning.indexOf(v) >= 0)) morning[d]++;
       if(v === 'ЛД' || v === 'ЗД' || v === 'В' || v === 'М' || (v && ex.evening.indexOf(v) >= 0)) evening[d]++;
-      if(grIsWork(v) || GrafikEngine.isHours(v)){ var k = p || 'без позиция'; (pos[k] = pos[k] || zero())[d]++; }
+      if(grIsWork(v) || GrafikEngine.isHours(v)){ var k = grp[p] || p || 'без позиция'; (pos[k] = pos[k] || zero())[d]++; }
     }
   });
-  var posOrder = GR_DAILY_POSITIONS.filter(function(k){ return pos[k]; }).concat(Object.keys(pos).filter(function(k){ return GR_DAILY_POSITIONS.indexOf(k) < 0; }));
+  var posOrder = order.filter(function(k){ return pos[k]; }).concat(Object.keys(pos).filter(function(k){ return order.indexOf(k) < 0; }));
   return { by: by, letters: letters, total: total, morning: morning, evening: evening, pos: pos, posOrder: posOrder, extraMorning: ex.morning, extraEvening: ex.evening };
 }
 /* Подсказка как да се стигне нормата (11.11.2026): само при разлика, само предложение — не се
@@ -3253,7 +3270,7 @@ function grStaffOpen(id){
     f('Име в графика *', inp('gr-sf-short', s.short_name)) +
     f('Три имена (по документ) *', inp('gr-sf-full', s.full_name)) +
     f('Длъжност по договор', inp('gr-sf-title', s.contract_title)) +
-    f('Позиция в графика', '<select id="gr-sf-pos" style="width:100%;"><option value=""></option>' + GR_POSITIONS.map(function(p){ return '<option' + (p === s.position ? ' selected' : '') + '>' + escVal(p) + '</option>'; }).join('') + '</select>') +
+    f('Позиция в графика', '<select id="gr-sf-pos" style="width:100%;"><option value=""></option>' + grPositions(s.position).map(function(p){ return '<option' + (p === s.position ? ' selected' : '') + '>' + escVal(p) + '</option>'; }).join('') + '</select>') +
     f('Сектор', '<select id="gr-sf-sector" style="width:100%;"><option value="">— без сектор —</option>' + grSectors().filter(function(x){ return !x.hidden || x.id === s.sector_id; }).map(function(x){
       return '<option value="' + escAttrVal(x.id) + '"' + (x.id === s.sector_id ? ' selected' : '') + '>' + escVal(x.name) + '</option>';
     }).join('') + '</select>' + (s.sector && !s.sector_id ? '<span style="font-size:11px;color:#64748b;">в бланката: ' + escVal(s.sector) + '</span>' : '')) +
@@ -3301,7 +3318,7 @@ function grStaffSecondOpen(id){
     f('Втори договор — длъжност *', '<input id="gr-sc-title" type="text" style="width:100%;">') +
     f('Втори договор — часове на ден', sel('gr-sc-h2', Math.min(8 - h1, 7) || 4)) +
     f('Име в графика за втория договор * <span style="color:#64748b;font-size:11px;">(различно от „' + escVal(s.short_name || '') + '“, напр. „' + escVal((s.short_name || 'ИВАН') + ' (каса)') + '“)</span>', '<input id="gr-sc-short" type="text" style="width:100%;">') +
-    f('Позиция в графика за втория договор', '<select id="gr-sc-pos" style="width:100%;"><option value="">— като първия —</option>' + GR_POSITIONS.map(function(p){ return '<option>' + escVal(p) + '</option>'; }).join('') + '</select>') +
+    f('Позиция в графика за втория договор', '<select id="gr-sc-pos" style="width:100%;"><option value="">— като първия —</option>' + grPositions('').map(function(p){ return '<option>' + escVal(p) + '</option>'; }).join('') + '</select>') +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-second-modal\')">Откажи</button><button class="btn btn-green" id="gr-sc-save" onclick="grStaffSecond(\'' + escAttrVal(id) + '\')">Запиши</button></div></div></div>');
 }
 function grStaffSecond(id){
@@ -3991,11 +4008,13 @@ function grAdminLoad(){
     if(grNeedsPin(me.data)){ card.innerHTML = '<div class="card-title">📆 График</div>' + grPinFormHtml('adm', me.data.pin, '🔑 Въведи ПИН-а за графика, за да видиш тази карта.'); return; }
     var full = !!me.data.can_admin;
     return Promise.all([grApi('access_list', {}), full ? grApi('admin_get', {}) : Promise.resolve({ ok: true, data: null }),
-      full ? grApi('common_sector_list', {}) : Promise.resolve({ ok: true, data: null })]).then(function(r){
+      full ? grApi('common_sector_list', {}) : Promise.resolve({ ok: true, data: null }),
+      full ? grApi('position_list', {}) : Promise.resolve({ ok: true, data: null })]).then(function(r){
       if(!r[0].ok || !r[1].ok){ card.innerHTML = '<div class="card-title">📆 График</div><div id="gr-adm-error" style="color:#dc2626;">' + escVal(grErrText(r[0].ok ? r[1] : r[0])) + '</div>'; return; }
       /* т.7: общите сектори — паднало четене не спира картата, секцията казва защо */
       grAdm = { access: r[0].data.rows || [], pins: r[0].data.pins || [], data: r[1].data, full: full,
-        sectors: r[2].ok ? r[2].data : null, sectorsErr: r[2].ok ? '' : grErrText(r[2]) };
+        sectors: r[2].ok ? r[2].data : null, sectorsErr: r[2].ok ? '' : grErrText(r[2]),
+        positions: r[3].ok ? r[3].data : null, positionsErr: r[3].ok ? '' : grErrText(r[3]) };
       grAdminRender();
     });
   });
@@ -4072,6 +4091,7 @@ var GR_AUDIT_LABEL = {
   grafik_staff_create: '👥 нов служител', grafik_staff_update: '👥 смени служител', grafik_staff_move: '👥 премести служител',
   grafik_sector_create: '🗂 нов сектор', grafik_sector_update: '🗂 смени сектор', grafik_sector_store_update: '🗂 скри / покажи сектор',
   grafik_common_sector_create: '🗂 нов общ сектор', grafik_common_sector_update: '🗂 смени общ сектор',
+  grafik_position_create: '🧑‍💼 нова длъжност', grafik_position_update: '🧑‍💼 смени длъжност', grafik_position_store: '🧑‍💼 длъжност за обект',
   grafik_admin_save: '⚙ запис в настройките', grafik_admin_delete: '⚙ махна от настройките',
   grafik_access_add: '🔐 даде достъп', grafik_access_set: '🔐 смени достъп', grafik_access_remove: '🔐 махна достъп'
 };
@@ -4149,7 +4169,89 @@ function grAdminRender(){
         '<td>' + grAdmEditBtn('grafik_extra_days', e.id) + ' <button class="btn-sm" onclick="grAdmExtraDelete(\'' + escAttrVal(e.id) + '\')">✕</button></td></tr>';
     }));
   h += grAdmSectorsHtml();
+  h += grAdmPositionsHtml();
   card.innerHTML = h;
+}
+/* Длъжности (Станислава, 03.12.2026, т.1): общият списък за „Позиция в графика“. Името на длъжност, която
+   някой има, не се сменя; изключване — само без хора; скриване за обект — само без хора там (сървърът
+   проверява същото). „В дневните сборове“ — в чий ред се брои (едно ниво). */
+function grAdmPositionsHtml(){
+  var S = grAdm.positions;
+  var h = '<div style="margin:16px 0 4px;font-weight:600;">🧑‍💼 Длъжности — общ списък за веригата <button class="btn-sm" id="gr-adm-pos-add" onclick="grAdmPositionEdit(\'\')">➕ Длъжност</button></div>';
+  if(!S) return h + '<div id="gr-adm-pos-error" style="color:#dc2626;font-size:12px;">Списъкът не се зареди: ' + escVal(grAdm.positionsErr || '—') + '</div>';
+  if(S.missing) return h + '<div id="gr-adm-pos-missing" style="color:#b45309;font-size:12px;">Списъкът още не е в базата (миграцията grafik_positions) — „Персонал“ ползва досегашните 7.</div>';
+  var P = S.positions || [], cnt = S.counts || {}, ov = S.overrides || [];
+  var nm = {}; P.forEach(function(p){ nm[p.id] = p.name; });
+  return h + '<div style="font-size:12px;color:#64748b;">„В дневните сборове“ — в чий ред под графика се брои длъжността (празно — свой ред).</div>' +
+    grAdmTable('gr-adm-positions', ['Ред', 'Длъжност', 'В дневните сборове', 'Хора', 'Скрита в', ''], P.map(function(p){
+      var by = cnt[p.name] || {}, stores = Object.keys(by).sort(function(a, b){ return a.localeCompare(b, 'bg'); });
+      var tot = stores.reduce(function(a, k){ return a + by[k]; }, 0);
+      var hid = ov.filter(function(o){ return o.position_id === p.id && o.hidden; }).map(function(o){ return o.store_name; }).sort(function(a, b){ return a.localeCompare(b, 'bg'); });
+      return '<tr id="gr-adm-pos-' + escAttrVal(p.id) + '" style="' + (p.active ? '' : 'color:#94a3b8;') + '"><td>' + escVal(String(p.sort_order)) + '</td><td>' + escVal(p.name) + (p.active ? '' : ' (изключена)') + '</td>' +
+        '<td>' + escVal(p.daily_group_id ? '→ ' + (nm[p.daily_group_id] || '?') : '') + '</td>' +
+        '<td title="' + escAttrVal(stores.map(function(k){ return k + ' ' + by[k]; }).join(', ')) + '">' + tot + '</td>' +
+        '<td style="font-size:12px;">' + escVal(hid.join(', ')) + '</td>' +
+        '<td><button class="btn-sm" onclick="grAdmPositionEdit(\'' + escAttrVal(p.id) + '\')">✏️</button></td></tr>';
+    }));
+}
+function grAdmPosList(){ return (grAdm && grAdm.positions && grAdm.positions.positions) || []; }
+function grAdmPositionEdit(id){
+  var P = grAdmPosList(), S = grAdm.positions || {};
+  var x = id ? P.filter(function(y){ return y.id === id; })[0] : null;
+  if(id && !x) return;
+  var maxOrd = P.reduce(function(a, y){ return Math.max(a, +y.sort_order || 0); }, 0);
+  x = x || { id: '', name: '', sort_order: maxOrd + 10, daily_group_id: null, active: true };
+  var groups = P.filter(function(y){ return y.active && !y.daily_group_id && y.id !== x.id; });
+  var hid = (S.overrides || []).filter(function(o){ return o.position_id === x.id && o.hidden; }).map(function(o){ return o.store_name; });
+  var stores = (S.stores || []).filter(function(n){ return hid.indexOf(n) < 0; }).sort(function(a, b){ return a.localeCompare(b, 'bg'); });
+  var old = document.getElementById('gr-adm-pos-modal');
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-adm-pos-modal"><div class="modal"><h3>' + (id ? '✏️ Длъжност' : '➕ Длъжност') + '</h3>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">Име <span style="color:#64748b;font-size:11px;">(не се сменя, ако някой я има)</span><br><input id="gr-adm-pos-name" type="text" maxlength="60" value="' + escAttrVal(x.name) + '" style="width:100%;"></label>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">Ред<br><input id="gr-adm-pos-ord" type="number" value="' + escAttrVal(String(x.sort_order)) + '" style="width:100%;"></label>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">В дневните сборове се брои в реда на<br><select id="gr-adm-pos-grp" style="width:100%;"><option value="">— свой ред —</option>' +
+      groups.map(function(g){ return '<option value="' + escAttrVal(g.id) + '"' + (g.id === x.daily_group_id ? ' selected' : '') + '>' + escVal(g.name) + '</option>'; }).join('') + '</select></label>' +
+    (id ? '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-adm-pos-active"' + (x.active ? ' checked' : '') + '> Активна <span style="color:#64748b;font-size:11px;">(изключва се само без хора)</span></label>' +
+      '<div style="margin:10px 0 4px;font-size:13px;font-weight:600;">Скрита за обект</div>' +
+      '<div id="gr-adm-pos-hidden" style="font-size:13px;">' + (hid.length ? hid.sort(function(a, b){ return a.localeCompare(b, 'bg'); }).map(function(n){
+        return '<span style="display:inline-block;margin:2px 6px 2px 0;">' + escVal(n) + ' <button class="btn-sm gr-adm-pos-unhide" onclick="grAdmPositionHide(\'' + escAttrVal(x.id) + '\',\'' + escAttrVal(n) + '\',false)" title="Върни за обекта">↺</button></span>';
+      }).join('') : '<span style="color:#94a3b8;">— никъде</span>') + '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:4px;"><select id="gr-adm-pos-store" style="flex:1;">' + stores.map(function(n){ return '<option>' + escVal(n) + '</option>'; }).join('') + '</select>' +
+      '<button class="btn-sm" id="gr-adm-pos-hide" onclick="grAdmPositionHide(\'' + escAttrVal(x.id) + '\',v(\'gr-adm-pos-store\'),true)">✕ Скрий</button></div>' : '') +
+    '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-adm-pos-modal\')">Откажи</button><button class="btn btn-green" id="gr-adm-pos-save" onclick="grAdmPositionSave(\'' + escAttrVal(id || '') + '\')">Запиши</button></div></div></div>');
+}
+function grAdmPositionSave(id){
+  var cur = id ? grAdmPosList().filter(function(y){ return y.id === id; })[0] : null;
+  var name = String(document.getElementById('gr-adm-pos-name').value || '').trim().replace(/\s+/g, ' ');
+  var ord = Math.round(+document.getElementById('gr-adm-pos-ord').value);
+  if(!name){ toast('Въведи име на длъжността.', '#dc2626'); return; }
+  if(!isFinite(ord)){ toast('Редът е число.', '#dc2626'); return; }
+  var body = { name: name, sort_order: ord, daily_group_id: v('gr-adm-pos-grp') || null };
+  if(cur){
+    body.id = id;
+    var act = document.getElementById('gr-adm-pos-active');
+    if(act) body.active = !!act.checked;
+    /* само променените полета — иначе непроменено име пак минава през проверката „някой я има“ */
+    if(body.name === cur.name) delete body.name;
+    if(body.sort_order === cur.sort_order) delete body.sort_order;
+    if(body.daily_group_id === (cur.daily_group_id || null)) delete body.daily_group_id;
+    if(body.active === cur.active) delete body.active;
+    if(Object.keys(body).length === 1){ closeModal('gr-adm-pos-modal'); return; }
+  }
+  return grApi('position_save', body).then(function(res){
+    if(!res.ok){ toast('Не е записано: ' + grErrText(res), '#dc2626'); return; }
+    closeModal('gr-adm-pos-modal');
+    toast('Длъжността „' + res.data.position.name + '“ е записана.');
+    return grAdminLoad();
+  });
+}
+function grAdmPositionHide(id, store, hidden){
+  if(!store) return;
+  return grApi('position_store', { position_id: id, store: store, hidden: !!hidden }).then(function(res){
+    if(!res.ok){ toast('Не е записано: ' + grErrText(res), '#dc2626'); return; }
+    toast(hidden ? 'Скрита за ' + store + '.' : 'Върната за ' + store + '.');
+    return grAdminLoad().then(function(){ grAdmPositionEdit(id); });
+  });
 }
 /* т.7 (03.12.2026): общият списък със сектори за веригата — всеки обект го вижда сам. Обектът може
    да скрие общ сектор и да си добави собствен („👥 Персонал“); тук се виждат скритите и броят хора

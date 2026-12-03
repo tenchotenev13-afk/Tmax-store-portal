@@ -8,7 +8,8 @@ import {
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
-  type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
+  type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
+  storePositions,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
@@ -83,6 +84,9 @@ class MemRepo implements Repo {
   ];
   sectorStore: SectorStore[] = [];
   noSectorStore = false;                 // true → таблицата я няма (стара схема): изключенията — []
+  // Длъжности (03.12.2026): null — таблицата я няма (преди миграцията grafik_positions).
+  positions: Position[] | null = null;
+  positionStore: PositionStore[] = [];
   constructor() {
     for (const s of ["Кърджали", "Кърджали", "Шумен", "Раднево"]) {
       this.staff.push({ id: nid(), store_name: s, short_name: "ЛИЦЕ " + seq, full_name: "Лице " + seq, sort_order: 0, left_on: null });
@@ -191,7 +195,35 @@ class MemRepo implements Repo {
       extraDays: (this.admin.grafik_extra_days as SetupRaw["extraDays"]).filter((e) => !e.store_name || e.store_name === store),
       sectors: this.sectors.filter((x) => x.store_name === store || x.store_name === null),
       sectorStore: this.noSectorStore ? [] : this.sectorStore.filter((x) => x.store_name === store),
+      positions: this.positions ? this.positions.map((p) => ({ ...p })) : null,
+      positionStore: this.positionStore.filter((x) => x.store_name === store),
     };
+  }
+  async listPositions() { return this.positions ? this.positions.map((p) => ({ ...p })) : null; }
+  async insertPosition(f: Record<string, unknown>) {
+    if (!this.positions) throw new HttpError(500, "db_error", "no table");
+    if (this.positions.some((x) => x.name.trim().toLowerCase() === String(f.name).trim().toLowerCase())) throw new HttpError(400, "db_constraint", "duplicate key");
+    const x: Position = { id: nid(), name: f.name as string, sort_order: (f.sort_order as number) ?? 500, daily_group_id: (f.daily_group_id as string | null) ?? null, active: true };
+    this.positions.push(x); return { ...x };
+  }
+  async updatePosition(id: string, f: Record<string, unknown>) {
+    const x = (this.positions || []).filter((p) => p.id === id)[0]; if (!x) return null;
+    for (const k of ["name", "sort_order", "daily_group_id", "active"] as const) if (f[k] !== undefined) (x as Record<string, unknown>)[k] = f[k];
+    return { ...x };
+  }
+  async listPositionStore(store?: string) { return this.positionStore.filter((x) => store === undefined || x.store_name === store).map((x) => ({ ...x })); }
+  async upsertPositionStore(f: Record<string, unknown>) {
+    let x = this.positionStore.filter((o) => o.position_id === f.position_id && o.store_name === f.store_name)[0];
+    if (!x) { x = { position_id: f.position_id as string, store_name: f.store_name as string, hidden: false }; this.positionStore.push(x); }
+    x.hidden = f.hidden as boolean; return { ...x };
+  }
+  async positionStaffCounts(today: string) {
+    const out: Record<string, Record<string, number>> = {};
+    this.staff.forEach((x) => {
+      if (typeof x.position !== "string" || (typeof x.left_on === "string" && x.left_on < today)) return;
+      const m = out[x.position] || (out[x.position] = {}); m[x.store_name] = (m[x.store_name] || 0) + 1;
+    });
+    return out;
   }
   async getSector(id: string) { return this.sectors.filter((x) => x.id === id)[0] || null; }
   async updateSector(id: string, f: Record<string, unknown>) { const x = this.sectors.filter((s) => s.id === id)[0]; if (!x) return null; Object.assign(x, f); return x; }
@@ -892,6 +924,7 @@ Deno.test("view: всички обекти и черновите, персона
     ["sector_save", { store: "Кърджали", name: "Нов сектор" }],
     ["sector_update", { store: "Кърджали", id: sec, track_coverage: false }],
     ["common_sector_save", { name: "Нов общ" }],
+    ["position_save", { name: "Нова длъжност" }],
     ["admin_get", {}], ["admin_save", { table: "companies", fields: { name: "X" } }], ["admin_delete", { table: "grafik_extra_days", id: sid }],
     ["access_list", {}], ["access_add", { role: "edit", email: "x@temax.bg" }], ["access_set", { id: r.access[0].id, role: "edit" }], ["access_remove", { id: r.access[0].id }],
   ];
@@ -1092,6 +1125,114 @@ function withCommon(r: MemRepo) {
   );
   return r;
 }
+
+// ── Г (Станислава т.1, 03.12.2026): длъжности — общ списък ─────────────────────────────
+const PID = (n: number) => "9f000000-0000-4000-8000-0000000000" + String(n).padStart(2, "0");
+function withPositions(r: MemRepo) {
+  r.positions = [
+    { id: PID(1), name: "Продавач", sort_order: 10, daily_group_id: null, active: true },
+    { id: PID(2), name: "Ръководител", sort_order: 20, daily_group_id: null, active: true },
+    { id: PID(3), name: "Склад", sort_order: 30, daily_group_id: null, active: true },
+    { id: PID(4), name: "Управител", sort_order: 80, daily_group_id: PID(2), active: true },
+    { id: PID(5), name: "Мотокарист", sort_order: 110, daily_group_id: PID(3), active: true },
+    { id: PID(6), name: "Хигиенист", sort_order: 130, daily_group_id: null, active: true },
+    { id: PID(7), name: "Стара", sort_order: 900, daily_group_id: null, active: false },
+  ];
+  return r;
+}
+
+Deno.test("Г storePositions: ред, група по име, скрита / изключена — hidden", () => {
+  const r = withPositions(new MemRepo());
+  const out = storePositions(r.positions!, [{ position_id: PID(6), store_name: "Кърджали", hidden: true }]);
+  eq(out.map((p) => [p.name, p.daily_group, p.hidden]), [
+    ["Продавач", null, false], ["Ръководител", null, false], ["Склад", null, false], ["Управител", "Ръководител", false],
+    ["Мотокарист", "Склад", false], ["Хигиенист", null, true], ["Стара", null, true],
+  ], "списъкът на магазина");
+  eq(out[6].inactive, true, "изключената — с inactive");
+});
+
+Deno.test("Г setup: positions — null без таблицата; със списъка — изключенията само на магазина", async () => {
+  const r = new MemRepo();
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2026-12-01", "2026-12-31").positions, null, "преди миграцията — null (екранът ползва твърдия списък)");
+  withPositions(r);
+  r.positionStore.push({ position_id: PID(6), store_name: "Шумен", hidden: true });
+  const k = resolveSetup(await r.setupRaw("Кърджали"), "2026-12-01", "2026-12-31").positions!;
+  const sh = resolveSetup(await r.setupRaw("Шумен"), "2026-12-01", "2026-12-31").positions!;
+  eq([k.filter((p) => p.name === "Хигиенист")[0].hidden, sh.filter((p) => p.name === "Хигиенист")[0].hidden], [false, true], "скрита само в Шумен");
+});
+
+Deno.test("Г staff_save: длъжност от списъка — да; непозната / изключена / скрита — не; заварената минава", async () => {
+  const r = new MemRepo();
+  const sid = kStaff(r)[0];
+  const save = async (position: unknown, id: string | null = sid) =>
+    (await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", ...(id ? { id } : {}), fields: id ? { position } : { short_name: "НОВ" + Math.random(), full_name: "Нов", position } })).body;
+  eq((await save("Каквото и да е")).ok, true, "без таблицата — без проверка (както досега)");
+  withPositions(r);
+  eq((await save(" Управител ")).staff.position, "Управител", "от списъка, с изчистени интервали");
+  eq((await save("Шеф")).message, "Длъжност „Шеф“ няма в списъка (Администрация → „📆 График“ → длъжности).", "непозната");
+  eq((await save("Стара")).message, "Длъжност „Стара“ е изключена.", "изключена");
+  r.positionStore.push({ position_id: PID(6), store_name: "Кърджали", hidden: true });
+  eq((await save("Хигиенист")).message, "Длъжност „Хигиенист“ е скрита за този магазин.", "скрита за магазина");
+  eq((await save("Хигиенист", null)).message, "Длъжност „Хигиенист“ е скрита за този магазин.", "нов човек — скрита → отказ");
+  r.staff.filter((s) => s.id === sid)[0].position = "Стара";
+  eq((await save("Стара")).ok, true, "заварена (изключена) длъжност — непроменен запис минава");
+  eq((await save("")).ok, true, "празно — без проверка");
+});
+
+Deno.test("Г staff_move: длъжността минава с човека, освен ако е скрита в новия обект или изключена", async () => {
+  const move = async (position: string | null, store = "Шумен") => {
+    const r = withPositions(new MemRepo());
+    r.positionStore.push({ position_id: PID(6), store_name: "Шумен", hidden: true });
+    const sid = kStaff(r)[0];
+    r.staff.filter((s) => s.id === sid)[0].position = position;
+    const x = await call(r, U.admin, { action: "staff_move", id: sid, to_store: store, date: "2026-12-01" });
+    return x.body.staff ? (x.body.staff.position ?? null) : "ГРЕШКА " + JSON.stringify(x.body);
+  };
+  eq(await move("Управител"), "Управител", "видима в новия обект — минава");
+  eq(await move("Хигиенист"), null, "скрита в Шумен — без длъжност");
+  eq(await move("Хигиенист", "Раднево"), "Хигиенист", "скрита само в Шумен — в Раднево минава");
+  eq(await move("Стара"), null, "изключена — без длъжност");
+  const r0 = new MemRepo(); const s0 = kStaff(r0)[0];
+  r0.staff.filter((s) => s.id === s0)[0].position = "Каквато и да е";
+  eq((await call(r0, U.admin, { action: "staff_move", id: s0, to_store: "Шумен", date: "2026-12-01" })).body.staff.position, "Каквато и да е", "без списъка (преди миграцията) — както досега");
+});
+
+Deno.test("Г position_list / position_save / position_store: само admin; правилата за име, група, изключване", async () => {
+  const r = new MemRepo();
+  eq((await call(r, U.admin, { action: "position_list" })).body.missing, true, "без таблицата — missing");
+  eq((await call(r, U.admin, { action: "position_save", name: "X" })).status, 409, "запис без таблицата — 409 not_ready");
+  withPositions(r);
+  for (const who of [U.mgrK, U.trz, U.regSh]) {
+    eq((await call(r, who, { action: "position_list" })).status, 403, "списък — само admin (" + who.email + ")");
+    eq((await call(r, who, { action: "position_save", name: "Нова" })).status, 403, "запис — само admin");
+    eq((await call(r, who, { action: "position_store", position_id: PID(6), store: "Кърджали", hidden: true })).status, 403, "изключение — само admin");
+  }
+  const sid = kStaff(r)[0];
+  r.staff.filter((s) => s.id === sid)[0].position = "Управител";
+  const ls = (await call(r, U.admin, { action: "position_list" })).body;
+  eq([ls.missing, ls.positions.length, ls.counts["Управител"]], [false, 7, { "Кърджали": 1 }], "списък + хората по магазин");
+  const save = async (b: Record<string, unknown>) => (await call(r, U.admin, { action: "position_save", ...b })).body;
+  const nw = await save({ name: "Гл. касиер", sort_order: 120, daily_group_id: PID(1) });
+  eq([nw.position.name, nw.position.daily_group_id], ["Гл. касиер", PID(1)], "нова с група");
+  eq((await save({ name: " гл.  касиер " })).message, "Длъжност „гл. касиер“ вече има.", "дубликат (главни/малки, интервали)");
+  eq((await save({ id: PID(4), name: "Директор" })).message, "„Управител“ я имат 1 души — името не се сменя (изключи я и добави нова).", "име в употреба — не се сменя");
+  eq((await save({ id: PID(4), active: false })).message, "„Управител“ я имат хора (Кърджали 1) — първо им смени длъжността.", "изключване с хора — не");
+  eq((await save({ id: PID(6), daily_group_id: PID(4) })).message, "„Управител“ сама се брои в друг ред — избери длъжност без група.", "едно ниво");
+  eq((await save({ id: PID(2), daily_group_id: PID(1) })).message, "В реда на „Ръководител“ се броят други длъжности — тя не може да има своя група.", "групата не получава група");
+  eq((await save({ id: PID(6), daily_group_id: PID(6) })).message, "Длъжността не е група на себе си.", "не на себе си");
+  eq((await save({ id: PID(6), daily_group_id: PID(7) })).message, "Групата е активна длъжност от списъка.", "изключена група — не");
+  eq((await save({ id: PID(6), name: "Чистач", sort_order: 135 })).position.name, "Чистач", "без хора — името се сменя");
+  eq((await save({ id: PID(6), active: false })).position.active, false, "без хора — изключва се");
+  eq((await save({ id: PID(2), active: false })).message, "В реда на „Ръководител“ се броят други длъжности — първо им смени групата.", "изключване на група — не");
+  // изключение по магазин
+  const hide = async (pid: string, store: string, hidden: boolean) => (await call(r, U.admin, { action: "position_store", position_id: pid, store, hidden })).body;
+  eq((await hide(PID(4), "Кърджали", true)).message, "В Кърджали „Управител“ я имат 1 души — първо им смени длъжността.", "скриване с хора там — не");
+  eq((await hide(PID(4), "Шумен", true)).override, { position_id: PID(4), store_name: "Шумен", hidden: true }, "скриване без хора");
+  eq((await hide(PID(4), "Шумен", false)).override.hidden, false, "връщане");
+  eq((await hide(PID(4), "Няма такъв", true)).message, "Няма такъв обект: „Няма такъв“.", "непознат обект");
+  const ev = r.audits.map((a) => a.event).filter((e) => e.indexOf("grafik_position") === 0);
+  eq([ev.indexOf("grafik_position_create") >= 0, ev.indexOf("grafik_position_update") >= 0, ev.indexOf("grafik_position_store") >= 0], [true, true, true], "одит");
+});
 
 Deno.test("т.7 setup: общите + собствените, без неактивните; изключението на магазина — само при него", async () => {
   const r = withCommon(new MemRepo());

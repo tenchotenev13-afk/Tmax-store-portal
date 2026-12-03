@@ -59,9 +59,10 @@ try {
   check(!!a.id && b.hours_per_day == 4, "insertStaff ×2");
 
   let constraint = "";
-  try { await repo.insertStaff({ store_name: STORE, short_name: MARK, full_name: MARK, position: "Невалидна" }); }
+  // CHECK-ът по position падна с grafik_positions (03.12.2026) — длъжността проверява grafik-api; тук — hours_per_day.
+  try { await repo.insertStaff({ store_name: STORE, short_name: MARK, full_name: MARK, hours_per_day: 9 }); }
   catch (e) { constraint = (e as { reason?: string }).reason || "друго"; }
-  check(constraint === "db_constraint", "CHECK по position → HttpError db_constraint", constraint);
+  check(constraint === "db_constraint", "CHECK по hours_per_day → HttpError db_constraint", constraint);
 
   const upd = await repo.updateStaff(a.id, { note: "бележка", updated_by: "repo.live-test" });
   check(!!upd && upd.note === "бележка", "updateStaff");
