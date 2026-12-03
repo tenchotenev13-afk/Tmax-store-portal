@@ -1,0 +1,6 @@
+# 03.12 — grafik-sektori
+
+- Т.7 общ списък със сектори (решения на Тенчо 03.12: Р1 „Главен счетоводител“ → Управление; „Началник склад“ → Снабдител; Р2 сборните остават собствени; Р3 19 общи без корекции; Р4 ✗ Управление / Хигиена / Шофьор, изключение Кърджали — Машинки ✗).
+- Схема: `grafik-sectors-common-schema.sql` (+ `-down.sql`, `-dryrun.sql`) — `grafik_sectors.store_name` NULL = общ, `merged_into`; нови `grafik_sector_store` (изключение: hidden / track_coverage) и `grafik_sector_merge` (кой човек от кой сектор). Сухият тест 03.12 срещу живата база — СУХ ТЕСТ ОК: 19 общи, 6 собствени (сборните), 129 души преместени и сверени по човек, rollback — 0 разлики. МИГРАЦИЯТА ОЩЕ НЕ Е ПРИЛОЖЕНА.
+- grafik-api (чете и двете схеми): setup — общите + собствените с `common` / `hidden` / ефективно `track_coverage`; staff_save — скрит общ само непроменен; staff_move — общият сектор минава; sector_save — име на общ → 409; sector_update за общ → изключение за магазина (hidden — не и с ненапуснали хора); нови common_sector_list / common_sector_save (admin). Без таблицата grafik_sector_store (PGRST205 / 42P01) → без изключения. ОЩЕ НЕ Е ДЕПЛОЙНАТ.
+- Тест: `handler.test.ts` (deno) — 144/144, 7 нови за т.7; `deno check` чист (поправен и заварен липсващ import на SetupRaw в repo.ts).

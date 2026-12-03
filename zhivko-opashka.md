@@ -23,6 +23,12 @@
 - 03.12 · kasa_storno.client_order_num — text, NULL, без default
 - 03.12 · kasa_storno.complaint_no — text, NULL, без default
 
+(grafik-sectors-common-schema.sql — миграция grafik_sectors_common, ОЩЕ НЕ Е ПРИЛОЖЕНА, т.7 общ списък със сектори; „Работен график“ не е в огледалото — редовете са само за записа)
+- 03.12 · grafik_sectors.store_name — става NULL (NULL — общ сектор за веригата)
+- 03.12 · grafik_sectors.merged_into — uuid, NULL, без default (→ grafik_sectors.id; слят в общия сектор)
+- 03.12 · нова таблица grafik_sector_store — sector_id uuid NOT NULL (→ grafik_sectors.id), store_name text NOT NULL, hidden boolean NOT NULL default false, track_coverage boolean NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL; PK (sector_id, store_name)
+- 03.12 · нова таблица grafik_sector_merge — staff_id uuid NOT NULL (→ grafik_staff.id), old_sector_id uuid NOT NULL (→ grafik_sectors.id), new_sector_id uuid NOT NULL (→ grafik_sectors.id), merged_at timestamptz NOT NULL default now(); PK (staff_id, old_sector_id)
+
 ## Изпратено 02.12.2026
 
 Редовете за Работния график (grafik_*) не са в писмото — графикът не е в огледалото; остават само за записа. Касата и mirror_reader — потвърдено от Живко на 27.11 (93 таблици, 0 грешки).

@@ -87,10 +87,15 @@ export type SetupRaw = {
     flex?: boolean | null; in_hint?: boolean | null })[];
   extraDays: { day: string; store_name: string | null; note: string | null }[];
   sectors?: Sector[];
+  // Т.7 (03.12.2026): изключенията на магазина за ОБЩИТЕ сектори (grafik_sector_store); без таблицата — [].
+  sectorStore?: SectorStore[];
   // Празнични смени по дата (01.12.2026, app_settings.grafik_day_codes): работна буква на този ден → кодът.
   dayCodes?: { day: string; code: string }[];
 };
-export type Sector = { id: string; store_name: string; name: string; sort_order: number; active: boolean; track_coverage?: boolean };
+// Т.7 (03.12.2026): store_name NULL → общ сектор за веригата (поддържа admin); иначе — собствен на магазина.
+export type Sector = { id: string; store_name: string | null; name: string; sort_order: number; active: boolean; track_coverage?: boolean };
+// Изключение за общ сектор в магазин: hidden — скрит за магазина; track_coverage NULL → общото.
+export type SectorStore = { sector_id: string; store_name: string; hidden: boolean; track_coverage: boolean | null };
 export type AdminTable = "companies" | "grafik_company_terms" | "grafik_store_company" | "grafik_extra_days" | "grafik_letter_map" | "grafik_vtr_codes";
 
 export interface Repo {
@@ -135,6 +140,15 @@ export interface Repo {
   getSector(id: string): Promise<Sector | null>;
   insertSector(fields: Record<string, unknown>): Promise<Sector>;
   updateSector(id: string, fields: Record<string, unknown>): Promise<Sector | null>;
+  // Т.7: общите сектори (store_name NULL), вкл. неактивните; без миграцията — [].
+  listCommonSectors(): Promise<Sector[]>;
+  // Т.7: собствените АКТИВНИ сектори на всички магазини — за проверка на имената при общ сектор.
+  listOwnSectors(): Promise<Sector[]>;
+  // Т.7: изключенията — на един магазин (store) или всички; без таблицата (стара схема) — [].
+  listSectorStore(store?: string): Promise<SectorStore[]>;
+  upsertSectorStore(fields: Record<string, unknown>): Promise<SectorStore>;
+  // Т.7: кой сектор в кой магазин колко НЕНАПУСНАЛИ души има (left_on NULL или ≥ today).
+  sectorStaffCounts(today: string): Promise<Record<string, Record<string, number>>>;
   adminList(table: AdminTable): Promise<unknown[]>;
   adminInsert(table: AdminTable, fields: Record<string, unknown>): Promise<unknown>;
   adminUpdate(table: AdminTable, id: string, fields: Record<string, unknown>): Promise<unknown | null>;
@@ -275,11 +289,25 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     // иначе буквата се превежда по сезона, както досега (решение 01.12.2026, т.2).
     day_codes: vtr ? (raw.dayCodes || []).filter((d) => d.day >= start && d.day <= end &&
       raw.codes.some((c) => c.vtr_id === vtr && c.code === d.code && validAt(c, start))).map((d) => ({ day: d.day, code: d.code })) : [],
-    sectors: (raw.sectors || []).filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "bg"))
-      .map((x) => ({ id: x.id, name: x.name, sort_order: x.sort_order, track_coverage: x.track_coverage !== false })),
+    sectors: storeSectors(raw.sectors || [], raw.sectorStore || []),
     missing,
   };
 }
+
+// Т.7 (03.12.2026): секторите на магазина = общите (store_name NULL) + собствените, само активните.
+// Общият носи изключението на магазина: hidden (остава в списъка, за да се чете името на заварен ред —
+// екранът не го предлага) и track_coverage (NULL → общото). repo.setupRaw вече е махнал чуждите магазини.
+export function storeSectors(secs: Sector[], ov: SectorStore[]) {
+  const by: Record<string, SectorStore> = {}; ov.forEach((o) => { by[o.sector_id] = o; });
+  return secs.filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "bg"))
+    .map((x) => {
+      const common = x.store_name === null, o = common ? by[x.id] : undefined;
+      const tc = o && typeof o.track_coverage === "boolean" ? o.track_coverage : x.track_coverage !== false;
+      return { id: x.id, name: x.name, sort_order: x.sort_order, track_coverage: tc, common, hidden: !!(o && o.hidden) };
+    });
+}
+const sectorKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
+const sectorName = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
 
 // Буква → код за месеца (т.4, 02.12.2026): общите редове + редовете на магазина (repo.setupRaw вече е махнал
 // чуждите магазини). Магазинният ред бие общия за същата буква × вид ден × договор — само докато е валиден.
@@ -334,10 +362,16 @@ function isObj(v: unknown): v is Record<string, unknown> {
 export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note", "maternity_from", "maternity_to", "not_in_store_hours"] as const;
 
 // Секторът трябва да е от същия магазин и активен.
-async function checkSector(repo: Repo, v: unknown, store: string): Promise<void> {
+// Секторът е собствен на магазина или общ, който не е скрит при него (т.7). Скрит общ се приема само
+// непроменен — човекът вече е в него (curId — сегашният sector_id на реда; нов ред — null).
+async function checkSector(repo: Repo, v: unknown, store: string, curId: string | null = null): Promise<void> {
   if (v === undefined || v === null) return;
   const sec = await repo.getSector(uuid(v, "sector_id"));
-  if (!sec || sec.store_name !== store || !sec.active) throw new HttpError(400, "bad_request", "Секторът не е от този магазин.");
+  if (!sec || !sec.active || (sec.store_name !== null && sec.store_name !== store)) throw new HttpError(400, "bad_request", "Секторът не е от този магазин.");
+  if (sec.store_name === null && sec.id !== curId) {
+    const o = (await repo.listSectorStore(store)).filter((x) => x.sector_id === sec.id)[0];
+    if (o && o.hidden) throw new HttpError(400, "bad_request", "Секторът „" + sec.name + "“ е скрит за този магазин.");
+  }
 }
 export const ADMIN_FIELDS: Record<AdminTable, readonly string[]> = {
   companies: ["name", "eik", "mol", "addr"],
@@ -1305,7 +1339,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     case "staff_save": {
       const store = await needStore(repo, acc, b.store, "edit");
       const fields = pick(b.fields, STAFF_FIELDS);
-      await checkSector(repo, fields.sector_id, store);
+      if (fields.sector_id !== undefined && fields.sector_id !== null) {
+        const cs = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
+        await checkSector(repo, fields.sector_id, store, cs && typeof cs.sector_id === "string" ? cs.sector_id : null);
+      }
       // Т.6: отметката слага / маха САМО admin (canAdmin). Другите може да я пратят само непроменена
       // (формулярът я носи) — тогава отпада от записа; промяна → 403.
       if ("not_in_store_hours" in fields) {
@@ -1422,7 +1459,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const leftOn = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
       await repo.updateStaff(id, { left_on: leftOn, updated_by: acc.email, updated_at: new Date().toISOString() });
       const copy: Record<string, unknown> = {};
-      for (const k of STAFF_FIELDS) if (k !== "left_on" && k !== "hired_on" && k !== "sector_id" && cur[k] !== undefined) copy[k] = cur[k];   // секторът е на стария магазин
+      for (const k of STAFF_FIELDS) if (k !== "left_on" && k !== "hired_on" && k !== "sector_id" && cur[k] !== undefined) copy[k] = cur[k];   // собственият сектор е на стария магазин
+      // Т.7: общ сектор минава с човека, ако не е скрит в новия обект.
+      if (typeof cur.sector_id === "string") {
+        const sec = await repo.getSector(cur.sector_id);
+        if (sec && sec.active && sec.store_name === null &&
+            !(await repo.listSectorStore(to)).some((o) => o.sector_id === sec.id && o.hidden)) copy.sector_id = sec.id;
+      }
       const s = await repo.insertStaff({ ...copy, store_name: to, hired_on: b.date, prev_staff_id: id, created_by: acc.email, updated_by: acc.email });
       await audit(repo, acc, "grafik_staff_move", to, { from_id: id, from_store: cur.store_name, to_id: s.id, date: b.date });
       return { staff: s };
@@ -1827,11 +1870,14 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     }
 
     case "sector_save": {
-      // Нов сектор в списъка на магазина — admin или регионалният за своя обект.
+      // Нов СОБСТВЕН сектор на магазина — admin или регионалният за своя обект. Т.7: име на общ сектор → 409
+      // (общият вече се вижда в магазина; скрит ли е — „Покажи“ в „👥 Персонал“).
       const store = await needStore(repo, acc, b.store, "edit");
       if (acc.kind !== "admin" && acc.kind !== "regional") throw new HttpError(403, "forbidden", "Сектор добавят регионалният и admin.");
-      const name = typeof b.name === "string" ? b.name.trim().replace(/\s+/g, " ") : "";
+      const name = sectorName(b.name);
       if (!name || name.length > 60) throw new HttpError(400, "bad_request", "Име на сектора: от 1 до 60 знака.");
+      const com = (await repo.listCommonSectors()).filter((x) => x.active && sectorKey(x.name) === sectorKey(name))[0];
+      if (com) throw new HttpError(409, "duplicate", "„" + com.name + "“ е в общия списък със сектори — ползвай него.");
       const sort = typeof b.sort_order === "number" && isFinite(b.sort_order) ? Math.round(b.sort_order) : 500;
       let sec: Sector;
       try { sec = await repo.insertSector({ store_name: store, name, sort_order: sort, created_by: acc.email }); }
@@ -1845,17 +1891,92 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
 
     case "sector_update": {
       // „Следи покритието“ (24.11.2026): сектор без отметка не се брои в „Сектори без човек“ и в
-      // червените колони на графика. Сменя го admin или регионалният за своя обект — само това поле.
+      // червените колони на графика. Сменя го admin или регионалният за своя обект.
+      // Т.7 (03.12.2026): за ОБЩ сектор записът е изключение за магазина (grafik_sector_store):
+      // track_coverage true / false / null (null → общото) и hidden (скрит за магазина — не и докато в
+      // него има ненапуснали хора). Собственият сектор — само track_coverage, в самия ред.
       const store = await needStore(repo, acc, b.store, "edit");
       if (acc.kind !== "admin" && acc.kind !== "regional") throw new HttpError(403, "forbidden", "Сектора сменят регионалният и admin.");
       const id = uuid(b.id, "id");
-      if (typeof b.track_coverage !== "boolean") throw new HttpError(400, "bad_request", "track_coverage е true или false.");
+      const hasTc = b.track_coverage !== undefined, hasHid = b.hidden !== undefined;
+      if (!hasTc && !hasHid) throw new HttpError(400, "bad_request", "track_coverage е true или false.");
+      if (hasHid && typeof b.hidden !== "boolean") throw new HttpError(400, "bad_request", "hidden е true или false.");
       const cur = await repo.getSector(id);
-      if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Секторът не е намерен в този магазин.");
-      const was = cur.track_coverage !== false;   // преди записа — getSector може да върне същия обект
-      const sec = await repo.updateSector(id, { track_coverage: b.track_coverage });
-      if (!sec) throw new HttpError(404, "not_found", "Секторът не е намерен в този магазин.");
-      await audit(repo, acc, "grafik_sector_update", store, { id, name: cur.name, track_coverage: b.track_coverage, was });
+      if (!cur || (cur.store_name !== store && !(cur.store_name === null && cur.active))) throw new HttpError(404, "not_found", "Секторът не е намерен в този магазин.");
+      if (cur.store_name === store) {
+        if (typeof b.track_coverage !== "boolean") throw new HttpError(400, "bad_request", "track_coverage е true или false.");
+        if (hasHid) throw new HttpError(400, "bad_request", "Собствен сектор не се скрива.");
+        const was = cur.track_coverage !== false;   // преди записа — getSector може да върне същия обект
+        const sec = await repo.updateSector(id, { track_coverage: b.track_coverage });
+        if (!sec) throw new HttpError(404, "not_found", "Секторът не е намерен в този магазин.");
+        await audit(repo, acc, "grafik_sector_update", store, { id, name: cur.name, track_coverage: b.track_coverage, was });
+        return { sector: sec };
+      }
+      if (hasTc && b.track_coverage !== null && typeof b.track_coverage !== "boolean") throw new HttpError(400, "bad_request", "track_coverage е true, false или null (общото).");
+      const prev = (await repo.listSectorStore(store)).filter((o) => o.sector_id === id)[0] || null;
+      const was = { hidden: !!(prev && prev.hidden), track_coverage: prev ? prev.track_coverage : null };
+      const next = { hidden: hasHid ? b.hidden as boolean : was.hidden, track_coverage: hasTc ? b.track_coverage as boolean | null : was.track_coverage };
+      if (next.hidden && !was.hidden) {
+        const n = ((await repo.sectorStaffCounts(sofiaToday(nowS)))[id] || {})[store] || 0;
+        if (n > 0) throw new HttpError(409, "in_use", "В „" + cur.name + "“ има " + n + (n === 1 ? " човек" : " души") + " — първо ги премести в друг сектор.");
+      }
+      const o = await repo.upsertSectorStore({ sector_id: id, store_name: store, hidden: next.hidden, track_coverage: next.track_coverage,
+        updated_by: acc.email, updated_at: new Date().toISOString() });
+      await audit(repo, acc, "grafik_sector_store_update", store, { id, name: cur.name, ...next, was });
+      return { sector: storeSectors([cur], [o])[0] };
+    }
+
+    case "common_sector_list": {
+      // Т.7: общият списък за веригата — admin. Носи и колко ненапуснали има всеки сектор по магазин,
+      // и изключенията (скрит / покритие) на всички магазини.
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const secs = (await repo.listCommonSectors()).sort((x, y) => x.sort_order - y.sort_order || x.name.localeCompare(y.name, "bg"));
+      return { sectors: secs, counts: await repo.sectorStaffCounts(sofiaToday(nowS)), overrides: await repo.listSectorStore() };
+    }
+
+    case "common_sector_save": {
+      // Т.7: нов общ сектор (без id) или промяна (id): name, sort_order, track_coverage, active — само admin.
+      // Изключване (active false) — не и докато някъде в него има ненапуснали хора.
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const f: Record<string, unknown> = {};
+      if (b.name !== undefined) {
+        const name = sectorName(b.name);
+        if (!name || name.length > 60) throw new HttpError(400, "bad_request", "Име на сектора: от 1 до 60 знака.");
+        f.name = name;
+      }
+      if (b.sort_order !== undefined) {
+        if (typeof b.sort_order !== "number" || !isFinite(b.sort_order)) throw new HttpError(400, "bad_request", "Редът е число.");
+        f.sort_order = Math.round(b.sort_order);
+      }
+      for (const k of ["track_coverage", "active"]) if (b[k] !== undefined) {
+        if (typeof b[k] !== "boolean") throw new HttpError(400, "bad_request", k + " е true или false.");
+        f[k] = b[k];
+      }
+      const isNew = b.id === undefined || b.id === null;
+      const cur = isNew ? null : await repo.getSector(uuid(b.id, "id"));
+      if (!isNew && (!cur || cur.store_name !== null)) throw new HttpError(404, "not_found", "Общият сектор не е намерен.");
+      if (isNew && !f.name) throw new HttpError(400, "bad_request", "Име на сектора: от 1 до 60 знака.");
+      if (!isNew && !Object.keys(f).length) throw new HttpError(400, "bad_request", "Няма какво да се промени.");
+      if (typeof f.name === "string") {
+        const own = (await repo.listOwnSectors()).filter((x) => x.active && sectorKey(x.name) === sectorKey(f.name as string)).map((x) => x.store_name);
+        if (own.length) throw new HttpError(409, "duplicate", "„" + f.name + "“ е собствен сектор в " + own.join(", ") + " — двата щяха да се видят един до друг.");
+      }
+      if (cur && f.active === false && cur.active) {
+        const by = (await repo.sectorStaffCounts(sofiaToday(nowS)))[cur.id] || {};
+        const used = Object.keys(by).filter((k) => by[k] > 0).sort((x, y) => x.localeCompare(y, "bg"));
+        if (used.length) throw new HttpError(409, "in_use", "В „" + cur.name + "“ има хора (" + used.map((k) => k + " " + by[k]).join(", ") + ") — първо ги премести.");
+      }
+      let sec: Sector | null;
+      try {
+        sec = isNew ? await repo.insertSector({ store_name: null, name: f.name, sort_order: f.sort_order ?? 500, track_coverage: f.track_coverage ?? true, created_by: acc.email })
+          : await repo.updateSector(cur!.id, f);
+      } catch (e) {
+        if (e instanceof HttpError && e.reason === "db_constraint") throw new HttpError(409, "duplicate", "Общ сектор „" + f.name + "“ вече има.");
+        throw e;
+      }
+      if (!sec) throw new HttpError(404, "not_found", "Общият сектор не е намерен.");
+      await audit(repo, acc, isNew ? "grafik_common_sector_create" : "grafik_common_sector_update", null,
+        { id: sec.id, name: sec.name, fields: f, was: cur ? { name: cur.name, sort_order: cur.sort_order, track_coverage: cur.track_coverage !== false, active: cur.active } : null });
       return { sector: sec };
     }
 

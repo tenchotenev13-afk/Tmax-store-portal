@@ -7,7 +7,7 @@ import {
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark,
-  type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type RowStat, type AccessRow, type ChangeRow,
+  type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
@@ -81,6 +81,8 @@ class MemRepo implements Repo {
     { id: "5ec00000-0000-4000-8000-000000000003", store_name: "Кърджали", name: "Стар", sort_order: 5, active: false },
     { id: "5ec00000-0000-4000-8000-000000000004", store_name: "Шумен", name: "Каса", sort_order: 10, active: true },
   ];
+  sectorStore: SectorStore[] = [];
+  noSectorStore = false;                 // true → таблицата я няма (стара схема): изключенията — []
   constructor() {
     for (const s of ["Кърджали", "Кърджали", "Шумен", "Раднево"]) {
       this.staff.push({ id: nid(), store_name: s, short_name: "ЛИЦЕ " + seq, full_name: "Лице " + seq, sort_order: 0, left_on: null });
@@ -182,16 +184,34 @@ class MemRepo implements Repo {
       ],
       letterMap: (this.admin.grafik_letter_map as SetupRaw["letterMap"]).filter((l) => !l.store_name || l.store_name === store),
       extraDays: (this.admin.grafik_extra_days as SetupRaw["extraDays"]).filter((e) => !e.store_name || e.store_name === store),
-      sectors: this.sectors.filter((x) => x.store_name === store),
+      sectors: this.sectors.filter((x) => x.store_name === store || x.store_name === null),
+      sectorStore: this.noSectorStore ? [] : this.sectorStore.filter((x) => x.store_name === store),
     };
   }
   async getSector(id: string) { return this.sectors.filter((x) => x.id === id)[0] || null; }
   async updateSector(id: string, f: Record<string, unknown>) { const x = this.sectors.filter((s) => s.id === id)[0]; if (!x) return null; Object.assign(x, f); return x; }
   async insertSector(f: Record<string, unknown>) {
-    if (this.sectors.some((x) => x.store_name === f.store_name && x.name.toLowerCase() === String(f.name).toLowerCase())) {
+    if (this.sectors.some((x) => (x.store_name ?? null) === (f.store_name ?? null) && x.name.toLowerCase() === String(f.name).toLowerCase())) {
       throw new HttpError(400, "db_constraint", "duplicate key value violates unique constraint");
     }
     const x = { id: nid(), active: true, ...f } as Sector; this.sectors.push(x); return x;
+  }
+  async listCommonSectors() { return this.sectors.filter((x) => x.store_name === null); }
+  async listOwnSectors() { return this.sectors.filter((x) => x.store_name !== null && x.active); }
+  async listSectorStore(store?: string) { return this.noSectorStore ? [] : this.sectorStore.filter((x) => store === undefined || x.store_name === store); }
+  async upsertSectorStore(f: Record<string, unknown>) {
+    let x = this.sectorStore.filter((o) => o.sector_id === f.sector_id && o.store_name === f.store_name)[0];
+    if (!x) { x = { sector_id: f.sector_id as string, store_name: f.store_name as string, hidden: false, track_coverage: null }; this.sectorStore.push(x); }
+    x.hidden = f.hidden as boolean; x.track_coverage = f.track_coverage as boolean | null;
+    return { ...x };
+  }
+  async sectorStaffCounts(today: string) {
+    const out: Record<string, Record<string, number>> = {};
+    this.staff.forEach((x) => {
+      if (typeof x.sector_id !== "string" || (typeof x.left_on === "string" && x.left_on < today)) return;
+      const m = out[x.sector_id] || (out[x.sector_id] = {}); m[x.store_name] = (m[x.store_name] || 0) + 1;
+    });
+    return out;
   }
   async letterSet(store: string) { return Array.from(new Set(this.admin.grafik_letter_map.filter((r) => !r.store_name || r.store_name === store).map((r) => r.letter as string))); }
   async adminList(t: AdminTable) { return this.admin[t]; }
@@ -866,6 +886,7 @@ Deno.test("view: всички обекти и черновите, персона
     ["changes_trz", { store: "Кърджали", month: "2026-11", id: sid, done: true }],
     ["sector_save", { store: "Кърджали", name: "Нов сектор" }],
     ["sector_update", { store: "Кърджали", id: sec, track_coverage: false }],
+    ["common_sector_save", { name: "Нов общ" }],
     ["admin_get", {}], ["admin_save", { table: "companies", fields: { name: "X" } }], ["admin_delete", { table: "grafik_extra_days", id: sid }],
     ["access_list", {}], ["access_add", { role: "edit", email: "x@temax.bg" }], ["access_set", { id: r.access[0].id, role: "edit" }], ["access_remove", { id: r.access[0].id }],
   ];
@@ -1054,6 +1075,130 @@ Deno.test("staff_save: sector_id само от същия магазин и ак
   await save("5ec00000-0000-4000-8000-000000000002");
   const mv = await call(r, U.admin, { action: "staff_move", id: sid, to_store: "Шумен", date: "2026-12-01" });
   eq([mv.body.staff.store_name, mv.body.staff.sector_id], ["Шумен", undefined], "новият ред в Шумен е без сектора на Кърджали");
+});
+
+// ── Т.7 (03.12.2026): общ списък със сектори (store_name NULL) + изключения по магазин ──────────────
+const CK = "5ec00000-0000-4000-8000-0000000000c1", CB = "5ec00000-0000-4000-8000-0000000000c2", CX = "5ec00000-0000-4000-8000-0000000000c3";
+function withCommon(r: MemRepo) {
+  r.sectors.push(
+    { id: CK, store_name: null, name: "Градина", sort_order: 80, active: true, track_coverage: true },
+    { id: CB, store_name: null, name: "Управление", sort_order: 1, active: true, track_coverage: false },
+    { id: CX, store_name: null, name: "Стар общ", sort_order: 2, active: false, track_coverage: true },
+  );
+  return r;
+}
+
+Deno.test("т.7 setup: общите + собствените, без неактивните; изключението на магазина — само при него", async () => {
+  const r = withCommon(new MemRepo());
+  r.sectorStore.push({ sector_id: CK, store_name: "Шумен", hidden: true, track_coverage: false });
+  r.sectorStore.push({ sector_id: CB, store_name: "Кърджали", hidden: false, track_coverage: true });
+  const k = resolveSetup(await r.setupRaw("Кърджали"), "2026-11-01", "2026-11-30").sectors;
+  eq(k.map((x) => [x.name, x.common, x.hidden, x.track_coverage]),
+    [["Управление", true, false, true], ["Каса", false, false, true], ["Склад", false, false, true], ["Градина", true, false, true]],
+    "Кърджали: Управление — изключение ✓ (общото ✗); Градина — общото; Шумен не влияе");
+  const sh = resolveSetup(await r.setupRaw("Шумен"), "2026-11-01", "2026-11-30").sectors;
+  eq(sh.map((x) => [x.name, x.hidden, x.track_coverage]), [["Управление", false, false], ["Каса", false, true], ["Градина", true, false]],
+    "Шумен: Градина — скрита и без покритие (остава в списъка за името)");
+  r.noSectorStore = true;
+  eq(resolveSetup(await r.setupRaw("Шумен"), "2026-11-01", "2026-11-30").sectors.map((x) => [x.name, x.hidden]),
+    [["Управление", false], ["Каса", false], ["Градина", false]], "без таблицата (стара схема) — без изключения");
+});
+
+Deno.test("т.7 стара схема (без общи): setup и запис — както досега", async () => {
+  const r = new MemRepo(); r.noSectorStore = true;
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2026-11-01", "2026-11-30").sectors.map((x) => [x.name, x.common, x.hidden]),
+    [["Каса", false, false], ["Склад", false, false]], "само собствените");
+  eq((await call(r, U.admin, { action: "sector_save", store: "Кърджали", name: "Градина" })).body.ok, true, "нов собствен — да");
+  eq((await call(r, U.admin, { action: "sector_update", store: "Кърджали", id: "5ec00000-0000-4000-8000-000000000001", track_coverage: false })).body.sector.track_coverage, false, "покритие на собствен — да");
+});
+
+Deno.test("т.7 staff_save: общ — да; скрит общ — само ако човекът вече е в него; неактивен общ — не", async () => {
+  const r = withCommon(new MemRepo());
+  const sid = kStaff(r)[0];
+  const save = async (sector_id: unknown) => (await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id: sid, fields: { sector_id } })).body;
+  eq((await save(CK)).staff.sector_id, CK, "общ сектор");
+  r.sectorStore.push({ sector_id: CK, store_name: "Кърджали", hidden: true, track_coverage: null });
+  eq((await save(CK)).ok, true, "скрит, но човекът вече е в него — непроменен запис минава");
+  eq((await save(CB)).ok, true, "друг общ");
+  eq((await save(CK)).message, "Секторът „Градина“ е скрит за този магазин.", "скрит — нов избор → отказ");
+  eq((await save(CX)).message, "Секторът не е от този магазин.", "неактивен общ");
+  const nw = await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", fields: { short_name: "НОВ", full_name: "Нов", sector_id: CK } });
+  eq(nw.body.message, "Секторът „Градина“ е скрит за този магазин.", "нов човек в скрит → отказ");
+});
+
+Deno.test("т.7 staff_move: общият сектор минава с човека, освен ако е скрит в новия обект", async () => {
+  const r = withCommon(new MemRepo());
+  const [a, b2] = kStaff(r);
+  r.staff.filter((s) => s.id === a)[0].sector_id = CK;
+  r.staff.filter((s) => s.id === b2)[0].sector_id = CB;
+  r.sectorStore.push({ sector_id: CB, store_name: "Шумен", hidden: true, track_coverage: null });
+  const m1 = await call(r, U.admin, { action: "staff_move", id: a, to_store: "Шумен", date: "2026-12-01" });
+  eq(m1.body.staff.sector_id, CK, "Градина (общ) — минава");
+  const m2 = await call(r, U.admin, { action: "staff_move", id: b2, to_store: "Шумен", date: "2026-12-01" });
+  eq(m2.body.staff.sector_id, undefined, "Управление е скрито в Шумен — без сектор");
+});
+
+Deno.test("т.7 sector_save: име на общ сектор → 409 (без значение от главни букви и интервали)", async () => {
+  const r = withCommon(new MemRepo());
+  const d = await call(r, U.admin, { action: "sector_save", store: "Кърджали", name: "  градина " });
+  eq([d.status, d.body.reason], [409, "duplicate"], "„градина“ при общ „Градина“");
+  eq((await call(r, U.admin, { action: "sector_save", store: "Кърджали", name: "Стар общ" })).body.ok, true, "неактивен общ не пречи");
+});
+
+Deno.test("т.7 sector_update за общ: изключение за магазина; скриване не и с хора; права както досега", async () => {
+  const r = withCommon(new MemRepo());
+  const upd = async (u: User, store: string, f: Record<string, unknown>) => (await call(r, u, { action: "sector_update", store, id: CK, ...f }));
+  const a = (await upd(U.admin, "Кърджали", { track_coverage: false })).body;
+  eq([a.ok, a.sector.common, a.sector.track_coverage, a.sector.hidden], [true, true, false, false], "admin — покритие ✗ за Кърджали");
+  eq(r.sectors.filter((x) => x.id === CK)[0].track_coverage, true, "общият ред не е пипнат");
+  eq(r.sectorStore, [{ sector_id: CK, store_name: "Кърджали", hidden: false, track_coverage: false }], "изключението");
+  eq((await upd(U.admin, "Кърджали", { track_coverage: null })).body.sector.track_coverage, true, "null → общото");
+  eq((await upd(U.regSh, "Шумен", { hidden: true })).body.sector.hidden, true, "регионален — скрива в своя");
+  eq((await upd(U.regSh, "Кърджали", { hidden: true })).body.reason, "readonly", "регионален — чужд");
+  eq((await upd(U.mgrK, "Кърджали", { hidden: true })).body.reason, "forbidden", "manager");
+  eq((await upd(U.admin, "Кърджали", { hidden: "да" })).body.reason, "bad_request", "hidden не е boolean");
+  eq((await upd(U.admin, "Кърджали", { track_coverage: "x" })).body.reason, "bad_request", "track_coverage не е boolean / null");
+  eq((await upd(U.admin, "Кърджали", {})).body.reason, "bad_request", "без поле");
+  // с човек в сектора — не се скрива; напуснал (left_on < днес) не пречи
+  const sid = kStaff(r)[0];
+  r.staff.filter((s) => s.id === sid)[0].sector_id = CK;
+  const x = await upd(U.admin, "Кърджали", { hidden: true });
+  eq([x.status, x.body.reason], [409, "in_use"], "1 човек — отказ");
+  r.staff.filter((s) => s.id === sid)[0].left_on = "2020-01-31";
+  eq((await upd(U.admin, "Кърджали", { hidden: true })).body.sector.hidden, true, "напуснал — може");
+  eq((await upd(U.admin, "Кърджали", { hidden: false })).body.sector.hidden, false, "покажи обратно");
+  // собствен: hidden → 400; неактивен общ → 404
+  eq((await call(r, U.admin, { action: "sector_update", store: "Кърджали", id: "5ec00000-0000-4000-8000-000000000001", hidden: true })).body.reason, "bad_request", "собствен не се скрива");
+  eq((await call(r, U.admin, { action: "sector_update", store: "Кърджали", id: CX, hidden: true })).body.reason, "not_found", "неактивен общ");
+  const au = r.audits.filter((x) => x.event === "grafik_sector_store_update");
+  eq(au.length, 5, "одит за петте успешни");
+});
+
+Deno.test("т.7 common_sector_list / common_sector_save: само admin; дубликат, собствено име, изключване с хора", async () => {
+  const r = withCommon(new MemRepo());
+  for (const u of [U.regSh, U.mgrK, U.trz]) {
+    eq((await call(r, u, { action: "common_sector_list" })).status, 403, "list — само admin");
+    eq((await call(r, u, { action: "common_sector_save", name: "Нов" })).status, 403, "save — само admin");
+  }
+  const sv = async (f: Record<string, unknown>) => (await call(r, U.admin, { action: "common_sector_save", ...f }));
+  const a = (await sv({ name: "  Мебели  ", sort_order: 170 })).body;
+  eq([a.ok, a.sector.store_name, a.sector.name, a.sector.sort_order, a.sector.track_coverage], [true, null, "Мебели", 170, true], "нов общ");
+  eq((await sv({ name: "мебели" })).body.reason, "duplicate", "дубликат на общ");
+  eq((await sv({ name: "Каса" })).body.reason, "duplicate", "собствен в Кърджали и Шумен");
+  eq((await sv({ name: "" })).body.reason, "bad_request", "празно");
+  eq((await sv({ id: "5ec00000-0000-4000-8000-000000000001", name: "Х" })).body.reason, "not_found", "собствен през общото действие");
+  eq((await sv({ id: CK })).body.reason, "bad_request", "без поле");
+  eq((await sv({ id: CK, track_coverage: false })).body.sector.track_coverage, false, "покритие");
+  const sid = kStaff(r)[0]; r.staff.filter((s) => s.id === sid)[0].sector_id = CK;
+  const x = await sv({ id: CK, active: false });
+  eq([x.status, x.body.reason], [409, "in_use"], "изключване с човек — отказ");
+  assert(String(x.body.message).indexOf("Кърджали 1") >= 0, "съобщението казва къде: " + x.body.message);
+  r.staff.filter((s) => s.id === sid)[0].sector_id = null;
+  eq((await sv({ id: CK, active: false })).body.sector.active, false, "без хора — изключва");
+  const l = (await call(r, U.admin, { action: "common_sector_list" })).body;
+  eq(l.sectors.map((x: Sector) => x.name), ["Управление", "Стар общ", "Градина", "Мебели"], "всички общи, подредени, вкл. неактивните");
+  eq(r.audits.filter((x) => x.event === "grafik_common_sector_create").length, 1, "одит create");
+  eq(r.audits.filter((x) => x.event === "grafik_common_sector_update").length, 2, "одит update");
 });
 
 Deno.test("HTTP: OPTIONS, GET, лош JSON, непознато действие", async () => {

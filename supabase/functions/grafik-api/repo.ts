@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Repo, type RowRec, type Sector, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
 const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_stores,active";
@@ -23,6 +23,13 @@ function ok<T = unknown>(r: R): T {
     throw new Error(r.error.message);
   }
   return r.data as T;
+}
+
+// Т.7 (03.12.2026): grafik_sector_store идва с миграцията grafik_sectors_common. Функцията се деплойва ПРЕДИ
+// нея — до тогава таблицата я няма (PostgREST: PGRST205; Postgres: 42P01) и изключенията са празни.
+function okOrMissing<T>(r: R, empty: T): T {
+  if (r.error && (r.error.code === "PGRST205" || r.error.code === "42P01")) return empty;
+  return ok<T>(r);
 }
 
 export function makeRepo(): Repo {
@@ -170,7 +177,7 @@ export function makeRepo(): Repo {
       return ok<Staff | null>(await db.from("grafik_staff").update(fields).eq("id", id).select("*").maybeSingle());
     },
     async setupRaw(store) {
-      const [sc, co, te, cd, se, lm, ex, secs, dcs] = await Promise.all([
+      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst] = await Promise.all([
         db.from("grafik_store_company").select("*").eq("store_name", store),
         db.from("companies").select("id,name,eik,mol,addr"),
         db.from("grafik_company_terms").select("*"),
@@ -180,6 +187,9 @@ export function makeRepo(): Repo {
         db.from("grafik_extra_days").select("day,store_name,note"),
         db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").eq("store_name", store),
         db.from("app_settings").select("value").eq("key", "grafik_day_codes").maybeSingle(),
+        // Т.7: общите сектори (store_name NULL) — отделна заявка, не .or(), заради имената с интервал
+        db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").is("store_name", null),
+        db.from("grafik_sector_store").select("sector_id,store_name,hidden,track_coverage").eq("store_name", store),
       ]);
       // Празничните смени (01.12.2026): JSON [{day, code}]; липсва / повреден → без тях (буквите — по сезона).
       let dayCodes: { day: string; code: string }[] = [];
@@ -196,7 +206,8 @@ export function makeRepo(): Repo {
         letterMap: ok<SetupRaw["letterMap"]>(lm).filter((l) => !l.store_name || l.store_name === store),
         // всички обекти (NULL) + този; филтърът е тук, не в .or(), заради имената с интервал
         extraDays: ok<{ day: string; store_name: string | null; note: string | null }[]>(ex).filter((e) => !e.store_name || e.store_name === store),
-        sectors: ok<Sector[]>(secs),
+        sectors: ok<Sector[]>(csecs).concat(ok<Sector[]>(secs)),
+        sectorStore: okOrMissing<SectorStore[]>(sst, []),
         dayCodes,
       };
     },
@@ -208,6 +219,33 @@ export function makeRepo(): Repo {
     },
     async updateSector(id, fields) {
       return ok<Sector | null>(await db.from("grafik_sectors").update(fields).eq("id", id).select("id,store_name,name,sort_order,active,track_coverage").maybeSingle());
+    },
+    async listCommonSectors() {
+      return ok<Sector[]>(await db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").is("store_name", null));
+    },
+    async listOwnSectors() {
+      return ok<Sector[]>(await db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").not("store_name", "is", null).eq("active", true));
+    },
+    async listSectorStore(store) {
+      let q = db.from("grafik_sector_store").select("sector_id,store_name,hidden,track_coverage");
+      if (store !== undefined) q = q.eq("store_name", store);
+      return okOrMissing<SectorStore[]>(await q, []);
+    },
+    async upsertSectorStore(fields) {
+      return ok<SectorStore>(await db.from("grafik_sector_store").upsert(fields, { onConflict: "sector_id,store_name" })
+        .select("sector_id,store_name,hidden,track_coverage").single());
+    },
+    async sectorStaffCounts(today) {
+      // ~300 реда за цялата верига — броим тук, не с group by през PostgREST.
+      const rows = ok<{ sector_id: string; store_name: string; left_on: string | null }[]>(
+        await db.from("grafik_staff").select("sector_id,store_name,left_on").not("sector_id", "is", null));
+      const out: Record<string, Record<string, number>> = {};
+      rows.forEach((x) => {
+        if (x.left_on && x.left_on < today) return;
+        const m = out[x.sector_id] || (out[x.sector_id] = {});
+        m[x.store_name] = (m[x.store_name] || 0) + 1;
+      });
+      return out;
     },
     async letterSet(store) {
       const rows = ok<{ letter: string; store_name: string | null }[]>(await db.from("grafik_letter_map").select("letter,store_name"));
