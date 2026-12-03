@@ -323,7 +323,7 @@ const ss = h => { try { return JSON.parse(h.w.sessionStorage.getItem('gr-pin') |
     ok('бутонът е в лентата на таба', !!pb && pb.closest('#gr-toolbar') !== null);
     realClick(h.w, pb); await ticks(2);
     const m = () => h.doc.getElementById('gr-pin-modal');
-    ok('клик → прозорец „🔑 Смени моя ПИН“ с 3 полета', !!m() && /🔑 Смени моя ПИН/.test(m().textContent) && ['old', 'new', 'new2'].every(x => !!h.doc.getElementById('gr-pinm-' + x)));
+    ok('клик → прозорец „🔑 Смени моя ПИН“ (заглавието — веднъж) с 3 полета', !!m() && m().textContent.split('Смени моя ПИН').length === 2 && ['old', 'new', 'new2'].every(x => !!h.doc.getElementById('gr-pinm-' + x)));
     h.doc.getElementById('gr-pinm-old').value = '2580'; h.doc.getElementById('gr-pinm-new').value = '3690'; h.doc.getElementById('gr-pinm-new2').value = '3691';
     realClick(h.w, btn(m(), 'Смени')); await ticks(4);
     ok('несъвпадащи нови — без заявка, прозорецът остава', calls(h, 'pin_change').length === 0 && !!m() && h.calls.toast.some(t => /не съвпадат/.test(t)));

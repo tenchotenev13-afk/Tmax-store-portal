@@ -3935,10 +3935,10 @@ function grAdmPinReset(uid){
 /* „🔑 Смени моя ПИН“ — сегашният (брои се като опит) и новият два пъти. Полетата: в картата в
    Администрация — gr-pinch-*; в прозореца от таба „📆 График“ — gr-pinm-* (03.12.2026), за да не се
    смесят, ако и двете са в страницата. */
-function grPinChangeHtml(pfx){
+function grPinChangeHtml(pfx, noTitle){
   pfx = pfx || 'gr-pinch';
   var box = function(id, ph){ return '<input class="fi" type="password" inputmode="numeric" autocomplete="off" maxlength="6" id="' + id + '" placeholder="' + ph + '" style="max-width:120px;">'; };
-  return '<div style="margin:12px 0 4px;font-weight:600;">🔑 Смени моя ПИН</div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
+  return (noTitle ? '' : '<div style="margin:12px 0 4px;font-weight:600;">🔑 Смени моя ПИН</div>') + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;' + (noTitle ? 'margin-top:10px;' : '') + '">' +
     box(pfx + '-old', 'сегашен') + box(pfx + '-new', 'нов') + box(pfx + '-new2', 'нов още веднъж') +
     '<button class="btn-sm" onclick="grPinChange(\'' + pfx + '\')">Смени</button></div>';
 }
@@ -3947,7 +3947,7 @@ function grPinChangeOpen(){
   if(old) old.parentNode.removeChild(old);
   document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-pin-modal"><div class="modal"><h3>🔑 Смени моя ПИН</h3>' +
     '<div style="font-size:13px;color:#64748b;">ПИН-ът е от 4 до 6 цифри. Сегашният се брои като опит — 5 грешни заключват за 15 мин.</div>' +
-    grPinChangeHtml('gr-pinm') +
+    grPinChangeHtml('gr-pinm', true) +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-pin-modal\')">Затвори</button></div></div></div>');
   var f = document.getElementById('gr-pinm-old'); if(f && f.focus) f.focus();
 }
