@@ -155,6 +155,7 @@ const TESTS = [
   'razliki-store-delete-report.test.js',
   'razliki-etap7b.test.js',
   'razliki-registar-edno-mqsto.test.js',
+  'razliki-registar-kontroling.test.js',
   'razliki-co-findings.test.js',
   'razliki-id-nomer.test.js',
   'razliki-chete-se-kato.test.js',

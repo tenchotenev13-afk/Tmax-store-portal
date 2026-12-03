@@ -8237,7 +8237,8 @@ if(typeof startApp === 'function'){
      след собствен запис и при всяко отваряне на под-таба — setSDView). Паднало четене → console.error, празен
      регистър, червен ред само в под-таба; във формата — без кутийка и без
      грешка към обекта.
-   · Писане — само групите 'razliki_co' / 'razliki_barcode' (sdMe, етап 5а);
+   · Писане — само групите 'razliki_co' / 'razliki_barcode' (sdMe, етап 5а)
+     и от 03.12.2026 'controlling' (sdPaCanWrite);
      ролята admin сама — не; складът и обектът — само четене. Не се трие:
      „✅ Затвори“ → status 'closed' + closed_by / closed_at.
    · Един активен запис на код — проверка тук (червен toast, без POST) и
@@ -8401,7 +8402,9 @@ function openSDPaDoneModal(id){
 function sdPaCanWrite(){
   if(!currentUser || isLogisticsWarehouseUser()) return false;
   var g = (typeof sdMe === 'object' && sdMe && sdMe.groups) || [];
-  return g.indexOf('razliki_co') >= 0 || g.indexOf('razliki_barcode') >= 0;
+  /* 'controlling' — решение на Тенчо 03.12.2026 (Цвети: ред „грешен баркод“
+     от бланка към доставчик → регистъра). */
+  return g.indexOf('razliki_co') >= 0 || g.indexOf('razliki_barcode') >= 0 || g.indexOf('controlling') >= 0;
 }
 function sdPaActive(){ return sdPa.filter(function(p){ return p && p.status === 'active'; }); }
 function sdPaClosed(){ return sdPa.filter(function(p){ return p && p.status === 'closed'; }); }
