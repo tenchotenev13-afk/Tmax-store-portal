@@ -1,4 +1,5 @@
 -- grafik-positions-schema-down.sql — rollback на grafik-positions-schema.sql (общ списък с длъжности, 03.12.2026).
+-- Огледало: supabase/migrations/20261203215401_grafik_positions_down.sql (не е прилаган).
 -- grafik_staff.position не е пипан от миграцията — остава както е (текст). Длъжност, добавена след
 -- миграцията и вече дадена на човек, остава в grafik_staff.position като текст; екранът ще я покаже,
 -- но твърдият списък в grafik.js (GR_POSITIONS) няма да я предлага.

@@ -1,4 +1,5 @@
 -- grafik-positions-schema.sql — Работен график: общ списък с длъжности (Станислава, имейл „График платформа!“,
+-- Огледало: supabase/migrations/20261203215401_grafik_positions.sql (+ _down.sql), приложена 03.12.2026.
 -- 03.12.2026, т.1). Rollback: grafik-positions-schema-down.sql. Сух тест: grafik-positions-dryrun.sql
 -- (същото тяло между маркерите ТЯЛО, после проверки и raise exception — нищо не остава).
 --
