@@ -1420,7 +1420,8 @@ anon ключа и превключвателят `kasa_api_stores` са мах�
 кеша) — налагането е т.7 в `claude/open/26-11-kasa-etap3-zapisi.md`. История
 (таблица + Excel) — 3 колони; седмичният — „Сторна по клиентска поръчка и
 рекламация“ (send-scheduled-report v79). Push при разминаване — без промяна.
-Без миграция. Проверка на живо — `claude/open/03-12-kasa-3b1b-storno-reason.md`.
+Без миграция. В main от `a2160809` (03.12), kasa-api брояч 6, send-scheduled-report
+брояч 93; Pages сверен. Проверка на живо — `claude/open/03-12-kasa-3b1b-storno-reason.md`.
 Лог — `claude/log/2026-12-03-kasa-etap3b1b.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
