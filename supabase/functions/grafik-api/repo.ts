@@ -154,6 +154,9 @@ export function makeRepo(): Repo {
     async storeUsers(store) {
       return ok(await db.from("users").select("email,display_name,active").eq("store_name", store));
     },
+    async regionalUsers(store) {
+      return ok(await db.from("users").select("email,display_name,active").eq("is_regional", true).contains("assigned_stores", [store]));
+    },
     async sendMail(to, subject, html) {
       try {
         const res = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/resend-email", {

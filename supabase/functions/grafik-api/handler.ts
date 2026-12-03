@@ -130,6 +130,8 @@ export interface Repo {
   monthLetters(monthIds: string[]): Promise<{ month_id: string; staff_id: string; letters: string[] }[]>;
   monthChanges(monthIds: string[]): Promise<{ month_id: string; staff_id: string; day: number; actual: string }[]>;
   storeUsers(store: string): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
+  // Регионалните на обекта (is_regional + обектът в assigned_stores) — за имейла при връщане (03.12.2026).
+  regionalUsers(store: string): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
   sendMail(to: string[], subject: string, html: string): Promise<boolean>;
   getStaff(ids: string[]): Promise<Staff[]>;
   insertStaff(fields: Record<string, unknown>): Promise<Staff>;
@@ -1011,7 +1013,8 @@ export async function handleGrafik(req: Request, getRepo: () => Repo, now?: numb
 }
 
 // ── Имейл до обекта при „↩ Върни с коментар“ (пакет 1, т.7, решение на Тенчо 27.11.2026) ──────
-// До активните потребители на обекта с роля в grafik_access (без този, който връща). Без текста на
+// До активните потребители на обекта и регионалните на обекта (от 03.12.2026) — всички с роля в
+// grafik_access (без този, който връща). Без текста на
 // коментара (може да съдържа имена) — само обект, месец и линк; коментарът е на екрана на обекта.
 // Паднало изпращане не спира връщането — пише се в одита.
 export const PORTAL_URL = "https://tenchotenev13-afk.github.io/Tmax-store-portal/";
@@ -1029,8 +1032,8 @@ export function returnMail(store: string, start: string): { subject: string; htm
 }
 async function notifyReturned(repo: Repo, acc: Access, store: string, start: string): Promise<{ to: number; ok: boolean }> {
   try {
-    const [rows, users] = await Promise.all([repo.listAccess(), repo.storeUsers(store)]);
-    const to = Array.from(new Set(users.filter((u) => u.active !== false && typeof u.email === "string" && u.email)
+    const [rows, own, regional] = await Promise.all([repo.listAccess(), repo.storeUsers(store), repo.regionalUsers(store)]);
+    const to = Array.from(new Set(own.concat(regional).filter((u) => u.active !== false && typeof u.email === "string" && u.email)
       .map((u) => String(u.email).trim().toLowerCase())
       .filter((e) => e !== acc.email && !!roleOf(rows, e))));
     if (!to.length) { await gaudit(repo, acc, "grafik_return_mail", { store, month: start.slice(0, 7), to: 0 }, true); return { to: 0, ok: true }; }

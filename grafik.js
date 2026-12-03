@@ -897,6 +897,8 @@ function grToolbar(){
   h += '<button class="filter-btn' + (grView === 'changes' ? ' active' : '') + '" onclick="grSetView(\'changes\')">✎ Промени</button>';
   if(!trz) h += '<button class="filter-btn' + (grView === 'staff' ? ' active' : '') + '" onclick="grSetView(\'staff\')">👥 Персонал</button>';
   if(grCanShifts()) h += '<button class="filter-btn' + (grView === 'shifts' ? ' active' : '') + '" id="gr-shifts-tab" onclick="grSetView(\'shifts\')">🕐 Смени и букви</button>';
+  /* 03.12.2026: смяната на ПИН — за всеки с достъп до графика, не само в Администрация. */
+  h += '<button class="btn-sm" id="gr-pin-btn" onclick="grPinChangeOpen()" title="Смени личния си ПИН за графика">🔑 Смени моя ПИН</button>';
   h += '</div>';
   return h;
 }
@@ -1141,10 +1143,9 @@ function grGridPageHtml(){
   if(grCanEdit()) h += '<button class="btn btn-green" onclick="grSubmit()">📤 Подай</button>';
   h += '<button class="btn-sm" id="gr-official-btn" onclick="grToggleOfficial()" title="' + (grOfficialOn() ? 'Обратно към буквите (редакция)' : 'Кодовете по ВТР и официалните часове — само за преглед') + '">' + (grOfficialOn() ? '✎ Буквите' : '👁 Официален график') + '</button>';
   /* Етап Б: „✔ Одобри“ (ТРЗ / admin, подаден) и „↩ Върни с коментар“ (can_return от grafik-api).
-     Сървър отпреди етап Б (без can_return) — старият „↩ Върни в чернова“. */
+     Старият „↩ Върни в чернова“ (без коментар) е махнат на 03.12.2026 — grafik-api винаги връща can_return. */
   if(grData.can_approve) h += '<button class="btn btn-green" id="gr-approve-btn" onclick="grApproveOne()">✔ Одобри</button>';
   if(grData.can_return) h += '<button class="btn-sm" id="gr-return-btn" onclick="grReturnOpen(grStore)">↩ Върни с коментар</button>';
-  else if(grData.can_return === undefined && grData.can_reopen) h += '<button class="btn-sm" onclick="grReopen()">↩ Върни в чернова</button>';
   /* 1д: файл за ТРЗ и печат — за всеки, който вижда графика (засега само beta списъка). */
   h += '<button class="btn-sm" id="gr-fit-btn" onclick="grToggleFit()" title="Смалява мрежата до височината на екрана (не под ' + Math.round(GR_FIT_MIN * 100) + '%)">' + (grFitOn() ? '⤡ Нормален размер' : '⤢ Събери на екрана') + '</button>';
   h += '<button class="btn-sm" id="gr-group-btn" onclick="grToggleGroup()" title="Редовете — по сектори или един общ списък (само на екрана; печатът и Excel са по реда на персонала)">' + (grGroupMode() === 'sector' ? '☰ Плосък списък' : '▤ По сектори') + '</button>';
@@ -2085,16 +2086,6 @@ function grReturnSend(store){
     closeModal('gr-return-modal');
     toast('↩ ' + store + ' — върнат с коментар.');
     if(grView === 'overview') return grLoadOverview();
-    return grLoadMonth();
-  });
-}
-function grReopen(){
-  if(!grData || !grData.can_reopen) return;
-  var nCh = (grChanges || []).length;
-  if(!confirm('Връщане на графика за ' + grMonthLabel(grMonth) + ' — ' + grStore + ' в чернова?' + (nCh ? '\nИма ' + nCh + (nCh === 1 ? ' промяна — остава' : ' промени — остават') + ' за новото подаване.' : ''))) return;
-  return grApi('reopen', { store: grStore, month: grMonth }).then(function(res){
-    if(!res.ok){ toast('Не е върнат: ' + grErrText(res), '#dc2626'); return; }
-    toast('Графикът е върнат в чернова.');
     return grLoadMonth();
   });
 }
@@ -3941,20 +3932,34 @@ function grAdmPinReset(uid){
     return grAdminLoad();
   });
 }
-/* „🔑 Смени моя ПИН“ — сегашният (брои се като опит) и новият два пъти. */
-function grPinChangeHtml(){
+/* „🔑 Смени моя ПИН“ — сегашният (брои се като опит) и новият два пъти. Полетата: в картата в
+   Администрация — gr-pinch-*; в прозореца от таба „📆 График“ — gr-pinm-* (03.12.2026), за да не се
+   смесят, ако и двете са в страницата. */
+function grPinChangeHtml(pfx){
+  pfx = pfx || 'gr-pinch';
   var box = function(id, ph){ return '<input class="fi" type="password" inputmode="numeric" autocomplete="off" maxlength="6" id="' + id + '" placeholder="' + ph + '" style="max-width:120px;">'; };
   return '<div style="margin:12px 0 4px;font-weight:600;">🔑 Смени моя ПИН</div><div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">' +
-    box('gr-pinch-old', 'сегашен') + box('gr-pinch-new', 'нов') + box('gr-pinch-new2', 'нов още веднъж') +
-    '<button class="btn-sm" onclick="grPinChange()">Смени</button></div>';
+    box(pfx + '-old', 'сегашен') + box(pfx + '-new', 'нов') + box(pfx + '-new2', 'нов още веднъж') +
+    '<button class="btn-sm" onclick="grPinChange(\'' + pfx + '\')">Смени</button></div>';
 }
-function grPinChange(){
-  var o = String(v('gr-pinch-old') || '').trim(), n = String(v('gr-pinch-new') || '').trim(), n2 = String(v('gr-pinch-new2') || '').trim();
+function grPinChangeOpen(){
+  var old = document.getElementById('gr-pin-modal');
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-pin-modal"><div class="modal"><h3>🔑 Смени моя ПИН</h3>' +
+    '<div style="font-size:13px;color:#64748b;">ПИН-ът е от 4 до 6 цифри. Сегашният се брои като опит — 5 грешни заключват за 15 мин.</div>' +
+    grPinChangeHtml('gr-pinm') +
+    '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-pin-modal\')">Затвори</button></div></div></div>');
+  var f = document.getElementById('gr-pinm-old'); if(f && f.focus) f.focus();
+}
+function grPinChange(pfx){
+  pfx = pfx || 'gr-pinch';
+  var o = String(v(pfx + '-old') || '').trim(), n = String(v(pfx + '-new') || '').trim(), n2 = String(v(pfx + '-new2') || '').trim();
   if(!/^[0-9]{4,6}$/.test(o) || !/^[0-9]{4,6}$/.test(n)){ toast('ПИН-ът е от 4 до 6 цифри.', '#dc2626'); return; }
   if(n !== n2){ toast('Новите ПИН-ове не съвпадат.', '#dc2626'); return; }
   return grApi('pin_change', { old: o, pin: n }).then(function(res){
-    ['gr-pinch-old', 'gr-pinch-new', 'gr-pinch-new2'].forEach(function(id){ var f = document.getElementById(id); if(f) f.value = ''; });
-    if(!res.ok){ toast('ПИН-ът не е сменен: ' + grErrText(res), '#dc2626'); if(res.data && res.data.reason === 'pin_blocked') grPinLock(); return; }
+    [pfx + '-old', pfx + '-new', pfx + '-new2'].forEach(function(id){ var f = document.getElementById(id); if(f) f.value = ''; });
+    if(!res.ok){ toast('ПИН-ът не е сменен: ' + grErrText(res), '#dc2626'); if(res.data && res.data.reason === 'pin_blocked'){ closeModal('gr-pin-modal'); grPinLock(); } return; }
+    if(pfx === 'gr-pinm') closeModal('gr-pin-modal');
     toast('🔑 ПИН-ът е сменен.');
   });
 }
@@ -3968,7 +3973,18 @@ var GR_AUDIT_LABEL = {
   grafik_view_daily: '👁 днес', grafik_daily_save: '✅ отбеляза деня', grafik_daily_correct: '✎ корекция на деня', grafik_daily_resolve: '✅ уточни отсъствие',
   // Т.4 — „Смени и букви“
   grafik_letter_create: '🕐 нова буква', grafik_letter_update: '🕐 смени буква', grafik_letter_delete: '🕐 махна буква на магазин',
-  grafik_code_create: '🕐 нов код', grafik_code_update: '🕐 смени код'
+  grafik_code_create: '🕐 нов код', grafik_code_update: '🕐 смени код',
+  // 03.12.2026 — всички събития на grafik-api с етикет (tests/grafik-audit-labels.test.js сверява списъка)
+  grafik_view_daily_range: '👁 лист за подпис', grafik_print_daily: '🖨 лист за подпис', grafik_print_presence_today: '🖨 присъствена към днес',
+  grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение',
+  grafik_submit: '📤 подаде графика', grafik_approve: '✔ одобри графика', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане',
+  grafik_change_create: '✎ нова промяна', grafik_change_update: '✎ смени промяна', grafik_change_delete: '✎ махна промяна',
+  grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',
+  grafik_staff_create: '👥 нов служител', grafik_staff_update: '👥 смени служител', grafik_staff_move: '👥 премести служител',
+  grafik_sector_create: '🗂 нов сектор', grafik_sector_update: '🗂 смени сектор', grafik_sector_store_update: '🗂 скри / покажи сектор',
+  grafik_common_sector_create: '🗂 нов общ сектор', grafik_common_sector_update: '🗂 смени общ сектор',
+  grafik_admin_save: '⚙ запис в настройките', grafik_admin_delete: '⚙ махна от настройките',
+  grafik_access_add: '🔐 даде достъп', grafik_access_set: '🔐 смени достъп', grafik_access_remove: '🔐 махна достъп'
 };
 function grAdmAuditHtml(){
   return '<div style="margin:16px 0 4px;font-weight:600;">📜 Кой отваря графика</div>' +

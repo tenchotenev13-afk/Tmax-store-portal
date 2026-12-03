@@ -18,6 +18,9 @@
       „Смени моя ПИН“ → pin_change; „📜 Кой отваря“ → audit_list и таблица.
    9. Теодор (view + can_reset_pin, без admin) — картата е само „ПИН-ове“, без admin_get, без одита.
   10. „Преглед“ (view) започва от обзора; одитът на печата / файла (log) — при всеки печат и файл.
+  11. (03.12.2026) „🔑 Смени моя ПИН“ и в таба „📆 График“ — за всяка роля; прозорецът чете своите
+      полета, дори картата в Администрация да е в страницата. Етикет в „📜 Кой отваря“ за ВСЯКО
+      събитие, което grafik-api пише (списъкът — от handler.ts, не наум).
 
    Пускане:  node tests/grafik-pin.test.js .
 */
@@ -299,6 +302,66 @@ const ss = h => { try { return JSON.parse(h.w.sessionStorage.getItem('gr-pin') |
     const fnBody = name => { const i = src.indexOf('function ' + name + '('); return i < 0 ? '' : src.slice(i, src.indexOf('\nfunction ', i + 10)); };
     const pairs = [['grPrintGrafik', 'print_grafik'], ['grPrintPresence', 'print_presence'], ['grPrintChanges', 'print_changes'], ['grExportTrz', 'export_trz'], ['grExportPresence', 'export_presence']];
     pairs.forEach(([fn, what]) => ok(fn + ' пише в одита (' + what + ')', fnBody(fn).indexOf('grLogOut(') >= 0 && fnBody(fn).indexOf("'" + what + "'") >= 0));
+  }
+
+  section('11. „🔑 Смени моя ПИН“ в таба; етикети за всички събития на одита (03.12.2026)');
+  {
+    // Бутонът е в лентата за всяка роля.
+    const kinds = ['manager', 'viewer', 'regional', 'trz', 'view', 'admin'];
+    const hm = env(MGR, makeServer());
+    ok('лентата има „🔑 Смени моя ПИН“ за ' + kinds.join(', '), kinds.every(k => { hm.w.eval('grMe = { kind: ' + JSON.stringify(k) + ', stores: [] }; grView = "grid";'); return /id="gr-pin-btn"[^>]*>🔑 Смени моя ПИН</.test(hm.w.grToolbar()); }));
+    // Истински клик: view (Теодор) отключва, отваря прозореца и сменя ПИН-а. Картата в Администрация
+    // е в същата страница с ДРУГИ стойности в своите полета — прозорецът не бива да ги чете.
+    const S = makeServer({ kind: { 'u-teo': 'view' }, pins: { 'u-teo': { pin: '2580', state: 'set' } } });
+    const h = env(TEO, S, { modules: ['grafik-engine.js', 'grafik.js', 'admin.js'] });
+    await load(h);
+    h.doc.getElementById('gr-pin-mod-1').value = '2580'; realClick(h.w, btn(h.doc.getElementById('gr-pin-mod'), 'Отключи')); await ticks(16);
+    await h.w.grAdminLoad(); await ticks(10);
+    ok('картата в Администрация е в страницата (със своите полета)', !!h.doc.getElementById('gr-pinch-old'));
+    h.doc.getElementById('gr-pinch-old').value = '0000'; h.doc.getElementById('gr-pinch-new').value = '1111'; h.doc.getElementById('gr-pinch-new2').value = '1111';
+    const pb = h.doc.getElementById('gr-pin-btn');
+    ok('бутонът е в лентата на таба', !!pb && pb.closest('#gr-toolbar') !== null);
+    realClick(h.w, pb); await ticks(2);
+    const m = () => h.doc.getElementById('gr-pin-modal');
+    ok('клик → прозорец „🔑 Смени моя ПИН“ с 3 полета', !!m() && /🔑 Смени моя ПИН/.test(m().textContent) && ['old', 'new', 'new2'].every(x => !!h.doc.getElementById('gr-pinm-' + x)));
+    h.doc.getElementById('gr-pinm-old').value = '2580'; h.doc.getElementById('gr-pinm-new').value = '3690'; h.doc.getElementById('gr-pinm-new2').value = '3691';
+    realClick(h.w, btn(m(), 'Смени')); await ticks(4);
+    ok('несъвпадащи нови — без заявка, прозорецът остава', calls(h, 'pin_change').length === 0 && !!m() && h.calls.toast.some(t => /не съвпадат/.test(t)));
+    h.doc.getElementById('gr-pinm-old').value = '9999'; h.doc.getElementById('gr-pinm-new').value = '3690'; h.doc.getElementById('gr-pinm-new2').value = '3690';
+    realClick(h.w, btn(m(), 'Смени')); await ticks(6);
+    ok('грешен сегашен → съобщението от сървъра, прозорецът остава, полетата — изчистени', calls(h, 'pin_change').length === 1 && !!m() && h.calls.toast.some(t => /ПИН-ът не е сменен: Грешен ПИН/.test(t)) && h.doc.getElementById('gr-pinm-old').value === '');
+    h.doc.getElementById('gr-pinm-old').value = '2580'; h.doc.getElementById('gr-pinm-new').value = '3690'; h.doc.getElementById('gr-pinm-new2').value = '3690';
+    realClick(h.w, btn(m(), 'Смени')); await ticks(6);
+    const pc = calls(h, 'pin_change').slice(-1)[0];
+    ok('верен → pin_change { old: 2580, pin: 3690 } — от полетата на прозореца, не на картата', !!pc && pc.old === '2580' && pc.pin === '3690', JSON.stringify(pc));
+    ok('…ПИН-ът е сменен; прозорецът е затворен', S.pins['u-teo'].pin === '3690' && !(m() && m().classList.contains('open')) && h.calls.toast.some(t => /🔑 ПИН-ът е сменен/.test(t)));
+    ok('полетата на картата в Администрация — непипнати', h.doc.getElementById('gr-pinch-old').value === '0000');
+
+    // Етикетите: всяко събитие, което grafik-api пише в grafik_audit.
+    const src = fs.readFileSync(path.join(ROOT, 'supabase/functions/grafik-api/handler.ts'), 'utf8');
+    const ev = new Set();
+    src.split('\n').forEach(line => {
+      if (!/\b(audit|gaudit)\(repo, acc,|spendPin\(/.test(line)) return;
+      const fail = /spendPin\(/.test(line);
+      (line.match(/"grafik_[a-z_]+"/g) || []).forEach(x => { x = x.slice(1, -1); ev.add(fail ? x + '_fail' : x); });
+    });
+    ['READ_EVENTS', 'LOG_WHAT'].forEach(name => {
+      const i = src.indexOf('export const ' + name), j = src.indexOf('};', i);
+      (src.slice(i, j).match(/"grafik_[a-z_]+"/g) || []).forEach(x => ev.add(x.slice(1, -1)));
+    });
+    const known = ['grafik_submit', 'grafik_approve', 'grafik_return', 'grafik_reopen', 'grafik_return_mail', 'grafik_pin_fail', 'grafik_pin_change_fail', 'grafik_view_daily_range', 'grafik_print_daily', 'grafik_access_remove', 'grafik_change_trz_undo'];
+    ok('извличането не е празно (' + ev.size + ' събития, вкл. известните)', ev.size >= 50 && known.every(k => ev.has(k)), known.filter(k => !ev.has(k)).join(', '));
+    const L = h.w.GR_AUDIT_LABEL, miss = [...ev].filter(e => !L[e]);
+    ok('всяко събитие има етикет', miss.length === 0, miss.join(', '));
+    ok('етикетите са на български (без латиница и „grafik_“)', [...ev].every(e => L[e] && !/[a-z]/i.test(L[e].replace(/ТРЗ|ZIP|ПИН/g, ''))), [...ev].filter(e => L[e] && /[a-z]/i.test(L[e].replace(/ZIP/g, ''))).join(', '));
+    // В таблицата: събитие без старо име се показва с етикета, не със суровото име.
+    S.handle = ((orig) => (u, b) => b.action === 'audit_list' ? { status: 200, body: { ok: true, days: 30, rows: [{ id: 9, at: '2026-12-03T08:00:00Z', event: 'grafik_submit', user_email: MGR.email, grafik_kind: 'manager', store_name: 'Кърджали', month: '2026-12', success: true }] } } : orig(u, b))(S.handle);
+    const box = h.doc.createElement('div'); box.id = 'x-aud'; box.innerHTML = h.w.grAdmAuditHtml(); h.doc.body.appendChild(box);
+    realClick(h.w, btn(box, 'Покажи')); await ticks(6);
+    const t = (h.doc.querySelector('#gr-aud-tbl tbody tr') || {}).textContent || '';
+    ok('„📜 Кой отваря“: grafik_submit → „📤 подаде графика“', t.indexOf('📤 подаде графика') >= 0 && t.indexOf('grafik_submit') < 0, t);
+    // Мъртвият бутон е махнат — функцията също.
+    ok('без „grReopen“ и без „↩ Върни в чернова“ в grafik.js', typeof h.w.grReopen === 'undefined' && fs.readFileSync(path.join(ROOT, 'grafik.js'), 'utf8').indexOf('↩ Върни в чернова</button>') < 0);
   }
 
   report();

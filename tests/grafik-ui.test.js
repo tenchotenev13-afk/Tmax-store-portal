@@ -476,8 +476,9 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
   const a = env(ADM, { server: h.S });
   await load(a);
   ok('admin вижда избор на обект', !!a.doc.getElementById('gr-store'));
-  ok('admin вижда „Върни в чернова“', !!btn(mod(a), 'Върни'));
-  realClick(a.w, btn(mod(a), 'Върни'));
+  // 03.12.2026: мъртвият „↩ Върни в чернова“ е махнат; заварено връщане без коментар — през сървъра.
+  ok('admin: без бутон „Върни в чернова“', !btn(mod(a), 'Върни в чернова'));
+  await a.w.grApi('reopen', { store: a.w.grStore, month: a.w.grMonth }); await a.w.grLoadMonth();
   await ticks(8);
   ok('reopen е изпратен и графикът е пак чернова', h.S.calls.some(c => c.action === 'reopen') && /Чернова/.test(mod(a).textContent));
   const sel = a.doc.getElementById('gr-store'); sel.value = 'Шумен';
@@ -1313,13 +1314,6 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     realClick(a.w, btn(a.doc.getElementById('gr-ch-tbl'), '✕')); await ticks(8);
     ok('✕ (с потвърждение) → changes_delete; списъкът е празен', calls(a, 'changes_delete').length === 1 && !!a.doc.getElementById('gr-ch-empty') &&
       a.calls.confirm.some(m => /^Да махна промяната за Иван Иванов Иванов на 03\.11 Вт \(О\)\?$/.test(m)));
-    // „Върни“ — предупреждение с броя.
-    S.changes.push({ id: 'ch-x', month_id: 'm-c', staff_id: 'st-2', day: 10, actual: 'Б', reason: 'x', planned_letter: '', planned_code: '', trz_done: false });
-    await load(a);
-    realClick(a.w, btn(mod(a), '📆 График')); await ticks(4);
-    a.calls.confirm.length = 0;
-    realClick(a.w, btn(mod(a), 'Върни')); await ticks(6);
-    ok('„Върни в чернова“ — „Има 1 промяна — остава за новото подаване.“', a.calls.confirm.some(m => /\nИма 1 промяна — остава за новото подаване\.$/.test(m)), a.calls.confirm.join(' | '));
   }
 
 
@@ -2117,7 +2111,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       // admin връща в чернова; обектът поправя черновата.
       const a = env(ADM, { server: S }); await load(a);
       a.w.grStore = 'Кърджали'; await a.w.grLoadMonth(); await ticks(6);
-      realClick(a.w, btn(mod(a), 'Върни в чернова')); await ticks(8);
+      await a.w.grApi('reopen', { store: 'Кърджали', month: a.w.grMonth }); await a.w.grLoadMonth(); await ticks(8);   // заварено връщане без коментар (бутонът е махнат 03.12.2026)
       ok('5: admin — чернова с етикета „↩ върнат за корекция от Тенчо на 06.11.2026 11:30“', ((a.doc.getElementById('gr-status') || {}).textContent || '').indexOf('Чернова') >= 0 &&
         ((a.doc.getElementById('gr-reopened') || {}).textContent || '') === '↩ върнат за корекция от Тенчо на 06.11.2026 11:30', (a.doc.getElementById('gr-reopened') || {}).textContent);
       S.rows.filter(r => r.month_id === 'm-r')[0].letters[1] = 'ЗД';     // поправка в черновата
@@ -2444,9 +2438,9 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     // Регионалният: одобрен Шумен — без „↩ Върни“.
     const r = env(REG, { server: S, beta: BETA_ALL }); await load(r);
     ok('регионален, одобрен Шумен: без „↩ Върни“ и без „✔ Одобри“', r.w.grStore === 'Шумен' && r.w.grData.status === 'approved' && !r.doc.getElementById('gr-return-btn') && !r.doc.getElementById('gr-approve-btn'));
-    // Сървър отпреди етап Б (без can_return) — старият бутон остава.
+    // Сървър без can_return — „↩ Върни в чернова“ вече го няма (махнат 03.12.2026).
     const old = env(ADM, { server: mk(false) }); await load(old);
-    ok('сървър без can_return → старият „↩ Върни в чернова“, без новите бутони', !!btn(mod(old), 'Върни в чернова') && !old.doc.getElementById('gr-return-btn') && !old.doc.getElementById('gr-approve-btn'));
+    ok('сървър без can_return → без „↩ Върни в чернова“ и без новите бутони', !btn(mod(old), 'Върни в чернова') && !old.doc.getElementById('gr-return-btn') && !old.doc.getElementById('gr-approve-btn'));
     // Масово с отказ за един обект.
     const S2 = mk(true); const t2 = env(TRZ, { server: S2, beta: BETA_ALL }); await load(t2);
     realClick(t2.w, btn(mod(t2), 'Обекти')); await ticks(6);

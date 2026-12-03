@@ -164,6 +164,7 @@ class MemRepo implements Repo {
   // Пакет 1, т.7 — писмата (вместо resend-email); mailOk = false — пада.
   mails: { to: string[]; subject: string; html: string }[] = []; mailOk = true;
   async storeUsers(store: string) { return this.users.filter((u) => u.store_name === store).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active })); }
+  async regionalUsers(store: string) { return this.users.filter((u) => u.is_regional === true && Array.isArray(u.assigned_stores) && u.assigned_stores.indexOf(store) >= 0).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active })); }
   async sendMail(to: string[], subject: string, html: string) { if (!this.mailOk) return false; this.mails.push({ to, subject, html }); return true; }
   async getStaff(ids: string[]) { return this.staff.filter((s) => ids.indexOf(s.id) >= 0); }
   async insertStaff(f: Record<string, unknown>) { const s = { id: nid(), ...f } as Staff; this.staff.push(s); return s; }
@@ -1736,6 +1737,24 @@ Deno.test("т.7 писмото: без получатели — нищо; пад
   await submittedK(r3);
   await call(r3, U.admin, { action: "reopen", store: "Кърджали", month: "2026-11" });
   eq(r3.mails.length, 0, "„↩ Върни в чернова“ (без коментар) — без писмо");
+});
+
+Deno.test("писмото при връщане — и до регионалния на обекта с роля (03.12.2026)", async () => {
+  const r = new MemRepo();
+  await submittedK(r);
+  const reg = (email: string, stores: string[], active = true): User => ({ id: nid(), email, display_name: "Рег " + email, store_name: "Централен офис", role: "accounting", is_regional: true, assigned_stores: stores, active });
+  r.users.push(reg("reg.k@temax.bg", ["Кърджали", "Шумен"]), reg("reg.norole@temax.bg", ["Кърджали"]), reg("reg.other@temax.bg", ["Шумен"]), reg("reg.off@temax.bg", ["Кърджали"], false));
+  ["reg.k@temax.bg", "reg.other@temax.bg", "reg.off@temax.bg"].forEach((email) => r.access.push({ id: nid(), list: "edit", email, note: null } as AccessRow));
+  const ret = await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
+  eq(ret.body.mail, { to: 3, ok: true }, "двамата на обекта + регионалният на Кърджали");
+  eq(r.mails[0].to.slice().sort(), ["reg.k@temax.bg", "sklad.k@temax.bg", "tencho.tenev13@gmail.com"], "без регионален без роля, на друг обект или неактивен");
+  // Регионалният, който сам връща, не получава писмо.
+  const r2 = new MemRepo();
+  await submittedK(r2);
+  const me = reg("reg.k@temax.bg", ["Кърджали"]);
+  r2.users.push(me); r2.access.push({ id: nid(), list: "edit", email: me.email, note: null } as AccessRow);
+  eq((await call(r2, me, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" })).status, 200, "регионалният връща подаден");
+  assert(r2.mails[0].to.indexOf("reg.k@temax.bg") < 0, "без този, който връща");
 });
 
 Deno.test("returnMail: екранира обекта; само обект, месец, линк", () => {
