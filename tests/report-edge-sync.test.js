@@ -100,6 +100,8 @@ const SHARED_FNS = [
   'reportCommentsCountHtml',
   'crossMetricCard', 'crossModuleRow', 'reportReturnsListHtml',
   'reportLateSectionHtml', 'reportStornoShortHtml',
+  /* „Сторна по клиентска поръчка и рекламация" (v79, 03.12.2026, Р3). */
+  'reportStornoTaggedHtml',
   /* „Необработени разлики над N дни" (v41) — моментната снимка в седмичния
      отчет. Разминае ли се копието, писмото от крона брои друго от портала. */
   'reportDiffStaleHtml',

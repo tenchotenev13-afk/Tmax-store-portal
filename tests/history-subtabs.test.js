@@ -152,10 +152,10 @@ const settle = async () => { for (let i = 0; i < 8; i++) await ticks(); await ne
     await settle();
     const table = $(h, 'h-results').querySelector('table');
     const ths = Array.from(table.querySelectorAll('thead th')).map(x => x.textContent.trim());
-    ok('11 заглавия, последното е „Действие“', ths.length === 11 && ths[10] === 'Действие', ths.join('|'));
+    ok('14 заглавия (3б-1б: + вид, кл. заявка, № рекламация), последното е „Действие“', ths.length === 14 && ths[13] === 'Действие', ths.join('|'));
     const rows = Array.from(table.querySelectorAll('tbody tr')).filter(r => r.children.length === ths.length);
     ok('редовете с данни имат толкова клетки, колкото заглавия', rows.length === 3, String(rows.length));
-    ok('бутонът „Върни за коментар“ е в колоната „Действие“', rows.every(r => /Върни за коментар/.test(r.children[10].textContent)));
+    ok('бутонът „Върни за коментар“ е в колоната „Действие“', rows.every(r => /Върни за коментар/.test(r.children[13].textContent)));
     const nonAdmin = boot({ modules: ['transport.js', 'client-orders.js', 'kasa.js', 'kasa-docs.js', 'history.js', 'notifications.js'], user: Object.assign({}, ADMIN, { role: 'logistics' }), data: DATA });
     nonAdmin.w.transportOrders = []; nonAdmin.w.clientOrders = [];
     guard('renderHistoryShell()', () => nonAdmin.w.renderHistoryShell());
@@ -163,7 +163,7 @@ const settle = async () => { for (let i = 0; i < 8; i++) await ticks(); await ne
     realClick(nonAdmin.w, nonAdmin.doc.querySelector('[onclick="runHistorySearch()"]'));
     await settle();
     const t2 = nonAdmin.doc.getElementById('h-results').querySelector('table');
-    ok('без право да връща (logistics): 10 заглавия, без „Действие“', Array.from(t2.querySelectorAll('thead th')).length === 10 && !/Действие/.test(t2.querySelector('thead').textContent));
+    ok('без право да връща (logistics): 13 заглавия, без „Действие“', Array.from(t2.querySelectorAll('thead th')).length === 13 && !/Действие/.test(t2.querySelector('thead').textContent));
   }
 
   section('5. „Дневен преглед": 7 заглавия = 7 клетки, закачен хедър');

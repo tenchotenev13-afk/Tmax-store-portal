@@ -40,7 +40,7 @@ const ITEMS = [
 ];
 function rows(withReturned) {
   const out = [{ id: SID, store_name: KR, storno_date: Y, original_receipt_date: dayOffset(-5), returned_sum: 100, new_sum: 80,
-    articles: '123456', article_name: 'Лампа', status: 'draft', reason: 'Замяна', created_at: Y + 'T12:00:00Z',
+    articles: '123456', article_name: 'Лампа', status: 'draft', reason: 'Замяна', reason_kind: 'exchange' /* 3б-1б */, created_at: Y + 'T12:00:00Z',
     kasa_storno_items: ITEMS.map(i => ({ kind: i.kind, sap_code: i.sap_code, article_name: i.article_name, line_no: i.line_no })) }];
   if (withReturned) out.push({ id: RID, store_name: KR, storno_date: Y, original_receipt_date: dayOffset(-4), returned_sum: 50, new_sum: 50,
     articles: '999', status: 'returned', return_reason: 'Защо?', returned_by: 'ЦО', returned_at: Y + 'T15:00:00Z', created_at: Y + 'T11:00:00Z',
@@ -121,6 +121,7 @@ async function openEdit(h, root) {
     ok('формата е отворена', /Редактирай/.test(root.textContent));
     h.doc.getElementById('sf-ret-code-0').value = '  777888  ';
     h.doc.getElementById('sf-reason').value = '  грешен размер ';
+    h.doc.getElementById('sf-reason_kind').value = 'wrong_buy'; /* 3б-1б: видът е задължителен */
     const before = h.spy.all.length;
     realClick(h.w, findBtn(root, '💾 Запази'), '💾 Запази');
     await settle();
@@ -129,7 +130,7 @@ async function openEdit(h, root) {
     const b = s[0] || {};
     ok('… mode update, id на бележката, с пропуска', b.mode === 'update' && b.id === SID && b.session === 'sess-ok', JSON.stringify([b.mode, b.id]));
     const keys = Object.keys(b.fields || {}).sort().join(',');
-    ok('… полетата — точно белия списък на сървъра', keys === 'article_name,articles,new_sum,original_receipt_date,reason,replacement_article_name,replacement_articles,returned_sum,storno_date', keys);
+    ok('… полетата — точно белия списък на сървъра', keys === 'article_name,articles,client_order_id,client_order_num,complaint_no,new_sum,original_receipt_date,reason,reason_kind,replacement_article_name,replacement_articles,returned_sum,storno_date', keys);
     ok('… без store_name / created_by / status / updated_* никъде в тялото',
       !/store_name|created_by|"status"|updated_by|updated_at/.test(JSON.stringify(b.fields)) && !('store_name' in b), JSON.stringify(b.fields));
     ok('… articles = 777888, reason с trim, суми — числа', b.fields && b.fields.articles === '777888' && b.fields.reason === 'грешен размер' &&
@@ -168,6 +169,7 @@ async function openEdit(h, root) {
     await settle();
     h.doc.getElementById('sf-ret-code-0').value = '555111';
     h.doc.getElementById('sf-returned_sum').value = '42.50';
+    h.doc.getElementById('sf-reason_kind').value = 'wrong_buy'; /* 3б-1б: видът е задължителен */
     h.doc.getElementById('sf-new_sum').value = '50';
     h.doc.getElementById('sf-original_receipt_date').value = dayOffset(-3);
     let release; h.spy.hold = new Promise(r => { release = r; });
@@ -198,6 +200,7 @@ async function openEdit(h, root) {
     await openEdit(h, root);
     h.doc.getElementById('sf-reason').value = 'моята причина';
     h.doc.getElementById('sf-returned_sum').value = '123.45';
+    h.doc.getElementById('sf-reason_kind').value = 'wrong_buy'; /* 3б-1б: видът е задължителен */
     const before = h.spy.all.length;
     realClick(h.w, findBtn(root, '💾 Запази'), '💾 Запази');
     await settle();

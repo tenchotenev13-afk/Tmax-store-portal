@@ -24,6 +24,14 @@
 // При редакция обектът е този на ЗАПИСАНИЯ ред — браузърът не го праща
 // (claude/open/02-12-storno-store-name.md). audit_log — само връщане и
 // пояснение (смяна на статус, решение 4); обикновеното „запази“ — не.
+//
+// Етап 3б-1б (03.12.2026): storno_save приема и вида на причината
+// (reason_kind, 6 вида), клиентската заявка (client_order_id — сверява се, че
+// е от обекта на сторното, и client_order_num = in_num от базата; или ръчен
+// номер с поне една цифра) и № рекламация (поне една цифра). Ключ, който го
+// няма в тялото, при редакция пази записаното (kasa_storno_save). ВИДЪТ НЕ Е
+// ЗАДЪЛЖИТЕЛЕН на сървъра в този деплой — старият kasa.js в кеша не го праща;
+// налагането — claude/open/26-11-kasa-etap3-zapisi.md т.7.
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
@@ -102,9 +110,14 @@ const STORNO_KINDS = ["returned", "replacement"];
 const STORNO_WRITE = ["storno_items_save", "storno_save", "storno_resubmit", "storno_delete"] as Action[];
 const STORNO_RETURN = ["storno_return"] as Action[];
 // Полетата на сторното от тялото — бял списък. store_name, created_by, status
-// и четирите нови колони (3б-1б) не се приемат.
+// не се приемат. Четирите колони от 3б-1б — STORNO_REASON_FIELDS.
 export const STORNO_TEXT_FIELDS = ["articles", "article_name", "reason", "replacement_articles", "replacement_article_name"];
 export const STORNO_TEXT_MAX = 2000;
+// 3б-1б: видът на причината — същите 6 като CHECK-а на kasa_storno.reason_kind.
+export const STORNO_REASON_KINDS = ["wrong_buy", "exchange", "client_order", "complaint", "deposit", "other"];
+export const STORNO_REASON_FIELDS = ["reason_kind", "client_order_id", "client_order_num", "complaint_no"];
+export const STORNO_NUM_MAX = 100;
+const HAS_DIGIT = /[0-9]/;
 // Вечерен оборот (daily-turnover.js): ПОДАВА обектът — kasa, admin, manager
 // извън ЦО (OBOROT_ROLES); въвежда за минал ден и коригира ЦО — admin,
 // accounting със store_name = Централен офис (OBOROT_CO_ROLES +
@@ -301,7 +314,7 @@ export function needStornoItems(v: unknown, stornoId: string): Row[] {
 export function needStornoFields(v: unknown): Row {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "bad_request", "Невалидни полета.");
   const f = v as Record<string, unknown>;
-  const allowed = ["storno_date", "original_receipt_date", "returned_sum", "new_sum"].concat(STORNO_TEXT_FIELDS);
+  const allowed = ["storno_date", "original_receipt_date", "returned_sum", "new_sum"].concat(STORNO_TEXT_FIELDS, STORNO_REASON_FIELDS);
   const extra = Object.keys(f).filter((k) => allowed.indexOf(k) < 0);
   if (extra.length) throw new HttpError(400, "bad_request", "Непозволено поле: " + extra.join(", ") + ".");
   const out: Row = { storno_date: needDate(f.storno_date, "storno_date"), original_receipt_date: needDate(f.original_receipt_date, "original_receipt_date") };
@@ -317,6 +330,50 @@ export function needStornoFields(v: unknown): Row {
     const t = typeof x === "string" ? x : "";
     if (t.length > STORNO_TEXT_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + k + ").");
     out[k] = t;
+  }
+  Object.assign(out, needStornoReason(f));
+  return out;
+}
+// 3б-1б: вид / клиентска заявка / № рекламация. Връща САМО ключовете, които
+// ги има в тялото (липсващ ключ при редакция = пази записаното — старият
+// kasa.js). Подаден ли е видът, полетата на другите видове стават null —
+// клиентска заявка без вид „клиентска поръчка“ не остава в реда.
+// client_order_num при избрана заявка (client_order_id) се презаписва от
+// storno_save с in_num от базата — тук само се приема.
+function needStornoReason(f: Record<string, unknown>): Row {
+  const out: Row = {};
+  const txt = (k: string): string | null => {
+    const x = f[k];
+    if (x !== undefined && x !== null && typeof x !== "string") throw new HttpError(400, "bad_request", "Невалиден текст (" + k + ").");
+    const t = typeof x === "string" ? x.trim() : "";
+    if (t.length > STORNO_NUM_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + k + ").");
+    return t || null;
+  };
+  if ("reason_kind" in f) {
+    const k = f.reason_kind;
+    if (k !== null && (typeof k !== "string" || STORNO_REASON_KINDS.indexOf(k) < 0)) {
+      throw new HttpError(400, "bad_request", "Невалиден вид на причината.");
+    }
+    out.reason_kind = k;
+  }
+  if ("client_order_id" in f) {
+    const x = f.client_order_id;
+    out.client_order_id = x === null || x === "" ? null : needId(x, "client_order_id");
+  }
+  if ("client_order_num" in f) out.client_order_num = txt("client_order_num");
+  if ("complaint_no" in f) {
+    out.complaint_no = txt("complaint_no");
+    if (out.complaint_no && !HAS_DIGIT.test(String(out.complaint_no))) {
+      throw new HttpError(400, "bad_request", "№ на рекламацията трябва да съдържа поне една цифра.");
+    }
+  }
+  // Ръчен номер (без избрана заявка) — поне една цифра.
+  if (!out.client_order_id && out.client_order_num && !HAS_DIGIT.test(String(out.client_order_num))) {
+    throw new HttpError(400, "bad_request", "№ на клиентската заявка трябва да съдържа поне една цифра.");
+  }
+  if ("reason_kind" in out) {
+    if (out.reason_kind !== "client_order") { out.client_order_id = null; out.client_order_num = null; }
+    if (out.reason_kind !== "complaint") out.complaint_no = null;
   }
   return out;
 }
@@ -446,7 +503,7 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
           fetchRows(repo, scopedQuery(st, { table: "kasa_storno", select: "store_name,status", gte: ["created_at", fromStamp], ...(toStamp ? { lt: ["created_at", toStamp] as [string, string] } : {}), order: ["id.asc"] })),
           fetchRows(repo, scopedQuery(st, { table: "kasa_zoborot", select: "store_name,status", gte: ["date", fromIso], ...(toIso ? { lte: ["date", toIso] as [string, string] } : {}), order: ["id.asc"] })),
           toIso
-            ? fetchRows(repo, scopedQuery(st, { table: "kasa_storno", select: "store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status", gte: ["storno_date", fromIso], lte: ["storno_date", toIso], order: ["id.asc"] }))
+            ? fetchRows(repo, scopedQuery(st, { table: "kasa_storno", select: "store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status,reason_kind,client_order_num,complaint_no", gte: ["storno_date", fromIso], lte: ["storno_date", toIso], order: ["id.asc"] }))
             : Promise.resolve([] as Row[]),
         ]);
         return { kind: "cross_kasa", storno, zoborot, storno_week: stornoWeek };
@@ -509,6 +566,16 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
         if (!sc.own) throw new HttpError(400, "bad_request", "Потребителят няма обект.");
         store = sc.own;
       } else throw new HttpError(400, "bad_request", "Невалиден вид запис (mode).");
+      // 3б-1б: избраната клиентска заявка — само от обекта на сторното (Р2);
+      // номерът за показване е in_num от базата, не текстът от браузъра.
+      if (fields.client_order_id) {
+        const co = await fetchRows(repo, scopedQuery([store], { table: "client_orders", select: "id,store_name,in_num",
+          eq: { id: String(fields.client_order_id) }, order: ["id.asc"], cap: 1 }));
+        if (!co.length || String(co[0].store_name) !== store) {
+          throw new HttpError(400, "client_order_store", "Клиентската заявка не е от обекта на сторното.");
+        }
+        fields.client_order_num = co[0].in_num == null ? null : String(co[0].in_num);
+      }
       const r = await repo.stornoSave({ mode: b.mode, id, store_name: store, actor: sc.name || sc.email, fields,
         items: items.map((x) => ({ kind: x.kind, sap_code: x.sap_code, article_name: x.article_name, line_no: x.line_no })) });
       if (r === "missing") throw new HttpError(404, "not_found", "Сторно бележката вече я няма.");

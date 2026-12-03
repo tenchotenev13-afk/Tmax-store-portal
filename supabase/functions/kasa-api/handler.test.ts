@@ -21,6 +21,7 @@ const nid = () => "00000000-0000-4000-8000-" + String(++seq).padStart(12, "0");
 const NOW = Math.floor(Date.parse("2026-11-19T10:00:00Z") / 1000);
 
 const K = "Кърджали", R = "Раднево", SH = "Шумен", CO = "Централен офис";
+const CO_K = "00000000-0000-4000-8000-c00000000001", CO_R = "00000000-0000-4000-8000-c00000000002";
 const U: Record<string, User> = {
   admin:   { id: nid(), email: "a@x", display_name: "Админ", store_name: CO, role: "admin", is_regional: false, assigned_stores: null, active: true },
   admAsg:  { id: nid(), email: "a2@x", display_name: "Админ с обекти", store_name: CO, role: "admin", is_regional: true, assigned_stores: [SH], active: true },
@@ -52,6 +53,11 @@ function seed() {
     t.kasa_storno.push({ id: nid(), store_name: s, storno_date: "2026-11-11", returned_sum: 100, new_sum: 0, articles: "900001", status: "new", created_at: "2026-11-11T10:00:00Z" });
     t.daily_turnover.push({ id: nid(), store_name: s, date: "2026-11-18", total_turnover: 1000 });
   }
+  // 3б-1б: клиентски заявки — по една на Кърджали и Раднево.
+  t.client_orders = [
+    { id: CO_K, store_name: K, in_num: "Кърджали-0042" },
+    { id: CO_R, store_name: R, in_num: "Раднево-0007" },
+  ];
   return t;
 }
 
@@ -392,9 +398,8 @@ Deno.test("storno_save update от admin на чужда бележка: store_n
   eq(itemsOf(repo, sR.id).map((i) => i.sap_code), ["111", "222", "333"], "артикулите — заменени изцяло");
 });
 
-Deno.test("storno_save: store_name / status / новите колони в тялото → 400, без запис", async () => {
-  for (const extra of [{ store_name: CO }, { status: "confirmed" }, { created_by: "x" }, { reason_kind: "complaint" },
-    { client_order_id: NEW_ID }, { client_order_num: "1" }, { complaint_no: "6314" }]) {
+Deno.test("storno_save: store_name / status / created_by в тялото → 400, без запис", async () => {
+  for (const extra of [{ store_name: CO }, { status: "confirmed" }, { created_by: "x" }]) {
     const repo = new MemRepo();
     const sK = stornoOf(repo, K);
     const r = await save(repo, U.mgrK, { mode: "update", id: sK.id, fields: { ...FIELDS, ...extra } });
@@ -474,6 +479,109 @@ Deno.test("storno_save: функцията пада → 500, нищо не е з
   const r = await save(repo, U.mgrK, { mode: "update", id: sK.id });
   eq([r.status, r.data.reason], [500, "internal"], "статус");
   eq(itemsOf(repo, sK.id).map((i) => i.sap_code), ["123456"], "старите артикули са си там");
+});
+
+// ── 3б-1б: вид на причината, клиентска заявка, № рекламация ─────────────────
+const rowOf = (repo: MemRepo, id: unknown) => repo.t.kasa_storno.find((x) => x.id === id)!;
+
+Deno.test("3б-1б: заявка БЕЗ новите ключове минава както досега; при редакция пази записаното", async () => {
+  const repo = new MemRepo();
+  const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID });
+  eq(r.status, 200, "insert без вида — минава (старият kasa.js в кеша)");
+  const f = repo.rpcs[0].fields as Row;
+  eq(["reason_kind", "client_order_id", "client_order_num", "complaint_no"].filter((k) => k in f), [], "към функцията не отиват ключове, които ги няма");
+  // Записан вид → редакция от стария клиент (без ключовете) не го трие.
+  const sK = stornoOf(repo, K);
+  Object.assign(sK, { reason_kind: "complaint", complaint_no: "6314" });
+  const u = await save(repo, U.mgrK, { mode: "update", id: sK.id });
+  eq(u.status, 200, "update без ключовете");
+  eq([sK.reason_kind, sK.complaint_no], ["complaint", "6314"], "видът и номерът остават");
+});
+
+Deno.test("3б-1б: всеки от 6-те вида минава; друг вид → 400 без запис", async () => {
+  for (const kind of ["wrong_buy", "exchange", "deposit", "other"]) {
+    const repo = new MemRepo();
+    const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, reason_kind: kind } });
+    eq(r.status, 200, kind);
+    const row = rowOf(repo, NEW_ID);
+    eq([row.reason_kind, row.client_order_id, row.client_order_num, row.complaint_no], [kind, null, null, null], kind + ": другите полета — null");
+  }
+  for (const kind of ["complaint_x", "", 5, "CLIENT_ORDER", ["other"]]) {
+    const repo = new MemRepo();
+    const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, reason_kind: kind } });
+    eq([r.status, repo.writes.length], [400, 0], "вид " + JSON.stringify(kind));
+  }
+});
+
+Deno.test("3б-1б: клиентска поръчка с избор — сървърът записва in_num; чужд обект → 400", async () => {
+  const repo = new MemRepo();
+  const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID,
+    fields: { ...FIELDS, reason_kind: "client_order", client_order_id: CO_K, client_order_num: "подменен текст 1", complaint_no: "99" } });
+  eq(r.status, 200, "своя заявка");
+  const row = rowOf(repo, NEW_ID);
+  eq([row.reason_kind, row.client_order_id, row.client_order_num, row.complaint_no], ["client_order", CO_K, "Кърджали-0042", null],
+    "номерът — in_num от базата, не от тялото; № рекламация — null при друг вид");
+  // Заявка на Раднево към сторно на Кърджали — 400, нищо.
+  const repo2 = new MemRepo();
+  const bad = await save(repo2, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, reason_kind: "client_order", client_order_id: CO_R } });
+  eq([bad.status, bad.data.reason, repo2.writes.length], [400, "client_order_store", 0], "client_order_id от друг обект → 400");
+  // Несъществуваща заявка — 400.
+  const repo3 = new MemRepo();
+  const miss = await save(repo3, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, reason_kind: "client_order", client_order_id: NEW_ID } });
+  eq([miss.status, repo3.writes.length], [400, 0], "несъществуваща заявка");
+  // Невалиден id — 400.
+  const repo4 = new MemRepo();
+  eq((await save(repo4, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, reason_kind: "client_order", client_order_id: "abc" } })).status, 400, "невалиден uuid");
+});
+
+Deno.test("3б-1б: admin редактира сторно на Раднево — заявката се сверява с обекта на РЕДА", async () => {
+  const repo = new MemRepo();
+  const sR = stornoOf(repo, R);
+  const ok = await save(repo, U.admin, { mode: "update", id: sR.id, fields: { ...FIELDS, reason_kind: "client_order", client_order_id: CO_R } });
+  eq(ok.status, 200, "заявка на Раднево към сторно на Раднево");
+  eq(rowOf(repo, sR.id).client_order_num, "Раднево-0007", "in_num");
+  const bad = await save(repo, U.admin, { mode: "update", id: sR.id, fields: { ...FIELDS, reason_kind: "client_order", client_order_id: CO_K } });
+  eq(bad.status, 400, "заявка на Кърджали към сторно на Раднево — 400, макар admin да вижда и двата");
+  eq(rowOf(repo, sR.id).client_order_id, CO_R, "редът не е пипнат");
+});
+
+Deno.test("3б-1б: ръчен номер на заявка — поне една цифра; № рекламация — поне една цифра", async () => {
+  const run = async (extra: Row) => {
+    const repo = new MemRepo();
+    const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, ...extra } });
+    return { r, repo };
+  };
+  let x = await run({ reason_kind: "client_order", client_order_id: null, client_order_num: " Р-12 " });
+  eq(x.r.status, 200, "ръчен с цифра");
+  eq([rowOf(x.repo, NEW_ID).client_order_id, rowOf(x.repo, NEW_ID).client_order_num], [null, "Р-12"], "ръчен — trim, без id");
+  x = await run({ reason_kind: "client_order", client_order_id: null, client_order_num: "няма номер" });
+  eq([x.r.status, x.repo.writes.length], [400, 0], "ръчен без цифра → 400");
+  x = await run({ reason_kind: "complaint", complaint_no: "№ 6314" });
+  eq([x.r.status, rowOf(x.repo, NEW_ID).complaint_no], [200, "№ 6314"], "рекламация с цифра");
+  x = await run({ reason_kind: "complaint", complaint_no: "протокол" });
+  eq([x.r.status, x.repo.writes.length], [400, 0], "рекламация без цифра → 400");
+  x = await run({ reason_kind: "complaint", complaint_no: 6314 });
+  eq(x.r.status, 400, "число вместо текст → 400");
+  x = await run({ reason_kind: "complaint", complaint_no: "1".repeat(101) });
+  eq(x.r.status, 400, "над 100 знака → 400");
+  x = await run({ reason_kind: "complaint", complaint_no: "1".repeat(100) });
+  eq(x.r.status, 200, "точно 100 знака");
+});
+
+Deno.test("3б-1б: смяна на вида от клиентска поръчка на друг чисти номера на заявката", async () => {
+  const repo = new MemRepo();
+  const sK = stornoOf(repo, K);
+  Object.assign(sK, { reason_kind: "client_order", client_order_id: CO_K, client_order_num: "Кърджали-0042" });
+  const r = await save(repo, U.mgrK, { mode: "update", id: sK.id, fields: { ...FIELDS, reason_kind: "exchange" } });
+  eq(r.status, 200, "update");
+  eq([sK.reason_kind, sK.client_order_id, sK.client_order_num, sK.complaint_no], ["exchange", null, null, null], "чисто");
+});
+
+Deno.test("3б-1б: report_rows cross_kasa — storno_week носи вида и номерата", async () => {
+  const repo = new MemRepo();
+  await call(repo, U.admin, { action: "report_rows", kind: "cross_kasa", from_stamp: "2026-11-01T00:00:00Z", from_iso: "2026-11-01", to_iso: "2026-11-30" });
+  const q = repo.queries.find((x) => x.table === "kasa_storno" && x.gte && x.gte[0] === "storno_date")!;
+  for (const c of ["reason_kind", "client_order_num", "complaint_no"]) assert(q.select.split(",").indexOf(c) >= 0, "колона " + c);
 });
 
 Deno.test("storno_return: admin и accounting в обхвата; статус + одит; вече върнато → 409; обектът не може", async () => {

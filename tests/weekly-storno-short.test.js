@@ -251,7 +251,7 @@ function withoutChecklistTable(newHtml, oldHtml, tbl) {
        select-ът е на сървъра (handler.ts, storno_week). */
     ok('select носи new_sum, articles, reason, store_comment, status (handler.ts, storno_week)',
       fs.readFileSync(path.join(process.argv[2] || '.', 'supabase/functions/kasa-api/handler.ts'), 'utf8')
-        .indexOf('select: "store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status", gte: ["storno_date", fromIso]') >= 0);
+        .indexOf('select: "store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status,reason_kind,client_order_num,complaint_no", gte: ["storno_date", fromIso]') >= 0);
     ok('…през kasa-api report_rows cross_kasa с from_iso/to_iso на седмицата', h.calls.kasaApi.some(x => x && x.action === 'report_rows' && x.kind === 'cross_kasa' && x.from_iso === '2026-09-07' && x.to_iso === '2026-09-13'), JSON.stringify(h.calls.kasaApi));
     ok('storno_small_threshold не се чете', !h.calls.get.some(u => decodeURIComponent(u).indexOf('storno_small_threshold') >= 0));
     h.close();
@@ -283,6 +283,12 @@ function withoutChecklistTable(newHtml, oldHtml, tbl) {
     ok('закъсненията тук са само сивото „(0)" — фикстурата е без тях',
       late.indexOf('Закъснял транспорт (0)') >= 0 && late.indexOf('Закъснели клиентски заявки') < 0, late);
     if (late && rest0) rest0 = withoutSection(rest0, late);
+    /* 3б-1б (03.12.2026): подсекцията „Сторна по клиентска поръчка и
+       рекламация“ (тук — празното „Няма …“) идва след тази; фикстурата я
+       няма. Изрязва се точно веднъж; пази се в kasa-etap3b1b-storno-reason. */
+    const tagged = h.w.reportStornoTaggedHtml(data.cross);
+    ok('подсекцията по клиентска поръчка / рекламация е тук (празна)', /Няма сторна по клиентска поръчка или рекламация/.test(tagged), tagged);
+    if (tagged && rest0) rest0 = withoutSection(rest0, tagged);
     let before0 = fs.existsSync(FIXTURE) ? fs.readFileSync(FIXTURE, 'utf8') : null;
     ok('фикстурата отпреди промяната я има', !!before0);
     [rest0, before0] = withoutChecklistTable(rest0, before0, h.w.reportChecklistSectionHtml(data.cross));

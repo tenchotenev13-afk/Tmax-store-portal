@@ -384,6 +384,11 @@ function withoutChecklistTable(newHtml, oldHtml, tbl) {
     ok('закъсненията тук са само сивото „(0)" — фикстурата е без тях',
       late.indexOf('Закъснял транспорт (0)') >= 0 && late.indexOf('Закъснели клиентски заявки') < 0, late);
     if (late && cut !== null) cut = cut.split(late).length === 2 ? cut.replace(late, () => '') : null;
+    /* От 03.12.2026 (3б-1б, Р3) „Сторна по клиентска поръчка и рекламация“ стои
+       в седмичния винаги (тук — празното „Няма …“); фикстурата е без нея.
+       Пази се в kasa-etap3b1b-storno-reason.test.js; тук се изрязва (точно веднъж). */
+    const tagged = h.w.reportStornoTaggedHtml(data.cross);
+    if (tagged && cut !== null) cut = cut.split(tagged).length === 2 ? cut.replace(tagged, () => '') : null;
     let before0 = fs.existsSync(FIXTURE) ? fs.readFileSync(FIXTURE, 'utf8') : null;
     [cut, before0] = withoutChecklistTable(cut, before0, h.w.reportChecklistSectionHtml(data.cross));
     const rest = cut === null ? null : withoutDiffStale(cut);

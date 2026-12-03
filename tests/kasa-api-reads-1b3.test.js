@@ -436,12 +436,13 @@ async function histSearch(user, f, opts) {
       const expX = exp('kasa_storno', inRange('storno_date', D20, D1), ['storno_date.desc', 'store_name.asc', 'id.desc']);
       const st = sh('Сторно бележки');
       const body = st.slice(1, 1 + expX.length);
+      /* 3б-1б (03.12.2026): след „Причина“ — 3 нови колони, „Сума нов“ е на индекс 10, ОБЩО — на 11. */
       ok('„Сторно бележки“: редовете в реда storno_date.desc,store_name.asc,id.desc (дата + обект + суми от fixtures)',
-        JSON.stringify(body.map(r => [r[0], r[2], r[4], r[7]])) === JSON.stringify(expX.map(r => [r.storno_date, r.store_name, r.returned_sum, r.new_sum])),
-        JSON.stringify(body.map(r => [r[0], r[2], r[4], r[7]])));
+        JSON.stringify(body.map(r => [r[0], r[2], r[4], r[10]])) === JSON.stringify(expX.map(r => [r.storno_date, r.store_name, r.returned_sum, r.new_sum])),
+        JSON.stringify(body.map(r => [r[0], r[2], r[4], r[10]])));
       const tot = st[st.length - 1] || [];
       ok('„Сторно бележки“: ред ОБЩО — „' + expX.length + ' бележки“, „⚠️ ' + expX.filter(shorter).length + ' с по-малка сума“',
-        tot[0] === 'ОБЩО' && tot[1] === expX.length + ' бележки' && tot[8] === '⚠️ ' + expX.filter(shorter).length + ' с по-малка сума', JSON.stringify(tot));
+        tot[0] === 'ОБЩО' && tot[1] === expX.length + ' бележки' && tot[11] === '⚠️ ' + expX.filter(shorter).length + ' с по-малка сума', JSON.stringify(tot));
       const expD = exp('kasa_documents', inRange('date', D20, D1), KINDS.documents.o);
       const dc = sh('Документи').slice(1);
       ok('„Документи“: файловете в реда date.desc,store_name.asc (z1.pdf, g.jpg, t.pdf)',

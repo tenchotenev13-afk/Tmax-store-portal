@@ -74,6 +74,7 @@ async function fillAndSave(h, opts) {
   setVal(doc, 'sf-storno_date', opts.stornoDate || w.today());
   setVal(doc, 'sf-returned_sum', opts.returnedSum === undefined ? 25 : opts.returnedSum);
   setVal(doc, 'sf-new_sum', opts.newSum === undefined ? 25 : opts.newSum);
+  setVal(doc, 'sf-reason_kind', 'wrong_buy'); /* 3б-1б: видът е задължителен */
 
   realClick(w, btn(doc, '💾 Запази'), '💾 Запази');
   await ticks();

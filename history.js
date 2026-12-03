@@ -418,6 +418,9 @@ function renderHistoryResults(){
         '<th style="width:15%;">Артикул/и</th>'+
         '<th style="width:8%;white-space:nowrap;">Сума върнат</th>'+
         '<th style="width:14%;">Причина</th>'+
+        '<th style="white-space:nowrap;">Вид</th>'+
+        '<th style="white-space:nowrap;">Кл. заявка</th>'+
+        '<th style="white-space:nowrap;">№ рекламация</th>'+
         '<th style="width:15%;">Реална замяна</th>'+
         '<th style="width:8%;white-space:nowrap;">Сума нов</th>'+
         '<th style="width:8%;white-space:nowrap;">Индикация</th>'+
@@ -430,7 +433,7 @@ function renderHistoryResults(){
           r.status==='returned'   ? '<span style="background:#fed7aa;color:#9a3412;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:600;white-space:nowrap;">↩ Върнат</span>' :
           r.status==='resubmitted'? '<span style="background:#dbeafe;color:#1e40af;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:600;white-space:nowrap;">🔄 Изпратен отново</span>' :
           '';
-        var colspan=canReturnStorno?11:10;
+        var colspan=canReturnStorno?14:13;
         var row='<tr'+(rowBg?' style="background:'+rowBg+';"':'')+'>'+
           '<td style="white-space:nowrap;">'+fmtDate(r.storno_date)+'</td>'+
           '<td style="white-space:nowrap;">'+fmtDate(r.original_receipt_date)+'</td>'+
@@ -438,6 +441,10 @@ function renderHistoryResults(){
           '<td>'+stornoItemsListHtml(r,'returned')+'</td>'+
           '<td style="font-family:DM Mono,monospace;white-space:nowrap;">'+fmtMoney(r.returned_sum)+'</td>'+
           '<td style="font-size:12px;">'+esc(r.reason||'')+'</td>'+
+          /* 3б-1б: вид / клиентска заявка / № рекламация (stornoReasonKindLabel — kasa.js). */
+          '<td style="font-size:12px;white-space:nowrap;" class="h-storno-kind">'+esc(stornoReasonKindLabel(r.reason_kind))+'</td>'+
+          '<td style="font-size:12px;white-space:nowrap;" class="h-storno-co">'+esc(r.client_order_num||'')+'</td>'+
+          '<td style="font-size:12px;white-space:nowrap;" class="h-storno-cmp">'+esc(r.complaint_no||'')+'</td>'+
           '<td>'+stornoItemsListHtml(r,'replacement')+'</td>'+
           '<td style="font-family:DM Mono,monospace;white-space:nowrap;">'+fmtMoney(r.new_sum)+'</td>'+
           '<td style="white-space:nowrap;"><span style="font-weight:700;color:'+ind.color+';font-size:12px;">'+ind.label+'</span></td>'+
@@ -976,7 +983,7 @@ function exportKasaToExcel(){
       if(stornoAll.length){
         var stornoRows = [
           ['Дата сторно','Дата бон','Магазин','Артикул/и','Сума върнат (EUR)',
-           'Причина','Заменени артикули','Сума нов (EUR)','Разлика (EUR)','Индикация','Статус','Причина за връщане','Пояснение от магазина']
+           'Причина','Вид на причината','Клиентска заявка','№ рекламация','Заменени артикули','Сума нов (EUR)','Разлика (EUR)','Индикация','Статус','Причина за връщане','Пояснение от магазина']
         ];
         stornoAll.forEach(function(r){
           var ind=stornoIndicator(r.returned_sum,r.new_sum,r.articles);
@@ -988,6 +995,9 @@ function exportKasaToExcel(){
             stornoItemsExcelText(r,'returned'),
             parseFloat(r.returned_sum)||0,
             r.reason||'',
+            stornoReasonKindLabel(r.reason_kind),
+            r.client_order_num||'',
+            r.complaint_no||'',
             stornoItemsExcelText(r,'replacement'),
             parseFloat(r.new_sum)||0,
             ind.diff,
@@ -999,9 +1009,9 @@ function exportKasaToExcel(){
         });
         var flaggedXl=stornoAll.filter(function(r){return stornoIndicator(r.returned_sum,r.new_sum,r.articles).flagged;}).length;
         stornoRows.push([]);
-        stornoRows.push(['ОБЩО',stornoAll.length+' бележки','','','','','','','⚠️ '+flaggedXl+' с по-малка сума','','','','']);
+        stornoRows.push(['ОБЩО',stornoAll.length+' бележки','','','','','','','','','','⚠️ '+flaggedXl+' с по-малка сума','','','','']);
         var wsStorno = XLSX.utils.aoa_to_sheet(stornoRows);
-        wsStorno['!cols'] = [{wch:12},{wch:12},{wch:18},{wch:34},{wch:14},{wch:22},{wch:34},{wch:14},{wch:12},{wch:14},{wch:16},{wch:24},{wch:24}];
+        wsStorno['!cols'] = [{wch:12},{wch:12},{wch:18},{wch:34},{wch:14},{wch:22},{wch:18},{wch:18},{wch:14},{wch:34},{wch:14},{wch:12},{wch:14},{wch:16},{wch:24},{wch:24}];
         XLSX.utils.book_append_sheet(wb, wsStorno, 'Сторно бележки');
       }
 

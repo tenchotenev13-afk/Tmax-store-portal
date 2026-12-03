@@ -1,6 +1,15 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v79 (03.12.2026) — ЕДНО нещо (копие от report.js, сесия kasa-etap3b1b;
+      решение на Тенчо Р3 от 03.12): седмичният — нова подсекция „Сторна по
+      клиентска поръчка и рекламация“ след „Сторна с по-малка нова сума“
+      (reportStornoTaggedHtml, cross.stornoTagged): ВСИЧКИ сторна от
+      седмицата с kasa_storno.reason_kind 'client_order' / 'complaint', по
+      обект, с номера на заявката / рекламацията, независимо от сумата.
+      Заявката за седмицата (r[11]) тегли и reason_kind, client_order_num,
+      complaint_no. Стари редове без вид не влизат. Останалото — непроменено.
+
    v78 (02.12.2026) — ЕДНО нещо (копие от report.js, сесия minusi-mail-shir;
       Теодор 30.11 и 01.12 — „режи реда“ на десктоп): само CSS в minus_multi.
       Клетките на петте таблични секции (повтарящи се, отворена разлика,
@@ -3107,7 +3116,7 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
        принадлежи на седмицата на сторното. Подвижен прозорец (таб „Днес")
        няма седмица. */
     W.toISO
-      ? reportGetAll('kasa_storno','storno_date=gte.'+W.fromISO+'&storno_date=lte.'+W.toISO+'&select=store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status&order=id.asc')
+      ? reportGetAll('kasa_storno','storno_date=gte.'+W.fromISO+'&storno_date=lte.'+W.toISO+'&select=store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status,reason_kind,client_order_num,complaint_no&order=id.asc')
       : Promise.resolve([]),
     /* ⏳ „Необработени разлики над N дни" — МОМЕНТНА СНИМКА, не срез от
        седмицата. Затова и трите заявки нямат прозорец по дата: въпросът е
@@ -3410,6 +3419,30 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
       shByStore.sort(function(a,b){ return b.count - a.count || String(a.store).localeCompare(String(b.store)); });
       stornoShort = { total: shTotal, diff: shRound(shDiff), byStore: shByStore };
     }
+    /* „Сторна по клиентска поръчка и рекламация“ (Р3, Тенчо 03.12.2026) —
+       ВСИЧКИ такива сторна за седмицата, с номерата, независимо от сумата
+       (капарото не влиза в „по-малка нова сума“, а тук трябва). Видът е от
+       kasa_storno.reason_kind (3б-1б); стари редове без вид не влизат. Само
+       при затворен прозорец — същите редове като stornoShort (r[11]). */
+    var stornoTagged = null;
+    if (W.toISO) {
+      var tgMap = {}, tgByStore = [], tgCo = 0, tgCmp = 0;
+      (Array.isArray(r[11]) ? r[11] : []).filter(function(x){ return inScope(x.store_name); }).forEach(function(x){
+        if (x.reason_kind !== 'client_order' && x.reason_kind !== 'complaint') return;
+        var g = tgMap[x.store_name];
+        if (!g) { g = { store: x.store_name, items: [] }; tgMap[x.store_name] = g; tgByStore.push(g); }
+        g.items.push({ date: x.storno_date, kind: x.reason_kind,
+                       num: (x.reason_kind === 'client_order' ? x.client_order_num : x.complaint_no) || '',
+                       returned: parseFloat(x.returned_sum) || 0, newSum: parseFloat(x.new_sum) || 0,
+                       reason: x.reason || '', status: x.status || '' });
+        if (x.reason_kind === 'client_order') tgCo++; else tgCmp++;
+      });
+      tgByStore.forEach(function(g){
+        g.items.sort(function(a,b){ return String(a.date).localeCompare(String(b.date)) || String(a.kind).localeCompare(String(b.kind)); });
+      });
+      tgByStore.sort(function(a,b){ return b.items.length - a.items.length || String(a.store).localeCompare(String(b.store)); });
+      stornoTagged = { total: tgCo + tgCmp, clientOrder: tgCo, complaint: tgCmp, byStore: tgByStore };
+    }
     var zoborotSummary = {
       total: zoborot.length,
       draft: zoborot.filter(function(x){ return x.status==='draft'; }).length,
@@ -3565,7 +3598,7 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
 
     cb({
       diffs: diffs, wrongReceipt: wrongReceipt,
-      returns: ret, storno: stornoSummary, stornoShort: stornoShort, zoborot: zoborotSummary,
+      returns: ret, storno: stornoSummary, stornoShort: stornoShort, stornoTagged: stornoTagged, zoborot: zoborotSummary,
       returnsList: returnsList, returnsStaleDays: returnsStaleDays,
       diffStale: diffStale,
       partial: partial, rowsRead: rowsRead,
@@ -3907,6 +3940,46 @@ function reportStornoShortHtml(cross){
     '<div style="font-size:11px;font-weight:700;color:#475569;margin-bottom:2px;">Сторна с по-малка нова сума (' + sh.total + ' бр., разлика ' + money(sh.diff) + ')</div>' +
     '<div style="font-size:11px;color:#64748b;margin-bottom:6px;">Новата бележка е по-малка от върнатата. Проверете дали има обяснение.</div>' +
     '<div style="background:#FFFFFF;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;">' + sum + '</div>' +
+    lists + '</div>';
+}
+
+/* „Сторна по клиентска поръчка и рекламация“ за седмицата (Р3, 03.12.2026) —
+   по обект: дата, вид, № (клиентска заявка / рекламация), върната, нова,
+   причина, статус. Всички такива, независимо от сумата. При подвижен
+   прозорец (таб „Днес“) stornoTagged е null и нищо не се рендира. */
+var REPORT_STORNO_KIND = { client_order: 'клиентска поръчка', complaint: 'рекламация' };
+function reportStornoTaggedHtml(cross){
+  var tg = cross && cross.stornoTagged;
+  if (!tg) return '';
+  if (!tg.total) {
+    return '<div style="margin-top:10px;font-size:12px;color:#94a3b8;">Няма сторна по клиентска поръчка или рекламация тази седмица</div>';
+  }
+  var money = function(v){ return (Number(v) || 0).toFixed(2) + ' €'; };
+  var TH = 'padding:6px 8px;font-size:10px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.3px;background:#F9FAFC;border-bottom:1px solid #e2e8f0;';
+  var TDs = 'padding:5px 6px;font-size:11px;border-bottom:1px solid #eef1f6;vertical-align:top;';
+  var lists = tg.byStore.map(function(g){
+    var rows = g.items.map(function(it){
+      var d = it.date ? new Date(it.date + 'T00:00:00') : null;
+      var dl = d && !isNaN(d.getTime()) ? reportDayMonth(d) : esc(String(it.date || ''));
+      return '<tr><td style="' + TDs + 'white-space:nowrap;">' + dl + '</td>' +
+        '<td style="' + TDs + '">' + esc(REPORT_STORNO_KIND[it.kind] || it.kind) + '</td>' +
+        '<td style="' + TDs + 'font-weight:700;">' + (it.num ? esc(it.num) : '<span style="color:#CBD5E1;">—</span>') + '</td>' +
+        '<td style="' + TDs + 'text-align:right;white-space:nowrap;">' + money(it.returned) + '</td>' +
+        '<td style="' + TDs + 'text-align:right;white-space:nowrap;">' + money(it.newSum) + '</td>' +
+        '<td style="' + TDs + '">' + esc(it.reason) + '</td>' +
+        '<td style="' + TDs + 'white-space:nowrap;">' + esc(REPORT_STORNO_STATUS[it.status] || it.status) + '</td></tr>';
+    }).join('');
+    return '<div style="margin-top:8px;font-size:12px;font-weight:700;">' + reportStoreLinkHtml(g.store, '#1E2761') +
+      ' <span style="font-weight:400;color:#64748b;">(' + g.items.length + ')</span></div>' +
+      '<table role="presentation" style="width:100%;border-collapse:collapse;background:#FFFFFF;border:1px solid #e2e8f0;">' +
+      '<tr><th style="' + TH + 'text-align:left;">дата</th><th style="' + TH + 'text-align:left;">вид</th><th style="' + TH + 'text-align:left;">№</th>' +
+      '<th style="' + TH + 'text-align:right;">върната</th><th style="' + TH + 'text-align:right;">нова</th>' +
+      '<th style="' + TH + 'text-align:left;">причина</th><th style="' + TH + 'text-align:left;">статус</th></tr>' + rows + '</table>';
+  }).join('');
+  return '<div style="margin-top:12px;">' +
+    '<div style="font-size:11px;font-weight:700;color:#475569;margin-bottom:2px;">Сторна по клиентска поръчка и рекламация (' + tg.total + ' бр.: ' +
+      tg.clientOrder + ' по клиентска поръчка, ' + tg.complaint + ' по рекламация)</div>' +
+    '<div style="font-size:11px;color:#64748b;margin-bottom:6px;">Всички такива сторна за седмицата, независимо от сумата.</div>' +
     lists + '</div>';
 }
 
@@ -4321,6 +4394,7 @@ function buildCrossModuleSectionHtml(cross, scoped){
     crossMetricCard(cross.storno.resubmitted,'поправени от обекта'));
   h += reportPartialHtml(cross, ['kasa_storno', 'kasa_storno_week']);
   h += reportStornoShortHtml(cross);
+  h += reportStornoTaggedHtml(cross);
   h += reportChecklistSectionHtml(cross);
   h += reportChecklistResponsesHtml(cross);
 

@@ -139,7 +139,7 @@ function edgeRule() {
       h.close();
     }
     ok('заявката по storno_date в index.ts носи articles',
-      /select=store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status&/.test(edgeSrc));
+      /select=store_name,storno_date,returned_sum,new_sum,articles,reason,store_comment,status,reason_kind,client_order_num,complaint_no&/.test(edgeSrc));
     ok('и броенето в index.ts минава през stornoIndicator(x.returned_sum, x.new_sum, x.articles)',
       edgeSrc.indexOf('if (!stornoIndicator(x.returned_sum, x.new_sum, x.articles).flagged) return;') >= 0);
   }

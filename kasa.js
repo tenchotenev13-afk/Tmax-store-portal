@@ -2169,7 +2169,7 @@ function renderStorno(){
         '<td style="white-space:nowrap;">'+fmtDate(r.original_receipt_date)+'</td>'+
         '<td>'+stornoItemsListHtml(r,'returned')+'</td>'+
         '<td style="font-family:DM Mono,monospace;white-space:nowrap;">'+fmtMoney(r.returned_sum)+'</td>'+
-        '<td style="font-size:12px;">'+esc(r.reason||'')+'</td>'+
+        '<td style="font-size:12px;">'+stornoReasonCellHtml(r)+'</td>'+
         '<td>'+stornoItemsListHtml(r,'replacement')+'</td>'+
         '<td style="font-family:DM Mono,monospace;white-space:nowrap;">'+fmtMoney(r.new_sum)+'</td>'+
         '<td style="white-space:nowrap;"><span style="font-weight:700;color:'+ind.color+';font-size:12px;">'+ind.label+'</span></td>'+
@@ -2303,6 +2303,8 @@ function renderStornoForm(r){
         '<div><label class="fl">Причина</label><input class="fi" id="sf-reason" value="'+escVal(r.reason)+'"></div>'+
       '</div></div>'+
 
+    stornoReasonCardHtml(r)+
+
     '<div class="card" style="margin-bottom:14px;"><div class="card-title">Нови/заменящи артикули</div>'+
       '<div id="sf-items-replacement"></div>'+
       '<button type="button" onclick="stornoAddItemRow(\'replacement\')" style="border:1px dashed #94a3b8;background:#f8fafc;color:#475569;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;margin-bottom:12px;">+ Добави заменящ артикул</button>'+
@@ -2321,6 +2323,163 @@ function renderStornoForm(r){
   renderStornoItemRows('returned');
   renderStornoItemRows('replacement');
   stornoLiveCalc();
+  stornoReasonKindChange();
+}
+
+/* ─── 3б-1б (03.12.2026): вид на причината, клиентска заявка, № рекламация ───
+   Решения на Тенчо 03.12 (claude/open/03-12-kasa-3b1b-storno-reason.md):
+   Р1 — 6 вида (същите като CHECK-а на kasa_storno.reason_kind), свободната
+   причина остава; видът е задължителен за нова бележка и при ✏️ (старите
+   редове без вид не се валидират при показване). Р2 — клиентската заявка се
+   избира от портала (само обекта на сторното, последните 120 дни, всеки
+   статус; търсене по № / клиент / телефон / артикул) или се пише ръчно с
+   квадратчето „заявката не е в портала“ (поне една цифра). № рекламация —
+   поне една цифра. Същите проверки — и в kasa-api (storno_save), която при
+   избрана заявка сверява обекта и сама записва номера (in_num). */
+var STORNO_REASON_KINDS=[
+  ['wrong_buy','Грешна покупка'],['exchange','Замяна'],['client_order','Клиентска поръчка'],
+  ['complaint','Рекламация'],['deposit','Капаро'],['other','Друго']
+];
+var STORNO_CO_DAYS=120;
+var stornoCoState={store:null,orders:null,failed:false,pickedId:null,pickedNum:''};
+
+function stornoReasonKindLabel(k){
+  for(var i=0;i<STORNO_REASON_KINDS.length;i++) if(STORNO_REASON_KINDS[i][0]===k) return STORNO_REASON_KINDS[i][1];
+  return '';
+}
+/* Клетка „Причина“ в списъка Сторно: вид (ако има) + свободният текст + номерата. */
+function stornoReasonCellHtml(r){
+  var lbl=stornoReasonKindLabel(r.reason_kind);
+  var h=lbl?'<span style="display:inline-block;background:#eef2ff;color:#3730a3;padding:1px 7px;border-radius:20px;font-size:10px;font-weight:600;white-space:nowrap;margin-bottom:2px;">'+esc(lbl)+'</span>':'';
+  if(r.reason) h+=(h?'<br>':'')+esc(r.reason);
+  if(r.client_order_num) h+='<br><span style="font-size:11px;color:#475569;">Кл. заявка: <b>'+esc(r.client_order_num)+'</b></span>';
+  if(r.complaint_no) h+='<br><span style="font-size:11px;color:#475569;">Рекламация №: <b>'+esc(r.complaint_no)+'</b></span>';
+  return h;
+}
+function stornoHasDigit(s){ return /[0-9]/.test(String(s||'')); }
+
+function stornoReasonCardHtml(r){
+  /* Обектът на сторното: при редакция — на реда; при нова — на потребителя. */
+  var store=kasaStornoEditId?(r.store_name||currentUser.store_name):currentUser.store_name;
+  stornoCoState={store:store,orders:null,failed:false,
+    pickedId:r.client_order_id||null,pickedNum:r.client_order_id?(r.client_order_num||''):''};
+  var manual=!r.client_order_id&&!!r.client_order_num;
+  var opts='<option value="">— избери —</option>'+STORNO_REASON_KINDS.map(function(k){
+    return '<option value="'+k[0]+'"'+(r.reason_kind===k[0]?' selected':'')+'>'+esc(k[1])+'</option>';
+  }).join('');
+  return '<div class="card" style="margin-bottom:14px;"><div class="card-title">Вид на причината *</div>'+
+    '<select class="fi" id="sf-reason_kind" onchange="stornoReasonKindChange()">'+opts+'</select>'+
+    '<div id="sf-co-box" style="display:none;margin-top:12px;">'+
+      '<label class="fl">Клиентска заявка * <span style="font-weight:400;color:#94a3b8;">(обект '+esc(store||'')+', последните '+STORNO_CO_DAYS+' дни)</span></label>'+
+      '<div id="sf-co-picked" style="font-size:13px;margin-bottom:6px;"></div>'+
+      '<div id="sf-co-search-box">'+
+        '<input class="fi" id="sf-co-search" placeholder="Търси по № / клиент / телефон / артикул" oninput="stornoCoRenderList()">'+
+        '<div id="sf-co-list" style="max-height:220px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;margin-top:6px;"></div>'+
+      '</div>'+
+      '<label style="display:flex;gap:6px;align-items:center;font-size:12px;margin-top:8px;cursor:pointer;">'+
+        '<input type="checkbox" id="sf-co-manual" onchange="stornoReasonKindChange()"'+(manual?' checked':'')+'> Заявката не е в портала</label>'+
+      '<div id="sf-co-num-box" style="display:none;margin-top:6px;"><label class="fl">№ на клиентската заявка *</label>'+
+        '<input class="fi" id="sf-co-num" value="'+escVal(manual?r.client_order_num:'')+'" placeholder="поне една цифра"></div>'+
+    '</div>'+
+    '<div id="sf-cmp-box" style="display:none;margin-top:12px;"><label class="fl">№ рекламация *</label>'+
+      '<input class="fi" id="sf-complaint_no" value="'+escVal(r.complaint_no)+'" placeholder="№ от протокола, поне една цифра"></div>'+
+  '</div>';
+}
+
+/* Показва / скрива полетата според вида; при „клиентска поръчка“ без
+   квадратчето — зарежда заявките на обекта (веднъж на форма). */
+function stornoReasonKindChange(){
+  var kEl=document.getElementById('sf-reason_kind'); if(!kEl) return;
+  var k=kEl.value;
+  var coBox=document.getElementById('sf-co-box'), cmpBox=document.getElementById('sf-cmp-box');
+  var manual=!!(document.getElementById('sf-co-manual')||{}).checked;
+  if(coBox) coBox.style.display=k==='client_order'?'':'none';
+  if(cmpBox) cmpBox.style.display=k==='complaint'?'':'none';
+  var numBox=document.getElementById('sf-co-num-box'), searchBox=document.getElementById('sf-co-search-box'), picked=document.getElementById('sf-co-picked');
+  if(numBox) numBox.style.display=manual?'':'none';
+  if(searchBox) searchBox.style.display=manual?'none':'';
+  if(picked) picked.style.display=manual?'none':'';
+  if(k==='client_order'&&!manual) stornoCoLoad();
+  stornoCoRenderPicked();
+}
+
+function stornoCoLoad(){
+  var st=stornoCoState;
+  if(st.orders||st.loading||!st.store) { stornoCoRenderList(); return; }
+  st.loading=true;
+  var from=new Date(Date.now()-STORNO_CO_DAYS*86400000).toISOString();
+  var store=st.store;
+  sbGetOk('client_orders','store_name=eq.'+encodeURIComponent(store)+'&created_at=gte.'+encodeURIComponent(from)+
+    '&select=id,in_num,customer_name,phone,product,items,status,date,created_at&order=created_at.desc,id.desc').then(function(res){
+    if(stornoCoState!==st) return;   /* формата е отворена наново междувременно */
+    st.loading=false;
+    if(!res.ok){ st.failed=true; st.orders=[]; }
+    else st.orders=res.rows;
+    stornoCoRenderList();
+  });
+}
+
+function stornoCoHay(o){
+  var parts=[o.in_num,o.customer_name,o.phone,String(o.phone||'').replace(/\D/g,''),o.product];
+  if(Array.isArray(o.items)) o.items.forEach(function(it){ if(it){ parts.push(it.product); parts.push(it.sap); } });
+  return parts.filter(Boolean).join(' ').toLowerCase();
+}
+
+function stornoCoRenderList(){
+  var el=document.getElementById('sf-co-list'); if(!el) return;
+  var st=stornoCoState;
+  if(!st.orders){ el.innerHTML='<div style="padding:8px;font-size:12px;color:#94a3b8;">Зареждане…</div>'; return; }
+  if(st.failed){ el.innerHTML='<div style="padding:8px;font-size:12px;color:#dc2626;">Заявките не се заредиха — отметни „Заявката не е в портала“ и впиши номера.</div>'; return; }
+  var q=String((document.getElementById('sf-co-search')||{}).value||'').trim().toLowerCase();
+  var list=st.orders.filter(function(o){ return !q||stornoCoHay(o).indexOf(q)>=0; });
+  var shown=list.slice(0,30);
+  el.innerHTML=shown.length?shown.map(function(o){
+    var sel=o.id===st.pickedId;
+    return '<div class="sf-co-opt" data-id="'+esc(o.id)+'" onclick="stornoCoPick(\''+esc(o.id)+'\')" style="padding:6px 8px;font-size:12px;cursor:pointer;border-bottom:1px solid #f1f5f9;'+(sel?'background:#dcfce7;':'')+'">'+
+      '<b>'+esc(o.in_num||'—')+'</b> · '+esc(o.customer_name||'')+(o.phone?' · '+esc(o.phone):'')+
+      '<br><span style="color:#64748b;">'+esc(o.product||'')+(o.date?' · '+fmtDate(o.date):'')+'</span></div>';
+  }).join('')+(list.length>shown.length?'<div style="padding:6px 8px;font-size:11px;color:#94a3b8;">… още '+(list.length-shown.length)+' — уточни търсенето</div>':'')
+    :'<div style="padding:8px;font-size:12px;color:#94a3b8;">Няма заявка по това търсене.</div>';
+}
+
+function stornoCoPick(id){
+  var st=stornoCoState;
+  var o=(st.orders||[]).find(function(x){return x.id===id;});
+  if(!o) return;
+  st.pickedId=o.id; st.pickedNum=o.in_num||'';
+  stornoCoRenderPicked();
+  stornoCoRenderList();
+}
+
+function stornoCoRenderPicked(){
+  var el=document.getElementById('sf-co-picked'); if(!el) return;
+  var st=stornoCoState;
+  el.innerHTML=st.pickedId
+    ? 'Избрана: <b>'+esc(st.pickedNum||'—')+'</b> <button type="button" onclick="stornoCoState.pickedId=null;stornoCoState.pickedNum=\'\';stornoCoRenderPicked();stornoCoRenderList();" style="border:1px solid #e2e8f0;background:#fff;border-radius:5px;padding:1px 7px;font-size:11px;cursor:pointer;">✕</button>'
+    : '<span style="color:#94a3b8;">Няма избрана заявка.</span>';
+}
+
+/* Четири полета за storno_save + грешка (текст) или null. */
+function stornoReasonFields(){
+  var k=String((document.getElementById('sf-reason_kind')||{}).value||'');
+  if(!stornoReasonKindLabel(k)) return {error:'Избери вид на причината'};
+  var f={reason_kind:k,client_order_id:null,client_order_num:null,complaint_no:null};
+  if(k==='client_order'){
+    if((document.getElementById('sf-co-manual')||{}).checked){
+      var num=String((document.getElementById('sf-co-num')||{}).value||'').trim();
+      if(!stornoHasDigit(num)) return {error:'Впиши № на клиентската заявка (поне една цифра)'};
+      f.client_order_num=num;
+    } else {
+      if(!stornoCoState.pickedId) return {error:'Избери клиентската заявка или отметни „Заявката не е в портала“'};
+      f.client_order_id=stornoCoState.pickedId; f.client_order_num=stornoCoState.pickedNum||null;
+    }
+  }
+  if(k==='complaint'){
+    var c=String((document.getElementById('sf-complaint_no')||{}).value||'').trim();
+    if(!stornoHasDigit(c)) return {error:'Впиши № на рекламацията (поне една цифра)'};
+    f.complaint_no=c;
+  }
+  return {fields:f};
 }
 
 /* ─── Динамични редове за артикули (върнати / заменящи) ──── */
@@ -2450,6 +2609,9 @@ function submitStornoForm(){
   if(!returnedItems.length){toast('Добави поне 1 върнат артикул','#dc2626');return;}
   if(!returnedSum){toast('Въведи сума на върнатия артикул','#dc2626');return;}
   if(!origReceiptDate){toast('Въведи дата на оригинален касов бон','#dc2626');return;}
+  /* 3б-1б: видът (и номерът според вида) — задължителен и при ✏️ на стар ред. */
+  var rk=stornoReasonFields();
+  if(rk.error){toast(rk.error,'#dc2626');return;}
   /* Кодовете на върнатите артикули се сглобяват веднъж тук и отиват в полето
      articles по-долу — не се сглобяват втори път. */
   var articlesStr=returnedItems.map(function(x){return x.sap_code.trim();}).join('/');
@@ -2477,7 +2639,11 @@ function submitStornoForm(){
     reason:((document.getElementById('sf-reason')||{}).value||'').trim(),
     replacement_articles:replArticlesStr,
     replacement_article_name:replNameStr,
-    new_sum:parseFloat((document.getElementById('sf-new_sum')||{}).value)||0
+    new_sum:parseFloat((document.getElementById('sf-new_sum')||{}).value)||0,
+    reason_kind:rk.fields.reason_kind,
+    client_order_id:rk.fields.client_order_id,
+    client_order_num:rk.fields.client_order_num,
+    complaint_no:rk.fields.complaint_no
   };
   if(stornoSubmitting) return;
   stornoSubmitting=true;
