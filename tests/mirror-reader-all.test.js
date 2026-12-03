@@ -64,7 +64,11 @@ section('1. mirror-tables.txt');
 const listRaw = fs.readFileSync(LIST, 'utf8');
 ok(listRaw.charCodeAt(0) !== 0xFEFF, 'без BOM');
 const list = listRaw.split(/\r?\n/).filter(Boolean);
-ok(list.length === 93, '93 реда (' + list.length + ')');
+/* Таблиците след mirror-reader-all — всяка със своя миграция (grant select +
+   политика в същата, CLAUDE.md „Схемни промени“). */
+const LATER = { online_turnover: 'online-oborot-schema.sql' };
+const LATER_T = Object.keys(LATER);
+ok(list.length === 93 + LATER_T.length, (93 + LATER_T.length) + ' реда (' + list.length + ')');
 ok(new Set(list).size === list.length, 'без повторения');
 ok(same(list, list.slice().sort()), 'сортиран');
 ok(list.every(t => /^[a-z_][a-z0-9_]*$/.test(t)), 'само имена на таблици');
@@ -83,7 +87,13 @@ const colGrant = (t) => A.stmts.map(s => s.match(new RegExp('^grant select \\(([
 const usersCols = colGrant('users');
 const storesCols = colGrant('stores');
 const newAll = newFull.concat(usersCols.length ? ['users'] : [], storesCols.length ? ['stores'] : []);
-const oldAll = tableGrants(base.stmts).concat(tableGrants(audit.stmts));
+const laterAll = [].concat(...LATER_T.map(t => tableGrants(parse(path.join(ROOT, LATER[t])).stmts)));
+LATER_T.forEach(t => {
+  const L = parse(path.join(ROOT, LATER[t]));
+  ok(tableGrants(L.stmts).includes(t), LATER[t] + ': grant select на ' + t + ' за mirror_reader');
+  ok(L.stmts.includes('create policy mirror_reader_select on public.' + t + ' for select to mirror_reader using (true)'), LATER[t] + ': политика mirror_reader_select');
+});
+const oldAll = tableGrants(base.stmts).concat(tableGrants(audit.stmts)).concat(laterAll);
 const covered = Array.from(new Set(oldAll.concat(newAll))).filter(t => t !== 'storage_files_index' && t !== 'storage.objects').sort();
 const missing = list.filter(t => !covered.includes(t));
 const extra = covered.filter(t => !list.includes(t));
@@ -91,7 +101,7 @@ ok(missing.length === 0, 'няма таблица от списъка без SEL
 ok(extra.length === 0, 'няма SELECT извън списъка (' + extra.join(', ') + ')');
 ok(newAll.length === new Set(newAll).size, 'новата миграция не дава една таблица два пъти');
 ok(!newAll.some(t => ALREADY.includes(t)), 'новата миграция не повтаря осемте вече дадени');
-ok(same(newAll.slice().sort(), list.filter(t => !ALREADY.includes(t))), 'новата миграция дава точно останалите ' + (93 - ALREADY.length));
+ok(same(newAll.slice().sort(), list.filter(t => !ALREADY.includes(t) && !LATER_T.includes(t))), 'новата миграция дава точно останалите ' + (93 - ALREADY.length));
 
 /* ── 3. users / stores ───────────────────────────────────────────────── */
 section('3. users и stores — колонно');

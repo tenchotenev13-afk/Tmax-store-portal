@@ -636,7 +636,10 @@ const TESTS = [
   'rls-server-only-schema.test.js',
   'rls-spravochnici-razliki-schema.test.js',
   'ui-bez-imena.test.js',
-  'catalog-index-schema.test.js'
+  'catalog-index-schema.test.js',
+  'online-oborot-tab.test.js',
+  'online-oborot-rule-sync.test.js',
+  'admin-notify-groups-keep.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

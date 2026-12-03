@@ -2096,6 +2096,14 @@ function setupTabsForRole(){
     grTab.style.display='none';
     if(typeof grLoadUsers==='function') grLoadUsers();
   }
+  /* Таб „🛒 Онлайн магазин“ (online-oborot.js, 03.12.2026) — активен admin или група
+     'online_oborot' в notify_groups; решава online-oborot-api „me“ (списъкът е в
+     кода на функцията). Скрит до отговора; данните са само през функцията. */
+  var oorTab=document.getElementById('tab-online-oborot');
+  if(oorTab){
+    oorTab.style.display='none';
+    if(typeof oorLoadAccess==='function') oorLoadAccess();
+  }
   var sdTab=document.getElementById('tab-stock-diff');
   if(sdTab)sdTab.style.display='';
   /* Таб Администрация — САМО admin (от 18.10.2026; дотогава и accounting с
@@ -2122,7 +2130,7 @@ function showModule(mod){
     showModule('kasa');
     return;
   }
-  ['transport','client','bulletin','docs','handbook','kasa','history','admin','print','contacts','reference','transit','calendar','stock-returns','stock-diff','pallets','supply','loading','transfers','today','checklist','revaluation','rev-schedule','minusi','picking','grafik'].forEach(function(m){
+  ['transport','client','bulletin','docs','handbook','kasa','history','admin','print','contacts','reference','transit','calendar','stock-returns','stock-diff','pallets','supply','loading','transfers','today','checklist','revaluation','rev-schedule','minusi','picking','grafik','online-oborot'].forEach(function(m){
     var el=document.getElementById('mod-'+m);if(el)el.style.display=m===mod?'block':'none';
   });
   document.querySelectorAll('.nav-tab').forEach(function(t){t.classList.remove('active');});
@@ -2198,6 +2206,7 @@ function showModule(mod){
   if(mod==='transfers')loadTransfers();
   if(mod==='picking'&&typeof loadPicking==='function')loadPicking();
   if(mod==='grafik'&&typeof loadGrafik==='function')loadGrafik();
+  if(mod==='online-oborot'&&typeof loadOnlineOborot==='function')loadOnlineOborot();
   if(mod==='reference')loadReference();
   if(mod==='handbook')loadHandbook();
 }

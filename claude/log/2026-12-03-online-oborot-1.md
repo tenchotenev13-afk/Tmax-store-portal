@@ -1,0 +1,8 @@
+# 03.12 — online-oborot-1
+
+- Повод: Теодор, писмо 26.11 + отговори 03.12 (Теодор, Милена Желязкова) — оборотът на онлайн магазина в портала. Етап 1 от 2 (етап 2 — писмото с вечерния оборот и сравнението по месеци — не е тук).
+- Схема `online-oborot-schema.sql`: нова таблица `online_turnover` (уникална дата, currency EUR|BGN, turnover numeric NULL, 5 бройки integer NULL ≥ 0, note ≤ 1000, created_by/at, updated_by/at); revoke all от anon/authenticated, RLS без политики за тях; mirror_reader — grant select + `mirror_reader_select`; ред в `mirror-tables.txt` (94) и в опашката на Живко. Миграция `online_turnover`, версия **20261203213710**, приложена 03.12.2026 (след „давай“): role_table_grants за anon/authenticated — 0 реда; RLS on; политика само `mirror_reader_select`; anon → 42501, mirror_reader → 0 реда без грешка.
+- Едж функция `online-oborot-api` (handler / repo / index / rule.js): me → list → save → edit; право — активен admin или група `online_oborot` в `users.notify_groups` (в кода); събота/неделя и бъдещ ден → 400, заета дата → 409, бял списък на полетата, updated_by/at от сесията. `handler.test.ts` 15/15, `deno check` чист, мутации 6/6.
+- Таб „🛒 Онлайн магазин“ (`online-oborot.js`, последен в index.html): форма за деня, списък по дни с ✏️, филтър година/месец, Excel, карти на телефон. Тестове `online-oborot-tab.test.js` (56, мутации 4/4) и `online-oborot-rule-sync.test.js` (12). `mirror-reader-all.test.js` приема таблици след mirror-reader-all (LATER).
+- Внос на историята — не е направен (чака отделно „давай“; в CSV-то няма уикенд — сверено от чата 03.12).
+- Администрация → „🔔 Групи“: отметка „🛒 Онлайн оборот“ (online_oborot) + „Запази“ пази групите, които модалът не познава. Тест `admin-notify-groups-keep.test.js` (18, мутации 3/3).

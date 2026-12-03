@@ -2544,11 +2544,20 @@ function deleteAdminNotifSchedule(id){
    wrong_barcode) и може да ги приключи от свое име (sdRouteNotify,
    sdCanCloseRouted в stock-differences.js). От 02.12.2026 'razliki_barcode'
    получава известие и за грешен баркод в бланка към доставчик — без
-   насочване, редът остава при Контролинга. */
+   насочване, редът остава при Контролинга.
+   'online_oborot' (03.12.2026, сесия online-oborot-1) — не е група за
+   известия, а ПРАВО: таб „🛒 Онлайн магазин“ (online-oborot-api го проверява
+   при всяка заявка; admin го вижда и без групата). */
 var NOTIFY_GROUP_LABELS = { co: 'ЦО', controlling: 'Контролинг', regional: 'Регионален', owner: 'Собственик', revaluation: 'Преоценка', razliki: 'Разлики',
-  razliki_co: 'Разлики — към ЦО', razliki_barcode: 'Разлики — грешен баркод' };
+  razliki_co: 'Разлики — към ЦО', razliki_barcode: 'Разлики — грешен баркод', online_oborot: '🛒 Онлайн оборот' };
 var NOTIFY_GROUP_ORDER  = ['co','controlling','regional','owner'];
-var NOTIFY_GROUP_USER_ONLY = ['revaluation','razliki','razliki_co','razliki_barcode'];
+var NOTIFY_GROUP_USER_ONLY = ['revaluation','razliki','razliki_co','razliki_barcode','online_oborot'];
+/* Групите, за които модалът няма отметка (записани от друг код или ръчно) —
+   „Запази“ ги пази, не ги трие (03.12.2026). */
+function notifyGroupsUnknown(list){
+  var known = NOTIFY_GROUP_ORDER.concat(NOTIFY_GROUP_USER_ONLY);
+  return (list || []).filter(function(k){ return known.indexOf(k) < 0; });
+}
 
 function notifyGroupsOf(u){
   var g = u && u.notify_groups;
@@ -2586,12 +2595,14 @@ function notifyGroupsCell(u){
 
 var _notifyGroupsUserId = null;
 var _notifyGroupsUserName = null;
+var _notifyGroupsKeep = [];
 
 function editNotifyGroups(userId, userName){
   _notifyGroupsUserId = userId;
   _notifyGroupsUserName = userName;
   sbGet('users','id=eq.' + userId + '&select=notify_groups,is_regional').then(function(data){
     var u = (Array.isArray(data) && data[0]) ? data[0] : {};
+    _notifyGroupsKeep = notifyGroupsUnknown(notifyGroupsOf(u));
     _renderNotifyGroupsModal(userName, notifyGroupsOf(u), !!u.is_regional);
   });
 }
@@ -2616,6 +2627,9 @@ function _renderNotifyGroupsModal(userName, currentList, isRegional){
         esc(NOTIFY_GROUP_LABELS[k]) + '</label>';
     }).join('') +
     '</div>' +
+    (_notifyGroupsKeep.length
+      ? '<div id="ntf-grp-keep" style="font-size:11.5px;color:#64748b;margin-top:8px;">Остават и групи без отметка тук: ' + esc(_notifyGroupsKeep.join(', ')) + '</div>'
+      : '') +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">' +
     '<button onclick="closeNotifyGroupsModal()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;">Откажи</button>' +
     '<button onclick="submitNotifyGroups()" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">Запази</button>' +
@@ -2627,11 +2641,14 @@ function closeNotifyGroupsModal(){
   var ov = document.getElementById('notify-groups-modal-ov'); if(ov) ov.remove();
   _notifyGroupsUserId = null;
   _notifyGroupsUserName = null;
+  _notifyGroupsKeep = [];
 }
 
 function submitNotifyGroups(){
   /* Колоната е NOT NULL — при нула отметки се пише празен масив, не null. */
   var sel = [].map.call(document.querySelectorAll('.ntf-grp-cb:checked'), function(cb){ return cb.value; });
+  /* Непознатите групи (без отметка в модала) остават — иначе „Запази“ би ги изтрил. */
+  _notifyGroupsKeep.forEach(function(k){ if(sel.indexOf(k) < 0) sel.push(k); });
   adminUsers('update', _notifyGroupsUserId, { notify_groups: sel }).then(function(res){
     if(!res.ok){ toast('Грешка при запис: ' + sbErrMsg(res), '#dc2626'); return; }
     logAudit('user_notify_groups_changed', {

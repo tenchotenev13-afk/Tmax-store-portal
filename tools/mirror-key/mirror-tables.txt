@@ -35,6 +35,7 @@ notification_matrix
 notification_overrides
 notification_schedules
 notification_topics
+online_turnover
 order_restrictions
 picking_batches
 picking_lines

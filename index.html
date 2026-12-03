@@ -477,6 +477,8 @@ OneSignalDeferred.push(async function(OneSignal) {
       <button id="tab-checklist" class="nav-tab" onclick="showModule('checklist')" style="display:none;"><span class="ti">🗓️</span><span class="tl">Чек лист</span></button>
       <!-- Работен график (grafik.js) — в разработка: само списъкът beta в grafik_access, по grafik-api „me“ (HIDDEN-FEATURES.md) -->
       <button id="tab-grafik" class="nav-tab" onclick="showModule('grafik')" style="display:none;"><span class="ti">📆</span><span class="tl">График</span></button>
+      <!-- Онлайн магазин (online-oborot.js) — само admin и група online_oborot, по online-oborot-api „me“ -->
+      <button id="tab-online-oborot" class="nav-tab" onclick="showModule('online-oborot')" style="display:none;"><span class="ti">🛒</span><span class="tl">Онлайн магазин</span></button>
       <button id="tab-docs" class="nav-tab" onclick="showModule('docs')"><span class="ti">📁</span><span class="tl">Инструкции</span></button>
       <div class="tab-sep" id="sep-admin" style="display:none;"></div>
       <!-- Група: Администрация (лилаво) -->
@@ -571,6 +573,7 @@ OneSignalDeferred.push(async function(OneSignal) {
   <div id="mod-transfers" class="page" style="display:none;"></div>
   <div id="mod-picking" class="page" style="display:none;"></div>
   <div id="mod-grafik" class="page" style="display:none;"></div>
+  <div id="mod-online-oborot" class="page" style="display:none;"></div>
 
   <!-- CLIENT ORDERS -->
   <div id="mod-client" class="page" style="display:none;">
@@ -1004,5 +1007,6 @@ function loadTabOrder(){
 <script src="picking.js"></script>
 <script src="grafik-engine.js"></script>
 <script src="grafik.js"></script>
+<script src="online-oborot.js"></script>
 </body>
 </html>

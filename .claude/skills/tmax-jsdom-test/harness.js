@@ -27,7 +27,7 @@ const MODULE_ORDER = [
   'contacts.js', 'transit.js', 'calendar.js', 'stock-returns.js',
   'stock-differences.js', 'push.js', 'email.js', 'report.js', 'loading.js', 'transfers.js', 'notifications.js',
   'reference.js', 'handbook.js', 'revaluation.js', 'revisions.js', 'minusi.js', 'picking.js',
-  'grafik-engine.js', 'grafik.js'
+  'grafik-engine.js', 'grafik.js', 'online-oborot.js'
 ];
 
 /* Функции, които showModule() вика; ако модулът им не е зареден, се stub-ват,
@@ -37,7 +37,7 @@ const LOADERS = [
   'loadTodayDashboard', 'loadChecklist', 'loadKasa', 'loadKasaDocs', 'loadAdmin', 'loadHistory',
   'loadContacts', 'loadTransit', 'loadCalendar', 'loadStockReturns', 'loadStockDiff',
   'loadPush', 'loadEmail', 'loadReport', 'loadLoadingLists', 'loadTransfers', 'loadNotifications', 'loadReference',
-  'loadHandbook', 'loadRevaluation', 'loadRevSchedule', 'loadGrafik'
+  'loadHandbook', 'loadRevaluation', 'loadRevSchedule', 'loadGrafik', 'loadOnlineOborot'
 ];
 
 /* ── Броене на резултати ─────────────────────────────────────────────────── */
@@ -154,6 +154,7 @@ function boot(opts) {
     adminUsers: [],  /* телата към едж функцията admin-users (записите в users) */
     notifyAdmin: [], /* телата към notify-admin (петте таблици „кой какво получава“) */
     kasaApi: [],     /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
+    onlineOborot: [], /* телата към online-oborot-api (03.12.2026) */
     storagePut: []   /* PUT към подписан адрес за качване (kasa-docs, етап 3б-2) */
   };
 
@@ -542,6 +543,19 @@ function boot(opts) {
       const st = f ? f.status : 200;
       const body = f ? (f.body || { message: 'boom' }) : { Key: 'kasa-docs/' };
       if (f) calls.notOk.push({ method, url: String(url), status: st });
+      return Promise.resolve({ ok: st < 400, status: st, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+    }
+
+    /* online-oborot-api (03.12.2026): тялото → calls.onlineOborot; отговор от
+       opts.onlineOborot(body) → {status, body}; без него — 403 forbidden (табът
+       скрит), за да не пълни calls.post на другите тестове. */
+    if (String(url).indexOf('/functions/v1/online-oborot-api') >= 0) {
+      let parsed = null;
+      try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
+      calls.onlineOborot.push(parsed);
+      const c = typeof opts.onlineOborot === 'function' ? opts.onlineOborot(parsed) : null;
+      const st = c ? (c.status || 200) : 403;
+      const body = c ? (c.body === undefined ? { ok: st < 400 } : c.body) : { ok: false, reason: 'forbidden' };
       return Promise.resolve({ ok: st < 400, status: st, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }
 
