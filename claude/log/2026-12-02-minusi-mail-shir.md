@@ -7,3 +7,5 @@
 - Цена: дълга дума се пречупва вътре („ПЛАФОНИЕР-А“), писмото е ~12% по-дълго.
 - Тест `tests/minusi-mail-width.test.js` (21 проверки); мутации 3/3 (nowrap обратно на „Заметнат код“; od без пречупване в report.js; само в .ts — пада и report-edge-sync).
 - Без схема, без ред за Живко.
+- Комит `122ee74e` (push 02.12, след 6 rebase-а върху чужди комити; пълен пакет на същия SHA — 570 теста, exit 0). Pages: `report.js` байт в байт = `122ee74e` (маркер `td(esc(it.real)) + td(esc(it.multi` — 0 в старата версия, 1 в новата).
+- Деплой 03.12: `send-scheduled-report` през CLI от `122ee74e` → Supabase **версия 92** (`ezbr 6fb69f7d…`; преди — 91, `7e33b633…`, байт в байт = `f67cbfd1`, тоест бележка v77 на razliki-vrashtane-kam-sklad — тя остава в 92). Обратно четене през `functions download` — `cmp` байт в байт = `122ee74e` (482 353 байта); носи 5 × пречупване, v78 и `sent_back`. `dry_run` minus_multi (без писмо): ref 29.11, 47 артикула, 9 получатели, 18 писма до обекти, `pr_error` / `od_error` false.
