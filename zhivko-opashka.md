@@ -17,6 +17,12 @@
 (users-co-fulfiller-schema.sql — миграция users_co_fulfiller, версия 20261202125526, приложена 02.12.2026; grant select (co_fulfiller) и за mirror_reader)
 - 02.12 · users.co_fulfiller — boolean, NULL, без default (NULL/true = изпълнител на заявките към ЦО, false = не — Отдел внос)
 
+(kasa-storno-reason-kind-schema.sql — миграция kasa_storno_reason_kind, версия 20261203051934, приложена 03.12.2026; колоните са празни до 3б-1б)
+- 03.12 · kasa_storno.reason_kind — text, NULL, без default
+- 03.12 · kasa_storno.client_order_id — uuid, NULL, без default
+- 03.12 · kasa_storno.client_order_num — text, NULL, без default
+- 03.12 · kasa_storno.complaint_no — text, NULL, без default
+
 ## Изпратено 02.12.2026
 
 Редовете за Работния график (grafik_*) не са в писмото — графикът не е в огледалото; остават само за записа. Касата и mirror_reader — потвърдено от Живко на 27.11 (93 таблици, 0 грешки).

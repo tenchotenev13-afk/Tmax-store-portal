@@ -3,25 +3,18 @@
    kasa_storno_items и няма никакви права върху kasa_storno_items
    (kasa-etap2-schema.sql).
 
+   Етап 3б-1а (03.12.2026): записът на бележката и артикулите (бившите т.3–6,
+   storno_items_save) е в tests/kasa-etap3b1-storno-writes.test.js — тук
+   остава само изтриването.
+
    Шпион на fetch на ВЪНШНО ниво (вижда и заявките, които harness-ът обслужва):
-   нито един DELETE към /rest/v1/kasa_storno*, нито един POST/PATCH към
-   /rest/v1/kasa_storno_items — при истински клик по 🗑, ✏️ → „💾 Запази“ и
-   „+ Нова сторно бележка“ → „💾 Запази“.
+   нито един DELETE към /rest/v1/kasa_storno* при истински клик по 🗑.
 
    Покрива:
      1. 🗑 → confirm „да“ → kasa-api storno_delete {id} → „🗑 Изтрито“ и нов
         прочит на списъка; confirm „не“ → нищо.
      2. 🗑 при грешка на kasa-api (404) → червен toast с причината, БЕЗ
         резервен DELETE през REST.
-     3. ✏️ → „💾 Запази“: PATCH kasa_storno (още през REST — етап 3) и после
-        storno_items_save {storno_id, items} — kind / sap_code (trim) /
-        article_name (празно → null) / line_no по вид; в items няма storno_id.
-     4. Нова бележка: POST kasa_storno с id, после storno_items_save със
-        същото id.
-     5. storno_items_save пада (500 items_not_saved) → предупреждението
-        „артикулите не се записаха“ (както преди при паднал DELETE/POST).
-     6. Ред: storno_items_save тръгва СЛЕД записа на бележката (родителят
-        трябва да съществува, функцията го проверява).
 
    Пускане:  node tests/kasa-etap2-storno-api.test.js .
 */
@@ -72,7 +65,6 @@ function env(opts) {
       if (body.action === 'range') return Promise.resolve(res({ status: 200, body: { ok: true, kinds: { storno: { rows: STORNO, partial: false } } } }));
       if (body.action === 'storno_items') return Promise.resolve(res({ status: 200, body: { ok: true, storno_id: body.storno_id, items: ITEMS } }));
       if (body.action === 'storno_delete') return Promise.resolve(res({ status: 200, body: { ok: true, id: body.id, deleted: 1 } }));
-      if (body.action === 'storno_items_save') return Promise.resolve(res({ status: 200, body: { ok: true, storno_id: body.storno_id, removed: 2, added: body.items.length } }));
       if (body.action === 'banner') return Promise.resolve(res({ status: 200, body: { ok: true, returned_reports: [] } }));
       return Promise.resolve(res({ status: 400, body: { ok: false, reason: 'bad_action', message: 'Непознато действие.' } }));
     }
@@ -133,71 +125,6 @@ async function openList(h) {
     ok('червен toast с причината', h.calls.toast.some(m => /Грешка при изтриване: Няма такава сторно бележка/.test(m)), h.calls.toast.join(' | '));
     ok('няма „Изтрито“', !h.calls.toast.some(m => /Изтрито/.test(m)));
     ok('НУЛА DELETE към /rest/v1/kasa_storno*', forbidden(h).length === 0 && h.calls.del.length === 0);
-  }
-
-  /* ─────────────────────────────────────────────── */
-  section('3. ✏️ → „💾 Запази“: PATCH бележката, после storno_items_save');
-  {
-    const h = env();
-    const root = await openList(h);
-    realClick(h.w, findBtn(root, '✏️'), '✏️');
-    await settle();
-    ok('формата е отворена с артикулите от kasa-api', /Редактирай/.test(root.textContent) && acts(h, 'storno_items').length === 1);
-    const code = h.doc.getElementById('sf-ret-code-0');
-    ok('полето с кода носи 123456', code && code.value === '123456', code && code.value);
-    code.value = '  777888  ';
-    realClick(h.w, findBtn(root, '💾 Запази'), '💾 Запази');
-    await settle();
-    const p = h.calls.patch.filter(c => /\/rest\/v1\/kasa_storno\?id=eq\./.test(c.url));
-    ok('PATCH kasa_storno по id (още през REST, етап 3)', p.length === 1, JSON.stringify(h.calls.patch.map(c => c.url)));
-    const s = acts(h, 'storno_items_save');
-    ok('storno_items_save — веднъж', s.length === 1);
-    ok('… storno_id = редактираната бележка', s[0] && s[0].storno_id === SID);
-    ok('… артикулите: kind / trim / line_no по вид', s[0] && JSON.stringify(s[0].items) === JSON.stringify([
-      { kind: 'returned', sap_code: '777888', article_name: 'Лампа', line_no: 1 },
-      { kind: 'replacement', sap_code: '654321', article_name: 'Друга лампа', line_no: 1 }]), JSON.stringify(s[0] && s[0].items));
-    ok('… в items няма storno_id (слага го сървърът)', s[0] && s[0].items.every(i => !('storno_id' in i)));
-    const patchT = h.spy.all.findIndex(c => c.method === 'PATCH' && /kasa_storno\?/.test(c.url));
-    ok('ред: storno_items_save СЛЕД PATCH-а на бележката', patchT >= 0 && s[0] && s[0].t > patchT, patchT + ' / ' + (s[0] && s[0].t));
-    ok('toast „💾 Сторно бележката е запазена!“', h.calls.toast.some(m => /Сторно бележката е запазена/.test(m)), h.calls.toast.join(' | '));
-    ok('НУЛА DELETE / запис / четене към /rest/v1/kasa_storno_items', forbidden(h).length === 0, JSON.stringify(forbidden(h)));
-  }
-
-  /* ─────────────────────────────────────────────── */
-  section('4. Нова бележка: POST с id, после storno_items_save със същото id');
-  {
-    const h = env();
-    const root = await openList(h);
-    realClick(h.w, findBtn(root, '+ Нова сторно бележка'), '+ Нова');
-    await settle();
-    h.doc.getElementById('sf-ret-code-0').value = '555111';
-    h.doc.getElementById('sf-returned_sum').value = '42.50';
-    h.doc.getElementById('sf-original_receipt_date').value = dayOffset(-3);
-    realClick(h.w, findBtn(root, '💾 Запази'), '💾 Запази');
-    await settle();
-    const posts = h.calls.post.filter(c => /\/rest\/v1\/kasa_storno$/.test(c.url.split('?')[0]));
-    ok('POST kasa_storno — веднъж', posts.length === 1, JSON.stringify(h.calls.post.map(c => c.url)));
-    const body = posts[0] && (typeof posts[0].body === 'string' ? JSON.parse(posts[0].body) : posts[0].body);
-    const newId = body && (Array.isArray(body) ? body[0].id : body.id);
-    ok('… с id от клиента (uuid)', /^[0-9a-f-]{36}$/i.test(String(newId)), String(newId));
-    const s = acts(h, 'storno_items_save');
-    ok('storno_items_save със същото id', s.length === 1 && s[0].storno_id === newId);
-    ok('… един върнат артикул, line_no 1, без име → null', s[0] && JSON.stringify(s[0].items) === JSON.stringify([{ kind: 'returned', sap_code: '555111', article_name: null, line_no: 1 }]), JSON.stringify(s[0] && s[0].items));
-    ok('НУЛА DELETE / запис към /rest/v1/kasa_storno_items', forbidden(h).length === 0, JSON.stringify(forbidden(h)));
-  }
-
-  /* ─────────────────────────────────────────────── */
-  section('5. storno_items_save пада → предупреждение, без резервен път');
-  {
-    const h = env({ reply: { storno_items_save: () => ({ status: 500, body: { ok: false, reason: 'items_not_saved', message: 'Артикулите не се записаха — запази бележката отново.' } }) } });
-    const root = await openList(h);
-    realClick(h.w, findBtn(root, '✏️'), '✏️');
-    await settle();
-    realClick(h.w, findBtn(root, '💾 Запази'), '💾 Запази');
-    await settle();
-    ok('предупреждение „артикулите не се записаха коректно“', h.calls.toast.some(m => /артикулите не се записаха/.test(m)), h.calls.toast.join(' | '));
-    ok('няма „запазена!“ като успех', !h.calls.toast.some(m => /Сторно бележката е запазена!/.test(m)));
-    ok('НУЛА DELETE / запис към /rest/v1/kasa_storno_items', forbidden(h).length === 0, JSON.stringify(forbidden(h)));
   }
 
   report();

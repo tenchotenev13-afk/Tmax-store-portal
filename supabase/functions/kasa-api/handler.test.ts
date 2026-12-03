@@ -100,6 +100,26 @@ class MemRepo implements Repo {
     for (const r of rows) this.t[table].push({ id: nid(), ...r });
     return rows.length;
   }
+  // RPC kasa_storno_save — като функцията в базата: update по id + store_name
+  // (store_name/created_by/status не се пипат), insert с id; артикулите — изцяло.
+  // failInsert = функцията пада → транзакцията се връща, нищо не е записано.
+  rpcs: Row[] = [];
+  async stornoSave(p: Row): Promise<string | "missing" | "conflict"> {
+    this.calls++; this.rpcs.push(p); this.writes.push("RPC kasa_storno_save " + p.mode + " " + p.id);
+    if (this.failInsert) throw new Error("функцията падна");
+    const f = p.fields as Row;
+    const cur = this.t.kasa_storno.find((x) => x.id === p.id);
+    if (p.mode === "update") {
+      if (!cur || cur.store_name !== p.store_name) return "missing";
+      Object.assign(cur, f, { updated_by: p.actor });
+    } else {
+      if (cur) return "conflict";
+      this.t.kasa_storno.push({ id: p.id, store_name: p.store_name, status: "draft", ...f, created_by: p.actor, updated_by: p.actor });
+    }
+    this.t.kasa_storno_items = this.t.kasa_storno_items.filter((i) => i.storno_id !== p.id)
+      .concat((p.items as Row[]).map((i) => ({ id: nid(), storno_id: p.id, ...i })));
+    return String(p.id);
+  }
   async audit(e: AuditEntry) { this.calls++; this.audits.push(e); }
   // UNIQUE (store_name, date) на daily_turnover — като в базата.
   private taken(table: string, r: Row, exceptId?: unknown) {
@@ -331,7 +351,7 @@ Deno.test("needStore: тялото само избира вътре в обхв�
   assert(threw, "чужд → 403");
 });
 
-// ── Етап 2: запис на сторно (storno_items_save, storno_delete) ────────────
+// ── Сторно: storno_save (етап 3б-1а), storno_return / _resubmit, storno_delete ─
 const stornoOf = (repo: MemRepo, s: string) => repo.t.kasa_storno.find((r) => r.store_name === s && r.articles === "123456")!;
 const itemsOf = (repo: MemRepo, id: unknown) => repo.t.kasa_storno_items.filter((i) => i.storno_id === id);
 const ITEMS = [
@@ -339,7 +359,156 @@ const ITEMS = [
   { kind: "returned", sap_code: "222", article_name: "", line_no: 2 },
   { kind: "replacement", sap_code: "333", article_name: null, line_no: 1 },
 ];
+const FIELDS = { storno_date: "2026-11-18", original_receipt_date: "2026-11-15", returned_sum: 120, new_sum: 90,
+  articles: "111/222", article_name: "Стол", reason: "грешен размер", replacement_articles: "333", replacement_article_name: "" };
+const NEW_ID = "00000000-0000-4000-8000-aaaaaaaaaaaa";
+const save = (repo: MemRepo, who: User, extra: Record<string, unknown>) =>
+  call(repo, who, { action: "storno_save", fields: FIELDS, items: ITEMS, ...extra });
 
+Deno.test("storno_save insert: своя обект, id от браузъра, бележка + артикули в ЕДНО извикване на функцията", async () => {
+  const repo = new MemRepo();
+  const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID });
+  eq([r.status, r.data.id, r.data.store, r.data.items], [200, NEW_ID, K, 3], "отговор");
+  eq(repo.writes, ["RPC kasa_storno_save insert " + NEW_ID], "само RPC — без отделен REST запис");
+  const p = repo.rpcs[0];
+  eq([p.store_name, p.actor, p.mode], [K, U.mgrK.display_name, "insert"], "обектът и авторът — от users, не от тялото");
+  eq((p.items as Row[]).map((i) => [i.kind, i.sap_code, i.article_name, i.line_no]),
+    [["returned", "111", "Стол", 1], ["returned", "222", null, 2], ["replacement", "333", null, 1]], "артикулите (trim, празно → null)");
+  eq((p.items as Row[]).some((i) => "storno_id" in i), false, "storno_id не се праща — функцията го слага");
+  eq(itemsOf(repo, NEW_ID).length, 3, "записани");
+  eq(repo.audits.length, 0, "без одит при „запази“ (решение 4)");
+  const again = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID });
+  eq([again.status, again.data.reason], [409, "conflict"], "повторен insert със същото id → 409");
+});
+
+Deno.test("storno_save update от admin на чужда бележка: store_name остава на обекта на реда", async () => {
+  const repo = new MemRepo();
+  const sR = stornoOf(repo, R);
+  const r = await save(repo, U.admin, { mode: "update", id: sR.id, fields: { ...FIELDS, reason: "поправено от ЦО" } });
+  eq([r.status, r.data.store], [200, R], "отговор — обектът на реда");
+  eq(repo.rpcs[0].store_name, R, "към функцията отива обектът на ЗАПИСАНИЯ ред, не Централен офис");
+  const row = repo.t.kasa_storno.find((x) => x.id === sR.id)!;
+  eq([row.store_name, row.reason, row.status], [R, "поправено от ЦО", "new"], "редът е на Раднево, статусът не е пипнат");
+  eq(itemsOf(repo, sR.id).map((i) => i.sap_code), ["111", "222", "333"], "артикулите — заменени изцяло");
+});
+
+Deno.test("storno_save: store_name / status / новите колони в тялото → 400, без запис", async () => {
+  for (const extra of [{ store_name: CO }, { status: "confirmed" }, { created_by: "x" }, { reason_kind: "complaint" },
+    { client_order_id: NEW_ID }, { client_order_num: "1" }, { complaint_no: "6314" }]) {
+    const repo = new MemRepo();
+    const sK = stornoOf(repo, K);
+    const r = await save(repo, U.mgrK, { mode: "update", id: sK.id, fields: { ...FIELDS, ...extra } });
+    eq(r.status, 400, "поле " + Object.keys(extra)[0]); eq(repo.writes, [], "без запис " + Object.keys(extra)[0]);
+  }
+});
+
+Deno.test("storno_save: чужда бележка за обекта → 404 и нищо; изтрита междувременно → 404", async () => {
+  const repo = new MemRepo();
+  const sR = stornoOf(repo, R);
+  const r = await save(repo, U.mgrK, { mode: "update", id: sR.id });
+  eq(r.status, 404, "чуждо"); eq(repo.writes, [], "без запис");
+  eq(itemsOf(repo, sR.id).length, 1, "артикулът на Р е непокътнат");
+  const n = await save(repo, U.mgrK, { mode: "update", id: "00000000-0000-4000-8000-777777777777" });
+  eq(n.status, 404, "несъществуващо");
+  // Функцията връща „няма бележка“ (P0002), напр. сменен обект между четенето и записа.
+  const repo2 = new MemRepo();
+  const sK = stornoOf(repo2, K);
+  repo2.stornoSave = async () => "missing";
+  eq((await save(repo2, U.mgrK, { mode: "update", id: sK.id })).status, 404, "P0002 → 404");
+});
+
+Deno.test("storno_save: роли без запис → 403; kasa — своя; admin без обект при insert → 400", async () => {
+  for (const who of [U.accAll, U.accAsg, U.ctrl, U.logi, U.sklK]) {
+    const repo = new MemRepo();
+    const sid = stornoOf(repo, who.store_name === K ? K : SH).id;
+    for (const body of [{ action: "storno_save", mode: "update", id: sid, fields: FIELDS, items: ITEMS }, { action: "storno_delete", id: sid },
+      { action: "storno_resubmit", id: sid, comment: "x" }]) {
+      const r = await call(repo, who, body);
+      eq(r.status, 403, who.role + " " + body.action); eq(r.data.reason, "forbidden", who.role + " причина");
+    }
+    eq(repo.writes, [], who.role + ": без запис");
+  }
+  const repo = new MemRepo();
+  eq((await save(repo, U.kasaR, { mode: "update", id: stornoOf(repo, R).id })).status, 200, "kasa — своя обект");
+  const noStore: User = { ...U.admin, id: "00000000-0000-4000-8000-bbbbbbbbbbbb", store_name: null };
+  repo.users.push(noStore);
+  const r = await save(repo, noStore, { mode: "insert", id: NEW_ID });
+  eq(r.status, 400, "insert без обект → 400"); eq(repo.t.kasa_storno.some((x) => x.id === NEW_ID), false, "нищо не е записано");
+});
+
+Deno.test("storno_save: невалидни полета / артикули / mode → 400 преди функцията", async () => {
+  const badFields: unknown[] = [null, "x", [], { ...FIELDS, storno_date: "18.11.2026" }, { ...FIELDS, original_receipt_date: "" },
+    { ...FIELDS, returned_sum: "120" }, { ...FIELDS, returned_sum: 0 }, { ...FIELDS, new_sum: null }, { ...FIELDS, reason: 5 },
+    { ...FIELDS, reason: "x".repeat(2001) }];
+  for (const fields of badFields) {
+    const repo = new MemRepo();
+    const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID, fields });
+    eq(r.status, 400, "полета: " + JSON.stringify(fields).slice(0, 60)); eq(repo.writes, [], "без запис");
+  }
+  const badItems: unknown[] = [
+    null, "x", [], [ITEMS[2]], [null], [{ ...ITEMS[0], kind: "other" }], [{ ...ITEMS[0], sap_code: "  " }], [{ ...ITEMS[0], sap_code: 5 }],
+    [{ ...ITEMS[0], sap_code: "x".repeat(201) }], [{ ...ITEMS[0], article_name: 7 }], [{ ...ITEMS[0], article_name: "x".repeat(501) }],
+    [{ ...ITEMS[0], line_no: 0 }], [{ ...ITEMS[0], line_no: 1.5 }], [{ ...ITEMS[0], line_no: "1" }],
+    Array.from({ length: STORNO_ITEMS_MAX + 1 }, (_, i) => ({ ...ITEMS[0], line_no: i + 1 })),
+  ];
+  for (const items of badItems) {
+    const repo = new MemRepo();
+    const r = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID, items });
+    eq(r.status, 400, "артикули: " + JSON.stringify(items).slice(0, 60)); eq(repo.writes, [], "без запис");
+  }
+  for (const extra of [{ mode: "upsert", id: NEW_ID }, { id: NEW_ID }, { mode: "insert", id: "1; delete" }]) {
+    const repo = new MemRepo();
+    eq((await save(repo, U.mgrK, extra)).status, 400, "mode/id: " + JSON.stringify(extra));
+  }
+  // Точно на лимитите — минава: 200 реда, 200 знака код, 500 знака име, 2000 знака причина.
+  const repo = new MemRepo();
+  const ok = await save(repo, U.mgrK, { mode: "insert", id: NEW_ID, fields: { ...FIELDS, reason: "x".repeat(2000), new_sum: 0 },
+    items: Array.from({ length: STORNO_ITEMS_MAX }, (_, i) => ({ ...ITEMS[0], sap_code: "x".repeat(200), article_name: "y".repeat(500), line_no: i + 1 })) });
+  eq([ok.status, ok.data.items], [200, STORNO_ITEMS_MAX], "точно на лимитите");
+});
+
+Deno.test("storno_save: функцията пада → 500, нищо не е записано (транзакция)", async () => {
+  const repo = new MemRepo();
+  repo.failInsert = true;
+  const sK = stornoOf(repo, K);
+  const r = await save(repo, U.mgrK, { mode: "update", id: sK.id });
+  eq([r.status, r.data.reason], [500, "internal"], "статус");
+  eq(itemsOf(repo, sK.id).map((i) => i.sap_code), ["123456"], "старите артикули са си там");
+});
+
+Deno.test("storno_return: admin и accounting в обхвата; статус + одит; вече върнато → 409; обектът не може", async () => {
+  const repo = new MemRepo();
+  const sSH = stornoOf(repo, SH), sK = stornoOf(repo, K);
+  const r = await call(repo, U.accAsg, { action: "storno_return", id: sSH.id, reason: "  защо по-малко?  " });
+  eq([r.status, r.data.status, r.data.store], [200, "returned", SH], "accounting с assigned — своя обект");
+  const row = repo.t.kasa_storno.find((x) => x.id === sSH.id)!;
+  eq([row.status, row.return_reason, row.returned_by, row.store_comment, row.returned_at],
+    ["returned", "защо по-малко?", U.accAsg.display_name, null, "2026-11-19T10:00:00.000Z"], "полетата (време — от сървъра)");
+  eq([repo.audits[0].event, repo.audits[0].store_name], ["kasa_storno_return", SH], "одит");
+  eq((await call(repo, U.accAsg, { action: "storno_return", id: sSH.id, reason: "пак" })).status, 409, "вече върнато");
+  eq((await call(repo, U.accAsg, { action: "storno_return", id: sK.id, reason: "x" })).status, 404, "извън assigned");
+  eq((await call(repo, U.admin, { action: "storno_return", id: sK.id, reason: "   " })).status, 400, "празна причина");
+  eq((await call(repo, U.admin, { action: "storno_return", id: sK.id, reason: "ok" })).status, 200, "admin — всички");
+  for (const who of [U.mgrK, U.kasaR, U.ctrl, U.sklK]) {
+    eq((await call(repo, who, { action: "storno_return", id: sK.id, reason: "x" })).status, 403, who.role + " не връща");
+  }
+});
+
+Deno.test("storno_resubmit: само върната бележка на своя обект; статус + одит", async () => {
+  const repo = new MemRepo();
+  const sK = stornoOf(repo, K), sR = stornoOf(repo, R);
+  eq((await call(repo, U.mgrK, { action: "storno_resubmit", id: sK.id, comment: "обяснение" })).status, 409, "не е върната → 409");
+  await call(repo, U.admin, { action: "storno_return", id: sK.id, reason: "защо?" });
+  eq((await call(repo, U.mgrK, { action: "storno_resubmit", id: sK.id, comment: "  " })).status, 400, "празно пояснение");
+  eq((await call(repo, U.mgrK, { action: "storno_resubmit", id: sR.id, comment: "x" })).status, 404, "чужд обект");
+  const r = await call(repo, U.mgrK, { action: "storno_resubmit", id: sK.id, comment: " клиентът сам поиска " });
+  eq([r.status, r.data.status], [200, "resubmitted"], "минава");
+  const row = repo.t.kasa_storno.find((x) => x.id === sK.id)!;
+  eq([row.status, row.store_comment, row.resubmitted_by, row.store_name], ["resubmitted", "клиентът сам поиска", U.mgrK.display_name, K], "полетата");
+  eq(repo.audits.map((a) => a.event), ["kasa_storno_return", "kasa_storno_resubmit"], "одит");
+});
+
+// ── Остаряла storno_items_save (стария kasa.js; маха се при 3д) — тестовете от етап 2, непроменени ──
 Deno.test("storno_items_save: свой обект — старите се трият, новите се записват, storno_id от сървъра", async () => {
   const repo = new MemRepo();
   const sK = stornoOf(repo, K);
@@ -441,7 +610,8 @@ Deno.test("storno_delete: свой → изтрит + каскада на арт
 Deno.test("storno_*: изтекъл пропуск → 401 без нито едно обръщение към базата", async () => {
   const repo = new MemRepo();
   const sid = stornoOf(repo, K).id;
-  for (const body of [{ action: "storno_items_save", storno_id: sid, items: ITEMS }, { action: "storno_delete", id: sid }]) {
+  for (const body of [{ action: "storno_items_save", storno_id: sid, items: ITEMS }, { action: "storno_save", mode: "update", id: sid, fields: FIELDS, items: ITEMS }, { action: "storno_delete", id: sid },
+    { action: "storno_return", id: sid, reason: "x" }, { action: "storno_resubmit", id: sid, comment: "x" }]) {
     const r = await call(repo, U.mgrK, body, { now: NOW + 13 * 3600 });
     eq(r.status, 401, body.action);
   }

@@ -406,6 +406,41 @@ function boot(opts) {
       case 'doc_url':
         out = { url: 'https://signed.test/' + b.document_id, expires_in: 300, file_name: null };
         break;
+      /* Сторно (етап 3б-1а, 03.12.2026): storno_save / storno_return /
+         storno_resubmit се отразяват в calls.post / calls.patch с таблица
+         kasa_storno и синтетичен URL …&via=kasa-api — тялото е каквото сървърът
+         би записал (при редакция store_name е на РЕДА от data, не на
+         потребителя; артикулите — в body.items). opts.fail.POST / PATCH важат
+         за тези URL-и. */
+      case 'storno_save':
+      case 'storno_return':
+      case 'storno_resubmit': {
+        const ins = b.action === 'storno_save' && b.mode === 'insert';
+        const who = user.display_name || user.email || null;
+        const cur = (data.kasa_storno && Array.isArray(data.kasa_storno) ? data.kasa_storno : []).find(r => r.id === b.id) || {};
+        let body;
+        if (b.action === 'storno_save') {
+          body = Object.assign({}, b.fields || {}, { items: b.items || [], updated_by: who,
+            store_name: ins ? user.store_name : cur.store_name });
+          if (ins) { body.id = b.id; body.created_by = who; }
+        } else if (b.action === 'storno_return') {
+          body = { status: 'returned', return_reason: b.reason, returned_by: who, returned_at: new Date().toISOString(), store_comment: null };
+        } else {
+          body = { status: 'resubmitted', store_comment: b.comment, resubmitted_by: who, resubmitted_at: new Date().toISOString() };
+        }
+        const url = SB + '/rest/v1/kasa_storno?' + (ins ? '' : 'id=eq.' + enc(b.id) + '&') + 'via=kasa-api';
+        (ins ? calls.post : calls.patch).push({ url, table: 'kasa_storno', body, via: 'kasa-api', action: b.action });
+        const f = failureFor(ins ? 'POST' : 'PATCH', url);
+        if (f) {
+          calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: f.status });
+          return reply(f.status, { ok: false, reason: f.status === 409 ? 'conflict' : 'internal',
+            message: (f.body && f.body.message) || (f.status === 409 ? 'Тази сторно бележка вече е записана — презареди списъка.' : 'Вътрешна грешка.') });
+        }
+        out = b.action === 'storno_save' ? { id: b.id, store: body.store_name, mode: b.mode, items: (b.items || []).length }
+          : { id: b.id, store: cur.store_name, status: body.status };
+        break;
+      }
+      /* Остаряла (стария kasa.js) — маха се при 3д заедно с действието в kasa-api. */
       case 'storno_items_save':
         out = { storno_id: b.storno_id, removed: 0, added: (b.items || []).length };
         break;

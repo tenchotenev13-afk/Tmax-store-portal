@@ -203,11 +203,13 @@ const addUse = (t, c, where) => { (used[t] = used[t] || new Set()).add(c); };
     sites.push(f + ' fetch ' + m[1] + ' [' + Array.from(colsOf(m[2], '')).join(',') + ']');
   }
 });
-ok('намерени са записите с филтър (W1–W23: поне 20 места)', sites.length >= 20, sites.length + ': ' + sites.join(' ; '));
+/* 3б-1а (03.12.2026): W11–W13 (сторно) минаха на kasa-api — от 20 на 17 места. */
+ok('намерени са записите с филтър (W1–W23 без сторно: поне 17 места)', sites.length >= 17, sites.length + ': ' + sites.join(' ; '));
 /* Таблици, чиито записи вече са само през kasa-api (етап 3): браузърът не
    филтрира по тях с публичния ключ, а колонният SELECT остава до 3д за
    таблицата (revoke след 2 работни дни без anon записи — решение 6 от 02.12). */
-const VIA_API = { daily_turnover: '3в, 02.12.2026 — 3д: claude/open/02-12-kasa-3d-daily-turnover.md' };
+const VIA_API = { daily_turnover: '3в, 02.12.2026 — 3д: claude/open/02-12-kasa-3d-daily-turnover.md',
+  kasa_storno: '3б-1а, 03.12.2026 — 3д: след 2 работни дни без anon записи' };
 TABLES.forEach(t => {
   const u = Array.from(used[t] || []).sort().join(',');
   if (VIA_API[t]) {

@@ -16,6 +16,14 @@
 // Етап 3в (02.12.2026): Вечерният оборот — oborot_save (W21 обект, W22 ЦО) и
 // oborot_edit (W23 ЦО). Числата се приемат от браузъра, проверката е същата
 // dtValidate (копие в oborot-rule.js); audit_log — не (решение 4 от 02.12).
+//
+// Етап 3б-1а (03.12.2026): Сторно — storno_save (W13–W15: бележка + артикули в
+// ЕДНА транзакция през RPC kasa_storno_save; storno_items_save остава
+// непроменена, остаряла — за стария kasa.js, маха се при 3д),
+// storno_return (W11, admin / accounting), storno_resubmit (W12, обектът).
+// При редакция обектът е този на ЗАПИСАНИЯ ред — браузърът не го праща
+// (claude/open/02-12-storno-store-name.md). audit_log — само връщане и
+// пояснение (смяна на статус, решение 4); обикновеното „запази“ — не.
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
@@ -48,7 +56,10 @@ export interface Repo {
   rows(q: Query): Promise<Row[]>;
   signUrl(path: string, seconds: number): Promise<string | null>;
   deleteEq(table: string, col: string, val: string): Promise<number>;
-  insertRows(table: string, rows: Row[]): Promise<number>;
+  insertRows(table: string, rows: Row[]): Promise<number>;   // само за остарялата storno_items_save
+  // RPC kasa_storno_save: id на бележката; "missing" = редакция на ред, който
+  // го няма в този обект (P0002); "conflict" = повторен insert със същото id.
+  stornoSave(p: Row): Promise<string | "missing" | "conflict">;
   // Един ред / един ред по id. "conflict" = UNIQUE (23505), "check" = CHECK (23514).
   insertRow(table: string, row: Row): Promise<WriteResult>;
   updateById(table: string, id: string, patch: Row): Promise<WriteResult>;
@@ -60,10 +71,10 @@ export class HttpError extends Error {
   constructor(public status: number, public reason: string, message: string) { super(message); }
 }
 
-export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_delete"
-  | "oborot_save" | "oborot_edit";
-export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_delete",
-  "oborot_save", "oborot_edit"];
+export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_save" | "storno_delete"
+  | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit";
+export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_save", "storno_delete",
+  "storno_return", "storno_resubmit", "oborot_save", "oborot_edit"];
 export type Scope = {
   role: string;
   email: string;                      // за audit_log при запис
@@ -83,9 +94,17 @@ export const MAX_RANGE_DAYS = 400;    // за заявка през повече
 export const STORNO_BANNER_DAYS = 30;
 export const STORNO_ITEMS_MAX = 200;  // най-много днес: 50 на една бележка (26.11.2026)
 const STORNO_KINDS = ["returned", "replacement"];
-// Сторно се пише от kasa, manager, admin (canEdit в kasa.js — loadStorno);
-// accounting само връща за коментар (W11, етап 3), не пише артикули и не трие.
-const STORNO_WRITE = ["storno_items_save", "storno_delete"] as Action[];
+// Сторно се пише от kasa, manager, admin (canEdit в kasa.js — renderStorno),
+// те дават и пояснението на върнато; връщат за коментар admin и accounting
+// (canReturn — решение Р4 от 03.12.2026). accounting не пише и не трие.
+// storno_items_save — ОСТАРЯЛА (3б-1а): новият kasa.js не я вика; остава за
+// клиентите със стария kasa.js (CDN / service worker). Маха се при 3д.
+const STORNO_WRITE = ["storno_items_save", "storno_save", "storno_resubmit", "storno_delete"] as Action[];
+const STORNO_RETURN = ["storno_return"] as Action[];
+// Полетата на сторното от тялото — бял списък. store_name, created_by, status
+// и четирите нови колони (3б-1б) не се приемат.
+export const STORNO_TEXT_FIELDS = ["articles", "article_name", "reason", "replacement_articles", "replacement_article_name"];
+export const STORNO_TEXT_MAX = 2000;
 // Вечерен оборот (daily-turnover.js): ПОДАВА обектът — kasa, admin, manager
 // извън ЦО (OBOROT_ROLES); въвежда за минал ден и коригира ЦО — admin,
 // accounting със store_name = Централен офис (OBOROT_CO_ROLES +
@@ -147,13 +166,13 @@ function resolveScopeBase(u: User): Scope {
   // 3) admin — всички обекти, винаги (assigned не го ограничава).
   if (u.role === "admin") {
     return { role: u.role, email, name: "", oborot: null, own, stores: "all", reportStores: "all",
-      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE), stornoBanner: true };
+      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN), stornoBanner: true };
   }
   // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
     return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
-      actions: ["day", "range", "storno_items", "banner", "report_rows", "doc_url"], stornoBanner: true };
+      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN), stornoBanner: true };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
@@ -275,6 +294,38 @@ export function needStornoItems(v: unknown, stornoId: string): Row[] {
     if (typeof ln !== "number" || !Number.isInteger(ln) || ln < 1 || ln > 10000) throw bad("невалиден пореден номер");
     return { storno_id: stornoId, kind: String(it.kind), sap_code: code, article_name: name || null, line_no: ln };
   });
+}
+// Полетата на сторно бележката (W13). Дата на сторно и на оригиналния бон —
+// задължителни (както във формата); сумите — крайни числа, върнатата ≠ 0;
+// текстът — низ или null, до STORNO_TEXT_MAX. Непознато поле → 400 (вкл. store_name).
+export function needStornoFields(v: unknown): Row {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "bad_request", "Невалидни полета.");
+  const f = v as Record<string, unknown>;
+  const allowed = ["storno_date", "original_receipt_date", "returned_sum", "new_sum"].concat(STORNO_TEXT_FIELDS);
+  const extra = Object.keys(f).filter((k) => allowed.indexOf(k) < 0);
+  if (extra.length) throw new HttpError(400, "bad_request", "Непозволено поле: " + extra.join(", ") + ".");
+  const out: Row = { storno_date: needDate(f.storno_date, "storno_date"), original_receipt_date: needDate(f.original_receipt_date, "original_receipt_date") };
+  for (const k of ["returned_sum", "new_sum"]) {
+    const x = f[k];
+    if (typeof x !== "number" || !Number.isFinite(x)) throw new HttpError(400, "bad_request", "Невалидно число (" + k + ").");
+    out[k] = x;
+  }
+  if (!out.returned_sum) throw new HttpError(400, "bad_request", "Въведи сума на върнатия артикул.");
+  for (const k of STORNO_TEXT_FIELDS) {
+    const x = f[k];
+    if (x !== undefined && x !== null && typeof x !== "string") throw new HttpError(400, "bad_request", "Невалиден текст (" + k + ").");
+    const t = typeof x === "string" ? x : "";
+    if (t.length > STORNO_TEXT_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + k + ").");
+    out[k] = t;
+  }
+  return out;
+}
+// Задължителен текст (причина за връщане, пояснение) — trim, до STORNO_TEXT_MAX.
+function needText(v: unknown, what: string): string {
+  const t = typeof v === "string" ? v.trim() : "";
+  if (!t) throw new HttpError(400, "bad_request", "Липсва " + what + ".");
+  if (t.length > STORNO_TEXT_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + what + ").");
+  return t;
 }
 // Одитът при запис не бива да провали вече направения запис — грешката отива в лога.
 async function auditSafe(repo: Repo, e: AuditEntry): Promise<void> {
@@ -415,6 +466,9 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
       return { url, expires_in: DOC_URL_SECONDS, file_name: rows[0].file_name || null };
     }
 
+    // ОСТАРЯЛА — маха се при 3д на kasa_storno_items, след 2 работни дни с 0
+    // извиквания в edge_logs (claude/open/26-11-kasa-etap3-zapisi.md). Новият
+    // kasa.js пише през storno_save; тази остава НЕПРОМЕНЕНА за стария клиент.
     // Артикулите на сторно (W14 + W15, stornoSaveItems): старите се трият, новите
     // се записват — две стъпки, като днес (транзакцията — етап 3, storno_save).
     // Провалено изтриване НЕ продължава към записа: иначе сторното се удвоява.
@@ -435,6 +489,63 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
       await auditSafe(repo, { event: "kasa_storno_items_save", user_email: sc.email, user_role: sc.role,
         store_name: String(parent[0].store_name), details: { storno_id: id, removed, added } });
       return { storno_id: id, removed, added };
+    }
+
+    // Сторно бележка + артикули (W13–W15, submitStornoForm) — ЕДНА транзакция
+    // (RPC kasa_storno_save). mode "update": редът трябва да е в обхвата, а
+    // обектът е неговият от базата — тялото не носи store_name. mode "insert":
+    // своя обект (users.store_name), id — от браузъра (повторен опит → 409).
+    case "storno_save": {
+      const id = needId(b.id, "id");
+      const fields = needStornoFields(b.fields);
+      const items = needStornoItems(b.items, id);
+      if (!items.some((x) => x.kind === "returned")) throw new HttpError(400, "bad_request", "Добави поне 1 върнат артикул.");
+      let store: string;
+      if (b.mode === "update") {
+        const cur = await fetchRows(repo, scopedQuery(sc.stores, { table: "kasa_storno", select: "id,store_name", eq: { id }, order: ["id.asc"], cap: 1 }));
+        if (!cur.length) throw new HttpError(404, "not_found", "Няма такава сторно бележка във вашия обхват.");
+        store = String(cur[0].store_name);
+      } else if (b.mode === "insert") {
+        if (!sc.own) throw new HttpError(400, "bad_request", "Потребителят няма обект.");
+        store = sc.own;
+      } else throw new HttpError(400, "bad_request", "Невалиден вид запис (mode).");
+      const r = await repo.stornoSave({ mode: b.mode, id, store_name: store, actor: sc.name || sc.email, fields,
+        items: items.map((x) => ({ kind: x.kind, sap_code: x.sap_code, article_name: x.article_name, line_no: x.line_no })) });
+      if (r === "missing") throw new HttpError(404, "not_found", "Сторно бележката вече я няма.");
+      if (r === "conflict") throw new HttpError(409, "conflict", "Тази сторно бележка вече е записана — презареди списъка.");
+      return { id: r, store, mode: b.mode, items: items.length };
+    }
+
+    // Връщане за коментар (W11) — admin, accounting в обхвата. Вече върнато → 409.
+    case "storno_return": {
+      const id = needId(b.id, "id");
+      const reason = needText(b.reason, "причина за връщане");
+      const cur = await fetchRows(repo, scopedQuery(sc.stores, { table: "kasa_storno", select: "id,store_name,status", eq: { id }, order: ["id.asc"], cap: 1 }));
+      if (!cur.length) throw new HttpError(404, "not_found", "Няма такава сторно бележка във вашия обхват.");
+      if (cur[0].status === "returned") throw new HttpError(409, "already_returned", "Бележката вече е върната за коментар.");
+      const r = await repo.updateById("kasa_storno", id, { status: "returned", return_reason: reason, returned_by: sc.name || sc.email,
+        returned_at: new Date(now).toISOString(), store_comment: null });
+      if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+      if (!r) throw new HttpError(404, "not_found", "Сторно бележката вече я няма.");
+      await auditSafe(repo, { event: "kasa_storno_return", user_email: sc.email, user_role: sc.role,
+        store_name: String(cur[0].store_name), details: { storno_id: id, reason } });
+      return { id, store: cur[0].store_name, status: "returned" };
+    }
+
+    // Пояснение от обекта (W12) — само върната бележка в обхвата.
+    case "storno_resubmit": {
+      const id = needId(b.id, "id");
+      const comment = needText(b.comment, "пояснение");
+      const cur = await fetchRows(repo, scopedQuery(sc.stores, { table: "kasa_storno", select: "id,store_name,status", eq: { id }, order: ["id.asc"], cap: 1 }));
+      if (!cur.length) throw new HttpError(404, "not_found", "Няма такава сторно бележка във вашия обхват.");
+      if (cur[0].status !== "returned") throw new HttpError(409, "not_returned", "Бележката не е върната за коментар — презареди списъка.");
+      const r = await repo.updateById("kasa_storno", id, { status: "resubmitted", store_comment: comment, resubmitted_by: sc.name || sc.email,
+        resubmitted_at: new Date(now).toISOString() });
+      if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+      if (!r) throw new HttpError(404, "not_found", "Сторно бележката вече я няма.");
+      await auditSafe(repo, { event: "kasa_storno_resubmit", user_email: sc.email, user_role: sc.role,
+        store_name: String(cur[0].store_name), details: { storno_id: id } });
+      return { id, store: cur[0].store_name, status: "resubmitted" };
     }
 
     // Сторно бележка (W16, deleteStornoEntry). Артикулите — ON DELETE CASCADE.

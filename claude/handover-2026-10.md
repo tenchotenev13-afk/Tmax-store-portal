@@ -1400,6 +1400,14 @@ anon ключа и превключвателят `kasa_api_stores` са мах�
 числата — копие на `dtValidate`). 3д за `daily_turnover` чака 2 работни дни
 без anon записи — `claude/open/02-12-kasa-3d-daily-turnover.md`. Следва 3б-1.
 Лог — `claude/log/2026-12-02-kasa-etap3v.md`.
+**Каса, етап 3б-1а (03.12.2026, сесия kasa-etap3b1):** сторното се записва само
+през kasa-api — `storno_save` (бележка + артикули в една транзакция, RPC
+`kasa_storno_save`; при редакция обектът е този на реда), `storno_return`
+(admin, accounting), `storno_resubmit`; `storno_items_save` остава за стария
+клиент до 3д. 4 нови
+празни колони в `kasa_storno` за 3б-1б (вид на причината, клиентска заявка,
+№ рекламация) — `claude/open/03-12-kasa-3b1b-storno-reason.md`.
+Лог — `claude/log/2026-12-03-kasa-etap3b1.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
 бъговете от одита (`claude/ui-audit-2026-10-01.md`), после общ layout

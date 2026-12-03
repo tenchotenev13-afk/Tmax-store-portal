@@ -2210,18 +2210,14 @@ function renderStorno(){
 function returnStornoForComment(id){
   var reason=prompt('Причина за връщане на сторно бележката за коментар:');
   if(!reason) return;
-  var by=currentUser.display_name||currentUser.email;
-  sbPatch('kasa_storno','id=eq.'+id,{
-    status:'returned',
-    return_reason:reason,
-    returned_by:by,
-    returned_at:new Date().toISOString(),
-    store_comment:null
-  }).then(function(res){
-    if(!res.ok){toast('Грешка при връщане','#dc2626');return;}
+  /* Етап 3б-1а: през kasa-api „storno_return“ (admin, accounting в обхвата;
+     кой и кога — от сървъра). Без резервен път през REST. */
+  kasaApi('storno_return',{id:id,reason:reason}).then(function(){
     toast('↩ Сторно бележката е върната за коментар','#d97706');
     if(typeof kasaView!=='undefined'&&kasaView==='storno') loadStorno();
     if(typeof loadHistory==='function'&&document.getElementById('mod-history')&&document.getElementById('mod-history').style.display!=='none') loadHistory();
+  },function(e){
+    toast('Грешка при връщане: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
@@ -2230,14 +2226,9 @@ function resubmitStorno(id){
   var ta=document.getElementById('sc-'+id);
   var comment=(ta&&ta.value||'').trim();
   if(!comment){toast('Напиши пояснение преди да потвърдиш','#dc2626');return;}
-  var by=currentUser.display_name||currentUser.email;
-  sbPatch('kasa_storno','id=eq.'+id,{
-    status:'resubmitted',
-    store_comment:comment,
-    resubmitted_by:by,
-    resubmitted_at:new Date().toISOString()
-  }).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+  /* Етап 3б-1а: през kasa-api „storno_resubmit“ (само върната бележка в
+     обхвата). При грешка пояснението остава в полето. */
+  kasaApi('storno_resubmit',{id:id,comment:comment}).then(function(){
     toast('✅ Изпратено отново за преглед');
     var rec=kasaStorno.find(function(x){return x.id===id;});
     if(typeof pushToRole==='function'){
@@ -2247,6 +2238,8 @@ function resubmitStorno(id){
       pushToRole('accounting',title,msg);
     }
     loadStorno();
+  },function(e){
+    toast('Пояснението НЕ е изпратено: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
@@ -2260,7 +2253,7 @@ function openStornoForm(id){
   if(id){
     /* kasa-api (R11): редовете — само ако сторното е в обхвата (проверката е в
        функцията). Провал НЕ отваря формата с празни редове: записът би изтрил
-       истинските (stornoSaveItems трие и пише наново). */
+       истинските (storno_save заменя артикулите изцяло). */
     var itemsP=kasaApi('storno_items',{storno_id:id}).then(function(d){return (d&&d.items)||[];},kasaApiFailToast);
     itemsP.then(function(data){
       var items=Array.isArray(data)?data:[];
@@ -2470,8 +2463,12 @@ function submitStornoForm(){
 
   var stornoId=kasaStornoEditId||genUUID();
 
-  var p={
-    store_name:currentUser.store_name,
+  /* Етап 3б-1а (03.12.2026): бележката + артикулите — ЕДНА заявка kasa-api
+     „storno_save“ (една транзакция в базата). store_name, created_by и статусът
+     НЕ се пращат: при нова бележка обектът е на потребителя, при редакция —
+     на записания ред (решава сървърът; поправката от
+     claude/open/02-12-storno-store-name.md). БЕЗ резервен път през REST. */
+  var fields={
     storno_date:stornoDate,
     original_receipt_date:origReceiptDate,
     articles:articlesStr,
@@ -2480,32 +2477,29 @@ function submitStornoForm(){
     reason:((document.getElementById('sf-reason')||{}).value||'').trim(),
     replacement_articles:replArticlesStr,
     replacement_article_name:replNameStr,
-    new_sum:parseFloat((document.getElementById('sf-new_sum')||{}).value)||0,
-    updated_by:currentUser.display_name||currentUser.email,
-    updated_at:new Date().toISOString()
+    new_sum:parseFloat((document.getElementById('sf-new_sum')||{}).value)||0
   };
-  if(!kasaStornoEditId){ p.id=stornoId; p.created_by=currentUser.display_name||currentUser.email; }
-
-  var req=kasaStornoEditId?sbPatch('kasa_storno','id=eq.'+kasaStornoEditId,p):sbPost('kasa_storno',p);
-  req.then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-    return stornoSaveItems(stornoId, returnedItems, replacementItems).then(function(itemsOk){
-      if(itemsOk===false){toast('⚠️ Бележката е запазена, но артикулите не се записаха коректно','#d97706');}
-      else toast('💾 Сторно бележката е запазена!');
-      if(stornoIndicator(p.returned_sum,p.new_sum,p.articles).flagged) notifyStornoDiscrepancy(p);
-      kasaStornoEditId=null;kasaView='storno';loadStorno();
-    });
+  if(stornoSubmitting) return;
+  stornoSubmitting=true;
+  kasaApi('storno_save',{mode:kasaStornoEditId?'update':'insert',id:stornoId,fields:fields,
+      items:stornoItemsPayload(returnedItems,replacementItems)}).then(function(d){
+    stornoSubmitting=false;
+    toast('💾 Сторно бележката е запазена!');
+    /* Обектът в известието — от отговора (обектът на реда), не от потребителя. */
+    var p=Object.assign({store_name:(d&&d.store)||currentUser.store_name},fields);
+    if(stornoIndicator(p.returned_sum,p.new_sum,p.articles).flagged) notifyStornoDiscrepancy(p);
+    kasaStornoEditId=null;kasaView='storno';loadStorno();
+  },function(e){
+    /* Формата остава отворена с въведеното — човекът опитва пак. */
+    stornoSubmitting=false;
+    toast('Сторно бележката НЕ е запазена: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
+var stornoSubmitting=false;
 
-/* Записва редовете с артикули за дадена сторно бележка: изтрива старите (ако има, при
-   редакция) и записва наново текущия списък — просто и предвидимо, без diff логика.
-   Етап 2 на Каса (26.11.2026): през kasa-api „storno_items_save“ — браузърът
-   няма права върху kasa_storno_items. Изтриването и записът са в функцията, в
-   същия ред; провалено изтриване не продължава към записа (иначе сторното се
-   удвоява). БЕЗ резервен път през sbDelete/sbPost: след миграцията той не
-   може да работи. true / false — както преди. */
-function stornoSaveItems(stornoId, returnedItems, replacementItems){
+/* Артикулите за storno_save: по вид, пореден номер от 1, SAP кодът — trim,
+   празно име → null. Сървърът слага storno_id. */
+function stornoItemsPayload(returnedItems, replacementItems){
   var items=[];
   returnedItems.forEach(function(x,i){
     items.push({kind:'returned',sap_code:x.sap_code.trim(),article_name:(x.article_name||'').trim()||null,line_no:i+1});
@@ -2513,10 +2507,7 @@ function stornoSaveItems(stornoId, returnedItems, replacementItems){
   replacementItems.forEach(function(x,i){
     items.push({kind:'replacement',sap_code:x.sap_code.trim(),article_name:(x.article_name||'').trim()||null,line_no:i+1});
   });
-  return kasaApi('storno_items_save',{storno_id:stornoId,items:items}).then(function(){return true;},function(e){
-    try{console.error('stornoSaveItems: артикулите НЕ са записани',stornoId,e&&e.reason,e&&e.message);}catch(x){}
-    return false;
-  });
+  return items;
 }
 
 /* Push нотификация до admin+accounting при разминаване (нова сума < върната) —

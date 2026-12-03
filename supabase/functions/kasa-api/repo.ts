@@ -13,6 +13,9 @@ const PAGE = 1000;
 // за изтриване. Всичко друго гърми, преди да стигне до базата.
 // Етап 3в (02.12.2026): + daily_turnover — запис и корекция по id, без
 // изтриване (празен списък колони → deleteEq гърми).
+// Етап 3б-1а (03.12.2026): новият kasa.js пише бележка + артикули през RPC
+// kasa_storno_save (една транзакция). kasa_storno_items остава в списъка САМО
+// за остарялата storno_items_save (стария клиент) — маха се с нея при 3д.
 export const STORNO_WRITE_TABLES: Record<string, string[]> = {
   kasa_storno: ["id"],
   kasa_storno_items: ["storno_id"],
@@ -104,6 +107,16 @@ export function makeRepo(): Repo {
       const r = await db.from(table).insert(rows, { count: "exact" });
       if (r.error) throw new Error(r.error.message);
       return r.count ?? rows.length;
+    },
+    async stornoSave(p) {
+      const r = await db.rpc("kasa_storno_save", { p });
+      if (r.error) {
+        // Редът е изтрит / сменен междувременно (функцията проверява id + обект) → 404, не 500.
+        if (r.error.code === "P0002") return "missing";
+        if (r.error.code === "23505") return "conflict";
+        throw new Error(r.error.message);
+      }
+      return String(r.data);
     },
     async insertRow(table, row) {
       guardWrite(table);
