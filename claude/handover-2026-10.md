@@ -1438,6 +1438,15 @@ anon ключа и превключвателят `kasa_api_stores` са мах�
 брояч 93; Pages сверен. **Приключено, проверено на живо 03.12** (чатът; затворената точка —
 `claude/open/closed/03-12-kasa-3b1b-storno-reason.md`).
 Лог — `claude/log/2026-12-03-kasa-etap3b1b.md`.
+**Каса, етап 3б-2 (03.12.2026, сесия kasa-etap3b2):** документите се качват само
+през kasa-api — `doc_upload_url` (сървърът прави пътя `s/<stores.id>/<ден>/…`,
+дава подписан адрес) → PUT → `doc_register` (файлът трябва да е в kasa-docs,
+размер/вид от хранилището, ред в `kasa_documents` + `audit_log`; повторно → 409).
+Лимит 15 MB, JPG / PNG / PDF — в браузъра, в kasa-api и в bucket-а
+(`kasa-docs-limit-schema.sql`). Паднало вписване → маркер „🔁 Впиши пак“.
+Миграция, комит, деплой и push — по отделно „давай“ (виж лога). Проверка на
+живо — `claude/open/03-12-kasa-3b2-live.md`; 3д за kasa-docs / kasa_documents —
+т.9 в `claude/open/26-11-kasa-etap3-zapisi.md`. Лог — `claude/log/2026-12-03-kasa-etap3b2.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
 бъговете от одита (`claude/ui-audit-2026-10-01.md`), после общ layout

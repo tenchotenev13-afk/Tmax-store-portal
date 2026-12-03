@@ -454,6 +454,7 @@ const TESTS = [
   'kasa-glavna-excel-razlika.test.js',
   'kasa-zoborot-print-no-save.test.js',
   'kasa-doc-upload.test.js',
+  'kasa-etap3b2-docs.test.js',
   'kasa-pos-future-date.test.js',
   'zoborot-hint.test.js',
   'report-groups-users.test.js',

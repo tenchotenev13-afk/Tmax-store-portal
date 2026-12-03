@@ -32,6 +32,14 @@
 // няма в тялото, при редакция пази записаното (kasa_storno_save). ВИДЪТ НЕ Е
 // ЗАДЪЛЖИТЕЛЕН на сървъра в този деплой — старият kasa.js в кеша не го праща;
 // налагането — claude/open/26-11-kasa-etap3-zapisi.md т.7.
+//
+// Етап 3б-2 (03.12.2026): Документи (W17–W18) — doc_upload_url (подписан адрес
+// за качване в kasa-docs; пътят го прави сървърът: s/<stores.id>/<дата>/
+// <report_type>_<doc_type>_<ms>_<8 hex>.<ext от вида>) и doc_register (файлът
+// трябва да го има в bucket-а; размерът и видът — от метаданните на storage;
+// ред в kasa_documents + audit_log, решение 4). Лимит 15 MB; JPG / PNG / PDF
+// (решение на Тенчо 03.12; същото в bucket-а — kasa-docs-limit-schema.sql).
+// stores.id в пътя: старите пътища (кирилицата → „_“) не казват чий е файлът.
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
@@ -68,6 +76,10 @@ export interface Repo {
   // RPC kasa_storno_save: id на бележката; "missing" = редакция на ред, който
   // го няма в този обект (P0002); "conflict" = повторен insert със същото id.
   stornoSave(p: Row): Promise<string | "missing" | "conflict">;
+  // 3б-2: подписан адрес за качване в kasa-docs (null = storage отказа) и
+  // метаданните на качен файл (null = няма го). Размерът/видът са на storage.
+  signUpload(path: string): Promise<string | null>;
+  objectInfo(path: string): Promise<{ size: number; mime: string } | null>;
   // Един ред / един ред по id. "conflict" = UNIQUE (23505), "check" = CHECK (23514).
   insertRow(table: string, row: Row): Promise<WriteResult>;
   updateById(table: string, id: string, patch: Row): Promise<WriteResult>;
@@ -80,9 +92,9 @@ export class HttpError extends Error {
 }
 
 export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_save" | "storno_delete"
-  | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit";
+  | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit" | "doc_upload_url" | "doc_register";
 export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_save", "storno_delete",
-  "storno_return", "storno_resubmit", "oborot_save", "oborot_edit"];
+  "storno_return", "storno_resubmit", "oborot_save", "oborot_edit", "doc_upload_url", "doc_register"];
 export type Scope = {
   role: string;
   email: string;                      // за audit_log при запис
@@ -132,6 +144,19 @@ export function isCentralOffice(name: string | null | undefined): boolean {
 export const OBOROT_FIELDS = ["total_turnover", "cash_turnover", "card_turnover", "bank_turnover", "customers", "note"];
 export const OBOROT_NOTE_MAX = 2000;
 
+// Документи (3б-2): качват kasa, manager — своя обект; admin, accounting — обект
+// в обхвата (canUpload в kasa-docs.js). Лимитът — решение на Тенчо 03.12.2026.
+const DOC_WRITE = ["doc_upload_url", "doc_register"] as Action[];
+export const DOC_MAX_BYTES = 15 * 1024 * 1024;
+export const DOC_MIMES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
+export const DOC_REPORT_TYPES = ["pos"];
+export const DOC_TYPES = ["z_report", "storno", "discount", "other"];
+export const DOC_NAME_MAX = 200;
+export const DOC_TOO_BIG = "Файлът е над 15 MB — намали го (по-ниска резолюция) и опитай пак.";
+export const DOC_BAD_TYPE = "Качи JPG, PNG или PDF — BMP запази като JPG.";
+// Пътят, който прави doc_upload_url — doc_register приема САМО него.
+export const DOC_PATH = /^s\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(\d{4}-\d{2}-\d{2})\/(pos)_(z_report|storno|discount|other)_(\d{13})_([0-9a-f]{8})\.(jpg|png|pdf)$/;
+
 const STORE_ROLES = ["kasa", "manager"];
 const DENOM_COLS = ["bills_500", "bills_200", "bills_100", "bills_50", "bills_20", "bills_10", "bills_5", "bills_2", "bills_1",
   "coins_50", "coins_20", "coins_10", "coins_5", "coins_2", "coins_1"];
@@ -179,13 +204,13 @@ function resolveScopeBase(u: User): Scope {
   // 3) admin — всички обекти, винаги (assigned не го ограничава).
   if (u.role === "admin") {
     return { role: u.role, email, name: "", oborot: null, own, stores: "all", reportStores: "all",
-      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN), stornoBanner: true };
+      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN, DOC_WRITE), stornoBanner: true };
   }
   // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
     return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
-      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN), stornoBanner: true };
+      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN, DOC_WRITE), stornoBanner: true };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
@@ -194,7 +219,7 @@ function resolveScopeBase(u: User): Scope {
   // Обектът — само своя.
   if (STORE_ROLES.indexOf(u.role) >= 0) {
     return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList,
-      actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE), stornoBanner: false };
+      actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE, DOC_WRITE), stornoBanner: false };
   }
   // 4) logistics и всички останали — само банерът за своя обект.
   return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList, actions: ["banner"], stornoBanner: false };
@@ -384,6 +409,34 @@ function needText(v: unknown, what: string): string {
   if (t.length > STORNO_TEXT_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + what + ").");
   return t;
 }
+// Името на файла за показване (kasa_documents.file_name) — без управляващи
+// знаци, до DOC_NAME_MAX. В пътя НЕ влиза.
+export function needFileName(v: unknown): string {
+  // deno-lint-ignore no-control-regex
+  const t = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
+  if (!t) throw new HttpError(400, "bad_request", "Липсва име на файла.");
+  return t.length > DOC_NAME_MAX ? t.slice(0, DOC_NAME_MAX) : t;
+}
+function needDocSize(v: unknown): number {
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 1) throw new HttpError(400, "bad_request", "Невалиден размер на файла.");
+  if (v > DOC_MAX_BYTES) throw new HttpError(400, "too_big", DOC_TOO_BIG);
+  return v;
+}
+function needDocMime(v: unknown): string {
+  if (typeof v !== "string" || !DOC_MIMES[v]) throw new HttpError(400, "bad_type", DOC_BAD_TYPE);
+  return v;
+}
+function randHex(n: number): string {
+  const b = new Uint8Array(n);
+  crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+}
+// Обектът по име / по id от stores (обхватът се проверява ОТДЕЛНО).
+async function storeRow(repo: Repo, eq: Record<string, string>): Promise<Row | null> {
+  const r = await repo.rows({ table: "stores", select: "id,name", stores: "all", eq, order: ["id.asc"], cap: 1 });
+  return r.length === 1 ? r[0] : null;
+}
+
 // Одитът при запис не бива да провали вече направения запис — грешката отива в лога.
 async function auditSafe(repo: Repo, e: AuditEntry): Promise<void> {
   try { await repo.audit(e); } catch (x) { console.error("kasa-api audit:", x); }
@@ -671,6 +724,56 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
       if (typeof r !== "number") oborotWriteFail(r);
       if (!r) throw new HttpError(404, "not_found", "Записът вече го няма.");
       return { id, store, date: patch.date || cur[0].date, saved: r };
+    }
+
+    // Документ, стъпка 1 (W17): подписан адрес за качване. Обектът — kasa /
+    // manager: своя (друг в тялото → 403); admin / accounting: в обхвата.
+    // Пътят е от сървъра: нищо от тялото не влиза в него без бял списък.
+    case "doc_upload_url": {
+      const today = sofiaToday(now);
+      const date = needDate(b.date, "date");
+      if (date > today) throw new HttpError(400, "future_date", "Денят още не е настъпил.");
+      const rt = String(b.report_type || ""), dt = String(b.doc_type || "");
+      if (DOC_REPORT_TYPES.indexOf(rt) < 0) throw new HttpError(400, "bad_request", "Невалиден вид отчет.");
+      if (DOC_TYPES.indexOf(dt) < 0) throw new HttpError(400, "bad_request", "Невалиден тип документ.");
+      needFileName(b.file_name);
+      const size = needDocSize(b.size);
+      const mime = needDocMime(b.mime);
+      const st = needStore(sc.stores, b.store === undefined || b.store === null || b.store === "" ? sc.own : b.store);
+      if (st === "all") throw new HttpError(400, "bad_request", "Липсва обект.");
+      const s = await storeRow(repo, { name: st[0] });
+      if (!s || !UUID.test(String(s.id))) throw new HttpError(400, "bad_store", "Непознат обект.");
+      const path = "s/" + String(s.id).toLowerCase() + "/" + date + "/" + rt + "_" + dt + "_" +
+        String(now).padStart(13, "0") + "_" + randHex(4) + "." + DOC_MIMES[mime];
+      const url = await repo.signUpload(path);
+      if (!url) throw new HttpError(500, "upload_url", "Хранилището не даде адрес за качване — опитай пак.");
+      return { path, upload_url: url, store: st[0], date, max_bytes: DOC_MAX_BYTES, size };
+    }
+
+    // Документ, стъпка 2 (W18): вписване в kasa_documents. Обектът, датата и
+    // видовете — от пътя (само форматът на doc_upload_url); размерът и видът —
+    // от storage, не от тялото. Повторно вписване на същия път → 409.
+    case "doc_register": {
+      const m = typeof b.path === "string" ? DOC_PATH.exec(b.path) : null;
+      if (!m) throw new HttpError(400, "bad_path", "Невалиден път на файла.");
+      const path = String(b.path);
+      const fileName = needFileName(b.file_name);
+      const s = await storeRow(repo, { id: m[1] });
+      if (!s || !inScope(sc.stores, String(s.name))) throw new HttpError(403, "forbidden_store", "Нямате достъп до касата на този обект.");
+      const store = String(s.name);
+      const dup = await fetchRows(repo, scopedQuery([store], { table: "kasa_documents", select: "id", eq: { file_url: path }, order: ["id.asc"], cap: 1 }));
+      if (dup.length) throw new HttpError(409, "already_registered", "Този файл вече е вписан в документите.");
+      const info = await repo.objectInfo(path);
+      if (!info) throw new HttpError(404, "no_file", "Файлът не е качен в хранилището — качи го пак.");
+      if (!(info.size > 0) || info.size > DOC_MAX_BYTES) throw new HttpError(400, "too_big", DOC_TOO_BIG);
+      if (DOC_MIMES[info.mime] !== m[7]) throw new HttpError(400, "bad_type", DOC_BAD_TYPE);
+      const row: Row = { store_name: store, date: m[2], report_type: m[3], doc_type: m[4], file_name: fileName,
+        file_url: path, file_size: info.size, uploaded_by: sc.name || sc.email };
+      const r = await repo.insertRow("kasa_documents", row);
+      if (typeof r !== "number" || !r) throw new HttpError(500, "internal", "Документът не се записа — опитай пак.");
+      await auditSafe(repo, { event: "kasa_doc_upload", user_email: sc.email, user_role: sc.role, store_name: store,
+        details: { path, file_name: fileName, size: info.size, mime: info.mime, date: m[2], report_type: m[3], doc_type: m[4] } });
+      return { path, store, date: m[2], file_name: fileName, file_size: info.size };
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

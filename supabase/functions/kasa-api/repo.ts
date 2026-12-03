@@ -20,6 +20,8 @@ export const STORNO_WRITE_TABLES: Record<string, string[]> = {
   kasa_storno: ["id"],
   kasa_storno_items: ["storno_id"],
   daily_turnover: [],
+  // Етап 3б-2 (03.12.2026): ред за качен документ — само вмъкване.
+  kasa_documents: [],
 };
 // deno-lint-ignore no-explicit-any
 function writeResult(err: any, count: number | null | undefined, fallback: number): WriteResult {
@@ -92,6 +94,22 @@ export function makeRepo(): Repo {
       const r = await db.storage.from(BUCKET).createSignedUrl(path, seconds);
       if (r.error || !r.data) return null;
       return r.data.signedUrl;
+    },
+    async signUpload(path) {
+      const r = await db.storage.from(BUCKET).createSignedUploadUrl(path);
+      if (r.error || !r.data) { console.error("kasa-api signUpload:", r.error && r.error.message); return null; }
+      return r.data.signedUrl;
+    },
+    async objectInfo(path) {
+      // list по папката + търсене по името; съвпадение САМО по точното име.
+      const i = path.lastIndexOf("/");
+      const dir = path.slice(0, i), name = path.slice(i + 1);
+      const r = await db.storage.from(BUCKET).list(dir, { search: name, limit: 10 });
+      if (r.error) throw new Error(r.error.message);
+      // deno-lint-ignore no-explicit-any
+      const o = (r.data || []).find((x: any) => x && x.name === name);
+      if (!o || !o.metadata) return null;
+      return { size: Number(o.metadata.size), mime: String(o.metadata.mimetype || "") };
     },
     async deleteEq(table, col, val) {
       guardWrite(table, col);

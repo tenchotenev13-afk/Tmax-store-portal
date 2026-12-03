@@ -1,54 +1,113 @@
 /* kasa-docs.js — Документи и Дневен преглед */
 
-var SB_STORAGE = 'https://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1';
-var BUCKET = 'kasa-docs';
+/* Качване на документ (етап 3б-2, 03.12.2026) — САМО през kasa-api:
+   1) doc_upload_url — сървърът проверява обекта, размера и вида и дава
+      подписан адрес за ЕДИН път, който сам е направил;
+   2) PUT на файла към подписания адрес (без публичния ключ);
+   3) doc_register — сървърът проверява, че файлът е в kasa-docs, чете
+      размера/вида от хранилището и вписва реда в kasa_documents.
+   Резервен път (качване в хранилището с публичния ключ, POST към
+   kasa_documents през REST) НЯМА. Лимитът (15 MB; JPG / PNG / PDF) е и в
+   bucket-а (kasa-docs-limit-schema.sql) — тук се проверява преди качването,
+   за да не тръгне напразно. */
+var KASA_DOC_MAX = 15 * 1024 * 1024;
+var KASA_DOC_MIMES = { 'image/jpeg': 1, 'image/png': 1, 'application/pdf': 1 };
+var KASA_DOC_EXT = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', pdf: 'application/pdf' };
+/* Видът — от браузъра; празен (някои телефони) → по разширението. */
+function kasaDocMime(file) {
+  var t = String(file.type || '').toLowerCase();
+  if (t) return t;
+  return KASA_DOC_EXT[String(file.name || '').split('.').pop().toLowerCase()] || '';
+}
+/* '' = файлът става; иначе — защо не. */
+function kasaDocCheck(file) {
+  if (!KASA_DOC_MIMES[kasaDocMime(file)]) return 'качи JPG, PNG или PDF — BMP запази като JPG';
+  if (!(file.size > 0)) return 'файлът е празен';
+  if (file.size > KASA_DOC_MAX) return 'файлът е над 15 MB';
+  return '';
+}
+
+/* Качен, но НЕВПИСАН файл (doc_register падна след успешно качване) —
+   остава видим с бутон „🔁 Впиши пак“, не мълчалив успех. Пази се и в
+   localStorage, за да не изчезне при презареждане. */
+var KASA_DOC_PENDING_KEY = 'kasaDocPending';
+function kasaDocPendingAll() {
+  try { var a = JSON.parse(localStorage.getItem(KASA_DOC_PENDING_KEY) || '[]'); return Array.isArray(a) ? a : []; }
+  catch (e) { return []; }
+}
+function kasaDocPendingSave(a) {
+  try { localStorage.setItem(KASA_DOC_PENDING_KEY, JSON.stringify(a)); } catch (e) {}
+}
+function kasaDocPendingAdd(p) {
+  var a = kasaDocPendingAll().filter(function(x) { return x.path !== p.path; });
+  a.push(p); kasaDocPendingSave(a);
+}
+function kasaDocPendingDrop(path) {
+  kasaDocPendingSave(kasaDocPendingAll().filter(function(x) { return x.path !== path; }));
+}
+/* Чакащите за този обект, ден и вид отчет. */
+function kasaDocPendingFor(reportType, date) {
+  var me = (currentUser && currentUser.email) || '';
+  return kasaDocPendingAll().filter(function(x) {
+    return x.email === me && x.report_type === reportType && x.date === date;
+  });
+}
 
 function uploadKasaDoc(file, reportType, docType, onDone) {
-  var ext   = file.name.split('.').pop();
-  var stamp = Date.now();
-  var clean = (currentUser.store_name||'store').replace(/[^a-zA-Z0-9]/g,'_');
-  var docDate = (typeof kasaActiveDate==='function') ? kasaActiveDate() : today();
-  var path  = clean+'/'+docDate+'/'+reportType+'_'+docType+'_'+stamp+'.'+ext;
-  var reader = new FileReader();
-  reader.onload = function(e) {
-    var encodedPath = path.split('/').map(function(s){return encodeURIComponent(s);}).join('/');
-    fetch(SB_STORAGE+'/object/'+BUCKET+'/'+encodedPath, {
-      method: 'POST',
-      headers: {
-        'Authorization': 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA',
-        'Content-Type': file.type||'application/octet-stream',
-        /* 'false' от етап 2 на Каса (26.11.2026): за anon остава САМО INSERT
-           политика върху kasa-docs, а upsert иска и SELECT + UPDATE. Пътят е
-           уникален (Date.now() в името), презаписване и досега нямаше (UPDATE
-           политика никога не е имало). Сблъсък → 409 → „Грешка при качване“. */
-        'x-upsert': 'false'
-      },
-      body: e.target.result
+  var fin = function(okV) { if (onDone) onDone(okV); };
+  var bad = kasaDocCheck(file);
+  if (bad) { toast('❌ „' + file.name + '“: ' + bad + '. Нищо не е качено.', '#dc2626'); fin(false); return; }
+  var mime = kasaDocMime(file);
+  var docDate = (typeof kasaActiveDate === 'function') ? kasaActiveDate() : today();
+  kasaApi('doc_upload_url', { store: currentUser.store_name, date: docDate, report_type: reportType, doc_type: docType,
+    file_name: file.name, size: file.size, mime: mime }).then(function(d) {
+    return fetch(d.upload_url, {
+      method: 'PUT',
+      /* 'false': подписаният адрес е за нов път — презаписване няма. */
+      headers: { 'Content-Type': mime, 'x-upsert': 'false' },
+      body: file
     }).then(function(r) {
-      if (!r.ok) { toast('Грешка при качване: '+file.name,'#dc2626'); if (onDone) onDone(false); return; }
-      sbPost('kasa_documents', {
-        store_name: currentUser.store_name,
-        date: docDate,
-        report_type: reportType,
-        doc_type: docType,
-        file_name: file.name,
-        file_url: path,
-        file_size: file.size,
-        uploaded_by: currentUser.display_name||currentUser.email
-      }).then(function(res) {
-        /* Записът в kasa_documents се проверява. Без него файлът стои в
-           Storage, но не се вижда в списъка — а обектът е видял зелено. */
-        if (!res || !res.ok) {
-          toast('❌ „'+file.name+'“ НЕ е записан в документите ('+sbErrMsg(res)+'). Качи го пак.','#dc2626');
-          if (onDone) onDone(false);
-          return;
-        }
-        toast('✅ Документът е качен!');
-        if (onDone) onDone(true);
-      });
-    }).catch(function() { toast('Грешка при качване: '+file.name,'#dc2626'); if (onDone) onDone(false); });
-  };
-  reader.readAsArrayBuffer(file);
+      if (!r.ok) { toast('❌ Грешка при качване: „' + file.name + '“ (' + r.status + '). Нищо не е записано.', '#dc2626'); fin(false); return; }
+      kasaDocRegister({ path: d.path, file_name: file.name, report_type: reportType, date: docDate,
+        email: (currentUser && currentUser.email) || '' }, fin);
+    }, function() {
+      toast('❌ Грешка при качване: „' + file.name + '“ — няма връзка. Нищо не е записано.', '#dc2626'); fin(false);
+    });
+  }, function(e) {
+    toast('❌ „' + file.name + '“ не е качен: ' + ((e && e.message) || e), '#dc2626'); fin(false);
+  });
+}
+
+/* Вписване в документите (стъпка 3). Паднало → чакащ с „🔁 Впиши пак“. */
+function kasaDocRegister(p, fin) {
+  kasaApi('doc_register', { path: p.path, file_name: p.file_name }).then(function() {
+    kasaDocPendingDrop(p.path);
+    toast('✅ Документът е качен!');
+    fin(true);
+  }, function(e) {
+    var reason = e && e.reason;
+    if (reason === 'already_registered') { kasaDocPendingDrop(p.path); toast('✅ „' + p.file_name + '“ вече е в документите.'); fin(true); return; }
+    if (reason === 'no_file' || reason === 'bad_path' || reason === 'forbidden_store') {
+      kasaDocPendingDrop(p.path);
+      toast('❌ „' + p.file_name + '“ НЕ е записан: ' + ((e && e.message) || e) + ' Качи го пак.', '#dc2626');
+      fin(false); return;
+    }
+    kasaDocPendingAdd(p);
+    toast('❌ „' + p.file_name + '“ е качен, но НЕ е вписан в документите (' + ((e && e.message) || e) + '). Натисни „🔁 Впиши пак“.', '#dc2626');
+    fin(false);
+  });
+}
+
+/* Бутонът „🔁 Впиши пак“ на чакащ файл. */
+function kasaDocRetry(path) {
+  var p = kasaDocPendingAll().filter(function(x) { return x.path === path; })[0];
+  if (!p) return;
+  kasaDocRegister(p, function() { kasaDocsRefresh(p.report_type); });
+}
+function kasaDocsRefresh(reportType) {
+  loadKasaDocs((typeof kasaActiveDate === 'function') ? kasaActiveDate() : today(), function(allDocs) {
+    renderDocsSection('docs-section-' + reportType, reportType, allDocs.filter(function(d) { return d.report_type === reportType; }));
+  });
 }
 
 /* kasa-api (R12): линк по id на реда — пътят е от базата. win е празен раздел,
@@ -100,6 +159,20 @@ function renderDocsSection(containerId, reportType, docs) {
     + uploadBtn
     + '</div>';
 
+  /* Качени, но невписани (doc_register падна) — видимо, с повторен опит. */
+  var pend = kasaDocPendingFor(reportType, (typeof kasaActiveDate === 'function') ? kasaActiveDate() : today());
+  if (pend.length) {
+    html += '<div id="kasa-doc-pending" style="margin-bottom:8px;padding:8px 10px;background:#fee2e2;border:1px solid #dc2626;border-radius:7px;color:#991b1b;font-size:12px;">'
+      + '<div style="font-weight:700;margin-bottom:4px;">⚠️ Качени, но НЕ вписани в документите:</div>';
+    pend.forEach(function(p) {
+      html += '<div style="display:flex;align-items:center;gap:8px;margin-top:4px;">'
+        + '<span style="flex:1;">' + esc(p.file_name) + '</span>'
+        + '<button class="kasa-doc-retry" onclick="kasaDocRetry(\'' + esc(p.path) + '\')" style="border:1px solid #dc2626;background:#fff;color:#dc2626;border-radius:5px;padding:3px 10px;font-size:11px;font-weight:600;cursor:pointer;">🔁 Впиши пак</button>'
+        + '</div>';
+    });
+    html += '</div>';
+  }
+
   if (!docs || !docs.length) {
     html += '<div style="text-align:center;padding:16px;color:#94a3b8;font-size:13px;">Няма прикачени документи.</div>';
   } else {
@@ -125,6 +198,13 @@ function renderDocsSection(containerId, reportType, docs) {
 function handleDocUpload(event, reportType) {
   var files = Array.from(event.target.files);
   if (!files.length) return;
+  /* Размер и вид — преди въпроса и преди мрежата; неподходящите не тръгват. */
+  files = files.filter(function(f) {
+    var bad = kasaDocCheck(f);
+    if (bad) toast('❌ „' + f.name + '“: ' + bad + '. Нищо не е качено.', '#dc2626');
+    return !bad;
+  });
+  if (!files.length) { event.target.value = ''; return; }
   var t = prompt('Тип документ:\n1 — Z-Четене\n2 — Сторно бележки\n3 — Отстъпки\n4 — Друго\n\nВъведи число:');
   var typeMap = {'1':'z_report','2':'storno','3':'discount','4':'other'};
   /* „Отказ“ спира качването (досега записваше тихо „Друго“). Изборът на файл

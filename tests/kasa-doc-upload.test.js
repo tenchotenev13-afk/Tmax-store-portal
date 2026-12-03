@@ -13,6 +13,11 @@
    М2. „Отказ" пак дава 'other' (без `t === null`)           → секция 4 пада.
    М3. непознат тип пак дава 'other' (без `if (!docType)`)    → секция 5 пада.
 
+   От 03.12.2026 (етап 3б-2) качването е през kasa-api (doc_upload_url → PUT
+   към подписания адрес → doc_register); „запис в kasa_documents“ тук е
+   doc_register (calls.post с via kasa-api от емулацията в harness-а).
+   Новите правила — tests/kasa-etap3b2-docs.test.js.
+
    Пускане:  node tests/kasa-doc-upload.test.js .
 */
 'use strict';
@@ -105,15 +110,9 @@ const red = h => h.toasts.filter(t => t.c === '#dc2626');
 
   section('3б. Два файла, единият пада → едно зелено, едно червено');
   {
-    const h = env({ answer: '4' });
-    /* пада само вторият POST към kasa_documents */
+    /* пада само второто вписване (doc_register през kasa-api, етап 3б-2) */
     let n = 0;
-    const base = h.w.fetch;
-    h.w.fetch = function (url, o) {
-      if (String(url).indexOf('/rest/v1/kasa_documents') >= 0 && o && o.method === 'POST' && ++n === 2)
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ message: 'boom' }), text: () => Promise.resolve('{"message":"boom"}') });
-      return base.apply(this, arguments);
-    };
+    const h = env({ answer: '4', fail: { POST: url => (/kasa_documents/.test(url) && ++n === 2) ? { status: 500, body: { message: 'boom' } } : null } });
     await pick(h, ['a.pdf', 'b.pdf']);
     ok('едно зелено', green(h).length === 1, JSON.stringify(h.toasts));
     ok('едно червено', red(h).length === 1, JSON.stringify(h.toasts));

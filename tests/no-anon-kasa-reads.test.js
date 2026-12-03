@@ -20,8 +20,8 @@
      4. има /object/sign/ (подписване с anon ключа) — очаквано 0;
      5. гейтът се върне: kasaApiOn( / kasaApiReady( / kasaApiLoadStores( или
         низът 'kasa_api_stores' в код;
-     6. anon JWT-ът е написан на ръка извън uploadKasaDoc (запис W17, остава
-        до 3б-2) — в печата и детайла вече няма вграден <script> с ключа.
+     6. anon JWT-ът е написан на ръка в касов файл (до 3б-2 — само в
+        uploadKasaDoc; от 03.12.2026 — нито едно място).
    ГРАНИЦА: проверява КОДА, не базата — правата са в kasa-etap2-schema.test.js;
    поведението (шпионин на fetch) — в kasa-etap3g-no-anon.test.js.
 
@@ -93,7 +93,9 @@ ok('/object/sign/ = 0', signSites.length === 0, signSites.join(', '));
 section('5. Гейтът kasaApiOn и ключът kasa_api_stores — махнати');
 ok('нула извиквания / четения на ключа', gateSites.length === 0, gateSites.join(', '));
 
-section('6. Вграденият anon ключ в касовите файлове — само в uploadKasaDoc (запис, до 3б-2)');
-ok('само kasa-docs.js uploadKasaDoc', JSON.stringify(jwtSites) === JSON.stringify(['kasa-docs.js uploadKasaDoc']), jwtSites.join(', '));
+/* 3б-2 (03.12.2026): качването е през kasa-api (doc_upload_url → подписан
+   адрес → doc_register) — вграден anon ключ в касовите файлове вече няма. */
+section('6. Вграденият anon ключ в касовите файлове — нито едно място (от 3б-2)');
+ok('нула места', jwtSites.length === 0, jwtSites.join(', '));
 
 report();

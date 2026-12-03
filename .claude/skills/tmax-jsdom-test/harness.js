@@ -153,7 +153,8 @@ function boot(opts) {
     notOk: [],       /* заявки, върнали ok:false — за "тихите" грешки */
     adminUsers: [],  /* телата към едж функцията admin-users (записите в users) */
     notifyAdmin: [], /* телата към notify-admin (петте таблици „кой какво получава“) */
-    kasaApi: []      /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
+    kasaApi: [],     /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
+    storagePut: []   /* PUT към подписан адрес за качване (kasa-docs, етап 3б-2) */
   };
 
   /* ── Браузърни неща, които jsdom няма ── */
@@ -318,6 +319,8 @@ function boot(opts) {
      Суровите тела — в calls.kasaApi. opts.kasaApi(body) → {status, body}
      подменя отговора изцяло. Тестовете, които подменят w.fetch след boot
      (kasa-api-reads*), минават пред тази емулация. */
+  let docSeq = 0;           /* doc_upload_url — пореден път (3б-2) */
+  const docMeta = {};       /* път → какво е поискано при doc_upload_url */
   function kasaApiReply(b) {
     const reply = (st, body) => ({
       ok: st < 400, status: st,
@@ -476,6 +479,35 @@ function boot(opts) {
         out = save ? { store: body.store_name, date: body.date, saved: 1 } : { id: b.id, saved: 1 };
         break;
       }
+      /* Документи (етап 3б-2, 03.12.2026): doc_upload_url дава път във формата
+         на сървъра и подписан адрес <SB_URL>/storage/v1/object/upload/sign/
+         kasa-docs/<път>?token=test (PUT към него → calls.storagePut,
+         opts.fail.PUT важи); doc_register се отразява в calls.post с таблица
+         kasa_documents и URL …/rest/v1/kasa_documents?via=kasa-api — тялото е
+         каквото сървърът би записал. opts.fail.POST важи за този URL. */
+      case 'doc_upload_url': {
+        docSeq++;
+        const ext = { 'image/jpeg': 'jpg', 'image/png': 'png', 'application/pdf': 'pdf' }[b.mime] || 'bin';
+        const path = 's/00000000-0000-4000-8000-000000000001/' + b.date + '/' + b.report_type + '_' + b.doc_type + '_' +
+          String(1700000000000 + docSeq) + '_' + ('0000000' + docSeq.toString(16)).slice(-8) + '.' + ext;
+        docMeta[path] = { size: b.size, mime: b.mime, store: b.store, date: b.date, report_type: b.report_type, doc_type: b.doc_type };
+        out = { path, upload_url: SB + '/storage/v1/object/upload/sign/kasa-docs/' + path + '?token=test', store: b.store, date: b.date };
+        break;
+      }
+      case 'doc_register': {
+        const m = docMeta[b.path] || {};
+        const body = { store_name: m.store || user.store_name, date: m.date, report_type: m.report_type, doc_type: m.doc_type,
+          file_name: b.file_name, file_url: b.path, file_size: m.size, uploaded_by: user.display_name || user.email || null };
+        const url = SB + '/rest/v1/kasa_documents?via=kasa-api';
+        calls.post.push({ url, table: 'kasa_documents', body, via: 'kasa-api', action: 'doc_register' });
+        const f = failureFor('POST', url);
+        if (f) {
+          calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: f.status });
+          return reply(f.status, { ok: false, reason: (f.body && f.body.reason) || 'internal', message: (f.body && f.body.message) || 'Вътрешна грешка.' });
+        }
+        out = { path: b.path, store: body.store_name, date: body.date, file_name: b.file_name, file_size: m.size };
+        break;
+      }
       default:
         return reply(400, { ok: false, reason: 'bad_action', message: 'Непознато действие.' });
     }
@@ -502,6 +534,15 @@ function boot(opts) {
       try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
       calls.kasaApi.push(parsed);
       return Promise.resolve(kasaApiReply(parsed));
+    }
+
+    if (String(url).indexOf('/storage/v1/object/upload/sign/') >= 0) {
+      calls.storagePut.push({ url: String(url), method, headers: init.headers || {}, body: init.body });
+      const f = failureFor(method, String(url));
+      const st = f ? f.status : 200;
+      const body = f ? (f.body || { message: 'boom' }) : { Key: 'kasa-docs/' };
+      if (f) calls.notOk.push({ method, url: String(url), status: st });
+      return Promise.resolve({ ok: st < 400, status: st, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }
 
     if (String(url).indexOf('/functions/v1/admin-users') >= 0) {

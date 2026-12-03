@@ -3,7 +3,7 @@
 // База в паметта (MemRepo) — без мрежа. MemRepo изпълнява Query БУКВАЛНО
 // (вкл. липсващ филтър по обект), затова „обект А не получава ред на Б“ се
 // проверява от самата функция, не от фикстурата.
-import { handleKasa, resolveScope, needStore, daysBetween, HttpError, ROW_CAP, DOC_URL_SECONDS, STORNO_ITEMS_MAX,
+import { handleKasa, resolveScope, needStore, daysBetween, HttpError, ROW_CAP, DOC_URL_SECONDS, STORNO_ITEMS_MAX, DOC_MAX_BYTES, DOC_PATH,
   type AuditEntry, type Query, type Repo, type Row, type User, type WriteResult } from "./handler.ts";
 import { guardQuery, guardWrite } from "./repo.ts";
 import { signSession } from "../_shared/session.ts";
@@ -22,6 +22,8 @@ const NOW = Math.floor(Date.parse("2026-11-19T10:00:00Z") / 1000);
 
 const K = "Кърджали", R = "Раднево", SH = "Шумен", CO = "Централен офис";
 const CO_K = "00000000-0000-4000-8000-c00000000001", CO_R = "00000000-0000-4000-8000-c00000000002";
+const STORE_ID: Record<string, string> = { [K]: "00000000-0000-4000-8000-570000000001", [R]: "00000000-0000-4000-8000-570000000002",
+  [SH]: "00000000-0000-4000-8000-570000000003", [CO]: "00000000-0000-4000-8000-570000000004" };
 const U: Record<string, User> = {
   admin:   { id: nid(), email: "a@x", display_name: "Админ", store_name: CO, role: "admin", is_regional: false, assigned_stores: null, active: true },
   admAsg:  { id: nid(), email: "a2@x", display_name: "Админ с обекти", store_name: CO, role: "admin", is_regional: true, assigned_stores: [SH], active: true },
@@ -58,6 +60,8 @@ function seed() {
     { id: CO_K, store_name: K, in_num: "Кърджали-0042" },
     { id: CO_R, store_name: R, in_num: "Раднево-0007" },
   ];
+  // 3б-2: stores (id в пътя на документа). Без store_name — четат се със stores "all".
+  t.stores = [K, R, SH, CO].map((s) => ({ id: STORE_ID[s], name: s }));
   return t;
 }
 
@@ -127,6 +131,12 @@ class MemRepo implements Repo {
     return String(p.id);
   }
   async audit(e: AuditEntry) { this.calls++; this.audits.push(e); }
+  // 3б-2: kasa-docs в паметта — път → метаданни; signUpload връща адрес по пътя.
+  objects: Record<string, { size: number; mime: string }> = {};
+  uploads: string[] = [];
+  failSign = false;
+  async signUpload(path: string) { this.calls++; this.uploads.push(path); return this.failSign ? null : "https://up.example/object/upload/sign/kasa-docs/" + path + "?token=t"; }
+  async objectInfo(path: string) { this.calls++; return this.objects[path] || null; }
   // UNIQUE (store_name, date) на daily_turnover — като в базата.
   private taken(table: string, r: Row, exceptId?: unknown) {
     return table === "daily_turnover" && this.t[table].some((x) => x.store_name === r.store_name && x.date === r.date && x.id !== exceptId);
@@ -876,5 +886,169 @@ Deno.test("guardWrite: daily_turnover — запис да, изтриване н
   guardWrite("daily_turnover");
   let threw = false;
   try { guardWrite("daily_turnover", "id"); } catch { threw = true; }
+  assert(threw, "изтриване по id");
+});
+
+// ── Документи (етап 3б-2, 03.12.2026): doc_upload_url + doc_register ─────
+const DOC = { action: "doc_upload_url", date: "2026-11-19", report_type: "pos", doc_type: "z_report", file_name: "z.jpg", size: 5000, mime: "image/jpeg" };
+async function upload(repo: MemRepo, who: User, extra: Record<string, unknown> = {}) {
+  return await call(repo, who, { ...DOC, ...extra });
+}
+// Качване „на ръка“ в паметта на storage — както би направил PUT към адреса.
+function put(repo: MemRepo, path: string, size = 5000, mime = "image/jpeg") { repo.objects[path] = { size, mime }; }
+const docsOf = (repo: MemRepo, path: string) => repo.t.kasa_documents.filter((r) => r.file_url === path);
+
+Deno.test("doc_upload_url обект: пътят е от сървъра — stores.id на своя обект, ден, видове, разширение от вида", async () => {
+  const repo = new MemRepo();
+  const r = await upload(repo, U.mgrK, { file_name: "../../R/evil.pdf", mime: "image/png", date: "2026-11-10" });
+  eq(r.status, 200, "минава");
+  const p = String(r.data.path);
+  assert(DOC_PATH.test(p), "форматът на пътя: " + p);
+  assert(p.startsWith("s/" + STORE_ID[K] + "/2026-11-10/pos_z_report_"), "обектът и денят: " + p);
+  assert(p.endsWith(".png"), "разширението е от вида, не от името: " + p);
+  assert(p.indexOf("evil") < 0 && p.indexOf("..") < 0, "нищо от името не влиза в пътя");
+  eq(r.data.upload_url, "https://up.example/object/upload/sign/kasa-docs/" + p + "?token=t", "подписаният адрес е за същия път");
+  eq(repo.writes.length, 0, "стъпка 1 не пише в базата");
+  const r2 = await upload(repo, U.mgrK);
+  assert(r2.data.path !== p, "два пъти — два различни пътя");
+});
+
+Deno.test("doc_upload_url: чужд обект → 403; бъдещ ден, невалидни видове, без име → 400; без подпис", async () => {
+  const repo = new MemRepo();
+  const f = await upload(repo, U.mgrK, { store: R });
+  eq([f.status, f.data.reason], [403, "forbidden_store"], "manager на Кърджали иска Раднево");
+  eq((await upload(repo, U.mgrK, { date: "2026-11-20" })).status, 400, "бъдещ ден (днес по София 19.11)");
+  eq((await upload(repo, U.mgrK, { report_type: "glavna" })).status, 400, "непознат report_type");
+  eq((await upload(repo, U.mgrK, { doc_type: "x/../y" })).status, 400, "непознат doc_type");
+  eq((await upload(repo, U.mgrK, { file_name: " \u0000 " })).status, 400, "празно име");
+  eq(repo.uploads.length, 0, "нито един подписан адрес");
+});
+
+Deno.test("doc_upload_url: размер — над 15 MB → 400 too_big; точно 15 MB минава; 0 / дробно → 400", async () => {
+  const repo = new MemRepo();
+  const big = await upload(repo, U.kasaR, { size: DOC_MAX_BYTES + 1 });
+  eq([big.status, big.data.reason], [400, "too_big"], "15 MB + 1 байт");
+  assert(String(big.data.message).indexOf("15 MB") >= 0, "съобщението казва лимита: " + big.data.message);
+  eq((await upload(repo, U.kasaR, { size: 0 })).status, 400, "0 байта");
+  eq((await upload(repo, U.kasaR, { size: 10.5 })).status, 400, "дробно");
+  eq((await upload(repo, U.kasaR, { size: "5000" })).status, 400, "низ");
+  eq(repo.uploads.length, 0, "без подпис при отказ");
+  eq((await upload(repo, U.kasaR, { size: DOC_MAX_BYTES })).status, 200, "точно на лимита");
+  eq(DOC_MAX_BYTES, 15728640, "15 MB = 15728640 (като в bucket-а)");
+});
+
+Deno.test("doc_upload_url: вид — BMP, Excel, празно → 400 bad_type; JPG / PNG / PDF минават", async () => {
+  const repo = new MemRepo();
+  for (const m of ["image/bmp", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "", "image/jpg", "IMAGE/JPEG"]) {
+    const r = await upload(repo, U.mgrK, { mime: m });
+    eq([r.status, r.data.reason], [400, "bad_type"], "вид " + m);
+  }
+  const bmp = await upload(repo, U.mgrK, { mime: "image/bmp" });
+  assert(String(bmp.data.message).indexOf("BMP запази като JPG") >= 0, "съобщението: " + bmp.data.message);
+  eq(repo.uploads.length, 0, "без подпис при отказ");
+  for (const [m, ext] of [["image/jpeg", ".jpg"], ["image/png", ".png"], ["application/pdf", ".pdf"]]) {
+    const r = await upload(repo, U.mgrK, { mime: m });
+    eq(r.status, 200, m);
+    assert(String(r.data.path).endsWith(ext), m + " → " + ext);
+  }
+});
+
+Deno.test("doc_register: файлът е в storage → ред в kasa_documents (размер/вид от storage) + audit_log", async () => {
+  const repo = new MemRepo();
+  const u = await upload(repo, U.mgrK, { size: 10 });
+  const path = String(u.data.path);
+  put(repo, path, 4321, "image/jpeg");
+  const r = await call(repo, U.mgrK, { action: "doc_register", path, file_name: "z-отчет.jpg", file_size: 1, store_name: R, uploaded_by: "хакер" });
+  eq(r.status, 200, "вписване");
+  const rows = docsOf(repo, path);
+  eq(rows.length, 1, "един ред");
+  eq([rows[0].store_name, rows[0].date, rows[0].report_type, rows[0].doc_type, rows[0].file_name, rows[0].file_size, rows[0].uploaded_by],
+    [K, "2026-11-19", "pos", "z_report", "z-отчет.jpg", 4321, "Управител К"], "полетата — от пътя, от storage и от users");
+  eq(repo.audits.length, 1, "одит");
+  eq([repo.audits[0].event, repo.audits[0].store_name, repo.audits[0].user_email, (repo.audits[0].details as Row).size],
+    ["kasa_doc_upload", K, U.mgrK.email, 4321], "одитът");
+});
+
+Deno.test("doc_register: повторно вписване на същия път → 409, втори ред няма", async () => {
+  const repo = new MemRepo();
+  const path = String((await upload(repo, U.kasaR)).data.path);
+  put(repo, path);
+  eq((await call(repo, U.kasaR, { action: "doc_register", path, file_name: "a.jpg" })).status, 200, "първо");
+  const w0 = repo.writes.length;
+  const r = await call(repo, U.kasaR, { action: "doc_register", path, file_name: "a.jpg" });
+  eq([r.status, r.data.reason], [409, "already_registered"], "второ");
+  eq(repo.writes.length, w0, "без запис");
+  eq(docsOf(repo, path).length, 1, "един ред");
+});
+
+Deno.test("doc_register: несъществуващ файл → 404 no_file, без ред", async () => {
+  const repo = new MemRepo();
+  const path = String((await upload(repo, U.mgrK)).data.path);
+  const r = await call(repo, U.mgrK, { action: "doc_register", path, file_name: "z.jpg" });
+  eq([r.status, r.data.reason], [404, "no_file"], "няма го в storage");
+  eq(repo.writes.length, 0, "без запис"); eq(repo.audits.length, 0, "без одит");
+});
+
+Deno.test("doc_register: твърде голям или грешен вид в storage → 400, без ред", async () => {
+  const repo = new MemRepo();
+  const p1 = String((await upload(repo, U.mgrK)).data.path);
+  put(repo, p1, DOC_MAX_BYTES + 1);
+  eq((await call(repo, U.mgrK, { action: "doc_register", path: p1, file_name: "z.jpg" })).data.reason, "too_big", "голям в storage");
+  const p2 = String((await upload(repo, U.mgrK)).data.path);
+  put(repo, p2, 100, "image/bmp");
+  eq((await call(repo, U.mgrK, { action: "doc_register", path: p2, file_name: "z.jpg" })).data.reason, "bad_type", "BMP под име .jpg");
+  const p3 = String((await upload(repo, U.mgrK, { mime: "application/pdf" })).data.path);
+  put(repo, p3, 100, "image/jpeg");
+  eq((await call(repo, U.mgrK, { action: "doc_register", path: p3, file_name: "z.pdf" })).data.reason, "bad_type", "вид ≠ разширението на пътя");
+  eq(repo.writes.length, 0, "без запис");
+});
+
+Deno.test("doc_register: чужд обект → 403; чужд/стар/измислен път → 400", async () => {
+  const repo = new MemRepo();
+  const path = String((await upload(repo, U.mgrK)).data.path);
+  put(repo, path);
+  const r = await call(repo, U.kasaR, { action: "doc_register", path, file_name: "z.jpg" });
+  eq([r.status, r.data.reason], [403, "forbidden_store"], "каса Раднево вписва файл на Кърджали");
+  const unknown = path.replace(STORE_ID[K], "00000000-0000-4000-8000-999999999999");
+  eq((await call(repo, U.admin, { action: "doc_register", path: unknown, file_name: "z.jpg" })).status, 403, "непознат обект — и за admin");
+  for (const bad of ["_____/2026-11-18/pos_z_report_1763500000000.jpg", "s/" + STORE_ID[K] + "/../x.jpg", path + "/x", path.replace(".jpg", ".bmp"),
+    "S" + path.slice(1), " " + path, 42]) {
+    eq((await call(repo, U.mgrK, { action: "doc_register", path: bad, file_name: "z.jpg" })).data.reason, "bad_path", "път " + bad);
+  }
+  eq(repo.writes.length, 0, "без запис");
+});
+
+Deno.test("doc_*: ЦО — admin за всеки обект, accounting само в обхвата; другите роли → 403", async () => {
+  const repo = new MemRepo();
+  const a = await upload(repo, U.admin, { store: K });
+  assert(String(a.data.path).startsWith("s/" + STORE_ID[K] + "/"), "admin → Кърджали");
+  put(repo, String(a.data.path));
+  eq((await call(repo, U.admin, { action: "doc_register", path: a.data.path, file_name: "z.jpg" })).status, 200, "admin вписва");
+  eq(docsOf(repo, String(a.data.path))[0].uploaded_by, "Админ", "uploaded_by — admin");
+  const own = await upload(repo, U.admin);
+  assert(String(own.data.path).startsWith("s/" + STORE_ID[CO] + "/"), "admin без обект → своя (ЦО), както kasa-docs.js днес");
+  eq((await upload(repo, U.accAsg, { store: K })).status, 403, "accounting [Шумен] → Кърджали");
+  const sh = await upload(repo, U.accAsg, { store: SH });
+  eq(sh.status, 200, "accounting [Шумен] → Шумен");
+  eq((await call(repo, U.accAsg, { action: "doc_register", path: a.data.path, file_name: "z.jpg" })).status, 403, "accounting вписва файл извън обхвата");
+  for (const who of [U.sklK, U.ctrl, U.logi]) {
+    eq((await upload(repo, who)).status, 403, who.role + " doc_upload_url");
+    eq((await call(repo, who, { action: "doc_register", path: a.data.path, file_name: "z.jpg" })).status, 403, who.role + " doc_register");
+  }
+});
+
+Deno.test("doc_*: изтекъл пропуск → 401 при 0 обръщения към repo; storage отказа подпис → 500", async () => {
+  const repo = new MemRepo();
+  eq((await call(repo, U.mgrK, DOC, { now: NOW + 13 * 3600 })).status, 401, "doc_upload_url");
+  eq((await call(repo, U.mgrK, { action: "doc_register", path: "x", file_name: "z" }, { now: NOW + 13 * 3600 })).status, 401, "doc_register");
+  eq(repo.calls, 0, "repo не се пипа");
+  repo.failSign = true;
+  eq((await upload(repo, U.mgrK)).data.reason, "upload_url", "без адрес → ясна грешка");
+});
+
+Deno.test("guardWrite: kasa_documents — вмъкване да, изтриване не", () => {
+  guardWrite("kasa_documents");
+  let threw = false;
+  try { guardWrite("kasa_documents", "id"); } catch { threw = true; }
   assert(threw, "изтриване по id");
 });
