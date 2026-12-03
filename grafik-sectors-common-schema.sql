@@ -1,4 +1,5 @@
 -- grafik-sectors-common-schema.sql — Работен график: общ списък със сектори за веригата (т.7, 03.12.2026).
+-- Огледало: supabase/migrations/20261203070733_grafik_sectors_common.sql (+ _down.sql), приложена 03.12.2026.
 -- Rollback: grafik-sectors-common-schema-down.sql. Сух тест: grafik-sectors-common-dryrun.sql
 -- (същото тяло между маркерите ТЯЛО, после проверки и raise exception — нищо не остава).
 --

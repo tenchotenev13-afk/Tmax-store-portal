@@ -23,7 +23,7 @@
 - 03.12 · kasa_storno.client_order_num — text, NULL, без default
 - 03.12 · kasa_storno.complaint_no — text, NULL, без default
 
-(grafik-sectors-common-schema.sql — миграция grafik_sectors_common, ОЩЕ НЕ Е ПРИЛОЖЕНА, т.7 общ списък със сектори; „Работен график“ не е в огледалото — редовете са само за записа)
+(grafik-sectors-common-schema.sql — миграция grafik_sectors_common, версия 20261203070733, приложена 03.12.2026, т.7 общ списък със сектори; „Работен график“ не е в огледалото — редовете са само за записа)
 - 03.12 · grafik_sectors.store_name — става NULL (NULL — общ сектор за веригата)
 - 03.12 · grafik_sectors.merged_into — uuid, NULL, без default (→ grafik_sectors.id; слят в общия сектор)
 - 03.12 · нова таблица grafik_sector_store — sector_id uuid NOT NULL (→ grafik_sectors.id), store_name text NOT NULL, hidden boolean NOT NULL default false, track_coverage boolean NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL; PK (sector_id, store_name)
