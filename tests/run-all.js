@@ -535,6 +535,7 @@ const TESTS = [
   'co-elapsed-backdated.test.js',
   'co-workdays-module.test.js',
   'co-date-not-future.test.js',
+  'co-date-validate.test.js',
   'co-detail-modal.test.js',
   'co-new-for-fulfiller.test.js',
   'co-fulfiller.test.js',

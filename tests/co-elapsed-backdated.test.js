@@ -369,13 +369,17 @@ function env(over) {
         JSON.stringify(h.calls.confirm));
     }
     {
-      /* празна дата → не пита и не спира записа */
+      /* празна дата → не пита, а спира записа (решение на Тенчо 03.12.2026,
+         co-date-validate; дотогава записваше '' — колоната е TEXT). Пълното
+         покритие на отказа е в tests/co-date-validate.test.js. */
       const h = formWithClock({ confirm: false }, C.clock, '');
       submit(h);
       await ticks();
       ok('празна дата → confirm() НЕ се вика', !asked(h.calls),
         JSON.stringify(h.calls.confirm));
-      ok('записът минава и без дата', posted(h.calls));
+      ok('празна дата → записът НЕ минава', !posted(h.calls));
+      ok('празна дата → toast „Невалидна дата на заявката"',
+        h.calls.toast.some(m => String(m) === 'Невалидна дата на заявката'), JSON.stringify(h.calls.toast));
     }
     {
       /* невалидна стойност в полето → не пита и не гърми */

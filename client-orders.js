@@ -1563,6 +1563,17 @@ function openClientModal(prefill){
   document.getElementById('client-modal').classList.add('open');
 }
 
+/* Точно гггг-мм-дд, година 2020–2100, истински календарен ден (2026-02-30 → не).
+   Денят се сверява през Date.UTC, за да не зависи от часовата зона. */
+function coIsValidDate(s){
+  var m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s||''));
+  if(!m)return false;
+  var y=+m[1],mo=+m[2],d=+m[3];
+  if(y<2020||y>2100)return false;
+  var dt=new Date(Date.UTC(y,mo-1,d));
+  return dt.getUTCFullYear()===y&&dt.getUTCMonth()===mo-1&&dt.getUTCDate()===d;
+}
+
 function submitClientOrder(){
   var name=v('c-name'),phone=v('c-phone');
   var items=collectItems('c-items');
@@ -1591,6 +1602,13 @@ function submitClientOrder(){
      дата. Вече today() е местна (localDateISO) и двата часовника съвпадат.
      И двете страни са 'YYYY-MM-DD', значи низовото сравнение е коректно и
      не минава през още един Date() с още една часова зона. */
+  /* Датата трябва да е истинска гггг-мм-дд с година 2020–2100 (03.12.2026).
+     Иначе двете проверки по-долу (бъдеща / минала) мълчаливо се прескачат —
+     така влязоха 0039 и 0046 на Търговище с година 72026. Стои ПРЕДИ срока,
+     защото coAutoDelivery() смята от тази дата. Празно поле — също отказ
+     (решение на Тенчо 03.12.2026): колоната е TEXT и иначе записва ''. */
+  var cDateVal=v('c-date');
+  if(!coIsValidDate(cDateVal)){toast('Невалидна дата на заявката','#dc2626');return;}
   /* Срокът: празен → автоматичният; по-ранен → отказ; по-дълъг → причина.
      Проверява се тук, защото min на полето не спира ръчно въвеждане. */
   var autoDel=coAutoDelivery();
@@ -1598,7 +1616,6 @@ function submitClientOrder(){
   if(delivery<autoDel){toast('Срокът не може да е по-кратък от '+CO_DEFAULT_WORKDAYS+' работни дни ('+fmtDate(autoDel)+')','#dc2626');return;}
   var deliveryReason=delivery>autoDel?v('c-delivery-reason'):'';
   if(delivery>autoDel&&!deliveryReason){toast('Въведи причина за по-дълъг срок *','#dc2626');return;}
-  var cDateVal=v('c-date');
   /* Бъдеща дата скрито удължава автоматичния срок (10 работни дни се броят от нея).
      max на полето не спира ръчно въвеждане, затова и тук. Низово сравнение като по-долу. */
   if(/^\d{4}-\d{2}-\d{2}$/.test(cDateVal)&&cDateVal>today()){toast('Датата на заявката не може да е в бъдещето','#dc2626');return;}
