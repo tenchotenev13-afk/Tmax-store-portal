@@ -605,7 +605,9 @@
     var last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
     return ymd(y, m + 1, Math.min(d, last));
   };
-  function isWorkCell(L) { return E.WORK_LETTERS.indexOf(L) >= 0 || E.isHours(L); }
+  // Т.3 (03.12.2026): буква извън известните (нова от „Смени и букви“) — смяна; прекъсва серията „О“.
+  // Тук няма настройката на месеца; нова буква за отсъствие няма (както activeInMonth в grafik-api).
+  function isWorkCell(L) { return E.WORK_LETTERS.indexOf(L) >= 0 || E.isHours(L) || (!!L && E.KNOWN_LETTERS.indexOf(L) < 0); }
   function fmtDays(days) { return days.map(function (s) { return ddmm(s); }).join(', '); }
   // policy — E.leavePolicy(...); M — monthInfo на отворения месец; staff — {hired_on};
   // letters — буквите на човека за месеца; before — [{ym, letters}] за летните месеци от

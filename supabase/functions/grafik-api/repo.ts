@@ -65,6 +65,13 @@ export function makeRepo(): Repo {
     async listMarks(dailyId) {
       return ok<MarkRow[]>(await db.from("grafik_daily_marks").select("staff_id,planned_letter,state,actual,trip_store,note,change_id,marked_by,marked_at").eq("daily_id", dailyId));
     },
+    async listUnknownMarks(store, from, to) {
+      const days = ok<{ id: string; day: string }[]>(await db.from("grafik_daily").select("id,day").eq("store_name", store).gte("day", from).lte("day", to));
+      if (!days.length) return [];
+      const dayOf: Record<string, string> = {}; days.forEach((d) => { dayOf[d.id] = d.day; });
+      const marks = ok<{ daily_id: string; staff_id: string }[]>(await db.from("grafik_daily_marks").select("daily_id,staff_id").eq("state", "unknown").in("daily_id", days.map((d) => d.id)));
+      return marks.map((x) => ({ day: dayOf[x.daily_id], staff_id: x.staff_id }));
+    },
     async dailySave(p) {
       const r = await db.rpc("grafik_daily_save", { p });
       // Месецът е върнат / одобрен междувременно (функцията проверява под заключване) → 409, не 500.

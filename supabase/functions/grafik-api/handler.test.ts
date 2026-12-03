@@ -6,7 +6,7 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
-  letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark,
+  letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave,
 } from "./handler.ts";
@@ -97,6 +97,10 @@ class MemRepo implements Repo {
   // ── Пакет 2А: „✅ Днес“ — dailySave повтаря функцията grafik_daily_save (една транзакция).
   dailies: (DailyRow & { marks: MarkRow[] })[] = []; dailyCalls: DailySave[] = [];
   async getDaily(store: string, day: string) { const d = this.dailies.filter((x) => x.store_name === store && x.day === day)[0]; if (!d) return null; const { marks: _m, ...rest } = d; return { ...rest }; }
+  async listUnknownMarks(store: string, from: string, to: string) {
+    return this.dailies.filter((x) => x.store_name === store && x.day >= from && x.day <= to)
+      .flatMap((d) => d.marks.filter((m) => m.state === "unknown").map((m) => ({ day: d.day, staff_id: m.staff_id })));
+  }
   async listMarks(id: string) { const d = this.dailies.filter((x) => x.id === id)[0]; return d ? d.marks.map((m) => ({ ...m })) : []; }
   async dailySave(p: DailySave) {
     this.dailyCalls.push(JSON.parse(JSON.stringify(p)));
@@ -2017,6 +2021,31 @@ Deno.test("2А daily_resolve: „неуточнено“ се уточнява �
   eq((await call(r, U.mgrK, { action: "daily_resolve", store: "Кърджали", month: "2026-11", date: "2026-11-04", staff_id: ids[0], actual: "Б" }, { now: dayClock("2026-11", 12) })).body.reason, "not_unknown", "неотбелязан ден — не");
 });
 
+Deno.test("т.5 (03.12) daily_get: списък „неуточнени“ за месеца — до днес, само за който пише; след уточняване изчезва", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "unknown" }, { staff_id: ids[1], state: "off" }]);
+  const D12 = dayClock("2026-11", 12);
+  const g = (await dget(r, U.mgrK, { date: "2026-11-12" }, D12)).body;
+  const un = g.unknown as { date: string; staff_id: string; name: string }[];
+  eq(un.map((x) => [x.date, x.staff_id]), [["2026-11-03", ids[0]]], "денят е извън прозореца — пак в списъка");
+  eq(typeof un[0].name === "string" && un[0].name.length > 0, true, "с име");
+  eq((await dget(r, U.mgrK, { date: "2026-11-03" }, D12)).body.min_date, "2026-11-10", "прозорецът за обекта не се мени");
+  const tz = await call(r, U.trz, { action: "daily_get", store: "Кърджали", month: "2026-11", date: "2026-11-12" }, { now: D12 });
+  eq([tz.status, (tz.body.unknown as unknown[]).length], [200, 0], "ТРЗ (не пише в обекта) — без списъка");
+  eq((await call(r, U.mgrK, { action: "daily_resolve", store: "Кърджали", month: "2026-11", date: "2026-11-03", staff_id: ids[0], actual: "Б" }, { now: D12 })).status, 200, "уточнено");
+  eq(((await dget(r, U.mgrK, { date: "2026-11-12" }, D12)).body.unknown as unknown[]).length, 0, "след уточняване — няма го");
+});
+
+Deno.test("т.5 unknownList: човек с 2 договора — веднъж; по дата и име", () => {
+  const st = [
+    { id: "a", full_name: "Бойко", pair_id: "p", pair_part: 1 }, { id: "b", full_name: "Бойко", pair_id: "p", pair_part: 2 },
+    { id: "c", full_name: "Ася" },
+  ] as unknown as Staff[];
+  eq(unknownList([{ day: "2026-11-05", staff_id: "b" }, { day: "2026-11-05", staff_id: "a" }, { day: "2026-11-05", staff_id: "c" }, { day: "2026-11-02", staff_id: "b" }], st)
+    .map((x) => x.date + " " + x.staff_id), ["2026-11-02 b", "2026-11-05 c", "2026-11-05 a"], "вторият — само без първия в деня");
+});
+
 Deno.test("2А „✎ Промени“ (решение 2): обектът — само днес и 2 назад; основанието — и по-късно; офисът — без промяна", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
@@ -2378,6 +2407,80 @@ Deno.test("т.4 save_rows: буквата на магазина минава в 
   eq([x.status, x.body.reason], [400, "bad_cells"], "чуждата буква");
   const lm = (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.setup.letter_map as { letter: string }[];
   eq([lm.some((l) => l.letter === "ЗД1"), lm.some((l) => l.letter === "ШМ")], [true, false], "load_month носи само своите");
+});
+
+// ── Т.3 (Станислава, 03.12.2026): ЗД/1 — Д5/З само в Зима 1, неделя → Д6/1; новата буква навсякъде.
+const ZD1 = (r: MemRepo) => {
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "ЗД/1", day_kind: "З1", code: "Д5/З", internal_hours: 10.5, internal_start: "08:00", internal_end: "19:30", valid_from: null, valid_to: null });
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "ЗД/1", day_kind: "Н", code: "Д6/1", internal_hours: 9, internal_start: "08:30", internal_end: "18:30", valid_from: null, valid_to: null });
+  return r;
+};
+
+Deno.test("т.3 ЗД/1: името — с „/“ + 1–2 знака; letter_save го приема (общо)", async () => {
+  for (const ok1 of ["ЗД/1", "ЗД/12", "ЛД", "ЗД1", "Д/А"]) eq(LETTER_RE.test(ok1), true, ok1);
+  for (const no of ["ЗД/", "ЗД/123", "/1", "зд/1", "ЗД//1", "ЗД/1/2"]) eq(LETTER_RE.test(no), false, no);
+  const r = new MemRepo();
+  const a = await call(r, U.admin, LS({ vtr_id: VTR, letter: "ЗД/1", day_kind: "З1", code: "Д5/З", internal_hours: 10.5, internal_start: "08:00", internal_end: "19:30" }));
+  eq(a.status, 200, "общ ред З1: " + JSON.stringify(a.body));
+  const b = await call(r, U.admin, LS({ vtr_id: VTR, letter: "ЗД/1", day_kind: "Н", code: "Д6/1", internal_hours: 9, internal_start: "08:30", internal_end: "18:30" }));
+  eq(b.status, 200, "неделя → Д6/1: " + JSON.stringify(b.body));
+  eq((await r.letterSet("Кърджали")).indexOf("ЗД/1") >= 0, true, "в клетката на всички магазини");
+  const bad = await call(r, U.admin, LS({ vtr_id: VTR, letter: "ЗД/123", day_kind: "З1", code: "Д5/З", internal_hours: 10.5, internal_start: "08:00", internal_end: "19:30" }));
+  eq([bad.status, String(bad.body.message).indexOf("ЗД/1") >= 0], [400, true], "твърде дълго след „/“ — текстът дава пример");
+});
+
+Deno.test("т.3 ЗД/1 save_rows: Зима 1 — да; Зима 2 — отказ с ясен текст (и в неделя)", async () => {
+  const r = ZD1(new MemRepo());
+  const ids = kStaff(r);
+  const nov = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["ЗД/1", "ЗД/1"]) }] });
+  eq(nov.status, 200, "ноември (З1): " + JSON.stringify(nov.body));
+  // януари 2027: 03.01 е неделя (ред „Н“ има) — пак отказ: буквата е за Зима 1.
+  const jan = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2027-01", rows: [{ staff_id: ids[0], letters: L30(["", "", "ЗД/1", "ЗД/1"]) }] });
+  eq([jan.status, jan.body.reason], [400, "bad_cells"], "януари (З2) — отказ");
+  const cells = (jan.body.errors as { cells: string[] }[])[0].cells;
+  eq(cells, ["3: „ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1", "4: „ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1"], "по клетка, с текста");
+  eq(r.rows.filter((x) => x.staff_id === ids[0]).length, 1, "януари не е записан");
+});
+
+Deno.test("т.3 letterSeasonMsg: едно правило за мрежата и „Промени“ / „Днес“", () => {
+  const lm = [{ letter: "ЗД/1", day_kind: "З1" }, { letter: "ЗД/1", day_kind: "Н" }, { letter: "ЗД", day_kind: "З2" }];
+  eq(letterSeasonMsg({ season: "З1", letter_map: lm }, "ЗД/1"), null, "Зима 1 — може");
+  eq(letterSeasonMsg({ season: "З2", season_label: "Зима 2 (до 19:00)", letter_map: lm }, "ЗД/1"), "„ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1", "Зима 2 — отказ (неделният ред не спасява)");
+  eq(letterSeasonMsg({ season: "Л", letter_map: lm }, "ЗД/1"), "„ЗД/1“ няма смяна за Лято — само за Зима 1", "лято");
+  eq([letterSeasonMsg({ season: "З2", letter_map: lm }, "ЗД"), letterSeasonMsg({ season: "З2", letter_map: lm }, "Б"), letterSeasonMsg({ season: "З2", letter_map: lm }, "8"), letterSeasonMsg({ season: null, letter_map: lm }, "ЗД/1")],
+    [null, null, null, null], "с ред / без редове (почивка, Б) / часове / без сезон — без отказ");
+});
+
+Deno.test("т.3 extraWork / onShift / markError / activeInMonth: новата буква е смяна", () => {
+  const setup = { codes: [{ code: "Д5/З", kind: "work" }, { code: "Б", kind: "absence" }, { code: "К", kind: "trip" }], letter_map: [
+    { letter: "ЗД/1", code: "Д5/З" }, { letter: "ЛД", code: "Д5/З" }, { letter: "ХБ", code: "Б" }, { letter: "КК", code: "К" }] };
+  const x = extraWork(setup);
+  eq(x, { "ЗД/1": "work", "КК": "trip" }, "само новите, работни / командировка");
+  eq([onShift("ЗД/1"), onShift("ЗД/1", x), onShift("КК", x), onShift("ХБ", x), onShift("ЛД")], [false, true, true, false, true], "onShift");
+  eq(markError({ state: "present" }, "ЗД/1", x), null, "дошъл на ЗД/1");
+  eq(markError({ state: "other_shift", actual: "ЗД/1" }, "П", x), null, "друга смяна → ЗД/1");
+  eq(markError({ state: "other_shift", actual: "КК" }, "П", x), "смяната е една от: ЛД, ЗД, П, В, М, ЗД/1", "командировката не е „смяна“");
+  eq(activeInMonth({}, ["ЗД/1", "Б"], {}, "2026-11-01", 30), true, "само ЗД/1 и Б — активен");
+  eq(activeInMonth({}, ["Б", "Б"], {}, "2026-11-01", 30), false, "само Б — не");
+});
+
+Deno.test("т.3 ЗД/1 в „Днес“ и „Промени“: на смяна; друга смяна → ЗД/1; промяна с ЗД/1", async () => {
+  const r = ZD1(new MemRepo());
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [
+    { staff_id: ids[0], letters: L30(["", "ЗД/1", "П"]) }, { staff_id: ids[1], letters: L30(["", "О", "", "НО"]) },
+  ] });
+  eq((await sub(r, snap(ids))).status, 200, "подаден");
+  const g = (await dget(r, U.mgrK, { date: "2026-11-02" })).body;
+  const p0 = (g.people as { staff_id: string; on_shift: boolean }[]).filter((p) => p.staff_id === ids[0])[0];
+  eq(p0.on_shift, true, "ЗД/1 по график → на смяна");
+  const g3 = await dget(r, U.mgrK, { date: "2026-11-03" });
+  const s3 = await dsave(r, U.mgrK, "2026-11-03", pmarks(g3, { [ids[0]]: { state: "other_shift", actual: "ЗД/1" } }));
+  eq(s3.status, 200, "друга смяна ЗД/1: " + JSON.stringify(s3.body));
+  eq(r.changes.filter((c) => c.staff_id === ids[0] && c.day === 3).map((c) => c.actual), ["ЗД/1"], "ред в „Промени“");
+  const c = await chg(r, U.mgrK, { staff_id: ids[0], day: 5, actual: "ЗД/1", reason: "размяна" });
+  eq(c.status, 200, "changes_save с ЗД/1: " + JSON.stringify(c.body));
+  eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 3, actual: "ХХ", reason: "x" })).body.reason, "bad_request", "непозната — не");
 });
 
 Deno.test("т.4 code_save: нов код, записан не се пипа освен край / легенда / ред", async () => {

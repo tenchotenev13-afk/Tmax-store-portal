@@ -20,12 +20,13 @@ const PEOPLE = () => [
 
 function makeServer(opt) {
   opt = opt || {};
-  const S = { calls: [], fail: opt.fail || {}, people: opt.people || PEOPLE(), daily: opt.daily || null, dailyFor: opt.dailyFor || null };
+  const S = { calls: [], fail: opt.fail || {}, people: opt.people || PEOPLE(), daily: opt.daily || null, dailyFor: opt.dailyFor || null, unknown: opt.unknown || [] };
   S.view = (date) => Object.assign({
     store: 'Кърджали', month: '2026-11-01', date: date || '2026-11-27', today: '2026-11-27', status: 'submitted', filed: true,
     min_date: '2026-11-25', max_date: '2026-11-27', window_from: '2026-11-25', back_days: 2,
     daily: S.dailyFor ? S.dailyFor(date || '2026-11-27') : S.daily, people: S.people, missing: [], can_mark: true, needs_reason: false, late: (date || '2026-11-27') < '2026-11-27', can_resolve: true,
-    trip_stores: ['Шумен', 'Раднево']
+    trip_stores: ['Шумен', 'Раднево'], unknown: S.unknown.slice(),
+    can_mark: opt.lockOld ? (date || '2026-11-27') >= '2026-11-25' : true
   }, opt.view || {});
   S.handle = (u, b) => {
     S.calls.push(b);
@@ -50,6 +51,7 @@ function makeServer(opt) {
       }
       case 'daily_resolve': {
         S.people = S.people.map(p => p.staff_id === b.staff_id ? Object.assign({}, p, { mark: { state: 'absent', actual: b.actual, trip_store: null, note: b.note || null }, change: { id: 'c-r', actual: b.actual, source: 'daily' } }) : p);
+        S.unknown = S.unknown.filter(x => !(x.date === b.date && x.staff_id === b.staff_id));
         return { status: 200, body: Object.assign({ ok: true }, S.view(b.date)) };
       }
       case 'load_month': return { status: 500, body: { ok: false, reason: 'internal', message: 'не е нужен за „Днес“' } };
@@ -220,7 +222,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('чернова → „Дневната присъствена се води по подаден график… е чернова“', /по подаден график.*е чернова/.test(e.doc.getElementById('gr-att-draft').textContent));
     const m = env(MGR, { mobile: true, view: { missing: ['Нов Човек', "Д'Артанян"] } });
     await load(m);
-    ok('решение 4: имената и какво да се направи', /Нов Човек, Д'Артанян/.test(m.doc.getElementById('gr-att-missing').textContent) && /връща графика в чернова/.test(m.doc.getElementById('gr-att-missing').textContent));
+    ok('решение 4: имената и какво да се направи', /Нов Човек, Д'Артанян/.test(m.doc.getElementById('gr-att-missing').textContent) && /Върни с коментар/.test(m.doc.getElementById('gr-att-missing').textContent));
   }
 
   section('9. „✎ Промени“: баджът „📱 дневна“');
@@ -387,6 +389,35 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const z = env(MGR, { mobile: true, daily: { marked_by: 'm', marked_by_name: 'Управител', late: false } });
     await load(z);
     ok('отбелязан без час → „Записано ✓“ без час, сив', z.doc.getElementById('gr-att-save').textContent === 'Записано ✓' && z.doc.getElementById('gr-att-save').disabled);
+  }
+
+  section('13. Т.5 (03.12.2026): „⚠ Неуточнени“ — до деня извън прозореца и „Уточни“; текстовете за връщане');
+  {
+    const ppl = PEOPLE(); ppl[0].mark = { state: 'unknown', actual: null, trip_store: null, note: null };
+    const e = env(MGR, { mobile: true, people: ppl, lockOld: true, unknown: [{ date: '2026-11-12', staff_id: 's1', name: 'Иван Иванов' }],
+      daily: { marked_by: 'm', marked_by_name: 'Управител', marked_at: '2026-11-27T06:00:00Z', late: false } });
+    await load(e);
+    const ed = e.doc, card = () => ed.getElementById('gr-att-unknown');
+    ok('картата: 1, ден и име', !!card() && /Неуточнени отсъствия \(1\)/.test(card().textContent) && /12\.11 Чт · Иван Иванов/.test(card().textContent), card() && card().textContent);
+    const opts = Array.prototype.map.call(ed.getElementById('gr-att-date').options, o => o.value);
+    ok('12.11 е в списъка с дни (извън прозореца 25–27.11)', opts.indexOf('2026-11-12') >= 0 && opts.indexOf('2026-11-24') < 0, opts.join(','));
+    ok('в прозореца: записано „неуточнено“ на реда с ✓ / ✕ — и „Уточни“', !!row(e, 's1').querySelector('.gr-att-yn .gr-att-resolve'));
+    realClick(e.w, card().querySelector('.gr-att-unk-go')); await ticks(6);
+    ok('клик → daily_get за 12.11 и прозорецът „Уточни: Иван Иванов“', lastOf(e, 'daily_get').date === '2026-11-12' && !!ed.getElementById('gr-att-modal') && /Уточни: Иван Иванов/.test(ed.getElementById('gr-att-modal').textContent));
+    ok('денят е заключен — без ✓ / ✕, с „Уточни“ на реда', !row(e, 's1').querySelector('.gr-att-yn') && !!row(e, 's1').querySelector('.gr-att-resolve'));
+    ed.getElementById('gr-att-res-abs').value = 'Б';
+    realClick(e.w, ed.getElementById('gr-att-res-ok')); await ticks(4);
+    const rs = lastOf(e, 'daily_resolve');
+    ok('daily_resolve за 12.11 / s1 / Б', !!rs && rs.date === '2026-11-12' && rs.staff_id === 's1' && rs.actual === 'Б', JSON.stringify(rs));
+    ok('картата изчезва', !card());
+    const z = env(MGR, { mobile: true, unknown: [{ date: '2026-11-12', staff_id: 's1', name: 'Иван Иванов' }], view: { can_resolve: false, can_mark: false } });
+    await load(z);
+    ok('без право да пише → без картата', !z.doc.getElementById('gr-att-unknown'));
+    const m = env(MGR, { mobile: true, view: { missing: ['Нов Човек'] } });
+    await load(m);
+    ok('„Не са в подадения график“ — „↩ Върни с коментар“ (регионален / ТРЗ / admin)', /Върни с коментар.*регионалният.*ТРЗ или admin/.test(m.doc.getElementById('gr-att-missing').textContent));
+    const src = require('fs').readFileSync(require('path').join(process.argv[2] || '.', 'grafik.js'), 'utf8');
+    ok('„📤 Подай“ — без „връщане в чернова (admin / регионален)“', src.indexOf('връщане в чернова (admin / регионален)') < 0 && /Подаване на графика[^\n]*Върни с коментар[^\n]*ТРЗ или admin/.test(src));
   }
 
   report();

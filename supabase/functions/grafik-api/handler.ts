@@ -107,6 +107,8 @@ export interface Repo {
   // Пакет 2А: денят на обекта, отметките му и записът (функцията grafik_daily_save — една транзакция).
   getDaily(store: string, day: string): Promise<DailyRow | null>;
   listMarks(dailyId: string): Promise<MarkRow[]>;
+  // Т.5 (Станислава, 03.12.2026): неуточнените отсъствия на обекта в периода — за картата „⚠ Неуточнени“.
+  listUnknownMarks(store: string, from: string, to: string): Promise<{ day: string; staff_id: string }[]>;
   dailySave(p: DailySave): Promise<string>;
   listAccess(): Promise<AccessRow[]>;
   insertAccess(fields: Record<string, unknown>): Promise<AccessRow>;
@@ -570,6 +572,9 @@ export function activeInMonth(s: { hired_on?: unknown; left_on?: unknown; matern
     const v = changes[d] !== undefined ? changes[d] : inMaternity(s as Record<string, unknown>, date) ? "Майч" : (typeof L[d - 1] === "string" ? L[d - 1] as string : "");
     if (ACTIVE_WORK.indexOf(v) >= 0 || HOURS_RE.test(v)) return true;
     if (ACTIVE_OFF.indexOf(v) >= 0) off = true;
+    // Т.3 (03.12.2026): буква извън известните (нова от „Смени и букви“, напр. ЗД/1) — смяна. Тук няма
+    // настройката на обекта (обзор на всички); нова буква за отсъствие би се броила за активен — няма такава.
+    else if (v && KNOWN_LETTERS.indexOf(v) < 0 && CHANGE_ACTUALS.indexOf(v) < 0) return true;
   }
   return !off;
 }
@@ -655,13 +660,19 @@ async function submittedMonth(repo: Repo, store: string, ym: unknown, allowReope
 async function checkChange(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, staffId: unknown, day: unknown, actual: unknown, reason: unknown, tripStore?: unknown) {
   const sid = uuid(staffId, "служител");
   if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > m.days) throw new HttpError(400, "bad_request", "Денят не е в месеца.");
-  if (typeof actual !== "string" || CHANGE_ACTUALS.indexOf(actual) < 0) throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.join(", ") + ".");
+  if (typeof actual !== "string") throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.join(", ") + ".");
+  // Т.3 (03.12.2026): и новите работни букви от „Смени и букви“ (по настройката на месеца).
+  const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
+  const extra = extraWork(setup);
+  if (CHANGE_ACTUALS.indexOf(actual) < 0 && extra[actual] !== "work") {
+    throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.concat(Object.keys(extra).filter((k) => extra[k] === "work").sort()).join(", ") + ".");
+  }
   if (typeof reason !== "string" || !reason.trim()) throw new HttpError(400, "bad_request", "Основанието / документът е задължително.");
   if (reason.trim().length > 300) throw new HttpError(400, "bad_request", "Основанието е до 300 знака.");
   // Решение ж: само хората от ПОДАДЕНИЯ график (нов човек — връщане, добавяне, ново подаване).
   const snap = (isObj(month.snapshot) && Array.isArray(month.snapshot.rows) ? month.snapshot.rows : []) as Record<string, unknown>[];
   const sr = snap.filter((r) => r.staff_id === sid)[0];
-  if (!sr) throw new HttpError(400, "not_in_schedule", "Служителят не е в подадения график — върни графика в чернова, добави го и го подай пак.");
+  if (!sr) throw new HttpError(400, "not_in_schedule", "Служителят не е в подадения график — графикът се връща с „↩ Върни с коментар“ (регионалният, докато е подаден; ТРЗ или admin), добавяш го и го подаваш пак.");
   const st = (await repo.getStaff([sid]))[0];
   const date = addDay(m.start, day);
   if (st && ((typeof st.hired_on === "string" && date < st.hired_on) || (typeof st.left_on === "string" && date > st.left_on))) {
@@ -679,10 +690,11 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   if (actual === "ЛД" && new Date(date + "T00:00:00Z").getUTCDay() === 0) throw new HttpError(400, "sunday_ld", "ЛД в неделя — ползвай ЗД.");
   // Работната буква трябва да има код за договора на човека (П3: присъствената я превежда по договора;
   // напр. ЛД при 4 ч. няма код). Буквите — от grafik_letter_map за ВТР на месеца.
-  if (["ЛД", "ЗД", "П", "В", "М", "К"].indexOf(actual) >= 0) {
+  const sm = letterSeasonMsg(setup, actual);
+  if (sm) throw new HttpError(400, "letter_season", sm + ".");
+  if (["ЛД", "ЗД", "П", "В", "М", "К"].indexOf(actual) >= 0 || extra[actual] === "work") {
     // Часовете — от снимката (присъствената превежда по нея), не от днешния договор.
     const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (st && st.hours_per_day ? +st.hours_per_day : 8);
-    const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
     const kind = new Date(date + "T00:00:00Z").getUTCDay() === 0 ? "Н" : setup.season;
     const okL = setup.letter_map.some((l) => l.letter === actual && l.day_kind === kind && (hpd === 8 ? (l.hours_per_day === null || l.hours_per_day === undefined) : +(l.hours_per_day as number) === hpd));
     if (!okL) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
@@ -762,22 +774,39 @@ export const DAILY_LABEL: Record<string, string> = {
   Б: "болничен", О: "платен отпуск", Н: "неплатен отпуск", Д: "държавни задължения", А: "с разрешение на администрацията",
   С: "самоотлъчка", Майч: "майчинство", почивка: "почивка", К: "командировка",
 };
-export function onShift(planned: string): boolean { return DAILY_ON_SHIFT.indexOf(planned) >= 0 || HOURS_RE.test(planned); }
+// Т.3 (Станислава, 03.12.2026): новите букви от „Смени и букви“ (извън KNOWN_LETTERS) с работен код
+// ('work') или командировка ('trip') — като GrafikEngine.prepare → extraWork. Без тях нова буква не
+// беше смяна в „Днес“ и „Промени“ (claude/open/02-12-grafik-smeni-gaps.md).
+export const KNOWN_LETTERS = ["ЛД", "ЗД", "П", "В", "М", "К", "О", "О4", "Б", "НО"];
+export function extraWork(setup: { codes: { code: string; kind?: string | null }[]; letter_map: { letter: string; code: string }[] }): Record<string, string> {
+  const kind: Record<string, string> = {}; (setup.codes || []).forEach((c) => { kind[c.code] = c.kind || "work"; });
+  const out: Record<string, string> = {};
+  (setup.letter_map || []).forEach((r) => {
+    const k = kind[r.code];
+    if (KNOWN_LETTERS.indexOf(r.letter) < 0 && (k === "work" || k === "trip")) out[r.letter] = out[r.letter] === "work" ? "work" : k;
+  });
+  return out;
+}
+export function onShift(planned: string, extra?: Record<string, string>): boolean {
+  return DAILY_ON_SHIFT.indexOf(planned) >= 0 || HOURS_RE.test(planned) || !!(planned && extra && extra[planned]);
+}
 // Какво „реално“ дава отметката (null — без отклонение от графика или неуточнено).
 export function markActual(m: { state: string; actual?: string | null }, planned: string): string | null {
   const a = m.state === "trip" ? "К" : (m.state === "absent" || m.state === "other_shift" || m.state === "extra") ? (m.actual || null) : null;
   return a && !sameAsPlanned(a, planned) ? a : null;
 }
 // Проверка на една отметка спрямо смяната по график. Връща текст на грешката или null.
-export function markError(m: Record<string, unknown>, planned: string): string | null {
+export function markError(m: Record<string, unknown>, planned: string, extra?: Record<string, string>): string | null {
   const st = m.state, a = typeof m.actual === "string" ? m.actual : "";
   if (typeof st !== "string" || DAILY_STATES.indexOf(st) < 0) return "непознато отбелязване";
   if (m.note !== undefined && m.note !== null && (typeof m.note !== "string" || m.note.length > 200)) return "бележката е до 200 знака";
-  const on = onShift(planned);
+  const on = onShift(planned, extra);
   if ((st === "present" || st === "unknown" || st === "other_shift") && !on) return "не е на смяна по график";
   if ((st === "off" || st === "extra") && on) return "на смяна е по график";
   if (st === "absent" && DAILY_ABSENT.indexOf(a) < 0) return "причината е една от: " + DAILY_ABSENT.join(", ");
-  if ((st === "other_shift" || st === "extra") && DAILY_WORK.indexOf(a) < 0) return "смяната е една от: " + DAILY_WORK.join(", ");
+  if ((st === "other_shift" || st === "extra") && DAILY_WORK.indexOf(a) < 0 && !(extra && extra[a] === "work")) {
+    return "смяната е една от: " + DAILY_WORK.concat(Object.keys(extra || {}).filter((k) => extra![k] === "work").sort()).join(", ");
+  }
   if (st === "other_shift" && a === planned) return "това е смяната по график — „Дошъл“";
   if (st === "trip" && !(typeof m.trip_store === "string" && m.trip_store.trim())) return "избери обекта на командировката";
   return null;
@@ -822,6 +851,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   const employed = (s: Record<string, unknown>) => !(typeof s.hired_on === "string" && date < s.hired_on) && !(typeof s.left_on === "string" && date > s.left_on);
   const people: DailyPerson[] = [];
   const inSnap: Record<string, boolean> = {};
+  const extra = extraWork(setup);   // т.3: новите работни букви
   for (const sr of snap) {
     const sid = String(sr.staff_id), st = byStaff[sid] || {} as Staff;
     inSnap[sid] = true;
@@ -837,7 +867,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
       contract_title: isPaired(st) ? String(sr.contract_title || st.contract_title || "") || null : null,
       sector: sec ? sec.name : "Без сектор", sector_order: sec ? sec.sort_order : 100000,
       hpd: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
-      planned_letter: pl, planned_code: code, planned_legend: cd && cd.legend ? cd.legend : null, on_shift: onShift(pl),
+      planned_letter: pl, planned_code: code, planned_legend: cd && cd.legend ? cd.legend : null, on_shift: onShift(pl, extra),
       change: changes.filter((c) => c.staff_id === sid && c.day === day)[0] || null,
       mark: marks.filter((x) => x.staff_id === sid)[0] || null,
     });
@@ -857,7 +887,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
     })),
     changes: changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })),
   };
-  return { day, daily, people, missing, norm_ctx, shown: pairPeople(people, staff) };
+  return { day, daily, people, missing, norm_ctx, shown: pairPeople(people, staff), extra };
 }
 // Т.5б: на екрана „✅ Днес“ и в листа за подпис човекът с 2 договора е ЕДИН ред (на първия договор):
 // длъжностите „Склад + Касиер“, смените една след друга, договорът — сборът. Отметката му важи и за
@@ -895,6 +925,21 @@ export function pairMark(mk: Record<string, unknown>): Record<string, unknown> |
   }
   return { ...mk };
 }
+// Т.5: неуточнените — по дата и име; човек с 2 договора — веднъж (вторият не, ако и първият е в списъка за деня).
+export function unknownList(marks: { day: string; staff_id: string }[], staff: Staff[]): { date: string; staff_id: string; name: string }[] {
+  const st: Record<string, Staff> = {}; staff.forEach((x) => { st[x.id] = x; });
+  const has: Record<string, boolean> = {}; marks.forEach((x) => { has[x.day + "|" + x.staff_id] = true; });
+  const out: { date: string; staff_id: string; name: string }[] = [];
+  for (const x of marks) {
+    const s = st[x.staff_id];
+    if (s && pairPart(s) === 2) {
+      const first = staff.filter((y) => y.id !== s.id && y.pair_id === s.pair_id && pairPart(y) === 1)[0];
+      if (first && has[x.day + "|" + first.id]) continue;
+    }
+    out.push({ date: x.day, staff_id: x.staff_id, name: s ? String(s.full_name || s.short_name || "") : "" });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name, "bg"));
+}
 // Какво вижда браузърът за деня; can_mark / needs_reason — по прозореца и правата.
 async function dailyView(repo: Repo, acc: Access, store: string, m: { start: string; end: string; days: number }, month: MonthRow | null, date: string, today: string) {
   const filed = isFiled(month);
@@ -907,15 +952,19 @@ async function dailyView(repo: Repo, acc: Access, store: string, m: { start: str
     window_from: winFrom, back_days: STORE_BACK_DAYS,
   };
   if (!filed) return { ...base, people: [], missing: [], daily: null, can_mark: false, needs_reason: false, trip_stores: [], norm_ctx: null };
-  const ctx = await dailyContext(repo, store, m, month!, date);
+  const base0 = await dailyBase(repo, store, m, month!);
+  const ctx = await dailyContext(repo, store, m, month!, date, base0);
   const inWin = inStoreWindow(date, today);
+  // Т.5 (03.12.2026): „Уточни“ не се стигаше — обектът не избира ден извън прозореца. Списъкът с
+  // неуточнените за месеца (до днес) води до деня; само за който пише в обекта.
+  const unknown = edit ? unknownList(await repo.listUnknownMarks(store, m.start, maxDate), base0.staff) : [];
   const can = edit && date <= today && (inWin || office);
   const names = await repo.storeNames();
   return {
     ...base, daily: ctx.daily, people: ctx.shown, missing: ctx.missing, norm_ctx: ctx.norm_ctx,
     can_mark: can, needs_reason: can && !inWin, late: date < today,
     // „Неуточнено“ се уточнява и след прозореца (решение 3) — от който пише в обекта.
-    can_resolve: edit && date <= today,
+    can_resolve: edit && date <= today, unknown,
     trip_stores: names.filter((n) => n !== store),
   };
 }
@@ -1203,7 +1252,8 @@ const audit = (repo: Repo, acc: Access, event: string, store: string | null, det
 // слага „валиден до“. Иначе минали месеци сменят смисъла си.
 export const SHIFT_KINDS = ["work", "absence", "trip"] as const;
 export const DAY_KINDS = ["Л", "З1", "З2", "Н"] as const;
-export const LETTER_RE = /^[А-ЯA-Z][А-ЯA-Z0-9]{0,3}$/;
+// Т.3 (Станислава, 03.12.2026): и вариант с наклонена черта — „ЗД/1“ (до 2 знака след нея).
+export const LETTER_RE = /^[А-ЯA-Z][А-ЯA-Z0-9]{0,3}(?:\/[А-ЯA-Z0-9]{1,2})?$/;
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const canShiftsWrite = (acc: Access) => acc.canAdmin || acc.kind === "trz";
 export const canShiftsRead = (acc: Access) => canShiftsWrite(acc) || acc.kind === "regional" || acc.kind === "view";
@@ -1227,6 +1277,18 @@ const seasonOf = (dk: string) => dk.charAt(0); // З1 / З2 → З (сезонъ
 // часовете на кода, а 11-часовият код (Д4/Л) е само за лятото — докато ТРЗ не даде зимен код.
 // Кодът е за друг сезон от вида ден (неделя — без сезон). Т.4 (02.12.2026): такъв ред на магазин се записва
 // само като изключение „извън сезона“ (admin, с причина) — виж letter_save; екранът го смята по същото правило.
+export const SEASON_NAMES: Record<string, string> = { "З1": "Зима 1", "З2": "Зима 2", "Л": "Лято" };
+// Т.3 (решение на Тенчо 03.12.2026): буква без ред за сезона на месеца (ЗД/1 — само Зима 1) — текстът на
+// отказа; null — може. Неделята не я спасява (ЗД/1 има ред „Н“). Без сезон (обект без дружество) — null.
+// Едно правило за мрежата (save_rows) и „Промени“ / „Днес“ (checkChange).
+export function letterSeasonMsg(setup: { season: string | null; season_label?: string | null; letter_map: { letter: string; day_kind: string }[] }, v: string): string | null {
+  if (!setup.season || !v || HOURS_RE.test(v)) return null;
+  const mine = setup.letter_map.filter((l) => l.letter === v);
+  if (!mine.length || mine.some((l) => l.day_kind === setup.season)) return null;
+  const kinds = Array.from(new Set(mine.map((l) => l.day_kind).filter((k) => k !== "Н")));
+  const nm = (k: string) => SEASON_NAMES[k] || k;
+  return "„" + v + "“ няма смяна за " + (setup.season_label || nm(setup.season)) + (kinds.length ? " — само за " + kinds.map(nm).join(", ") : "");
+}
 export function offSeason(dayKind: string, code: { seasons: string[] | null } | null): boolean {
   return !!code && !!code.seasons && code.seasons.length > 0 && dayKind !== "Н" && code.seasons.indexOf(seasonOf(dayKind)) < 0;
 }
@@ -1494,6 +1556,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         throw new HttpError(400, "bad_request", "Служител не е от този обект.");
       }
       const allowed = await repo.letterSet(store);
+      // Т.3 (решение на Тенчо 03.12.2026): буква без смяна за сезона на месеца (ЗД/1 — само Зима 1) — отказ
+      // с ясен текст. Неделята не я спасява (ЗД/1 има ред „Н“). Без сезон (обект без дружество) — без проверка.
+      const sSetup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
+      const seasonMsg = (v: string) => letterSeasonMsg(sSetup, v);
       const errors: { staff_id: string; cells: string[] }[] = [];
       const byId: Record<string, Staff> = {};
       staff.forEach((x) => { byId[x.id] = x; });
@@ -1502,7 +1568,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       for (const r of b.rows as Record<string, unknown>[]) {
         const bad = badCells(r.letters, m.days, allowed);
         if (bad === null) throw new HttpError(400, "bad_request", "letters трябва да е масив до 31 елемента.");
-        if (bad.length) errors.push({ staff_id: r.staff_id as string, cells: bad });
+        const offS = (r.letters as unknown[]).map((v, i) => { const t = typeof v === "string" ? seasonMsg(v) : null; return t ? (i + 1) + ": " + t : null; }).filter((x): x is string => !!x);
+        if (bad.length || offS.length) errors.push({ staff_id: r.staff_id as string, cells: bad.concat(offS) });
         if (!checkLocked(r.locked, m.days)) throw new HttpError(400, "bad_request", "Невалидни заключени кодове.");
         const st = byId[r.staff_id as string];
         if (st && pairPart(st) === 2) {
@@ -1765,7 +1832,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         sent[x.staff_id] = x;
       }
       const known: Record<string, boolean> = {}; ctx.people.forEach((p) => { known[p.staff_id] = true; });
-      if (Object.keys(sent).some((id) => !known[id])) throw new HttpError(400, "not_in_schedule", "Служител не е в подадения график за този ден — върни графика в чернова, добави го и го подай пак.");
+      if (Object.keys(sent).some((id) => !known[id])) throw new HttpError(400, "not_in_schedule", "Служител не е в подадения график за този ден — графикът се връща с „↩ Върни с коментар“ (регионалният, докато е подаден; ТРЗ или admin), добавяш го и го подаваш пак.");
       const errors: { staff_id: string; name: string; error: string }[] = [];
       // Т.5б: човек с 2 договора се отбелязва веднъж (в реда на първия) — вторият следва.
       for (const sp of ctx.shown) {
@@ -1780,7 +1847,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
       for (const p of ctx.people) {
         const mk = sent[p.staff_id];
-        const e = mk ? markError(mk, p.planned_letter) : "не е отбелязан";
+        const e = mk ? markError(mk, p.planned_letter, ctx.extra) : "не е отбелязан";
         if (e) errors.push({ staff_id: p.staff_id, name: p.name, error: e });
       }
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
@@ -2180,7 +2247,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         if (st !== null && (typeof st !== "string" || (await repo.storeNames()).indexOf(st) < 0)) throw new HttpError(400, "bad_request", "Непознат магазин.");
         r.store_name = st;
         const letter = typeof f.letter === "string" ? f.letter.trim().toUpperCase() : "";
-        if (!LETTER_RE.test(letter) || HOURS_RE.test(letter)) throw new HttpError(400, "bad_request", "Буква: 1–4 главни букви / цифри, започва с буква.");
+        if (!LETTER_RE.test(letter) || HOURS_RE.test(letter)) throw new HttpError(400, "bad_request", "Буква: 1–4 главни букви / цифри, започва с буква; може и „/“ + 1–2 знака (напр. ЗД/1).");
         r.letter = letter;
         if ((DAY_KINDS as readonly string[]).indexOf(String(f.day_kind)) < 0) throw new HttpError(400, "bad_request", "Вид ден: Л, З1, З2 или Н.");
         r.day_kind = f.day_kind;
