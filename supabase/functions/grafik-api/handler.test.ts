@@ -1094,14 +1094,16 @@ Deno.test("т.7 setup: общите + собствените, без неакт�
   r.sectorStore.push({ sector_id: CB, store_name: "Кърджали", hidden: false, track_coverage: true });
   const k = resolveSetup(await r.setupRaw("Кърджали"), "2026-11-01", "2026-11-30").sectors;
   eq(k.map((x) => [x.name, x.common, x.hidden, x.track_coverage]),
-    [["Управление", true, false, true], ["Каса", false, false, true], ["Склад", false, false, true], ["Градина", true, false, true]],
-    "Кърджали: Управление — изключение ✓ (общото ✗); Градина — общото; Шумен не влияе");
+    [["Управление", true, false, true], ["Стар общ", true, true, true], ["Каса", false, false, true], ["Склад", false, false, true], ["Градина", true, false, true]],
+    "Кърджали: Управление — изключение ✓ (общото ✗); Градина — общото; Шумен не влияе; собственият неактивен „Стар“ — не");
+  eq(k.filter((x) => x.name === "Стар общ").map((x) => (x as { inactive?: boolean }).inactive), [true], "изключеният общ — в списъка (за името на заварени редове), скрит и inactive");
+  eq(k.filter((x) => x.name !== "Стар общ").some((x) => "inactive" in x), false, "активните — без полето inactive");
   const sh = resolveSetup(await r.setupRaw("Шумен"), "2026-11-01", "2026-11-30").sectors;
-  eq(sh.map((x) => [x.name, x.hidden, x.track_coverage]), [["Управление", false, false], ["Каса", false, true], ["Градина", true, false]],
+  eq(sh.map((x) => [x.name, x.hidden, x.track_coverage]), [["Управление", false, false], ["Стар общ", true, true], ["Каса", false, true], ["Градина", true, false]],
     "Шумен: Градина — скрита и без покритие (остава в списъка за името)");
   r.noSectorStore = true;
   eq(resolveSetup(await r.setupRaw("Шумен"), "2026-11-01", "2026-11-30").sectors.map((x) => [x.name, x.hidden]),
-    [["Управление", false], ["Каса", false], ["Градина", false]], "без таблицата (стара схема) — без изключения");
+    [["Управление", false], ["Стар общ", true], ["Каса", false], ["Градина", false]], "без таблицата (стара схема) — без изключения (изключеният общ — пак скрит)");
 });
 
 Deno.test("т.7 стара схема (без общи): setup и запис — както досега", async () => {
@@ -1142,7 +1144,9 @@ Deno.test("т.7 sector_save: име на общ сектор → 409 (без з�
   const r = withCommon(new MemRepo());
   const d = await call(r, U.admin, { action: "sector_save", store: "Кърджали", name: "  градина " });
   eq([d.status, d.body.reason], [409, "duplicate"], "„градина“ при общ „Градина“");
-  eq((await call(r, U.admin, { action: "sector_save", store: "Кърджали", name: "Стар общ" })).body.ok, true, "неактивен общ не пречи");
+  const ia = await call(r, U.admin, { action: "sector_save", store: "Кърджали", name: "стар общ" });
+  eq([ia.status, ia.body.reason], [409, "duplicate"], "и изключен общ — той стои в списъка на обекта заради името");
+  assert(/изключен общ сектор/.test(String(ia.body.message)), "съобщението казва, че е изключен: " + ia.body.message);
 });
 
 Deno.test("т.7 sector_update за общ: изключение за магазина; скриване не и с хора; права както досега", async () => {
@@ -1195,10 +1199,17 @@ Deno.test("т.7 common_sector_list / common_sector_save: само admin; дуб�
   assert(String(x.body.message).indexOf("Кърджали 1") >= 0, "съобщението казва къде: " + x.body.message);
   r.staff.filter((s) => s.id === sid)[0].sector_id = null;
   eq((await sv({ id: CK, active: false })).body.sector.active, false, "без хора — изключва");
+  r.sectors.push({ id: "5ec00000-0000-4000-8000-0000000000d1", store_name: "Шумен", name: "градина", sort_order: 9, active: true });   // собствен, направен докато общият е изключен (заварен)
+  const re = await sv({ id: CK, active: true });
+  eq([re.status, re.body.reason], [409, "duplicate"], "включване отново при собствен „градина“ в Шумен → 409");
+  assert(/Шумен/.test(String(re.body.message)), "съобщението казва къде: " + re.body.message);
+  r.sectors.filter((x) => x.id === "5ec00000-0000-4000-8000-0000000000d1")[0].active = false;
+  eq((await sv({ id: CK, active: true })).body.sector.active, true, "без собствен със същото име — включва");
+  eq((await sv({ id: CK, active: false })).body.sector.active, false, "(обратно изключен за проверката на списъка)");
   const l = (await call(r, U.admin, { action: "common_sector_list" })).body;
   eq(l.sectors.map((x: Sector) => x.name), ["Управление", "Стар общ", "Градина", "Мебели"], "всички общи, подредени, вкл. неактивните");
   eq(r.audits.filter((x) => x.event === "grafik_common_sector_create").length, 1, "одит create");
-  eq(r.audits.filter((x) => x.event === "grafik_common_sector_update").length, 2, "одит update");
+  eq(r.audits.filter((x) => x.event === "grafik_common_sector_update").length, 4, "одит update (без отказаните)");
 });
 
 Deno.test("HTTP: OPTIONS, GET, лош JSON, непознато действие", async () => {

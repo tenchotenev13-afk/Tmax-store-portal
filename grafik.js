@@ -3101,21 +3101,43 @@ function grStaffHtml(){
 }
 /* Секторите на магазина с „следи покритието“ (24.11.2026): отметката сменят admin и регионалният
    (grCanAddSector — както „➕ Сектор“; сървърът проверява същото), останалите я виждат без промяна.
-   Броят хора — без напусналите. */
+   Броят хора — без напусналите.
+   Т.7 (03.12.2026): 🔗 — общ сектор за веригата (списъкът е в Администрация → „📆 График“); отметката
+   за общ е изключение само за този обект. Общ без хора се скрива за обекта („✕“), скритите са на
+   отделен ред с „↺“. Собствените (сборните) — без 🔗 и без скриване. */
 function grSectorTrackHtml(list){
   var secs = grSectors();
   if(!secs.length) return '';
-  var can = grCanAddSector(), n = {};
-  list.forEach(function(s){ if(s.sector_id && !s.left_on) n[s.sector_id] = (n[s.sector_id] || 0) + 1; });
+  var can = grCanAddSector(), n = {}, hid = [];
+  var td = today();   // както grafik-api (sectorStaffCounts): напуснал е само с left_on преди днес
+  list.forEach(function(s){ if(s.sector_id && (!s.left_on || s.left_on >= td)) n[s.sector_id] = (n[s.sector_id] || 0) + 1; });
   var h = '<div id="gr-sec-track" style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;font-size:12px;margin:0 0 10px;">' +
     '<span style="color:#64748b;" title="Без отметка секторът не се брои в „Сектори без човек“ и в червените колони на графика">Следи покритието:</span>';
   secs.forEach(function(x){
+    if(x.inactive) return;               // изключен общ — само за името на заварени редове
+    if(x.hidden){ hid.push(x); return; }
     var on = x.track_coverage !== false;
     h += '<label style="display:inline-flex;gap:4px;align-items:center;' + (on ? '' : 'color:#94a3b8;') + (can ? 'cursor:pointer;' : '') + '">' +
       '<input type="checkbox" id="gr-sec-track-' + escAttrVal(x.id) + '"' + (on ? ' checked' : '') + (can ? ' onchange="grSectorTrack(\'' + escAttrVal(x.id) + '\', this.checked)"' : ' disabled') + '>' +
-      escVal(x.name) + ' <span style="color:#94a3b8;">(' + (n[x.id] || 0) + ')</span></label>';
+      (x.common ? '<span title="Общ сектор за веригата">🔗</span>' : '') + escVal(x.name) + ' <span style="color:#94a3b8;">(' + (n[x.id] || 0) + ')</span>' +
+      (can && x.common && !n[x.id] ? ' <button class="btn-sm" id="gr-sec-hide-' + escAttrVal(x.id) + '" style="padding:0 4px;" title="Скрий за обекта — няма да се предлага във „Сектор“" onclick="event.preventDefault();grSectorHide(\'' + escAttrVal(x.id) + '\', true)">✕</button>' : '') +
+      '</label>';
   });
-  return h + '</div>';
+  h += '</div>';
+  if(hid.length) h += '<div id="gr-sec-hidden" style="font-size:12px;color:#94a3b8;margin:-6px 0 10px;">Скрити за обекта: ' + hid.map(function(x){
+    return '<span style="white-space:nowrap;">' + escVal(x.name) + (can ? ' <button class="btn-sm" id="gr-sec-show-' + escAttrVal(x.id) + '" style="padding:0 4px;" title="Покажи отново" onclick="grSectorHide(\'' + escAttrVal(x.id) + '\', false)">↺</button>' : '') + '</span>';
+  }).join(', ') + '</div>';
+  return h;
+}
+function grSectorHide(id, on){
+  var x = grSectorById(id);
+  if(!x || !x.common || !grCanAddSector()) return;
+  return grApi('sector_update', { store: grStore, id: id, hidden: !!on }).then(function(res){
+    if(!res.ok){ toast('Не е записано: ' + grErrText(res), '#dc2626'); return; }
+    x.hidden = !!(res.data.sector && res.data.sector.hidden);
+    toast('„' + x.name + '“ — ' + (x.hidden ? 'скрит за обекта.' : 'отново се предлага.'));
+    grRender();
+  });
 }
 function grSectorTrack(id, on){
   var x = grSectorById(id);
@@ -3152,7 +3174,7 @@ function grStaffOpen(id){
     f('Три имена (по документ) *', inp('gr-sf-full', s.full_name)) +
     f('Длъжност по договор', inp('gr-sf-title', s.contract_title)) +
     f('Позиция в графика', '<select id="gr-sf-pos" style="width:100%;"><option value=""></option>' + GR_POSITIONS.map(function(p){ return '<option' + (p === s.position ? ' selected' : '') + '>' + escVal(p) + '</option>'; }).join('') + '</select>') +
-    f('Сектор', '<select id="gr-sf-sector" style="width:100%;"><option value="">— без сектор —</option>' + grSectors().map(function(x){
+    f('Сектор', '<select id="gr-sf-sector" style="width:100%;"><option value="">— без сектор —</option>' + grSectors().filter(function(x){ return !x.hidden || x.id === s.sector_id; }).map(function(x){
       return '<option value="' + escAttrVal(x.id) + '"' + (x.id === s.sector_id ? ' selected' : '') + '>' + escVal(x.name) + '</option>';
     }).join('') + '</select>' + (s.sector && !s.sector_id ? '<span style="font-size:11px;color:#64748b;">в бланката: ' + escVal(s.sector) + '</span>' : '')) +
     grStaffPairHtml(s, id) +
@@ -3260,9 +3282,10 @@ function grSectorOpen(){
   if(!grCanAddSector()) return;
   var old = document.getElementById('gr-sector-modal');
   if(old) old.parentNode.removeChild(old);
-  var have = grSectors().map(function(x){ return escVal(x.name); }).join(', ') || 'няма';
+  var have = grSectors().filter(function(x){ return !x.hidden; }).map(function(x){ return (x.common ? '🔗' : '') + escVal(x.name); }).join(', ') || 'няма';
   document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-sector-modal"><div class="modal"><h3>➕ Нов сектор — ' + escVal(grStore) + '</h3>' +
     '<div class="modal-sub" style="font-size:12px;">Сега: ' + have + '</div>' +
+    '<div class="modal-sub" style="font-size:12px;color:#64748b;">🔗 — общ за веригата (списъкът е в Администрация). Тук добавяш сектор само за този обект — напр. сборен „Градина/Бои“.</div>' +
     '<label style="display:block;margin:6px 0;font-size:13px;">Име<br><input id="gr-sec-name" type="text" maxlength="60" style="width:100%;"></label>' +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-sector-modal\')">Откажи</button><button class="btn btn-green" onclick="grSectorSave()">Добави</button></div></div></div>');
 }
@@ -3270,8 +3293,8 @@ function grSectorSave(){
   var el = document.getElementById('gr-sec-name');
   var name = el ? String(el.value).trim().replace(/\s+/g, ' ') : '';
   if(!name){ toast('Въведи име на сектора.', '#dc2626'); return; }
-  var dup = grSectors().some(function(x){ return x.name.toLowerCase() === name.toLowerCase(); });
-  if(dup){ toast('Секторът „' + name + '“ вече го има.', '#dc2626'); return; }
+  var dup = grSectors().filter(function(x){ return x.name.toLowerCase() === name.toLowerCase(); })[0];
+  if(dup){ toast('Секторът „' + dup.name + '“ вече го има' + (dup.inactive ? ' — изключен общ сектор; admin може да го включи отново.' : dup.hidden ? ' — скрит е за обекта, покажи го с ↺ при „Следи покритието“.' : '.'), '#dc2626'); return; }
   return grApi('sector_save', { store: grStore, name: name }).then(function(res){
     if(!res.ok){ toast('Не е добавен: ' + grErrText(res), '#dc2626'); return; }
     closeModal('gr-sector-modal');
@@ -3887,9 +3910,12 @@ function grAdminLoad(){
     grAdmEmail = String(me.data.email || '').toLowerCase();
     if(grNeedsPin(me.data)){ card.innerHTML = '<div class="card-title">📆 График</div>' + grPinFormHtml('adm', me.data.pin, '🔑 Въведи ПИН-а за графика, за да видиш тази карта.'); return; }
     var full = !!me.data.can_admin;
-    return Promise.all([grApi('access_list', {}), full ? grApi('admin_get', {}) : Promise.resolve({ ok: true, data: null })]).then(function(r){
+    return Promise.all([grApi('access_list', {}), full ? grApi('admin_get', {}) : Promise.resolve({ ok: true, data: null }),
+      full ? grApi('common_sector_list', {}) : Promise.resolve({ ok: true, data: null })]).then(function(r){
       if(!r[0].ok || !r[1].ok){ card.innerHTML = '<div class="card-title">📆 График</div><div id="gr-adm-error" style="color:#dc2626;">' + escVal(grErrText(r[0].ok ? r[1] : r[0])) + '</div>'; return; }
-      grAdm = { access: r[0].data.rows || [], pins: r[0].data.pins || [], data: r[1].data, full: full };
+      /* т.7: общите сектори — паднало четене не спира картата, секцията казва защо */
+      grAdm = { access: r[0].data.rows || [], pins: r[0].data.pins || [], data: r[1].data, full: full,
+        sectors: r[2].ok ? r[2].data : null, sectorsErr: r[2].ok ? '' : grErrText(r[2]) };
       grAdminRender();
     });
   });
@@ -4017,7 +4043,72 @@ function grAdminRender(){
       return '<tr><td>' + escVal(fmtDate(e.day)) + '</td><td>' + escVal(e.store_name || 'всички') + '</td><td>' + escVal(e.note || '') + '</td>' +
         '<td>' + grAdmEditBtn('grafik_extra_days', e.id) + ' <button class="btn-sm" onclick="grAdmExtraDelete(\'' + escAttrVal(e.id) + '\')">✕</button></td></tr>';
     }));
+  h += grAdmSectorsHtml();
   card.innerHTML = h;
+}
+/* т.7 (03.12.2026): общият списък със сектори за веригата — всеки обект го вижда сам. Обектът може
+   да скрие общ сектор и да си добави собствен („👥 Персонал“); тук се виждат скритите и броят хора
+   по обекти. Изключване — само без хора (сървърът проверява същото). */
+function grAdmSectorsHtml(){
+  var S = grAdm.sectors;
+  var h = '<div style="margin:16px 0 4px;font-weight:600;">🗂 Сектори — общ списък за веригата <button class="btn-sm" id="gr-adm-sec-add" onclick="grAdmSectorEdit(\'\')">➕ Общ сектор</button></div>';
+  if(!S) return h + '<div id="gr-adm-sec-error" style="color:#dc2626;font-size:12px;">Списъкът не се зареди: ' + escVal(grAdm.sectorsErr || '—') + '</div>';
+  var cnt = S.counts || {}, ov = S.overrides || [];
+  return h + '<div style="font-size:12px;color:#64748b;">Без отметка „Следи“ секторът не се брои в „Сектори без човек“. Обектът може да има изключение (в скоби).</div>' +
+    grAdmTable('gr-adm-sectors', ['Ред', 'Сектор', 'Следи', 'Хора', 'Скрит в', ''], (S.sectors || []).map(function(x){
+      var by = cnt[x.id] || {}, stores = Object.keys(by).sort(function(a, b){ return a.localeCompare(b, 'bg'); });
+      var tot = stores.reduce(function(a, k){ return a + by[k]; }, 0);
+      var mine = ov.filter(function(o){ return o.sector_id === x.id; });
+      var hid = mine.filter(function(o){ return o.hidden; }).map(function(o){ return o.store_name; }).sort(function(a, b){ return a.localeCompare(b, 'bg'); });
+      var exc = mine.filter(function(o){ return typeof o.track_coverage === 'boolean' && o.track_coverage !== (x.track_coverage !== false); })
+        .map(function(o){ return o.store_name + (o.track_coverage ? ' ✓' : ' ✗'); });
+      return '<tr id="gr-adm-sec-' + escAttrVal(x.id) + '" style="' + (x.active ? '' : 'color:#94a3b8;') + '"><td>' + escVal(String(x.sort_order)) + '</td><td>' + escVal(x.name) + (x.active ? '' : ' (изключен)') + '</td>' +
+        '<td>' + (x.track_coverage !== false ? '✓' : '✗') + (exc.length ? ' <span style="color:#64748b;font-size:11px;">(' + escVal(exc.join(', ')) + ')</span>' : '') + '</td>' +
+        '<td title="' + escAttrVal(stores.map(function(k){ return k + ' ' + by[k]; }).join(', ')) + '">' + tot + '</td>' +
+        '<td style="font-size:12px;">' + escVal(hid.join(', ')) + '</td>' +
+        '<td><button class="btn-sm" onclick="grAdmSectorEdit(\'' + escAttrVal(x.id) + '\')">✏️</button></td></tr>';
+    }));
+}
+function grAdmSectorEdit(id){
+  var S = (grAdm && grAdm.sectors && grAdm.sectors.sectors) || [];
+  var x = id ? S.filter(function(y){ return y.id === id; })[0] : null;
+  if(id && !x) return;
+  var maxOrd = S.reduce(function(a, y){ return Math.max(a, +y.sort_order || 0); }, 0);
+  x = x || { name: '', sort_order: maxOrd + 10, track_coverage: true, active: true };
+  var old = document.getElementById('gr-adm-sec-modal');
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-adm-sec-modal"><div class="modal"><h3>' + (id ? '✏️ Общ сектор' : '➕ Общ сектор') + '</h3>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">Име<br><input id="gr-adm-sec-name" type="text" maxlength="60" value="' + escAttrVal(x.name) + '" style="width:100%;"></label>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">Ред<br><input id="gr-adm-sec-ord" type="number" value="' + escAttrVal(String(x.sort_order)) + '" style="width:100%;"></label>' +
+    '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-adm-sec-track"' + (x.track_coverage !== false ? ' checked' : '') + '> Следи покритието</label>' +
+    (id ? '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-adm-sec-active"' + (x.active ? ' checked' : '') + '> Активен <span style="color:#64748b;font-size:11px;">(изключва се само без хора)</span></label>' : '') +
+    '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-adm-sec-modal\')">Откажи</button><button class="btn btn-green" id="gr-adm-sec-save" onclick="grAdmSectorSave(\'' + escAttrVal(id || '') + '\')">Запиши</button></div></div></div>');
+}
+function grAdmSectorSave(id){
+  var S = (grAdm && grAdm.sectors && grAdm.sectors.sectors) || [];
+  var cur = id ? S.filter(function(y){ return y.id === id; })[0] : null;
+  var name = String(document.getElementById('gr-adm-sec-name').value || '').trim().replace(/\s+/g, ' ');
+  var ord = Math.round(+document.getElementById('gr-adm-sec-ord').value);
+  if(!name){ toast('Въведи име на сектора.', '#dc2626'); return; }
+  if(!isFinite(ord)){ toast('Редът е число.', '#dc2626'); return; }
+  var body = { name: name, sort_order: ord, track_coverage: !!document.getElementById('gr-adm-sec-track').checked };
+  if(cur){
+    body.id = id;
+    var act = document.getElementById('gr-adm-sec-active');
+    if(act) body.active = !!act.checked;
+    /* само променените полета — иначе „Име“ без промяна пак би минало през проверката за дубликат */
+    if(body.name === cur.name) delete body.name;
+    if(body.sort_order === cur.sort_order) delete body.sort_order;
+    if(body.track_coverage === (cur.track_coverage !== false)) delete body.track_coverage;
+    if(body.active === cur.active) delete body.active;
+    if(Object.keys(body).length === 1){ closeModal('gr-adm-sec-modal'); return; }
+  }
+  return grApi('common_sector_save', body).then(function(res){
+    if(!res.ok){ toast('Не е записано: ' + grErrText(res), '#dc2626'); return; }
+    closeModal('gr-adm-sec-modal');
+    toast('Общият сектор „' + res.data.sector.name + '“ е записан.');
+    return grAdminLoad();
+  });
 }
 /* Ролите (27.11.2026): една роля на имейл — „преглед“ (всички обекти, само четене), „ТРЗ“
    (подадените, одобрява), „редакция“ (пише по правата си в портала). Ролята в графика има

@@ -294,16 +294,22 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
   };
 }
 
-// Т.7 (03.12.2026): секторите на магазина = общите (store_name NULL) + собствените, само активните.
+// Т.7 (03.12.2026): секторите на магазина = общите (store_name NULL) + собствените активни.
 // Общият носи изключението на магазина: hidden (остава в списъка, за да се чете името на заварен ред —
-// екранът не го предлага) и track_coverage (NULL → общото). repo.setupRaw вече е махнал чуждите магазини.
+// екранът не го предлага) и track_coverage (NULL → общото). Изключен ОБЩ сектор също остава — hidden и
+// inactive: напуснали и минали месеци пазят sector_id към него и не бива да станат „Без сектор“.
+// Собственият изключен (слетите при миграцията) — не: хората им са преместени. repo.setupRaw вече е
+// махнал чуждите магазини.
 export function storeSectors(secs: Sector[], ov: SectorStore[]) {
   const by: Record<string, SectorStore> = {}; ov.forEach((o) => { by[o.sector_id] = o; });
-  return secs.filter((x) => x.active).sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "bg"))
+  return secs.filter((x) => x.active || x.store_name === null).sort((a, b) => a.sort_order - b.sort_order || a.name.localeCompare(b.name, "bg"))
     .map((x) => {
       const common = x.store_name === null, o = common ? by[x.id] : undefined;
       const tc = o && typeof o.track_coverage === "boolean" ? o.track_coverage : x.track_coverage !== false;
-      return { id: x.id, name: x.name, sort_order: x.sort_order, track_coverage: tc, common, hidden: !!(o && o.hidden) };
+      const r: { id: string; name: string; sort_order: number; track_coverage: boolean; common: boolean; hidden: boolean; inactive?: true } =
+        { id: x.id, name: x.name, sort_order: x.sort_order, track_coverage: tc, common, hidden: !!(o && o.hidden) || !x.active };
+      if (!x.active) r.inactive = true;
+      return r;
     });
 }
 const sectorKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
@@ -1876,8 +1882,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (acc.kind !== "admin" && acc.kind !== "regional") throw new HttpError(403, "forbidden", "Сектор добавят регионалният и admin.");
       const name = sectorName(b.name);
       if (!name || name.length > 60) throw new HttpError(400, "bad_request", "Име на сектора: от 1 до 60 знака.");
-      const com = (await repo.listCommonSectors()).filter((x) => x.active && sectorKey(x.name) === sectorKey(name))[0];
-      if (com) throw new HttpError(409, "duplicate", "„" + com.name + "“ е в общия списък със сектори — ползвай него.");
+      // И изключеният общ: той остава в списъка на обекта заради името на заварените редове.
+      const com = (await repo.listCommonSectors()).filter((x) => sectorKey(x.name) === sectorKey(name))[0];
+      if (com) throw new HttpError(409, "duplicate", com.active ? "„" + com.name + "“ е в общия списък със сектори — ползвай него."
+        : "„" + com.name + "“ е изключен общ сектор — admin може да го включи отново (Администрация → „📆 График“).");
       const sort = typeof b.sort_order === "number" && isFinite(b.sort_order) ? Math.round(b.sort_order) : 500;
       let sec: Sector;
       try { sec = await repo.insertSector({ store_name: store, name, sort_order: sort, created_by: acc.email }); }
@@ -1957,9 +1965,12 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!isNew && (!cur || cur.store_name !== null)) throw new HttpError(404, "not_found", "Общият сектор не е намерен.");
       if (isNew && !f.name) throw new HttpError(400, "bad_request", "Име на сектора: от 1 до 60 знака.");
       if (!isNew && !Object.keys(f).length) throw new HttpError(400, "bad_request", "Няма какво да се промени.");
-      if (typeof f.name === "string") {
-        const own = (await repo.listOwnSectors()).filter((x) => x.active && sectorKey(x.name) === sectorKey(f.name as string)).map((x) => x.store_name);
-        if (own.length) throw new HttpError(409, "duplicate", "„" + f.name + "“ е собствен сектор в " + own.join(", ") + " — двата щяха да се видят един до друг.");
+      // Името не бива да съвпада с активен собствен сектор — при ново име И при включване отново
+      // (докато общият е изключен, обект може да си е направил собствен със същото име).
+      const nm = typeof f.name === "string" ? f.name : (cur && f.active === true && !cur.active ? cur.name : null);
+      if (nm !== null) {
+        const own = (await repo.listOwnSectors()).filter((x) => x.active && sectorKey(x.name) === sectorKey(nm)).map((x) => x.store_name);
+        if (own.length) throw new HttpError(409, "duplicate", "„" + nm + "“ е собствен сектор в " + own.join(", ") + " — двата щяха да се видят един до друг.");
       }
       if (cur && f.active === false && cur.active) {
         const by = (await repo.sectorStaffCounts(sofiaToday(nowS)))[cur.id] || {};

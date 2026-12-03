@@ -43,6 +43,19 @@ function makeServer(opt) {
       { id: 'sec-sh-otz', store_name: 'Шумен', name: 'ОТЗ', sort_order: 20 }
     ],
     fail: opt.fail || {},
+    // т.7 (03.12.2026): изключенията за общите сектори (store_name null) по магазин
+    sectorStore: [],
+    secOut(x, store) {
+      const o = { id: x.id, name: x.name, sort_order: x.sort_order };
+      if (x.track_coverage !== undefined) o.track_coverage = x.track_coverage;   // без поле — като сървър отпреди 24.11.2026
+      if (x.store_name === null) {
+        const e = this.sectorStore.filter(q => q.sector_id === x.id && q.store_name === store)[0];
+        o.common = true; o.hidden = !!(e && e.hidden) || x.active === false;
+        if (x.active === false) o.inactive = true;
+        o.track_coverage = e && typeof e.track_coverage === 'boolean' ? e.track_coverage : x.track_coverage !== false;
+      }
+      return o;
+    },
     // Админ картата (етап 1е-3) — същата форма като admin_get / access_list в handler.ts.
     adm: {
       companies: [{ id: 'c3', name: '"ТЕМАКС ТЦД 3" ЕООД', eik: '207322431', mol: null, addr: 'гр. Варна' }, { id: 'cy', name: '"ТЕМАКС ЮГ" ЕООД', eik: '202885071', mol: null, addr: null }],
@@ -105,7 +118,7 @@ function makeServer(opt) {
           // S.v11 — като grafik-api v11: предишният месец в същия отговор (при prev: true). Без него — както v10.
           ...(S.v11 && b.prev === true ? { prev_month: pm && (M.kind !== 'trz' || pm.status === 'submitted') ? { month_row: pm, rows: S.rows.filter(r => r.month_id === pm.id), setup: Object.assign({}, ET.setups['2026-10']) } : null } : {}),
           setup: Object.assign({}, b.month === '2026-11' || b.month === '2026-12' ? SETUP11 : ET.setups['2026-10'], { missing: S.missing, extra_days: [], company: S.company, store: S.store, approver: S.approver, season_label: b.month === '2026-10' ? 'Лято (до 20:00)' : 'Зима 1 (до 19:30)',
-            sectors: S.sectors.filter(x => x.store_name === b.store).sort((a, c) => a.sort_order - c.sort_order).map(x => Object.assign({ id: x.id, name: x.name, sort_order: x.sort_order }, x.track_coverage !== undefined ? { track_coverage: x.track_coverage } : {})) }, b.month === '2026-12' && S.dayCodes ? S.dayCodes : {}) } };   // без поле — като сървър отпреди 24.11.2026; S.dayCodes — празничните смени (01.12.2026)
+            sectors: S.sectors.filter(x => (x.store_name === b.store && x.active !== false || x.store_name === null)).sort((a, c) => a.sort_order - c.sort_order).map(x => S.secOut(x, b.store)) }, b.month === '2026-12' && S.dayCodes ? S.dayCodes : {}) } };   // без поле — като сървър отпреди 24.11.2026; S.dayCodes — празничните смени (01.12.2026)
       }
       case 'save_rows': {
         if (!canEdit(b.store)) return { status: 403, body: { ok: false, reason: 'readonly', message: 'Нямате права да променяте графика на този обект.' } };
@@ -157,8 +170,16 @@ function makeServer(opt) {
       }
       case 'sector_update': {   // „следи покритието“ (24.11.2026) — правилата са в handler.test.ts; тук — формата
         if (!canEdit(b.store) || (u.role !== 'admin' && !u.is_regional)) return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Сектора сменят регионалният и admin.' } };
-        const x = S.sectors.filter(s => s.id === b.id && s.store_name === b.store)[0];
+        const x = S.sectors.filter(s => s.id === b.id && (s.store_name === b.store || s.store_name === null))[0];
         if (!x) return { status: 404, body: { ok: false, reason: 'not_found', message: 'Секторът не е намерен в този магазин.' } };
+        if (x.store_name === null) {   // т.7: общ → изключение за магазина (правилата — handler.test.ts)
+          let o = S.sectorStore.filter(q => q.sector_id === x.id && q.store_name === b.store)[0];
+          if (b.hidden === true && S.staff.some(st => st.store_name === b.store && st.sector_id === x.id && !st.left_on)) return { status: 409, body: { ok: false, reason: 'in_use', message: 'В „' + x.name + '“ има хора — първо ги премести в друг сектор.' } };
+          if (!o) { o = { sector_id: x.id, store_name: b.store, hidden: false, track_coverage: null }; S.sectorStore.push(o); }
+          if (b.hidden !== undefined) o.hidden = b.hidden;
+          if (b.track_coverage !== undefined) o.track_coverage = b.track_coverage;
+          return { status: 200, body: { ok: true, sector: S.secOut(x, b.store) } };
+        }
         x.track_coverage = b.track_coverage;
         return { status: 200, body: { ok: true, sector: Object.assign({}, x) } };
       }
@@ -188,6 +209,22 @@ function makeServer(opt) {
         const c = Object.assign({ id: 'ch-' + (++S.seq), month_id: mo.id, created_by: u.email, created_at: '2026-11-05T10:00:00Z', trz_done: false }, fields);
         S.changes.push(c);
         return { status: 200, body: { ok: true, row: c } };
+      }
+      case 'common_sector_list': case 'common_sector_save': {   // т.7 (03.12.2026) — формата; правилата са в handler.test.ts
+        if (M.kind !== 'admin') return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Само admin.' } };
+        const com = () => S.sectors.filter(x => x.store_name === null);
+        if (b.action === 'common_sector_list') {
+          const counts = {};
+          S.staff.forEach(st => { if (!st.sector_id || st.left_on) return; const m = counts[st.sector_id] || (counts[st.sector_id] = {}); m[st.store_name] = (m[st.store_name] || 0) + 1; });
+          return { status: 200, body: { ok: true, sectors: com().slice().sort((a, c) => a.sort_order - c.sort_order), counts, overrides: S.sectorStore.slice() } };
+        }
+        if (b.name !== undefined && com().some(x => x.id !== b.id && x.name.toLowerCase() === String(b.name).toLowerCase())) return { status: 409, body: { ok: false, reason: 'duplicate', message: 'Общ сектор „' + b.name + '“ вече има.' } };
+        if (b.active === false && S.staff.some(st => st.sector_id === b.id && !st.left_on)) return { status: 409, body: { ok: false, reason: 'in_use', message: 'В сектора има хора — първо ги премести.' } };
+        let x = b.id ? com().filter(y => y.id === b.id)[0] : null;
+        if (b.id && !x) return { status: 404, body: { ok: false, reason: 'not_found', message: 'Общият сектор не е намерен.' } };
+        if (!x) { x = { id: 'sec-c-' + (++S.seq), store_name: null, name: b.name, sort_order: 500, track_coverage: true, active: true }; S.sectors.push(x); }
+        ['name', 'sort_order', 'track_coverage', 'active'].forEach(k => { if (b[k] !== undefined) x[k] = b[k]; });
+        return { status: 200, body: { ok: true, sector: Object.assign({}, x) } };
       }
       case 'access_list': case 'admin_get': case 'access_add': case 'access_set': case 'access_remove': case 'admin_save': case 'admin_delete': {
         if (M.kind !== 'admin') return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Само admin.' } };
@@ -2639,6 +2676,111 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('т.8: обектът по подразбиране — първият в обхвата (Шумен), не складът', x.w.grStore === 'Шумен', x.w.grStore);
     ok('т.8: в избора — без логистичния склад', opts.length > 0 && opts.indexOf('Логистичен склад Добрич') < 0 && opts.indexOf('Шумен') >= 0, opts.join(','));
     ok('т.8: без грешка на екрана', !x.doc.getElementById('gr-error'));
+  }
+
+  section('29. т.7 (03.12.2026): общ списък със сектори — 🔗 в „👥 Персонал“, скриване за обекта, падащото „Сектор“, картата в Администрация');
+  {
+    const inl = (w2, el, type) => { const code = el.getAttribute('on' + type); if (code) w2.eval('(function(event){' + code + '})').call(el, { type, target: el, currentTarget: el, preventDefault(){} }); };
+    const S = makeServer();
+    S.sectors.push(
+      { id: 'sec-c-upr', store_name: null, name: 'Управление', sort_order: 1, track_coverage: false, active: true },
+      { id: 'sec-c-tex', store_name: null, name: 'Текстил', sort_order: 160, track_coverage: true, active: true },
+      { id: 'sec-c-old', store_name: null, name: 'Изключен', sort_order: 2, track_coverage: true, active: false },
+      { id: 'sec-k-sbor', store_name: 'Кърджали', name: 'Градина/Бои', sort_order: 50 });   // собствен (сборен), без хора
+    S.staff.filter(st => st.id === 'st-3')[0].sector_id = 'sec-c-upr';   // Петя — в общия „Управление“
+    const x = env(ADM, { server: S, grouped: true }); await load(x);
+    const d = x.doc, W = x.w;
+    if (W.grStore !== 'Кърджали') { await W.grPickStore('Кърджали'); await ticks(8); }
+    realClick(W, btn(mod(x), 'Персонал')); await ticks(2);
+    const lab = id => (d.getElementById('gr-sec-track-' + id) || {}).parentNode;
+    ok('Персонал: общите и собствените заедно; общите — с 🔗, собствените — без; изключеният общ го няма',
+      !!lab('sec-c-upr') && !!lab('sec-c-tex') && !!lab('sec-k-kasa') && /🔗Управление/.test(lab('sec-c-upr').textContent) && !/🔗/.test(lab('sec-k-kasa').textContent) && !d.getElementById('gr-sec-track-sec-c-old'));
+    ok('Управление (общо ✗) — отметката е махната', d.getElementById('gr-sec-track-sec-c-upr').checked === false);
+    ok('изключеният общ — нито в реда, нито в „Скрити за обекта“, но името му се чете (за заварени редове)', !d.getElementById('gr-sec-track-sec-c-old') && !/Изключен/.test((d.getElementById('gr-sec-hidden') || {}).textContent || '') && W.grSectorById('sec-c-old') && W.grSectorById('sec-c-old').name === 'Изключен');
+    ok('„✕ скрий“ — само при общ без хора (Текстил), не при Управление (Петя) и не при собствен — и празен (Градина/Бои)',
+      !!d.getElementById('gr-sec-hide-sec-c-tex') && !d.getElementById('gr-sec-hide-sec-c-upr') && !d.getElementById('gr-sec-hide-sec-k-sklad') && !!d.getElementById('gr-sec-track-sec-k-sbor') && !d.getElementById('gr-sec-hide-sec-k-sbor'));
+    // Скриване на Текстил — истински клик
+    realClick(W, d.getElementById('gr-sec-hide-sec-c-tex')); await ticks(4);
+    const call = S.calls.filter(c => c.action === 'sector_update').slice(-1)[0];
+    ok('клик „✕“ → sector_update { store: Кърджали, id: Текстил, hidden: true }, без track_coverage', !!call && call.store === 'Кърджали' && call.id === 'sec-c-tex' && call.hidden === true && call.track_coverage === undefined, JSON.stringify(call));
+    ok('…Текстил изчезва от реда, излиза в „Скрити за обекта“ с „↺“; съобщение', !d.getElementById('gr-sec-track-sec-c-tex') && /Скрити за обекта: Текстил/.test((d.getElementById('gr-sec-hidden') || {}).textContent || '') && !!d.getElementById('gr-sec-show-sec-c-tex') && x.calls.toast.some(t => /„Текстил“ — скрит за обекта/.test(t)));
+    // Падащото „Сектор“ във формата — без скрития
+    W.grStaffOpen('st-1'); await ticks(1);
+    const opts = () => Array.from(d.getElementById('gr-sf-sector').options).map(o => o.textContent);
+    ok('формата: „Сектор“ — общите и собствените, без скрития Текстил и без изключения', opts().indexOf('Управление') >= 0 && opts().indexOf('Каса') >= 0 && opts().indexOf('Текстил') < 0 && opts().indexOf('Изключен') < 0, opts().join(','));
+    W.closeModal('gr-staff-modal');
+    // Скрит, но човекът вече е в него — остава избран (заварен ред)
+    S.staff.filter(st => st.id === 'st-1')[0].sector_id = 'sec-c-tex'; W.grData.staff.filter(st => st.id === 'st-1')[0].sector_id = 'sec-c-tex';
+    W.grStaffOpen('st-1'); await ticks(1);
+    ok('скрит сектор, в който човекът вече е — в списъка и избран', d.getElementById('gr-sf-sector').value === 'sec-c-tex' && W.grSector(W.grData.staff.filter(st => st.id === 'st-1')[0]) === 'Текстил');
+    W.closeModal('gr-staff-modal');
+    S.staff.filter(st => st.id === 'st-1')[0].sector_id = 'sec-k-kasa'; W.grData.staff.filter(st => st.id === 'st-1')[0].sector_id = 'sec-k-kasa';
+    // „↺“ — обратно
+    realClick(W, d.getElementById('gr-sec-show-sec-c-tex')); await ticks(4);
+    ok('клик „↺“ → hidden: false; Текстил пак е в реда, редът „Скрити“ го няма', S.calls.filter(c => c.action === 'sector_update').slice(-1)[0].hidden === false && !!d.getElementById('gr-sec-track-sec-c-tex') && !d.getElementById('gr-sec-hidden'));
+    // Отметката на общ сектор — изключение за обекта, общият ред не се пипа
+    const cb = d.getElementById('gr-sec-track-sec-c-tex'); cb.checked = false; inl(W, cb, 'change'); await ticks(4);
+    ok('отметка на общ → sector_update track_coverage: false; изключение за Кърджали, общият ред — ✓', S.sectorStore.some(o => o.sector_id === 'sec-c-tex' && o.store_name === 'Кърджали' && o.track_coverage === false) && S.sectors.filter(q => q.id === 'sec-c-tex')[0].track_coverage === true && W.grSectorTracked('Текстил') === false);
+    // Скриване с хора — отказ от сървъра (извикване на ръка: бутонът го няма)
+    await W.grSectorHide('sec-c-upr', true); await ticks(2);
+    ok('скриване на сектор с хора → съобщение за отказ, остава видим', x.calls.toast.some(t => /^Не е записано: .*има хора/.test(t)) && !!d.getElementById('gr-sec-track-sec-c-upr'));
+    // Нов собствен сектор със същото име като скрит общ — подсказка
+    S.sectorStore.push({ sector_id: 'sec-c-upr', store_name: 'Кърджали', hidden: true, track_coverage: null }); await W.grLoadMonth(); await ticks(4);
+    W.grSectorOpen(); d.getElementById('gr-sec-name').value = 'управление';
+    const n0 = S.calls.filter(c => c.action === 'sector_save').length;
+    W.grSectorSave(); await ticks(2);
+    ok('„➕ Сектор“ с името на скрит общ → без заявка, подсказка „покажи го с ↺“', S.calls.filter(c => c.action === 'sector_save').length === n0 && x.calls.toast.some(t => /скрит е за обекта, покажи го с ↺/.test(t)));
+    W.closeModal('gr-sector-modal');
+    // Управителят — вижда, но не скрива
+    const m = env(MGR, { server: S, grouped: true }); await load(m);
+    realClick(m.w, btn(mod(m), 'Персонал')); await ticks(2);
+    // човек с бъдеща дата на напускане е още в сектора — „✕“ не се предлага (сървърът брои така)
+    {
+      const fut = x.w.today().slice(0, 4) * 1 + 1 + '-01-31';
+      S.staff.push({ id: 'st-fut', store_name: 'Кърджали', short_name: 'БЪДЕЩ', full_name: 'Напуска По-късно', sector_id: 'sec-c-tex', hours_per_day: 8, sort_order: 90, hired_on: null, left_on: fut });
+      await W.grLoadMonth(); await ticks(4); realClick(W, btn(mod(x), 'Персонал')); await ticks(2);
+      ok('Текстил с човек, напускащ ' + fut + ' → брой (1), без „✕“', /Текстил \(1\)/.test(lab('sec-c-tex').textContent) && !d.getElementById('gr-sec-hide-sec-c-tex'), lab('sec-c-tex').textContent);
+      S.staff.filter(st => st.id === 'st-fut')[0].left_on = '2020-01-31';
+      await W.grLoadMonth(); await ticks(4); realClick(W, btn(mod(x), 'Персонал')); await ticks(2);
+      ok('…напуснал преди днес → (0) и „✕“ се връща', /Текстил \(0\)/.test(lab('sec-c-tex').textContent) && !!d.getElementById('gr-sec-hide-sec-c-tex'));
+    }
+    // нов собствен със същото име като изключен общ — без заявка, подсказка
+    W.grSectorOpen(); d.getElementById('gr-sec-name').value = 'изключен';
+    const n1 = S.calls.filter(c => c.action === 'sector_save').length;
+    W.grSectorSave(); await ticks(2);
+    ok('„➕ Сектор“ с името на изключен общ → без заявка, „admin може да го включи“', S.calls.filter(c => c.action === 'sector_save').length === n1 && x.calls.toast.some(t => /изключен общ сектор; admin може да го включи/.test(t)));
+    W.closeModal('gr-sector-modal');
+    ok('управител: 🔗 се вижда, „✕“ / „↺“ — не', /🔗/.test((m.doc.getElementById('gr-sec-track') || {}).textContent || '') && !m.doc.querySelector('[id^="gr-sec-hide-"]') && !m.doc.querySelector('[id^="gr-sec-show-"]'));
+
+    // Картата в Администрация
+    const a = env(ADM, { server: S, beta: BETA_ALL });
+    await a.w.grAdminLoad(); await ticks(6);
+    const row = id => a.doc.getElementById('gr-adm-sec-' + id);
+    ok('Администрация: „🗂 Сектори — общ списък“ с всички общи, вкл. изключения (сив)', !!a.doc.getElementById('gr-adm-sectors') && !!row('sec-c-upr') && !!row('sec-c-tex') && /изключен/.test(row('sec-c-old').textContent) && !row('sec-k-kasa'));
+    ok('…Управление: „Следи“ ✗, хора 1 (Петя), скрит в Кърджали', /✗/.test(row('sec-c-upr').cells[2].textContent) && row('sec-c-upr').cells[3].textContent === '1' && /Кърджали/.test(row('sec-c-upr').cells[4].textContent));
+    ok('…Текстил: ✓ с изключение „(Кърджали ✗)“', /✓ \(Кърджали ✗\)/.test(row('sec-c-tex').cells[2].textContent), row('sec-c-tex').cells[2].textContent);
+    // Нов общ сектор — истински клик
+    realClick(a.w, a.doc.getElementById('gr-adm-sec-add')); await ticks(1);
+    a.doc.getElementById('gr-adm-sec-name').value = '  Мебели  '; a.doc.getElementById('gr-adm-sec-ord').value = '170';
+    realClick(a.w, a.doc.getElementById('gr-adm-sec-save')); await ticks(6);
+    const sv = S.calls.filter(c => c.action === 'common_sector_save').slice(-1)[0];
+    ok('➕ Общ сектор → common_sector_save { name: Мебели, sort_order: 170, track_coverage: true }, без id', !!sv && sv.name === 'Мебели' && sv.sort_order === 170 && sv.track_coverage === true && sv.id === undefined, JSON.stringify(sv));
+    ok('…новият ред е в таблицата след презареждане', Array.from(a.doc.querySelectorAll('#gr-adm-sectors tbody tr')).some(r => /Мебели/.test(r.textContent)));
+    // Редакция — праща само променените полета
+    a.w.grAdmSectorEdit('sec-c-tex'); a.doc.getElementById('gr-adm-sec-active').checked = false;
+    realClick(a.w, a.doc.getElementById('gr-adm-sec-save')); await ticks(6);
+    const ed = S.calls.filter(c => c.action === 'common_sector_save').slice(-1)[0];
+    ok('✏️ → само променените полета: { id, active: false }', !!ed && ed.id === 'sec-c-tex' && ed.active === false && ed.name === undefined && ed.sort_order === undefined && ed.track_coverage === undefined, JSON.stringify(ed));
+    // Отказ от сървъра — изключване с хора
+    a.w.grAdmSectorEdit('sec-c-upr'); a.doc.getElementById('gr-adm-sec-active').checked = false;
+    realClick(a.w, a.doc.getElementById('gr-adm-sec-save')); await ticks(6);
+    ok('изключване на сектор с хора → съобщение, модалът остава', a.calls.toast.some(t => /^Не е записано: .*има хора/.test(t)) && !!a.doc.getElementById('gr-adm-sec-modal'));
+    a.w.closeModal('gr-adm-sec-modal');
+    // Паднал common_sector_list — останалата карта е там
+    const S2 = makeServer({ fail: { common_sector_list: () => ({ status: 500, body: { ok: false, reason: 'db_error', message: 'Грешка в базата.' } }) } });
+    const a2 = env(ADM, { server: S2, beta: BETA_ALL });
+    await a2.w.grAdminLoad(); await ticks(6);
+    ok('паднал списък със секторите → ред с грешката, дружествата и достъпът — пак на картата', !!a2.doc.getElementById('gr-adm-sec-error') && !!a2.doc.getElementById('gr-adm-companies') && !!a2.doc.getElementById('gr-adm-access'));
   }
 
   report();
