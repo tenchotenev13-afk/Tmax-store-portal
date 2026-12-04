@@ -352,6 +352,7 @@ function grOffGuestRows(){
   if(o) (o.guests || []).forEach(function(g){ (g.rows || []).forEach(function(r){ out.push(r); }); });
   return out;
 }
+function grOffGuests(){ var o = grOff(); return o ? (o.guests || []) : []; }
 function grOffGuestChanges(){
   var o = grOff(), out = [];
   if(o) (o.guests || []).forEach(function(g){ (g.changes || []).forEach(function(c){ out.push(c); }); });
@@ -2341,7 +2342,7 @@ function grChangesHtml(){
     '<b>Промени — ' + escVal(grStore) + ', ' + escVal(grMonthLabel(grMonth)) + '</b>' +
     '<span id="gr-ch-count" style="color:#64748b;font-size:12px;">' + list.length + (list.length === 1 ? ' промяна' : ' промени') + ' · неотразени в ТРЗ: ' + open + '</span><span style="flex:1"></span>' +
     (edit ? '<button class="btn btn-green" onclick="grChOpen(\'\')">➕ Промяна</button>' : '') +
-    (list.length ? '<button class="btn-sm" onclick="grPrintChanges()" title="ВТР чл. 19, ал. 4 — актуализация с подпис">🖨 Промени за подпис</button>' : '') + grPresenceButtons() + '</div>';
+    (grPrintChangesList().length ? '<button class="btn-sm" onclick="grPrintChanges()" title="ВТР чл. 19, ал. 4 — актуализация с подпис">🖨 Промени за подпис</button>' : '') + grPresenceButtons() + '</div>';
   if(!list.length){
     h += '<div id="gr-ch-empty" style="color:#64748b;padding:6px 0;">Няма въведени промени за месеца.</div>';
   } else {
@@ -2442,12 +2443,23 @@ function grChTrz(id, done){
   });
 }
 /* Печат за подпис (ВТР чл. 19, ал. 4) — в #mod-print, както графикът; заглавката е от снимката. */
+/* Печатът „Промени за подпис“ — съставът на присъствената (Д2, решение на Тенчо 04.12.2026): нашите,
+   официално другаде, излизат; промените на гостите (подадени от работния им обект) влизат, с името от
+   снимката им и „(работи в …)“. Екранът „✎ Промени“ остава по работния обект — там се пишат и отмятат. */
+function grPrintChangesList(){
+  var gName = {};
+  grOffGuests().forEach(function(g){ (g.rows || []).forEach(function(r){ gName[r.staff_id] = (r.full_name || r.short_name || '') + ' (работи в „' + g.store + '“)'; }); });
+  return grOffRows(grChanges || [], function(c){ return c.staff_id; }).map(function(c){ return { c: c, name: grChName(c.staff_id) }; })
+    .concat(grOffGuestChanges().map(function(c){ return { c: c, name: gName[c.staff_id] || '—' }; }))
+    .sort(function(a, b){ return a.c.day - b.c.day || a.name.localeCompare(b.name, 'bg'); });
+}
 function grPrintChanges(){
-  if(!grData || !grFiled() || !(grChanges || []).length) return;
+  if(!grData || !grFiled()) return;
+  var items = grPrintChangesList();
+  if(!items.length) return;
   var wrap = document.getElementById('mod-print');
   if(!wrap) return;
   var snap = (grData.month_row && grData.month_row.snapshot) || {}, H = snap.header || {};
-  var list = grChanges.slice().sort(function(a, b){ return a.day - b.day || grChName(a.staff_id).localeCompare(grChName(b.staff_id), 'bg'); });
   var css = '@page{size:A4 landscape;margin:8mm 10mm;}' +
     '#grc-wrap{font-family:Arial,sans-serif;color:#000;}' +
     '.grc-head{display:flex;justify-content:space-between;gap:8mm;font-size:9px;margin-bottom:2mm;}' +
@@ -2460,8 +2472,9 @@ function grPrintChanges(){
     '.grc-sign{display:flex;justify-content:space-between;gap:10mm;margin-top:6mm;font-size:9px;break-inside:avoid;}' +
     '@media print{#grc-page{padding:0 !important;}}';
   var cols = '<col style="width:7mm;"><col style="width:20mm;"><col style="width:48mm;"><col style="width:24mm;"><col style="width:20mm;"><col style="width:66mm;"><col style="width:42mm;"><col style="width:50mm;">';
-  var rows = list.map(function(c, i){
-    return '<tr><td style="text-align:center;">' + (i + 1) + '</td><td style="text-align:center;">' + escVal(grChDayLabel(c.day)) + '</td><td>' + escVal(grChName(c.staff_id)) + '</td>' +
+  var rows = items.map(function(it, i){
+    var c = it.c;
+    return '<tr><td style="text-align:center;">' + (i + 1) + '</td><td style="text-align:center;">' + escVal(grChDayLabel(c.day)) + '</td><td>' + escVal(it.name) + '</td>' +
       '<td style="text-align:center;">' + escVal((c.planned_letter || 'почивка') + (c.planned_code ? ' / ' + c.planned_code : '')) + '</td><td style="text-align:center;font-weight:700;">' + escVal(c.actual) + (c.trip_store ? ' → ' + escVal(c.trip_store) : '') + '</td>' +
       '<td>' + escVal(c.reason) + '</td><td>' + escVal(grChWho(c.created_by)) + '</td><td></td></tr>';
   }).join('');

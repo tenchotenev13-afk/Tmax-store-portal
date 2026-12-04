@@ -52,7 +52,7 @@ function env(user, opt) {
         if (S.official !== undefined) body.official = JSON.parse(JSON.stringify(S.official));
         return { status: 200, body };
       }
-      case 'changes_list': return { status: 200, body: { ok: true, changes: S.changes.slice() } };
+      case 'changes_list': return { status: 200, body: { ok: true, rows: S.changes.slice(), names: {}, trip_stores: [] } };
       case 'staff_official': {
         const x = S.staff.filter(s => s.id === b.id)[0];
         x.official_store = b.official_store;
@@ -220,6 +220,33 @@ const ELSE = () => ({ elsewhere: { 'st-1': 'Шумен' }, guests: [], missing: 
     await guard('grZipApproved', () => h.w.grZipApproved()); await ticks(30); await new Promise(r => setTimeout(r, 300)); await ticks(10);
     const z = zips[0] || {};
     ok('ПРОПУСНАТИ.txt — „1 служител е официално в „Шумен“, който не е одобрен“', /1 служител е официално в „Шумен“, който не е одобрен/.test(z['ПРОПУСНАТИ.txt'] || ''), Object.keys(z).join() + ' / ' + (z['ПРОПУСНАТИ.txt'] || ''));
+  }
+
+  section('8. Печатът „🖨 Промени за подпис“ — като присъствената: гостите влизат, нашите официално другаде — не');
+  {
+    const ch = (id, sid, day, reason) => ({ id, month_id: 'm-1', staff_id: sid, day, planned_letter: 'П', planned_code: null, actual: 'Б', reason, trz_done: false });
+    const guestRow = { staff_id: 'g-1', full_name: 'Гост Гостев', short_name: 'ГОСТ', codes: [], official: 0, target: 0, diff: 0 };
+    const off = { elsewhere: { 'st-1': 'Шумен' }, guests: [{ store: 'Враца', status: 'submitted', submitted_by_name: 'Управител В', rows: [guestRow], changes: [ch('c-g', 'g-1', 5, 'болничен на госта')] }], missing: [], choices: null };
+    const h = env(MGR, { official: off, changes: [ch('c-1', 'st-1', 3, 'болничен на Иван'), ch('c-2', 'st-2', 4, 'болничен на Мария')] });
+    await load(h);
+    await file(h);
+    h.w.grView = 'changes'; h.w.grRender(); await ticks(4);
+    ok('„✎ Промени“ (екранът) — по работния обект: и Иван, и Мария, без госта', /болничен на Иван/.test(h.doc.getElementById('gr-changes').textContent) && !/болничен на госта/.test(h.doc.getElementById('gr-changes').textContent));
+    h.w.grPrintChanges(); await ticks(2);
+    const tb = h.doc.getElementById('grc-tbl'), tx = tb ? tb.textContent : '';
+    ok('печатът — промяната на госта, с „(работи в „Враца“)“', /болничен на госта/.test(tx) && tx.indexOf('Гост Гостев (работи в „Враца“)') >= 0, tx);
+    ok('печатът — Мария да, Иван (официално в Шумен) — не', /болничен на Мария/.test(tx) && !/болничен на Иван/.test(tx), tx);
+    ok('редът — по ден: Мария (4-ти), гостът (5-ти)', tb && tb.querySelectorAll('tbody tr').length === 2 && /Мария/.test(tb.querySelectorAll('tbody tr')[0].textContent));
+    // само гостите имат промени → бутонът пак е там
+    const h2 = env(MGR, { official: off, changes: [ch('c-1', 'st-1', 3, 'болничен на Иван')] });
+    await load(h2); await file(h2);
+    h2.w.grView = 'changes'; h2.w.grRender(); await ticks(4);
+    ok('собствени промени само на Иван (официално другаде) + госта → бутонът „🖨 Промени за подпис“ е там', /Промени за подпис/.test(h2.doc.getElementById('gr-changes').innerHTML));
+    // без official — печатът както досега
+    const h3 = env(MGR, { changes: [ch('c-1', 'st-1', 3, 'болничен на Иван')] });
+    await load(h3); await file(h3);
+    h3.w.grPrintChanges(); await ticks(2);
+    ok('без official — Иван е в печата', /болничен на Иван/.test((h3.doc.getElementById('grc-tbl') || {}).textContent || ''));
   }
 
   report();
