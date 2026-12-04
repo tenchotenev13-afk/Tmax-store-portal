@@ -622,6 +622,7 @@ const TESTS = [
   'grafik-daily.test.js',
   'grafik-zd1.test.js',
   'grafik-positions.test.js',
+  'grafik-official.test.js',
   'grafik-2b.test.js',
   'grafik-att-print-list.test.js',
   'delete-tables-whitelist.test.js',

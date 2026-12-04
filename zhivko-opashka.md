@@ -21,6 +21,9 @@
 (online-oborot-schema.sql — миграция online_turnover, версия 20261203213710, приложена 03.12.2026; огледалото чете с mirror_reader — grant select + политика в същата миграция, ред в mirror-tables.txt)
 - 03.12 · нова таблица online_turnover — id uuid NOT NULL default gen_random_uuid(), date date NOT NULL, currency text NOT NULL default 'EUR' ('EUR' | 'BGN'), turnover numeric(14,2) NULL, invoices integer NULL, ki_returns_cod integer NULL, refused_cod integer NULL, unconfirmed integer NULL, complaints integer NULL, note text NULL, created_by text NOT NULL, created_at timestamptz NOT NULL default now(), updated_by text NULL, updated_at timestamptz NULL; PK (id), уникално (date)
 
+(grafik-staff-official-schema.sql — миграция grafik_staff_official, НЕ е приложена към 04.12; т.2 официално на обект; „Работен график“ не е в огледалото — редът е само за записа)
+- 04.12 · grafik_staff.official_store — text, NULL, без default (NULL = официално в същия обект)
+
 ## Изпратено 03.12.2026
 
 (users-co-fulfiller-schema.sql — миграция users_co_fulfiller, версия 20261202125526, приложена 02.12.2026; grant select (co_fulfiller) и за mirror_reader)

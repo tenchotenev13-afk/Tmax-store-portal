@@ -132,6 +132,10 @@ export interface Repo {
   listRows(monthId: string): Promise<RowRec[]>;
   upsertRows(rows: RowRec[]): Promise<void>;
   listStaff(store: string): Promise<Staff[]>;
+  // Д2 (03.12.2026): хората с official_store = обекта (от всички обекти); null — колоната я няма (преди миграцията).
+  listOfficialGuests(store: string): Promise<Staff[] | null>;
+  // Д2: подадените / одобрените месеци на обектите — само редовете на снимката (за гостите).
+  filedMonths(stores: string[], month: string): Promise<{ id: string; store_name: string; status: string; submitted_by_name: string | null; rows: unknown }[]>;
   // Датите на назначаване / напускане (и майчинство — т.3, 02.12.2026) по обект — броят в месеца се смята тук (staffInMonth).
   staffDates(stores: string[] | null): Promise<{ id?: string; store_name: string; hired_on: string | null; left_on: string | null; maternity_from?: string | null; maternity_to?: string | null; not_in_store_hours?: boolean }[]>;
   // Пакет 1, т.4 — буквите и промените на месеците за „Активни“ (без съдържание към браузъра).
@@ -358,6 +362,70 @@ async function checkPosition(repo: Repo, v: unknown, store: string, curName: str
   if (!p) throw new HttpError(400, "bad_request", "Длъжност „" + name + "“ няма в списъка (Администрация → „📆 График“ → длъжности).");
   if (!p.active) throw new HttpError(400, "bad_request", "Длъжност „" + name + "“ е изключена.");
   if ((await repo.listPositionStore(store)).some((o) => o.position_id === p.id && o.hidden)) throw new HttpError(400, "bad_request", "Длъжност „" + name + "“ е скрита за този магазин.");
+}
+// Д2 — „Официално на обект“ в load_month (Станислава т.2, решения на Тенчо 03.12.2026):
+//   elsewhere — хората на ТОЗИ обект, официално в друг: излизат от официалния график / Excel за ТРЗ /
+//               присъствената на този обект (екранът — с бадж). Подаден месец — по СНИМКАТА (official_store
+//               се щампова в редовете й при „Подай“), чернова — по живия персонал;
+//   guests    — хората на ДРУГ обект от същото дружество, официално тук: САМО подаденото — редовете от
+//               снимката на работния обект с official_store = този + промените им; ръководителят тук ги
+//               вижда само за четене;
+//   missing   — живите с official_store = този, чийто работен обект не е подаден (или е върнат) за месеца →
+//               Excel за ТРЗ / присъствената СПИРАТ с текст кой липсва (т.1);
+//   choices   — обектите в същото дружество днес (за полето; само admin / регионалният, който пише тук).
+// Без история в grafik_staff: подаденият месец пази тогавашната стойност в снимката, затова смяна днес
+// не пренарежда минали подадени / одобрени месеци (хванато от кросфайловия преглед 04.12.2026). Снимка
+// отпреди миграцията (редовете без ключа) — без официален друг обект.
+// null — колоната я няма (преди миграцията grafik_staff_official): всичко — както досега.
+export async function officialOf(repo: Repo, acc: Access, store: string, m: { start: string; end: string }, staff: Staff[], shown: MonthRow | null, nowS: number) {
+  const live = await repo.listOfficialGuests(store);
+  if (live === null) return null;
+  const isOff = (v: unknown, not: string) => typeof v === "string" && !!v && v !== not;
+  const elsewhere: Record<string, string> = {};
+  const own = shown && isFiled(shown) ? snapRows(shown) : null;
+  if (own) own.forEach((r) => { if (isOff(r.official_store, store)) elsewhere[String(r.staff_id)] = String(r.official_store); });
+  else staff.forEach((s) => { if (isOff(s.official_store, store)) elsewhere[s.id] = String(s.official_store); });
+  const links = await storeCompanies(repo);
+  const mine = links.filter((l) => l.store_name === store && validAt(l, m.start))[0];
+  const peers = mine ? links.filter((l) => l.store_name !== store && l.company_id === mine.company_id && validAt(l, m.start)).map((l) => l.store_name) : [];
+  const filed = peers.length ? await repo.filedMonths(peers, m.start) : [];
+  const guests: Record<string, unknown>[] = [], missing: { store: string; staff_id: string; name: string }[] = [];
+  for (const mo of filed.slice().sort((a, b) => a.store_name < b.store_name ? -1 : 1)) {
+    const rows = (Array.isArray(mo.rows) ? mo.rows as Record<string, unknown>[] : []).filter((r) => isObj(r) && r.official_store === store);
+    if (!rows.length) continue;
+    const ids = rows.map((r) => String(r.staff_id));
+    const ch = (await repo.listChanges(mo.id)).filter((c) => ids.indexOf(c.staff_id) >= 0);
+    guests.push({ store: mo.store_name, status: mo.status, submitted_by_name: mo.submitted_by_name ?? null, rows, changes: ch });
+  }
+  const filedStores = filed.map((x) => x.store_name);
+  live.filter((g) => g.store_name !== store && staffInMonth(g, m.start, m.end) && filedStores.indexOf(g.store_name) < 0)
+    .sort((a, b) => a.store_name < b.store_name ? -1 : a.store_name > b.store_name ? 1 : 0)
+    .forEach((g) => missing.push({ store: g.store_name, staff_id: g.id, name: String(g.full_name || g.short_name || "") }));
+  let choices: string[] | null = null;
+  if ((acc.kind === "admin" || acc.kind === "regional") && canEdit(acc, store)) {
+    const day = sofiaToday(nowS), names = await repo.storeNames();
+    choices = names.filter((s) => s !== store && !companyMismatch(links, store, s, day));
+  }
+  return { elsewhere, guests, missing, choices };
+}
+function snapRows(mo: MonthRow): Record<string, unknown>[] | null {
+  const s = isObj(mo.snapshot) ? mo.snapshot as Record<string, unknown> : null;
+  return s && Array.isArray(s.rows) ? (s.rows as unknown[]).filter(isObj) as Record<string, unknown>[] : null;
+}
+// Официално на обект (03.12.2026): двата обекта — в едно дружество към датата (бланката, ЕИК, утвърдил са
+// общи; различно е само името на обекта). null — може; иначе текстът на отказа.
+type StoreCompany = { store_name: string; company_id: string } & Dated;
+const storeCompanies = async (repo: Repo) => (await repo.adminList("grafik_store_company")) as StoreCompany[];
+export async function officialCompanyError(repo: Repo, work: string, official: string, day: string): Promise<string | null> {
+  return companyMismatch(await storeCompanies(repo), work, official, day);
+}
+function companyMismatch(links: StoreCompany[], work: string, official: string, day: string): string | null {
+  const at = (s: string) => links.filter((l) => l.store_name === s && validAt(l, day))[0] || null;
+  const a = at(work), o = at(official);
+  if (!a) return "„" + work + "“ няма дружество към " + day + " (Администрация → „📆 График“).";
+  if (!o) return "„" + official + "“ няма дружество към " + day + " (Администрация → „📆 График“).";
+  if (a.company_id !== o.company_id) return "„" + work + "“ и „" + official + "“ са в различни дружества — официалният обект е в същото дружество.";
+  return null;
 }
 const sectorKey = (n: string) => n.trim().replace(/\s+/g, " ").toLowerCase();
 const sectorName = (v: unknown) => (typeof v === "string" ? v.trim().replace(/\s+/g, " ") : "");
@@ -1428,7 +1496,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const monthRow = view ? view.month_row : (reo ? { ...month!, snapshot: null } : month);
       const pmRow = pView ? pView.month_row : (pm && reopenedOf(pm) ? { ...pm, snapshot: null } : pm);
       const setup = resolveSetup(raw, m.start, m.end);
+      const official = await officialOf(repo, acc, store, m, staff, view ? view.month_row : month, nowS);
       return {
+        ...(official ? { official } : {}),
         store, month: m.start, days: m.days, can_edit: canEdit(acc, store) && (!month || month.status === "draft"),
         can_reopen: acc.canReopen && canEdit(acc, store) && !!month && month.status === "submitted",
         // Етап Б: „✔ Одобри“ — ТРЗ / admin на подаден; „↩ Върни с коментар“ — виж canReturn.
@@ -1543,7 +1613,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (dup) throw new HttpError(409, "duplicate", "„" + short + "“ вече е в графика на обекта — сложи различно име в графика.");
       const pid = crypto.randomUUID(), at = new Date().toISOString();
       const copy: Record<string, unknown> = {};
-      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
+      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours", "official_store"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
       if (typeof f.position === "string" && f.position.trim()) {
         await checkPosition(repo, f.position, store, typeof A.position === "string" ? A.position : null);
         copy.position = f.position.trim();
@@ -1554,6 +1624,32 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       await audit(repo, acc, "grafik_staff_pair", store, { pair_id: pid, first: id, second: B.id, hours: [ha, hb], title });
       return { pair_id: pid, staff: [A2, B] };
     }
+    // „Официално на обект“ (Станислава т.2, 03.12.2026): работният график е в обекта на човека, официалният
+    // график / Excel за ТРЗ / присъствената — в official_store. Пишат admin и регионалният с право за работния
+    // обект (решение на Тенчо 03.12.2026), не ръководителят. official_store: име на обект или null (същият).
+    case "staff_official": {
+      const store = await needStore(repo, acc, b.store, "edit");
+      if (acc.kind !== "admin" && acc.kind !== "regional") throw new HttpError(403, "forbidden", "„Официално на обект“ задават admin и регионалният.");
+      const id = uuid(b.id, "id");
+      const cur = (await repo.getStaff([id]))[0];
+      if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
+      if (!("official_store" in cur)) throw new HttpError(409, "not_ready", "„Официално на обект“ още не е в базата (миграцията grafik_staff_official).");
+      const v = b.official_store === undefined || b.official_store === null || b.official_store === "" ? null : b.official_store;
+      if (v !== null) {
+        if (typeof v !== "string") throw new HttpError(400, "bad_request", "official_store е име на обект или null.");
+        if (v === store) throw new HttpError(400, "bad_request", "Официалният обект е различен от работния (празно — същият).");
+        if ((await repo.storeNames()).indexOf(v) < 0) throw new HttpError(400, "bad_request", "Няма такъв обект: „" + v + "“.");
+        const why = await officialCompanyError(repo, store, v, sofiaToday(nowS));
+        if (why) throw new HttpError(400, "official_company", why);
+      }
+      const mate = isPaired(cur) ? (await repo.listStaff(store)).filter((x) => x.id !== id && x.pair_id === cur.pair_id)[0] || null : null;
+      const at = new Date().toISOString();
+      const s = await repo.updateStaff(id, { official_store: v, updated_by: acc.email, updated_at: at });
+      if (mate) await repo.updateStaff(mate.id, { official_store: v, updated_by: acc.email, updated_at: at });   // т.5: двата договора — заедно
+      await audit(repo, acc, "grafik_staff_official", store, { id, official_store: v, was: cur.official_store ?? null, ...(mate ? { pair_mate: mate.id } : {}) });
+      return { staff: s, pair_mate: mate ? mate.id : null };
+    }
+
     // ✂ Раздели: двата реда остават, без връзка (вторият става обикновен ред — буквите му се пишат на ръка).
     case "staff_unpair": {
       const store = await needStore(repo, acc, b.store, "edit");
@@ -1597,6 +1693,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           if (!p || !p.active || (await repo.listPositionStore(to)).some((o) => o.position_id === p.id && o.hidden)) delete copy.position;
         }
       }
+      // Официално на обект (03.12.2026): минава с човека, ако не е новият обект и е в същото дружество с него.
+      if (typeof cur.official_store === "string" && cur.official_store && cur.official_store !== to &&
+          !(await officialCompanyError(repo, to, cur.official_store, b.date))) copy.official_store = cur.official_store;
       const s = await repo.insertStaff({ ...copy, store_name: to, hired_on: b.date, prev_staff_id: id, created_by: acc.email, updated_by: acc.email });
       await audit(repo, acc, "grafik_staff_move", to, { from_id: id, from_store: cur.store_name, to_id: s.id, date: b.date });
       return { staff: s };
@@ -1681,8 +1780,19 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (issues.length) {
         throw new HttpError(409, "off_norm", "Графикът не може да се подаде:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
       }
+      // Д (04.12.2026): official_store — в редовете на снимката, от живия персонал (не от браузъра): подаденият
+      // месец пази тогавашния официален обект (officialOf). Преди миграцията (без колоната) — без ключа.
+      const offOf: Record<string, unknown> = {};
+      monthStaff.forEach((s) => { if ("official_store" in s) offOf[s.id] = typeof s.official_store === "string" && s.official_store && s.official_store !== store ? s.official_store : null; });
+      const snapIn = b.snapshot as { rows: Record<string, unknown>[] };
       const snapshot = {
         ...(b.snapshot as Record<string, unknown>),
+        rows: snapIn.rows.map((r) => {
+          const x: Record<string, unknown> = { ...r };
+          delete x.official_store;
+          if (String(r.staff_id) in offOf) x.official_store = offOf[String(r.staff_id)];
+          return x;
+        }),
         header: {
           company_name: setup.company!.name, company_addr: setup.company!.addr, company_eik: setup.company!.eik,
           store_blank_name: setup.store!.blank_name, store_address: setup.store!.address,

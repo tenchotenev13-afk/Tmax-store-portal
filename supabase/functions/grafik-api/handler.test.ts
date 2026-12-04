@@ -175,6 +175,11 @@ class MemRepo implements Repo {
   async regionalUsers(store: string) { return this.users.filter((u) => u.is_regional === true && Array.isArray(u.assigned_stores) && u.assigned_stores.indexOf(store) >= 0).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active })); }
   async sendMail(to: string[], subject: string, html: string) { if (!this.mailOk) return false; this.mails.push({ to, subject, html }); return true; }
   async getStaff(ids: string[]) { return this.staff.filter((s) => ids.indexOf(s.id) >= 0); }
+  async filedMonths(stores: string[], month: string) {
+    return this.months.filter((m) => stores.indexOf(m.store_name) >= 0 && m.month === month && (m.status === "submitted" || m.status === "approved"))
+      .map((m) => ({ id: m.id, store_name: m.store_name, status: m.status, submitted_by_name: m.submitted_by_name, rows: m.snapshot && typeof m.snapshot === "object" ? (m.snapshot as Record<string, unknown>).rows ?? null : null }));
+  }
+  async listOfficialGuests(store: string) { return this.staff.some((s) => "official_store" in s) ? this.staff.filter((s) => s.official_store === store) : null; }
   async insertStaff(f: Record<string, unknown>) { const s = { id: nid(), ...f } as Staff; this.staff.push(s); return s; }
   async updateStaff(id: string, f: Record<string, unknown>) { const s = this.staff.filter((x) => x.id === id)[0]; if (!s) return null; Object.assign(s, f); return s; }
   async setupRaw(store: string): Promise<SetupRaw> {
@@ -3098,4 +3103,121 @@ Deno.test("т.5б changes_save: разминато „реално“ на вт�
   const mv = await chg(r, U.mgrK, { id: pch(r, a)[0].id, staff_id: a, day: 3, actual: "Б", reason: "лист" });
   eq(mv.status, 200, "преместено");
   eq([pch(r, b, 2).map((c) => c.actual), pch(r, b, 3).map((c) => c.actual)], [["О"], ["Б"]], "чуждото О на 2-ри остава; новото Б — на 3-ти");
+});
+
+// ── Д1 — „Официално на обект“ (Станислава т.2, 03.12.2026): работен график в обекта, официален — в official_store.
+const withOfficial = (r: MemRepo) => { r.staff.forEach((s) => { (s as Record<string, unknown>).official_store = null; }); return r; };
+const OFF = (id: string, v: unknown, store = "Кърджали") => ({ action: "staff_official", store, id, official_store: v });
+
+Deno.test("Д1 staff_official: admin / регионалният, едно дружество, различен обект; преди миграцията — 409", async () => {
+  const r = withOfficial(new MemRepo());
+  const [a] = kStaff(r);
+  const x = await call(r, U.admin, OFF(a, "Шумен"));
+  eq(x.status, 200, "admin, Кърджали → Шумен (едно дружество): " + JSON.stringify(x.body));
+  eq((r.staff.filter((s) => s.id === a)[0] as Record<string, unknown>).official_store, "Шумен", "записано");
+  eq(r.audits.some((e) => e.event === "grafik_staff_official"), true, "одит");
+  const rd = await call(r, U.admin, OFF(a, "Раднево"));
+  eq([rd.status, rd.body.reason], [400, "official_company"], "друго дружество — отказ");
+  eq((await call(r, U.admin, OFF(a, "Добрич"))).status, 400, "обект без дружество — отказ");
+  eq((await call(r, U.admin, OFF(a, "Кърджали"))).status, 400, "= работния — отказ");
+  eq((await call(r, U.admin, OFF(a, "Няма такъв"))).status, 400, "непознат обект — отказ");
+  eq((await call(r, U.admin, OFF(a, 5))).status, 400, "не е низ — отказ");
+  eq((await call(r, U.mgrK, OFF(a, "Шумен"))).status, 403, "ръководителят — не");
+  eq((await call(r, U.regSh, OFF(a, "Шумен"))).status, 403, "регионален на други обекти — не");
+  eq((await call(r, U.admin, OFF(a, "Шумен", "Шумен"))).status, 404, "човекът не е от подадения обект");
+  const y = await call(r, U.admin, OFF(a, ""));
+  eq([y.status, (r.staff.filter((s) => s.id === a)[0] as Record<string, unknown>).official_store], [200, null], "празно → null (същият обект)");
+  // регионален (admin с is_regional) на Шумен: Шумен → Кърджали
+  const [sh] = kStaff(r, "Шумен");
+  eq((await call(r, U.admReg, OFF(sh, "Кърджали", "Шумен"))).status, 200, "регионалният на работния обект — да");
+  // преди миграцията: колоната я няма в реда
+  const r0 = new MemRepo(); const [b] = kStaff(r0);
+  const z = await call(r0, U.admin, OFF(b, "Шумен"));
+  eq([z.status, z.body.reason], [409, "not_ready"], "без колоната — 409 not_ready");
+});
+
+Deno.test("Д1 staff_official: двата договора — заедно; „➕ Втори договор“ копира; преместването — само в същото дружество", async () => {
+  const r = withOfficial(new MemRepo());
+  const { a, b } = await paired(r);
+  const x = await call(r, U.admin, OFF(a, "Шумен"));
+  eq([x.status, x.body.pair_mate], [200, b], "двойката: " + JSON.stringify(x.body));
+  eq((r.staff.filter((s) => s.id === b)[0] as Record<string, unknown>).official_store, "Шумен", "и вторият договор");
+  // втори договор, създаден след това — копира official_store
+  const r2 = withOfficial(new MemRepo());
+  const [c] = kStaff(r2);
+  Object.assign(r2.staff.filter((s) => s.id === c)[0], { full_name: "Петър Петров", contract_title: "Работник склад", hours_per_day: 8, hired_on: "2026-01-10", position: "Склад", official_store: "Шумен" });
+  const s2 = await second(r2, U.mgrK, c);
+  eq([s2.status, ((s2.body.staff as Staff[])[1] as Record<string, unknown>).official_store], [200, "Шумен"], "„➕ Втори договор“ копира");
+  // staff_move
+  const move = async (to: string) => {
+    const m = withOfficial(new MemRepo());
+    m.admin.grafik_store_company.push({ id: nid(), store_name: "Добрич", company_id: C3, blank_name: "\"Темакс\" – Добрич", address: null, valid_from: null, valid_to: null });
+    const [p] = kStaff(m);
+    (m.staff.filter((s) => s.id === p)[0] as Record<string, unknown>).official_store = "Шумен";
+    const q = await call(m, U.admin, { action: "staff_move", id: p, to_store: to, date: "2026-12-01" });
+    return q.body.staff ? ((q.body.staff as Record<string, unknown>).official_store ?? null) : "ГРЕШКА " + JSON.stringify(q.body);
+  };
+  eq(await move("Добрич"), "Шумен", "Кърджали → Добрич (едно дружество с Шумен) — минава");
+  eq(await move("Шумен"), null, "новият обект е официалният — отпада");
+  eq(await move("Раднево"), null, "друго дружество — отпада");
+});
+
+// ── Д2 — load_month: elsewhere / guests / missing / choices.
+Deno.test("Д2 load_month: работният обект — elsewhere; официалният — само подаденото, иначе missing; choices — офисът", async () => {
+  const r = withOfficial(new MemRepo());
+  const [k1, k2] = kStaff(r);                       // двама от Кърджали; k1 — официално в Шумен
+  const p = r.staff.filter((s) => s.id === k1)[0] as Record<string, unknown>;
+  Object.assign(p, { official_store: "Шумен", full_name: "Иван Гостев" });
+  const lm = (u: User, store: string) => call(r, u, { action: "load_month", store, month: "2026-12" });
+  // работният обект
+  const a = await lm(U.admin, "Кърджали");
+  eq(a.body.official.elsewhere, { [k1]: "Шумен" }, "Кърджали: k1 е официално в Шумен");
+  eq(a.body.official.choices, ["Шумен"], "choices: само същото дружество (Раднево — друго, Добрич — без)");
+  eq((await lm(U.mgrK, "Кърджали")).body.official.choices, null, "ръководителят — без choices");
+  // официалният — Кърджали не е подаден
+  const s1 = await lm(U.admin, "Шумен");
+  eq([s1.body.official.guests, s1.body.official.missing], [[], [{ store: "Кърджали", staff_id: k1, name: "Иван Гостев" }]], "неподаден → missing");
+  // Кърджали подаден: снимката + промените на госта
+  const mo = await r.ensureMonth("Кърджали", "2026-12-01");
+  Object.assign(mo, { status: "submitted", submitted_by_name: "Управител К", snapshot: { rows: [{ staff_id: k1, codes: ["Д5/З"], official: 168, official_store: "Шумен" }, { staff_id: k2, codes: ["Д4/З"], official_store: null }] } });
+  r.changes.push({ id: nid(), month_id: mo.id, staff_id: k1, day: 3, planned_letter: "П", planned_code: null, actual: "Б", reason: "болен", trz_done: false },
+                 { id: nid(), month_id: mo.id, staff_id: k2, day: 3, planned_letter: "П", planned_code: null, actual: "Б", reason: "болен", trz_done: false });
+  const s2 = await lm(U.admin, "Шумен");
+  const g = s2.body.official.guests;
+  eq([g.length, g[0].store, g[0].status, g[0].rows.map((x: Record<string, unknown>) => x.staff_id), g[0].changes.map((c: ChangeRow) => c.staff_id)], [1, "Кърджали", "submitted", [k1], [k1]], "гостът — само неговият ред и промени");
+  eq(s2.body.official.missing, [], "подаден → няма missing");
+  // История: смяна ДНЕС не пипа подадения месец — Кърджали по снимката (elsewhere), Шумен — гостът остава
+  p.official_store = null;
+  eq((await lm(U.admin, "Шумен")).body.official.guests.length, 1, "подаден Кърджали: гостът — по снимката, не по живото");
+  eq((await lm(U.admin, "Кърджали")).body.official.elsewhere, { [k1]: "Шумен" }, "подаден Кърджали: elsewhere — по снимката");
+  p.official_store = "Шумен";
+  // ТРЗ вижда същото (Шумен подаден)
+  const sm = await r.ensureMonth("Шумен", "2026-12-01"); Object.assign(sm, { status: "submitted", snapshot: { rows: [] } });
+  eq((await lm(U.trz, "Шумен")).body.official.guests.length, 1, "ТРЗ — гостът от подадения Кърджали");
+  // върнат в чернова → пак missing
+  Object.assign(mo, { status: "draft" });
+  eq((await lm(U.admin, "Шумен")).body.official.missing.length, 1, "върнат → missing");
+  // снимка отпреди миграцията (без ключа) — няма гост, няма elsewhere
+  Object.assign(mo, { status: "submitted", snapshot: { rows: [{ staff_id: k1, codes: [] }, { staff_id: k2, codes: [] }] } });
+  eq([(await lm(U.admin, "Шумен")).body.official.guests.length, (await lm(U.admin, "Кърджали")).body.official.elsewhere], [0, {}], "стара снимка — без официален друг обект");
+  Object.assign(mo, { status: "draft" });
+  // напуснал преди месеца — не е гост
+  p.left_on = "2026-11-20";
+  eq((await lm(U.admin, "Шумен")).body.official.missing.length, 0, "напуснал преди месеца — не");
+  // преди миграцията — няма official
+  eq("official" in (await call(new MemRepo(), U.admin, { action: "load_month", store: "Шумен", month: "2026-12" })).body, false, "без колоната — без official");
+});
+
+Deno.test("Д submit: official_store се щампова в редовете на снимката от сървъра (не от браузъра); преди миграцията — без ключа", async () => {
+  const r = withOfficial(new MemRepo());
+  const ids = await filled(r);
+  (r.staff.filter((s) => s.id === ids[0])[0] as Record<string, unknown>).official_store = "Шумен";
+  const s = snap(ids);
+  (s.rows[1] as Record<string, unknown>).official_store = "Раднево";          // браузърът не решава
+  eq((await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: s })).status, 200, "подаден");
+  const rows = (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows;
+  eq([rows[0].official_store, rows[1].official_store], ["Шумен", null], "от живия персонал");
+  const r0 = new MemRepo(); const i0 = await filled(r0);
+  eq((await call(r0, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(i0) })).status, 200, "без колоната — подаден");
+  eq("official_store" in (r0.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[0], false, "без колоната — без ключа");
 });

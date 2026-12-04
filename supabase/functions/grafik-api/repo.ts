@@ -144,6 +144,15 @@ export function makeRepo(): Repo {
     async listStaff(store) {
       return ok<Staff[]>(await db.from("grafik_staff").select("*").eq("store_name", store).order("sort_order").order("short_name"));
     },
+    async listOfficialGuests(store) {
+      const r = await db.from("grafik_staff").select("*").eq("official_store", store);
+      if (r.error && r.error.code === "42703") return null;          // колоната я няма — преди миграцията
+      return ok<Staff[]>(r);
+    },
+    async filedMonths(stores, month) {
+      return ok<{ id: string; store_name: string; status: string; submitted_by_name: string | null; rows: unknown }[]>(await db.from("grafik_months")
+        .select("id,store_name,status,submitted_by_name,rows:snapshot->rows").eq("month", month).in("store_name", stores).in("status", ["submitted", "approved"]));
+    },
     async staffDates(stores) {
       let q = db.from("grafik_staff").select("id,store_name,hired_on,left_on,maternity_from,maternity_to,not_in_store_hours");
       if (stores) q = q.in("store_name", stores.length ? stores : ["—"]);
