@@ -1007,13 +1007,18 @@ function batchUpsertCatalog(rows,onProgress,onDone){
    · цена = Сума / Ценова единица;
    · запис през rpc/catalog_set_sale_prices — САМО UPDATE на ценовите колони
      на съществуващ sap_code; непознат материал НЕ се създава, брои се;
-   · порции по VKP_BATCH, последователно, с прогрес; паднала порция → червено
-     и брой незаписани, не „готово“.
+   · порции по VKP_BATCH, последователно, с прогрес; паднала порция се праща
+     пак — до VKP_TRIES опита общо, с пауза VKP_RETRY_MS (04.12.2026, сесия
+     vkp2-porcii-timeout: statement timeout 3s на anon); едва тогава → червено
+     и брой незаписани, не „готово“. Повторът е безопасен: функцията само
+     обновява по sap_code със същия p_uploaded_at.
    Нищо в портала още не показва цените (Минуси — следваща сесия). */
 var VKP_COLS = { mat: 'Материал', sum: 'Сума', per: 'Ценова единица', unit: 'Единица на условие',
   from: 'Валиден от', to: 'Валидна до', kind: 'Вид условие' };
 var VKP_KIND = 'VKP0';
-var VKP_BATCH = 2000;
+var VKP_BATCH = 500;
+var VKP_TRIES = 3;
+var VKP_RETRY_MS = 1500;
 var vkpBusy = false;
 var vkpStat = null;          /* { at: ISO, n: брой от последното качване } | null */
 var vkpLastReport = null;
@@ -1137,12 +1142,24 @@ function vkpImportAoa(aoa, fileName, parseMs){
   var at = new Date().toISOString(), i = 0, tw = Date.now();
   vkpBusy = true;
   var btn = document.getElementById('vkp-btn'); if(btn) btn.disabled = true;
-  function step(){
+  function paint(tryNo){
     if(prog) prog.textContent = '⏳ Цени: ' + Math.min(i, p.rows.length) + ' / ' + p.rows.length +
+      (tryNo > 1 ? ' (повторен опит ' + tryNo + '/' + VKP_TRIES + ')' : '') +
       (rep.failedBatches ? ' (' + rep.failedBatches + ' порции с грешка)' : '') + '...';
+  }
+  function attempt(batch, tryNo){
+    paint(tryNo);
+    return vkpPostBatch(batch, at).then(function(res){
+      if(res.ok || tryNo >= VKP_TRIES) return res;
+      console.warn('VKP2: порция ' + i + '–' + (i + batch.length) + ', опит ' + tryNo + ' падна: ' + res.error);
+      return new Promise(function(ok){ setTimeout(ok, VKP_RETRY_MS); }).then(function(){ return attempt(batch, tryNo + 1); });
+    });
+  }
+  function step(){
+    paint(1);
     if(i >= p.rows.length) return Promise.resolve();
     var batch = p.rows.slice(i, i + VKP_BATCH);
-    return vkpPostBatch(batch, at).then(function(res){
+    return attempt(batch, 1).then(function(res){
       if(res.ok){
         rep.updated += res.updated;
         rep.unknown += res.unknown.length;

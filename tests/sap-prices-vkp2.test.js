@@ -22,6 +22,25 @@
      P4 цена = Сума (без делене на Ценова единица)       → пада
      P5 паднала порция се брои като успех                → пада
      P6 липсваща колона не спира импорта                  → пада
+
+   04.12.2026, сесия vkp2-porcii-timeout — порциите са по 500 (бяха 2000) и
+   паднала порция се праща пак: до VKP_TRIES = 3 опита общо, пауза
+   VKP_RETRY_MS = 1500 мс (в теста паузата е 0 — VKP_RETRY_MS се подменя, за да
+   не се чака). Съзнателно сменено очакване в т.3: при една ВИНАГИ падаща
+   порция заявките вече не са 3, а 5 (1 + 3 опита на втората + 1) — старото
+   „трите порции са опитани“ (db.rpc === 3) значеше „без повторен опит“.
+   Ново: т.3б (пада веднъж → минава на втория опит, „Готово“, цените записани
+   веднъж), прогресът „повторен опит 2/3“ и „3/3“, т.5 (1200 реда при
+   подразбиране → 3 заявки 500/500/200), стойностите по подразбиране.
+
+   Мутационна проверка (04.12.2026) — всеки вариант пуснат и паднал:
+     M1 без повторен опит (VKP_TRIES не се гледа, 1 опит)  → пада
+     M2 опитите не спират на третия (4 опита)              → пада
+     M3 паднала порция (след 3 опита) се брои за записана  → пада
+     M4 VKP_BATCH остава 2000                               → пада
+     M5 без „повторен опит N/3“ в прогреса                  → пада
+   Не се хваща: самата пауза от 1500 мс (в теста е 0; проверява се само
+   стойността на VKP_RETRY_MS) — дали setTimeout наистина чака, не е заковано.
    Пускане:  node tests/sap-prices-vkp2.test.js .
 */
 'use strict';
@@ -87,10 +106,13 @@ function install(h, db) {
     };
     if (/\/rpc\/catalog_set_sale_prices/.test(u)) {
       db.rpc++;
-      if (db.failCall && db.rpc === db.failCall) return resp(500, { message: 'порция падна' });
+      const pe = h.doc.getElementById('vkp-progress');
+      db.progAt.push(pe ? pe.textContent : '');
       const rows = body.p_rows || [];
+      db.sizes.push(rows.length);
+      if (db.failCalls.indexOf(db.rpc) >= 0) return resp(500, { message: 'порция падна (заявка ' + db.rpc + ')' });
       const known = rows.filter(r => CATALOG.indexOf(r.sap_code) >= 0);
-      known.forEach(r => { db.prices[r.sap_code] = r; });
+      known.forEach(r => { db.prices[r.sap_code] = r; db.writes[r.sap_code] = (db.writes[r.sap_code] || 0) + 1; });
       return resp(200, { updated: known.length, unknown: rows.filter(r => CATALOG.indexOf(r.sap_code) < 0).map(r => r.sap_code) });
     }
     if (/\/product_catalog/.test(u)) {
@@ -107,9 +129,10 @@ function env(user, o) {
   const h = boot({ modules: ['admin.js'], user, data: {} });
   h.w.eval(XLSX_SRC);
   h.w.today = () => TODAY;
-  const db = { log: [], rpc: 0, prices: {}, failCall: o.failCall || 0, statAt: o.statAt || null };
+  const db = { log: [], rpc: 0, prices: {}, writes: {}, sizes: [], progAt: [], failCalls: o.failCalls || [], statAt: o.statAt || null };
   install(h, db);
   if (o.batch) h.w.VKP_BATCH = o.batch;
+  h.w.VKP_RETRY_MS = 0;   /* паузата между опитите — без чакане в теста */
   return { h, db };
 }
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -174,15 +197,55 @@ const catWrites = db => db.log.filter(x => /\/product_catalog/.test(x.u) && x.m 
 
   section('3. Паднала порция → червено и брой незаписани');
   {
-    const { h, db } = env(ADMIN, { batch: 3, failCall: 2 });
+    /* втората порция пада и на трите опита: заявки 2, 3, 4 */
+    const { h, db } = env(ADMIN, { batch: 3, failCalls: [2, 3, 4] });
     h.w.loadCatalogAdmin(); await settle(h);
     await upload(h, xlsxBuf(HEAD, ROWS));
-    ok('трите порции са опитани', db.rpc === 3, db.rpc);
+    ok('заявките са точно 5: 1 + 3 опита на втората + 1 (беше 3 — без повторен опит)', db.rpc === 5, db.rpc);
+    ok('размери на заявките 3,3,3,3,1', db.sizes.join(',') === '3,3,3,3,1', db.sizes.join(','));
+    ok('прогресът при втория опит: „повторен опит 2/3“', /повторен опит 2\/3/.test(db.progAt[2] || ''), db.progAt[2]);
+    ok('прогресът при третия опит: „повторен опит 3/3“', /повторен опит 3\/3/.test(db.progAt[3] || ''), db.progAt[3]);
+    ok('първият опит — без „повторен опит“', !/повторен/.test(db.progAt[0] + db.progAt[1]), db.progAt[1]);
+    ok('първа и трета порция са записани (10001, 10002, 10005 / 10009)', !!(db.prices['10001'] && db.prices['10002'] && db.prices['10005'] && db.prices['10009']), Object.keys(db.prices).join(','));
+    ok('редовете от падналата порция НЕ са записани (10007, 10008)', !db.prices['10007'] && !db.prices['10008'], Object.keys(db.prices).join(','));
+    ok('в отчета — грешката от последния опит (заявка 4)', /порция падна \(заявка 4\)/.test(txt(h, 'vkp-r-errors') || ''), txt(h, 'vkp-r-errors'));
     ok('червено „Незаписани 3 цени (1 порции с грешка)“', (txt(h, 'vkp-error') || '').indexOf('Незаписани 3 цени (1 порции с грешка)') >= 0, txt(h, 'vkp-error'));
     ok('НЕ „Готово“', !h.doc.getElementById('vkp-done'));
-    ok('в отчета грешките са червени и с текста', /3 незаписани \(порция падна\)/.test(txt(h, 'vkp-r-errors') || '') && /dc2626/.test(h.doc.getElementById('vkp-r-errors').getAttribute('style') || ''), txt(h, 'vkp-r-errors'));
+    ok('в отчета грешките са червени и с текста', /3 незаписани \(порция падна/.test(txt(h, 'vkp-r-errors') || '') && /dc2626/.test(h.doc.getElementById('vkp-r-errors').getAttribute('style') || ''), txt(h, 'vkp-r-errors'));
     ok('обновени — само от минаналите порции (4 от познатите)', txt(h, 'vkp-r-updated') === 'Обновени цени: 4', txt(h, 'vkp-r-updated'));
     ok('червен тоаст', h.calls.toast.some(t => /частично/.test(t)));
+    h.close();
+  }
+
+  section('3б. Порция пада веднъж → минава на втория опит');
+  {
+    const { h, db } = env(ADMIN, { batch: 3, failCalls: [2] });
+    h.w.loadCatalogAdmin(); await settle(h);
+    await upload(h, xlsxBuf(HEAD, ROWS));
+    ok('заявките са точно 4: 1 + 2 опита на втората + 1', db.rpc === 4, db.rpc);
+    ok('прогресът при втория опит: „повторен опит 2/3“', /повторен опит 2\/3/.test(db.progAt[2] || ''), db.progAt[2]);
+    ok('„✅ Готово — обновени 6 цени.“, без червено', txt(h, 'vkp-done') === '✅ Готово — обновени 6 цени.' && !h.doc.getElementById('vkp-error'), txt(h, 'vkp-done'));
+    ok('0 незаписани — „Грешки: 0“', txt(h, 'vkp-r-errors') === 'Грешки: 0', txt(h, 'vkp-r-errors'));
+    ok('всяка цена е записана точно веднъж', Object.keys(db.writes).length === 6 && Object.values(db.writes).every(n => n === 1), JSON.stringify(db.writes));
+    ok('опитите носят едно и също p_uploaded_at', new Set(db.log.filter(x => /rpc\/catalog_set_sale_prices/.test(x.u)).map(x => x.body.p_uploaded_at)).size === 1);
+    ok('без червен тоаст', !h.calls.toast.some(t => /частично/.test(t)));
+    h.close();
+  }
+
+  section('5. По подразбиране: порция 500, 3 опита, пауза 1500 мс; 1200 реда → 500/500/200');
+  {
+    const h0 = boot({ modules: ['admin.js'], user: ADMIN, data: {} });
+    ok('VKP_BATCH = 500, VKP_TRIES = 3, VKP_RETRY_MS = 1500', h0.w.VKP_BATCH === 500 && h0.w.VKP_TRIES === 3 && h0.w.VKP_RETRY_MS === 1500,
+      [h0.w.VKP_BATCH, h0.w.VKP_TRIES, h0.w.VKP_RETRY_MS].join(','));
+    h0.close();
+    const { h, db } = env(ADMIN);
+    const many = [];
+    for (let k = 0; k < 1200; k++) many.push(row(String(200000 + k), 'VKP0', 1, 1, 'ST', '01.01.2026', '31.12.9999'));   /* текст: Date от Node не е Date на прозореца */
+    const r = await h.w.vkpImportAoa([HEAD].concat(many), 'много.xlsx');
+    ok('1200 реда → точно 3 заявки', db.rpc === 3, db.rpc);
+    ok('размери 500 / 500 / 200', db.sizes.join(',') === '500,500,200', db.sizes.join(','));
+    ok('отчетът: 0 незаписани, 1200 непознати', r && r.failedRows === 0 && r.unknown === 1200, r && JSON.stringify({ f: r.failedRows, u: r.unknown }));
+    await settle(h);
     h.close();
   }
 
