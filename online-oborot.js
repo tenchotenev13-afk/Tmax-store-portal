@@ -14,14 +14,23 @@
 
    Проверката на числата е oorValidate — копие ТЕКСТ В ТЕКСТ в
    supabase/functions/online-oborot-api/rule.js (tests/online-oborot-rule-sync.test.js).
-   Етап 2 (писмото с вечерния оборот, сравнение по месеци) — не е тук. */
+   Етап 2 (писмото с вечерния оборот, сравнение по месеци) — не е тук.
+
+   1б (04.12.2026, решение на Тенчо след проверка на живо): в таба е САМО
+   формата за деня — без списък, сборове, филтър и Excel; историята не се
+   показва никъде тук (данните остават в базата за етап 2). Поправка: смяна на
+   датата → list {from: ден, to: ден}; има запис → полетата се попълват,
+   бутонът е „💾 Поправи“ и праща edit (валутата на реда се пази — edit не я
+   пипа, 2025 е в лева); няма → празна форма и save. */
 
 var OOR_COUNTS = [['invoices','бр. фактури'],['ki_returns_cod','бр. КИ/върнати пратки НП'],['refused_cod','бр. отказани поръчки НП'],
   ['unconfirmed','бр. непотвърдени'],['complaints','бр. постъпили рекламации']];
-var OOR_MONTHS = ['Януари','Февруари','Март','Април','Май','Юни','Юли','Август','Септември','Октомври','Ноември','Декември'];
 var OOR_DOW = ['Нд','Пн','Вт','Ср','Чт','Пт','Сб'];
 var oorOk = false, oorMe = null, oorMeSeq = 0;
-var oorRows = [], oorYear = 0, oorMonth = '', oorEditId = null, oorListSeq = 0, oorBusy = false;
+/* oorDate — денят във формата; oorDay — записът за него (null = няма);
+   oorDayState: 'loading' / 'ok' / 'err' (докато не е 'ok', бутонът е заключен —
+   иначе save на вече записан ден би дал 409). */
+var oorDate = '', oorDay = null, oorDayState = 'loading', oorDayErr = '', oorDaySeq = 0, oorBusy = false;
 
 function oorValidate(f){
   /* Оборотът — едно число (EUR), може да е празен (ден без фактуриране);
@@ -87,7 +96,7 @@ function oorSyncButton(){
 }
 function oorLoadAccess(){
   var seq = ++oorMeSeq;
-  oorOk = false; oorMe = null; oorRows = []; oorEditId = null;
+  oorOk = false; oorMe = null; oorDate = ''; oorDay = null; oorDayState = 'loading'; oorDaySeq++;
   oorSyncButton();
   return oorApi('me', {}).then(function(res){
     if(seq !== oorMeSeq) return oorOk;
@@ -102,13 +111,6 @@ function oorToday(){ return (oorMe && oorMe.today) || today(); }
 function oorFmtDate(iso){ var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : '—'; }
 function oorDow(iso){ var d = new Date(String(iso) + 'T00:00:00Z'); return isNaN(d.getTime()) ? '' : OOR_DOW[d.getUTCDay()]; }
 function oorCur(c){ return c === 'BGN' ? 'лв.' : '€'; }
-function oorMoney(n){
-  if(n === null || n === undefined || n === '') return '—';
-  var x = Number(n); if(!isFinite(x)) return '—';
-  var s = x.toFixed(2).split('.'); s[0] = s[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-  return s[0] + ',' + s[1];
-}
-function oorNum(n){ return (n === null || n === undefined || n === '') ? '—' : String(n); }
 /* Поле от формата → число / null / NaN (празно = null; запетая = десетична точка). */
 function oorParse(v){
   var s = String(v === undefined || v === null ? '' : v).replace(/[\s ]/g, '').replace(',', '.');
@@ -128,9 +130,8 @@ function loadOnlineOborot(){
     });
     return;
   }
-  if(!oorYear) oorYear = Number(oorToday().slice(0, 4));
-  oorRender();
-  oorLoadList();
+  if(!oorDate) oorDate = oorToday();
+  oorLoadDay();
 }
 
 function oorRender(){
@@ -140,28 +141,27 @@ function oorRender(){
     '#mod-online-oborot .oor-card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:12px;}' +
     '#mod-online-oborot .oor-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;}' +
     '#mod-online-oborot label{display:block;font-size:11.5px;color:#475569;font-weight:600;margin-bottom:3px;}' +
-    '#mod-online-oborot input,#mod-online-oborot select,#mod-online-oborot textarea{width:100%;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:7px;padding:8px;font-size:14px;font-family:inherit;}' +
+    '#mod-online-oborot input,#mod-online-oborot textarea{width:100%;box-sizing:border-box;border:1.5px solid #e2e8f0;border-radius:7px;padding:8px;font-size:14px;font-family:inherit;}' +
     '#mod-online-oborot .oor-btn{border:none;background:#2563eb;color:#fff;border-radius:8px;padding:9px 16px;font-size:13px;font-weight:600;cursor:pointer;}' +
-    '#mod-online-oborot .oor-btn2{border:1px solid #e2e8f0;background:#f8fafc;color:#334155;border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;}' +
-    '#mod-online-oborot .oor-tbl{width:100%;border-collapse:collapse;font-size:12.5px;}' +
-    '#mod-online-oborot .oor-tbl th{background:#f1f5f9;text-align:left;padding:6px;white-space:normal;font-size:11px;}' +
-    '#mod-online-oborot .oor-tbl td{padding:6px;border-bottom:1px solid #f1f5f9;}' +
-    '#mod-online-oborot .oor-tbl td.n{text-align:right;white-space:nowrap;}' +
-    '#mod-online-oborot .oor-cards{display:none;}' +
-    '#mod-online-oborot .oor-c{border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin-bottom:8px;font-size:13px;}' +
-    '@media (max-width:700px){#mod-online-oborot .oor-tblwrap{display:none;}#mod-online-oborot .oor-cards{display:block;}' +
-    '#mod-online-oborot .oor-grid{grid-template-columns:1fr 1fr;}#mod-online-oborot input{font-size:16px;}}' +
+    '#mod-online-oborot .oor-btn:disabled{background:#94a3b8;cursor:default;}' +
+    '#mod-online-oborot .oor-btn2{border:1px solid #e2e8f0;background:#f8fafc;color:#334155;border-radius:8px;padding:4px 10px;font-size:12px;cursor:pointer;}' +
+    '@media (max-width:700px){#mod-online-oborot .oor-grid{grid-template-columns:1fr 1fr;}#mod-online-oborot input{font-size:16px;}}' +
     '</style>';
 
-  var editing = oorEditId ? oorRows.filter(function(r){ return r.id === oorEditId; })[0] : null;
-  if(oorEditId && !editing) oorEditId = null;
-  var v = editing || {};
-  var cur = editing ? editing.currency : 'EUR';
+  var day = oorDayState === 'ok' ? oorDay : null;
+  var v = day || {};
+  var cur = day ? day.currency : 'EUR';
+  var title = (day ? '✏️ Поправка — ' : '➕ Оборот за ') + oorFmtDate(oorDate) + (oorDate ? ' (' + oorDow(oorDate) + ')' : '');
+  var status = '';
+  if(oorDayState === 'loading') status = '<span style="color:#64748b;">Проверка дали денят е записан…</span>';
+  else if(oorDayState === 'err') status = '<span style="color:#dc2626;">' + esc(oorDayErr) + '</span>' +
+    (oorDate ? ' <button class="oor-btn2" id="oor-retry" onclick="oorLoadDay()">🔁 Опитай пак</button>' : '');
+  else if(day) status = 'Записано за ' + oorFmtDate(day.date) + ' · от ' + esc(day.updated_by || day.created_by || '—');
+
   var form = '<div class="oor-card" id="oor-form">' +
-    '<div style="font-size:15px;font-weight:700;margin-bottom:10px;">' +
-      (editing ? '✏️ Редакция — ' + oorFmtDate(editing.date) + ' (' + oorDow(editing.date) + ')' : '➕ Оборот за деня') + '</div>' +
+    '<div style="font-size:15px;font-weight:700;margin-bottom:10px;" id="oor-title">' + title + '</div>' +
     '<div class="oor-grid">' +
-      '<div><label for="oor-date">Дата</label><input id="oor-date" type="date" max="' + escAttrVal(oorToday()) + '" value="' + escAttrVal(editing ? editing.date : oorToday()) + '"' + (editing ? ' disabled' : '') + '></div>' +
+      '<div><label for="oor-date">Дата</label><input id="oor-date" type="date" max="' + escAttrVal(oorToday()) + '" value="' + escAttrVal(oorDate) + '" onchange="oorSetDate(this.value)"></div>' +
       '<div><label for="oor-turnover">Оборот (' + oorCur(cur) + ')</label><input id="oor-turnover" type="text" inputmode="decimal" autocomplete="off" placeholder="празно = без фактуриране" value="' +
         escAttrVal(v.turnover) + '"></div>' +
       OOR_COUNTS.map(function(c){
@@ -172,93 +172,41 @@ function oorRender(){
     '<div style="margin-top:10px;"><label for="oor-note">Бележка</label><textarea id="oor-note" rows="2" maxlength="1000">' + (v.note ? esc(v.note) : '') + '</textarea></div>' +
     '<div id="oor-err" style="display:none;color:#dc2626;font-size:12.5px;margin-top:8px;"></div>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap;">' +
-      (editing ? '<button class="oor-btn2" onclick="oorCancelEdit()">Откажи</button>' : '') +
-      '<button class="oor-btn" id="oor-save" onclick="oorSubmit()">' + (editing ? '💾 Запази промяната' : '💾 Запази') + '</button>' +
+      '<button class="oor-btn" id="oor-save" onclick="oorSubmit()"' + (oorDayState !== 'ok' || oorBusy ? ' disabled' : '') + '>' + (day ? '💾 Поправи' : '💾 Запази') + '</button>' +
     '</div>' +
-    (editing && editing.currency === 'BGN' ? '<div style="font-size:11.5px;color:#92400e;margin-top:6px;">Редът е от 2025 г. — оборотът е в лева.</div>' : '') +
-  '</div>';
-
-  var years = [], y0 = 2025, y1 = Number(oorToday().slice(0, 4));
-  for(var y = y1; y >= y0; y--) years.push(y);
-  var filt = '<div class="oor-card" style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">' +
-    '<div style="min-width:110px;"><label for="oor-year">Година</label><select id="oor-year" onchange="oorSetYear(this.value)">' +
-      years.map(function(y){ return '<option value="' + y + '"' + (y === oorYear ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></div>' +
-    '<div style="min-width:140px;"><label for="oor-month">Месец</label><select id="oor-month" onchange="oorSetMonth(this.value)">' +
-      '<option value="">Всички</option>' +
-      OOR_MONTHS.map(function(m, i){ var k = (i < 9 ? '0' : '') + (i + 1); return '<option value="' + k + '"' + (k === oorMonth ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></div>' +
-    '<button class="oor-btn2" id="oor-xlsx" onclick="oorExport()">📥 Excel</button>' +
+    '<div id="oor-saved" style="font-size:12px;color:#475569;margin-top:8px;' + (status ? '' : 'display:none;') + '">' + status + '</div>' +
+    (day && day.currency === 'BGN' ? '<div style="font-size:11.5px;color:#92400e;margin-top:6px;">Денят е от 2025 г. — оборотът е в лева.</div>' : '') +
   '</div>';
 
   el.innerHTML = css +
     '<div class="pg-title">🛒 Онлайн магазин</div>' +
-    '<div class="pg-sub">Оборот и бройки по дни (без събота и неделя). Вижда се само от администраторите и групата „Онлайн магазин“.</div>' +
-    form + filt + '<div id="oor-list" class="oor-card"><div style="color:#64748b;">Зареждане…</div></div>';
-  oorRenderList();
+    '<div class="pg-sub">Вижда се само от администраторите и групата „Онлайн магазин“.</div>' +
+    form;
 }
 
-function oorVisible(){
-  return oorRows.filter(function(r){ return !oorMonth || String(r.date).slice(5, 7) === oorMonth; });
-}
-
-function oorRenderList(){
-  var box = document.getElementById('oor-list');
-  if(!box) return;
-  var rows = oorVisible();
-  if(!rows.length){ box.innerHTML = '<div style="color:#64748b;">Няма въведени дни за избрания период.</div>'; return; }
-  var sum = { EUR: 0, BGN: 0 }, has = { EUR: false, BGN: false }, cnt = {};
-  OOR_COUNTS.forEach(function(c){ cnt[c[0]] = 0; });
-  rows.forEach(function(r){
-    var c = r.currency === 'BGN' ? 'BGN' : 'EUR';
-    if(r.turnover !== null && r.turnover !== undefined){ sum[c] += Number(r.turnover) || 0; has[c] = true; }
-    OOR_COUNTS.forEach(function(k){ cnt[k[0]] += Number(r[k[0]]) || 0; });
-  });
-  var total = (has.EUR ? oorMoney(sum.EUR) + ' €' : '') + (has.EUR && has.BGN ? ' · ' : '') + (has.BGN ? oorMoney(sum.BGN) + ' лв.' : '') || '—';
-  var head = '<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;margin-bottom:10px;" id="oor-sum">' +
-    '<span><b>' + rows.length + '</b> дни</span><span>Оборот: <b>' + total + '</b></span>' +
-    OOR_COUNTS.map(function(c){ return '<span>' + c[1] + ': <b>' + cnt[c[0]] + '</b></span>'; }).join('') + '</div>';
-  var tbl = '<div class="oor-tblwrap" style="overflow-x:auto;"><table class="oor-tbl"><thead><tr><th>Дата</th><th>Оборот</th>' +
-    OOR_COUNTS.map(function(c){ return '<th>' + c[1] + '</th>'; }).join('') + '<th>Бележка</th><th></th></tr></thead><tbody>' +
-    rows.map(function(r){
-      return '<tr data-date="' + escAttr(r.date) + '"><td style="white-space:nowrap;">' + oorFmtDate(r.date) + ' <span style="color:#94a3b8;">' + oorDow(r.date) + '</span></td>' +
-        '<td class="n">' + oorMoney(r.turnover) + (r.turnover === null || r.turnover === undefined ? '' : ' ' + oorCur(r.currency)) + '</td>' +
-        OOR_COUNTS.map(function(c){ return '<td class="n">' + oorNum(r[c[0]]) + '</td>'; }).join('') +
-        '<td>' + (r.note ? esc(r.note) : '') + '</td>' +
-        '<td><button class="oor-btn2 oor-edit" style="padding:3px 8px;" title="Редактирай" onclick="oorStartEdit(\'' + escAttr(r.id) + '\')">✏️</button></td></tr>';
-    }).join('') + '</tbody></table></div>';
-  var cards = '<div class="oor-cards">' + rows.map(function(r){
-    return '<div class="oor-c" data-date="' + escAttr(r.date) + '"><div style="display:flex;justify-content:space-between;align-items:center;">' +
-      '<b>' + oorFmtDate(r.date) + ' · ' + oorDow(r.date) + '</b>' +
-      '<button class="oor-btn2 oor-edit" style="padding:3px 8px;" onclick="oorStartEdit(\'' + escAttr(r.id) + '\')">✏️</button></div>' +
-      '<div style="font-size:15px;margin:4px 0;">' + oorMoney(r.turnover) + (r.turnover === null || r.turnover === undefined ? '' : ' ' + oorCur(r.currency)) + '</div>' +
-      '<div style="color:#475569;font-size:12px;">' + OOR_COUNTS.map(function(c){ return c[1] + ': <b>' + oorNum(r[c[0]]) + '</b>'; }).join(' · ') + '</div>' +
-      (r.note ? '<div style="color:#64748b;font-size:12px;margin-top:4px;">' + esc(r.note) + '</div>' : '') + '</div>';
-  }).join('') + '</div>';
-  box.innerHTML = head + tbl + cards;
-}
-
-function oorLoadList(){
-  var seq = ++oorListSeq, y = oorYear;
-  return oorApi('list', { from: y + '-01-01', to: y + '-12-31' }).then(function(res){
-    if(seq !== oorListSeq) return;
+/* Записът за деня във формата — list {from: ден, to: ден}. Последният отговор
+   печели (oorDaySeq): бърза смяна на датата не попълва формата със стар ден. */
+function oorLoadDay(){
+  var d = oorDate, seq = ++oorDaySeq;
+  oorDay = null;
+  if(!d){ oorDayState = 'err'; oorDayErr = 'Избери дата.'; oorRender(); return Promise.resolve(); }
+  oorDayState = 'loading'; oorDayErr = '';
+  oorRender();
+  return oorApi('list', { from: d, to: d }).then(function(res){
+    if(seq !== oorDaySeq) return;
     if(!res.ok){
-      var box = document.getElementById('oor-list');
-      if(box) box.innerHTML = '<div style="color:#dc2626;">Грешка при зареждане: ' + esc(res.data.message || ('HTTP ' + res.status)) + '</div>';
+      oorDayState = 'err';
+      oorDayErr = 'Грешка при проверката на деня: ' + ((res.data && res.data.message) || ('HTTP ' + res.status));
+      oorRender();
       return;
     }
-    oorRows = Array.isArray(res.data.rows) ? res.data.rows : [];
-    oorRenderList();
+    var rows = Array.isArray(res.data.rows) ? res.data.rows : [];
+    oorDay = rows.filter(function(r){ return r && r.date === d; })[0] || null;
+    oorDayState = 'ok';
+    oorRender();
   });
 }
-function oorSetYear(v){ oorYear = Number(v) || oorYear; oorRows = []; oorRenderList(); oorLoadList(); }
-function oorSetMonth(v){ oorMonth = v || ''; oorRenderList(); }
-
-function oorStartEdit(id){
-  oorEditId = id;
-  oorRender();
-  var f = document.getElementById('oor-form');
-  if(f && f.scrollIntoView) try{ f.scrollIntoView({ behavior: 'smooth', block: 'start' }); }catch(e){}
-}
-function oorCancelEdit(){ oorEditId = null; oorRender(); }
+function oorSetDate(v){ oorDate = v || ''; return oorLoadDay(); }
 
 function oorShowErr(msg){
   var e = document.getElementById('oor-err');
@@ -280,57 +228,40 @@ function oorReadForm(){
   return f;
 }
 
+/* Записан ден → edit {id, fields} (date и currency не се пращат — сървърът ги
+   пази); незаписан → save {date, fields}. */
 function oorSubmit(){
-  if(oorBusy) return;
+  if(oorBusy || oorDayState !== 'ok') return;
   oorShowErr('');
   var f = oorReadForm();
   if(!f) return;
-  var editing = !!oorEditId, payload;
-  if(editing) payload = { id: oorEditId, fields: f };
-  else {
-    var d = (document.getElementById('oor-date') || {}).value || '';
-    if(!d){ oorShowErr('Избери дата.'); return; }
-    payload = { date: d, fields: f };
-  }
+  var d = oorDate, editing = !!oorDay, payload;
+  if(!d){ oorShowErr('Избери дата.'); return; }
+  payload = editing ? { id: oorDay.id, fields: f } : { date: d, fields: f };
   oorBusy = true;
   var btn = document.getElementById('oor-save'); if(btn) btn.disabled = true;
   return oorApi(editing ? 'edit' : 'save', payload).then(function(res){
     oorBusy = false;
-    var b2 = document.getElementById('oor-save'); if(b2) b2.disabled = false;
+    var stale = oorDate !== d;   /* датата е сменена, докато заявката е вървяла */
+    var b2 = document.getElementById('oor-save'); if(b2 && !stale && oorDayState === 'ok') b2.disabled = false;
     if(!res.ok){
+      if(!stale && !editing && res.data && res.data.reason === 'conflict'){
+        /* Някой друг е записал деня междувременно — показваме неговия запис. */
+        var msg = 'За ' + oorFmtDate(d) + ' вече има запис — показан е; провери числата и натисни „Поправи“.';
+        toast(msg, '#dc2626');
+        return oorLoadDay().then(function(){ if(oorDate === d) oorShowErr(msg); });
+      }
       var m = (res.data && res.data.message) || ('Грешка ' + res.status);
-      oorShowErr(m); toast(m, '#dc2626');
+      if(!stale) oorShowErr(m);
+      toast(m, '#dc2626');
       return;
     }
     var row = res.data.row || {};
-    toast(editing ? '✅ Промяната е записана' : '✅ Оборотът за ' + oorFmtDate(row.date) + ' е записан');
-    oorEditId = null;
-    if(row.date) oorYear = Number(String(row.date).slice(0, 4)) || oorYear;
+    toast(editing ? '✅ Поправката за ' + oorFmtDate(d) + ' е записана' : '✅ Оборотът за ' + oorFmtDate(row.date || d) + ' е записан');
+    if(stale) return;
+    oorDaySeq++;               /* отговор на по-стар list за същия ден не бива да го презапише */
+    oorDay = row.id ? row : null; oorDayState = row.id ? 'ok' : oorDayState;
+    if(!row.id) return oorLoadDay();
     oorRender();
-    return oorLoadList();
   });
-}
-
-/* SheetJS — зарежда се само при бутона (като mnWithXlsx в minusi.js). */
-function oorWithXlsx(cb){
-  if(window.XLSX){ cb(); return; }
-  var sc = document.createElement('script');
-  sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-  sc.onload = cb;
-  sc.onerror = function(){ toast('Грешка при зареждане на SheetJS', '#dc2626'); };
-  document.head.appendChild(sc);
-}
-function oorExport(){ oorWithXlsx(oorExportNow); }
-function oorExportNow(){
-  var rows = oorVisible().slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
-  if(!rows.length){ toast('Няма редове за износ', '#dc2626'); return; }
-  var aoa = [['Дата', 'Ден', 'Валута', 'Оборот'].concat(OOR_COUNTS.map(function(c){ return c[1]; })).concat(['Бележка', 'Въвел', 'Редактирал', 'Редактирано'])];
-  rows.forEach(function(r){
-    aoa.push([oorFmtDate(r.date), oorDow(r.date), r.currency || 'EUR', r.turnover === null || r.turnover === undefined ? '' : Number(r.turnover)]
-      .concat(OOR_COUNTS.map(function(c){ return r[c[0]] === null || r[c[0]] === undefined ? '' : Number(r[c[0]]); }))
-      .concat([r.note || '', r.created_by || '', r.updated_by || '', r.updated_at ? String(r.updated_at).slice(0, 16).replace('T', ' ') : '']));
-  });
-  var wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Онлайн магазин');
-  XLSX.writeFile(wb, 'online-oborot-' + oorYear + (oorMonth ? '-' + oorMonth : '') + '.xlsx');
 }
