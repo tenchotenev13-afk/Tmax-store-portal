@@ -159,6 +159,7 @@ const TESTS = [
   'razliki-co-findings.test.js',
   'razliki-id-nomer.test.js',
   'razliki-chete-se-kato.test.js',
+  'razliki-pa-mnogo-kodove.test.js',
   'razliki-vhodyashta-palet.test.js',
   'bulletin-problem-articles.test.js',
   'diff-report-no-document.test.js',

@@ -1,0 +1,8 @@
+# 06.12 — razliki-pa-mnogo-kodove
+
+- Повод: писмо на Миглена Павлова 04.12 — минус 65479 в Минуси Козлодуй без „🏷️ Проблемен артикул“, въпреки активния запис 93601. `sdPaMatch` сравняваше кода ТОЧНО с целия `problem_articles.reads_as_code`; при 93601 и 102210 полето е свободен текст с код(ове) вътре. В базата 06.12: 29 активни с reads_as_code — 27 само код (24 × 5 цифри, 3 × 6), 2 свободен текст.
+- stock-differences.js: нова `sdPaReadsCodes(text)` — уникалните числа от 5 до 7 цифри, които не са част от по-дълго число (`/(^|\D)(\d{5,7})(?!\d)/g`), празно/null → []; `sdPaMatch` — readers по `sdPaReadsCodes(...).indexOf(c) >= 0` (own без промяна); `sdPaWarnText`, клонът без own — търсеният код в `<b>`, не целият текст; модалът — „Баркодът чете като — код(ове)“. Валидацията и записът — без промяна. Решение на Тенчо 06.12: без схема и без пипане на данните.
+- Други сравнения на `problem_articles.reads_as_code` няма (grep в JS и supabase/functions/): bulletin.js:2317 и таблицата на регистъра само показват; `stock_differences.reads_as_code` не е пипан.
+- Тест `tests/razliki-pa-mnogo-kodove.test.js` (stock-differences.js + minusi.js заедно в реда от index.html): 40 проверки; мутации М1 точно сравнение, М2 без граници, М2б без (?!\d), М3 3–7 цифри, М4 целият текст в кутийката — всички exit 1. node --check, smoke, пълен npm test; функции 460 → 461, `sdPaReadsCodes` — без колизии.
+- Rollback: в `sdPaMatch` пак `sdPaCode(p.reads_as_code) === c`, в `sdPaWarnText` пак `who(r0.reads_as_code, r0.reads_as_name)`, надписът пак „— код“, `sdPaReadsCodes` се маха (заедно с теста и реда му в run-all.js). Schema файл няма; ред за Живко няма.
+- SHA е комитът, който добавя този файл.

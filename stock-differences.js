@@ -8416,6 +8416,17 @@ function sdPaActiveByCode(code, exceptId){
   if(!c) return null;
   return sdPaActive().filter(function(p){ return sdPaCode(p.material_code) === c && String(p.id) !== String(exceptId || ''); })[0] || null;
 }
+/* Кодовете в полето „чете се като“ (06.12.2026, писмо на Миглена Павлова за
+   Минуси Козлодуй / 65479): полето е свободен текст и може да носи няколко
+   кода („69784-… или 65479-…“, „налепен е с етикет на 102211“). Уникалните
+   числа от 5 до 7 цифри, които не са част от по-дълго число — „500МЛ“, „-60“,
+   „1Л“ и 13-цифрен баркод не се хващат. Празно/null → []. */
+function sdPaReadsCodes(text){
+  var s = String(text == null ? '' : text), out = [], m;
+  var re = /(^|\D)(\d{5,7})(?!\d)/g;
+  while((m = re.exec(s))){ if(out.indexOf(m[2]) < 0) out.push(m[2]); }
+  return out;
+}
 /* Предупреждението за въведен SAP код: {own, readers} или null.
    own     — активният запис с този код като material_code (най-много един —
              уникалният индекс);
@@ -8427,7 +8438,9 @@ function sdPaMatch(code){
   if(!c) return null;
   var act = sdPaActive();
   var own = act.filter(function(p){ return sdPaCode(p.material_code) === c; })[0] || null;
-  var readers = act.filter(function(p){ return sdPaCode(p.reads_as_code) === c && p !== own; });
+  /* Всеки код от полето се брои (06.12.2026, решение на Тенчо — без схема и
+     без пипане на данните). */
+  var readers = act.filter(function(p){ return sdPaReadsCodes(p.reads_as_code).indexOf(c) >= 0 && p !== own; });
   return (own || readers.length) ? { own: own, readers: readers } : null;
 }
 /* Текстът на предупреждението БЕЗ „⚠️ Проблемен артикул: “ и без кутията —
@@ -8448,7 +8461,8 @@ function sdPaWarnText(code){
     if(m.readers.length) txt += ' Този баркод се чете и за ' + list(m.readers) + '.';
   } else {
     var r0 = m.readers[0];
-    txt = '<b>' + who(r0.reads_as_code, r0.reads_as_name) + '</b> — този баркод се чете и за ' + list(m.readers) + '.';
+    /* Търсеният код, не целият текст на полето (то може да носи няколко кода). */
+    txt = '<b>' + who(code, r0.reads_as_name) + '</b> — този баркод се чете и за ' + list(m.readers) + '.';
   }
   var acts = uniq(involved.map(function(p){ return String(p.store_action || '').trim(); }));
   var notes = uniq(involved.map(function(p){ return String(p.note || '').trim(); }));
@@ -8654,7 +8668,7 @@ function openSDPaModal(id, pre){
     '<div style="font-size:15px;font-weight:600;margin-bottom:10px;">' + (id ? '✏️ Проблемен артикул' : '➕ Нов проблемен артикул') + '</div>' +
     fld('Код по система *', 'sdpa-code', p.material_code) +
     fld('Име', 'sdpa-name', p.material_name) +
-    fld('Баркодът чете като — код', 'sdpa-rcode', p.reads_as_code) +
+    fld('Баркодът чете като — код(ове)', 'sdpa-rcode', p.reads_as_code) +
     fld('Баркодът чете като — име', 'sdpa-rname', p.reads_as_name) +
     fld('Какво прави обектът *', 'sdpa-action', p.store_action) +
     fld('Бележка', 'sdpa-note', p.note) +
