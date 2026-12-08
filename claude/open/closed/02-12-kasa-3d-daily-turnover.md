@@ -1,4 +1,5 @@
 Отворено: 02.12 · Кой чака: Code · Сесия: kasa-etap3v
+Затворено: 07.12 · Как: миграция kasa_3d_daily_turnover (20261207083237); след нея 0 реда за anon/authenticated в column_privileges и role_table_grants, mirror_reader SELECT остава; GET и POST с публичния ключ → 42501 / 401, kasa-api oborot_save без пропуск → 401; edge_logs 04–06.12 — 0 заявки с публичния ключ; тест tests/kasa-3d-daily-turnover-schema.test.js.
 
 **3д за `daily_turnover`** — revoke на INSERT/UPDATE и на колонния SELECT
 (по филтрите на записите, `kasa-etap2-schema.sql`) за anon/authenticated

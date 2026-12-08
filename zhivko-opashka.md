@@ -24,7 +24,9 @@
 (grafik-staff-official-schema.sql — миграция grafik_staff_official, версия 20261204063406, приложена 04.12.2026; т.2 официално на обект; „Работен график“ не е в огледалото — редът е само за записа)
 - 04.12 · grafik_staff.official_store — text, NULL, без default (NULL = официално в същия обект)
 
-## Изпратено 03.12.2026
+## Потвърдено 05.12.2026
+
+Живко, имейл 05.12, 19:30: users.co_fulfiller добавена (7 със стойност), kasa_storno 4-те колони се синхронизират (143 с reason_kind), пълен цикъл 89 + 4 празни, 93 таблици; grafik_* не са в огледалото; kasa-docs — скриптът взема пълния път, новият s/<id>/… не му пречи.
 
 (users-co-fulfiller-schema.sql — миграция users_co_fulfiller, версия 20261202125526, приложена 02.12.2026; grant select (co_fulfiller) и за mirror_reader)
 - 02.12 · users.co_fulfiller — boolean, NULL, без default (NULL/true = изпълнител на заявките към ЦО, false = не — Отдел внос)

@@ -1417,6 +1417,12 @@ anon ключа и превключвателят `kasa_api_stores` са мах�
 числата — копие на `dtValidate`). 3д за `daily_turnover` чака 2 работни дни
 без anon записи — `claude/open/02-12-kasa-3d-daily-turnover.md`. Следва 3б-1.
 Лог — `claude/log/2026-12-02-kasa-etap3v.md`.
+**Каса, 3д за `daily_turnover` (07.12.2026, сесия kasa-3d-daily-turnover):**
+anon/authenticated нямат никакви права върху `daily_turnover` (миграция
+`kasa-3d-daily-turnover-schema.sql`, версия 20261207083237; rollback —
+`kasa-3d-daily-turnover-schema-down.sql`). Чете и пише само kasa-api;
+вечерният имейл — със service ключа; огледалото — с mirror_reader.
+Лог — `claude/log/2026-12-07-kasa-3d-daily-turnover.md`.
 **Каса, етап 3б-1а (03.12.2026, сесия kasa-etap3b1):** сторното се записва само
 през kasa-api — `storno_save` (бележка + артикули в една транзакция, RPC
 `kasa_storno_save`; при редакция обектът е този на реда), `storno_return`
