@@ -611,12 +611,14 @@ Deno.test("ТРЗ: само подадени месеци, без персона
   const ids = await filled(r);
   await filled(r, "Шумен", U.regSh);
   eq((await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.reason, "not_submitted", "чернова — не");
-  eq((await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores, [], "overview без чернови");
+  const o0 = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.filter((x: { status: string }) => x.status);
+  eq(o0.map((x: { store: string; status: string }) => [x.store, x.status]).sort(), [["Кърджали", "draft"], ["Шумен", "draft"]], "overview: черновите — само статусът (08.12)");
+  eq(o0.map((x: { rows: number; last_at: unknown; last_by: unknown; submitted_at: unknown; off_norm: unknown; changes: unknown }) => [x.rows, x.last_at, x.last_by, x.submitted_at, x.off_norm, x.changes]), [[0, null, null, null, null, null], [0, null, null, null, null, null]], "чернова за ТРЗ — без редове и последна промяна");
   await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
   const l = await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11", prev: true });
   eq([l.status, l.body.status, l.body.can_edit, l.body.prev_rows], [200, "submitted", false, []], "подаден — да; без предходен месец");
   const o = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores;
-  eq(o.map((s: { store: string; status: string }) => [s.store, s.status]), [["Кърджали", "submitted"]], "overview — само подадените");
+  eq(o.filter((s: { status: string }) => s.status).map((s: { store: string; status: string }) => [s.store, s.status]), [["Кърджали", "submitted"], ["Шумен", "draft"]], "overview: подаденият и черновата (08.12)");
   eq((await call(r, U.trz, { action: "staff_list", store: "Кърджали" })).status, 403, "staff_list — не");
   eq((await call(r, U.trz, { action: "reopen", store: "Кърджали", month: "2026-11" })).body.reason, "readonly", "reopen — не");
   eq((await call(r, U.trz, { action: "admin_get" })).status, 403, "админ — не");
@@ -682,9 +684,24 @@ Deno.test("overview: чернова → последна промяна (кой,
     { full_name: "Атанас Бакалов", codes: [""], official: 0, target: 0, diff: 0, norm: 168 },
     { full_name: "Наред", codes: ["Д1/З"], official: 168, target: 168, diff: 0, norm: 168 },
   ] };                                                                      // старо подаване (преди правилото)
-  const k2 = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores[0];
+  const k2 = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === "Кърджали")[0];
   eq([k2.store, k2.status, k2.off_norm], ["Кърджали", "submitted", ["Красимира Павлова: 40 ч. вместо 168 ч.", "Атанас Бакалов: няма ред в графика за месеца (0 ч. вместо 168 ч.)"]], "ТРЗ вижда кой е извън нормата");
-  eq((await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.map((x: { store: string }) => x.store), ["Кърджали"], "ТРЗ — само подадените (Шумен е чернова)");
+  const sh2 = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === "Шумен")[0];
+  eq([sh2.status, sh2.off_norm, sh2.last_at], ["draft", null, null], "ТРЗ: Шумен — чернова, без извън нормата и последна промяна");
+});
+
+Deno.test("overview 08.12: ТРЗ — „Служители“ и „Активни“ като admin, вкл. черновите", async () => {
+  const r = new MemRepo();
+  const ids = await filled(r);
+  await filled(r, "Шумен", U.regSh);
+  await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
+  const pick = (b: { stores: { store: string; staff: number; active: number | null }[] }) => b.stores.map((x) => [x.store, x.staff, x.active]);
+  const t = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body;
+  const a = (await call(r, U.admin, { action: "overview", month: "2026-11" })).body;
+  eq(pick(t), pick(a), "ТРЗ = admin, ред по ред");
+  const k = t.stores.filter((x: { store: string }) => x.store === "Кърджали")[0], sh = t.stores.filter((x: { store: string }) => x.store === "Шумен")[0];
+  assert(k.staff > 0 && typeof k.active === "number" && k.active > 0, "подаденият: числата не са 0 / null");
+  assert(sh.staff > 0 && typeof sh.active === "number" && sh.active > 0, "черновата: числата не са 0 / null");
 });
 
 Deno.test("snapshotOffNorm: празно, стара снимка без norm, норма 0", () => {
@@ -1480,7 +1497,8 @@ Deno.test("reopen 20.11: черновата без подаване остава
   const r = new MemRepo();
   await filled(r);
   eq((await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.reason, "not_submitted", "чернова — не");
-  eq((await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.length, 0, "в обзора — не");
+  const ok0 = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === "Кърджали")[0];
+  eq([ok0.status, ok0.rows, ok0.last_at, ok0.reopened], ["draft", 0, null, null], "в обзора — само „чернова“ (08.12)");
   eq((await call(r, U.trz, { action: "changes_list", store: "Кърджали", month: "2026-11" })).body.reason, "not_submitted", "промени — не");
 });
 
@@ -1543,7 +1561,7 @@ Deno.test("approve: ТРЗ и admin, един или масово, само по
   const o = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores;
   const ok = o.filter((s: { store: string }) => s.store === "Кърджали")[0];
   eq([ok.status, ok.approved_by_name, ok.can_approve, ok.can_return, Array.isArray(ok.off_norm), ok.changes], ["approved", "ТРЗ", false, true, true, 1], "обзор ТРЗ: одобрен, с извън нормата и промените");
-  eq(o.map((s: { store: string }) => s.store).sort(), ["Кърджали", "Шумен"], "ТРЗ: Добрич (чернова) го няма");
+  eq(o.filter((s: { status: string }) => s.status).map((s: { store: string; status: string }) => [s.store, s.status]).sort(), [["Кърджали", "approved"], ["Шумен", "approved"]], "ТРЗ: двата одобрени (Добрич е без дружество за ноември — извън обзора)");
   const ad = (await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Шумен")[0];
   eq([ad.status, ad.can_approve, ad.can_return], ["approved", false, true], "admin: одобрен Шумен — само „Върни“");
   const rg = (await call(r, U.regSh, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Шумен")[0];
@@ -1844,7 +1862,7 @@ Deno.test("т.4 activeInMonth: целият месец Б / НО / майчин�
   eq(activeInMonth({ left_on: "2026-11-15" }, late, none, S, D), true, "напуснал на 15-и, дотогава П");
 });
 
-Deno.test("т.4 overview: „Активни“ до „Служители“; ТРЗ — null; без график — всички", async () => {
+Deno.test("т.4 overview: „Активни“ до „Служители“; ТРЗ — същите числа (08.12); без график — всички", async () => {
   const r = new MemRepo();
   const ids = kStaff(r);
   await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(new Array(30).fill("Б")) }, { staff_id: ids[1], letters: L30(["П"]) }] });
@@ -1852,8 +1870,8 @@ Deno.test("т.4 overview: „Активни“ до „Служители“; Т
   const ks = k.filter((s) => s.store === "Кърджали")[0], sh = k.filter((s) => s.store === "Шумен")[0];
   eq([ks.staff, ks.active], [2, 1], "Кърджали: 2 служители, 1 активен (другият — целия месец Б)");
   eq([sh.staff, sh.active], [1, 1], "Шумен без график — всички активни");
-  const t = ((await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores as { active: number | null }[]);
-  assert(t.every((s) => s.active === null), "ТРЗ — active null (както staff)");
+  const t = ((await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores as { store: string; staff: number; active: number | null }[]);
+  eq(t.map((s) => [s.store, s.staff, s.active]), k.map((s) => [s.store, s.staff, s.active]), "ТРЗ — същите „Служители“ / „Активни“ като admin (черновата Кърджали: 2 / 1)");
 });
 
 Deno.test("т.7 „↩ Върни с коментар“ → писмо до потребителите на обекта с роля; без текста на коментара", async () => {

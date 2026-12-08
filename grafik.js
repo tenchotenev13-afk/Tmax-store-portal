@@ -562,12 +562,14 @@ function grLoadOverview(seq){
    месеца. Текущият, ако е подаден; иначе първият подаден от обзора; няма такъв — съобщение,
    а не „Графикът … още не е подаден.“ за обекта по подразбиране (Централен офис). Обзорът е за
    grMonth — така и изборът на обект в лентата е за текущия месец. */
+/* ТРЗ: обзорът носи всички обекти (числата като за admin, 08.12.2026), а графикът се отваря само за подадения. */
+function grTrzFiled(){ return ((grOverview && grOverview.stores) || []).filter(function(s){ return s.status === 'submitted' || s.status === 'approved'; }); }
 function grTrzEnsure(){
   var have = !!grOverview && String(grOverview.month || '').slice(0, 7) === grMonth;
   return (have ? Promise.resolve({ ok: true, data: grOverview }) : grApi('overview', { month: grMonth })).then(function(res){
     if(!res.ok) return true;                    // грешката ще я покаже load_month
     grOverview = res.data;
-    var names = (grOverview.stores || []).map(function(s){ return s.store; });
+    var names = grTrzFiled().map(function(s){ return s.store; });
     if(names.indexOf(grStore) < 0) grStore = names[0] || '';
     if(grStore) return true;
     grData = null;
@@ -641,9 +643,9 @@ function grOverviewHtml(){
   var canBulk = list.some(function(s){ return s.can_approve; });
   var h = '<div class="card" id="gr-overview"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;">' +
     '<b>Обекти — ' + escVal(grMonthLabel(grMonth)) + '</b>' +
-    '<span id="gr-ov-count" style="color:#64748b;font-size:12px;">' + (trz ? sub + ' подадени' : sub + ' подадени от ' + list.length) + '</span>' +
-    '<span id="gr-ov-sum" style="color:#64748b;font-size:12px;">· ' + [cnt.approved + ' одобрени', cnt.submitted + ' чакат одобрение', cnt.returned + ' върнати'].concat(trz ? [] : [cnt.draft + ' чернови', cnt.none + ' не са започнати']).join(' · ') + '</span>' +
-    (trz ? '<span style="color:#64748b;font-size:12px;">· ТРЗ: само подадените графици, без редакция</span>' : '') +
+    '<span id="gr-ov-count" style="color:#64748b;font-size:12px;">' + sub + ' подадени от ' + list.length + '</span>' +
+    '<span id="gr-ov-sum" style="color:#64748b;font-size:12px;">· ' + [cnt.approved + ' одобрени', cnt.submitted + ' чакат одобрение', cnt.returned + ' върнати', cnt.draft + ' чернови', cnt.none + ' не са започнати'].join(' · ') + '</span>' +
+    (trz ? '<span style="color:#64748b;font-size:12px;">· ТРЗ: графикът се отваря само за подадените, без редакция</span>' : '') +
     '<span style="flex:1"></span>' +
     /* Пакет 1, т.1–2: ZIP с одобрените (ТРЗ, admin, преглед) и обобщението (всеки, който вижда обзора). */
     (grCanZip() && cnt.approved ? '<button class="btn-sm" id="gr-ov-zip" onclick="grZipApproved()" title="Excel за ТРЗ + присъствената на всеки одобрен обект — един ZIP">📦 Свали всички одобрени (' + cnt.approved + ')</button>' : '') +
@@ -656,7 +658,7 @@ function grOverviewHtml(){
     h += '<div class="tbl-wrap"><table id="gr-ov-tbl"><thead><tr>' +
       (canBulk ? '<th><input type="checkbox" id="gr-ov-all" title="Всички подадени" onchange="grOvSelectAll(this.checked)"></th>' : '') +
       '<th>Обект</th><th>Статус</th><th>' + (trz ? 'Подаден' : 'Подаден / последна промяна') + '</th>' +
-      (trz ? '' : '<th>Служители</th><th title="Без целия месец болничен, неплатен или майчинство">Активни</th>') + '<th>Извън нормата</th><th>Промени</th><th>Коментар</th><th></th></tr></thead><tbody>';
+      '<th>Служители</th><th title="Без целия месец болничен, неплатен или майчинство">Активни</th>' + '<th>Извън нормата</th><th>Промени</th><th>Коментар</th><th></th></tr></thead><tbody>';
     list.forEach(function(s, i){
       var st = returned(s) ? '<span class="gr-ov-st gr-ov-returned" style="background:#ffedd5;color:#9a3412;border-radius:10px;padding:1px 8px;font-weight:600;">↩ Върнат</span>'
         : s.status === 'approved' ? '<span class="gr-ov-st gr-ov-approved" style="background:#166534;color:#fff;border-radius:10px;padding:1px 8px;font-weight:600;">✔✔ Одобрен</span>' +
@@ -675,10 +677,10 @@ function grOverviewHtml(){
         (s.can_return ? '<button class="btn-sm gr-ov-return" onclick="grReturnAt(' + i + ')">↩ Върни…</button> ' : '');
       h += '<tr id="gr-ov-' + i + '">' + (canBulk ? '<td>' + (s.can_approve ? '<input type="checkbox" class="gr-ov-sel" data-i="' + i + '" onchange="grOvSelCount()">' : '') + '</td>' : '') +
         '<td><b>' + escVal(s.store) + '</b><div style="color:#94a3b8;font-size:11px;">' + escVal(s.company || '') + '</div></td><td>' + st + '</td>' +
-        '<td class="gr-ov-when" style="font-size:12px;">' + when + '</td>' + (trz ? '' : '<td>' + (+s.staff || 0) + '</td><td class="gr-ov-active">' + (typeof s.active === 'number' ? s.active : '<span style="color:#94a3b8;">—</span>') + '</td>') + '<td>' + off + '</td>' +
+        '<td class="gr-ov-when" style="font-size:12px;">' + when + '</td>' + '<td class="gr-ov-staff">' + (+s.staff || 0) + '</td><td class="gr-ov-active">' + (typeof s.active === 'number' ? s.active : '<span style="color:#94a3b8;">—</span>') + '</td>' + '<td>' + off + '</td>' +
         '<td class="gr-ov-ch" style="font-size:12px;">' + (filed(s) && typeof s.changes === 'number' ? s.changes + (s.changes ? ' · <span style="color:' + (s.changes_open ? '#dc2626' : '#16a34a') + ';">неотразени ' + (s.changes_open || 0) + '</span>' : '') : '<span style="color:#94a3b8;">—</span>') + '</td>' +
         '<td class="gr-ov-comment" style="font-size:12px;max-width:260px;white-space:pre-wrap;">' + (returned(s) ? escVal(s.reopened.comment) : '') + '</td>' +
-        '<td style="white-space:nowrap;">' + acts + '<button class="btn-sm" onclick="grOpenStoreAt(' + i + ')">Отвори →</button></td></tr>';
+        '<td style="white-space:nowrap;">' + acts + (trz && !filed(s) ? '' : '<button class="btn-sm gr-ov-open" onclick="grOpenStoreAt(' + i + ')">Отвори →</button>') + '</td></tr>';
     });
     h += '</tbody></table></div>';
   }
@@ -799,6 +801,8 @@ function grExportSummary(){
     rows.forEach(function(v, i){ put(4 + i, v, function(r){ r.alignment = { wrapText: true, vertical: 'top' }; }); });
     [18, 30, 12, 20, 16, 20, 16, 11, 14, 12, 50, 9, 12, 40].forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
     ws.views = [{ state: 'frozen', ySplit: 3 }];
+    /* Печат (08.12.2026): A4 хоризонтално, една страница по ширина, заглавният ред — на всяка страница. */
+    ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' };
     return wb.xlsx.writeBuffer().then(function(buf){
       var name = 'Обобщение_графици_' + ym + '.xlsx';
       grDownload(buf, name);
@@ -1005,7 +1009,7 @@ function grTitle(){ return '<div class="pg-title">📆 Работен графи
 function grToolbar(){
   var stores = grScopeStores(), trz = !!grMe && grMe.kind === 'trz';
   /* ТРЗ: в избора — само обектите с подаден график за месеца (от обзора). */
-  if(trz && grOverview) stores = (grOverview.stores || []).map(function(s){ return { name: s.store }; });
+  if(trz && grOverview) stores = grTrzFiled().map(function(s){ return { name: s.store }; });
   var h = '<div class="card" id="gr-toolbar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">';
   if(grView === 'overview') h += '<b>Всички обекти</b>';
   else if(grView === 'shifts') h += '<b>Смени и букви</b>';

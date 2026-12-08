@@ -98,7 +98,8 @@ function makeServer(opt) {
             ...(S.stageB ? { can_approve: (M.kind === 'trz' || M.kind === 'admin') && !!mo && mo.status === 'submitted' && !kept, can_return: S.canReturn(M, st, mo, kept),
               approved_by_name: mo && mo.status === 'approved' ? mo.approved_by_name : null, approved_at: mo && mo.status === 'approved' ? mo.approved_at : null } : {}) };
         });
-        if (M.kind === 'trz') list = list.filter(s => s.status === 'submitted' || s.status === 'approved').map(s => Object.assign(s, { staff: 0 }));
+        // ТРЗ (08.12.2026): всички обекти, числата като за admin; черновата — само статусът.
+        if (M.kind === 'trz') list = list.map(s => (s.status === 'submitted' || s.status === 'approved') ? s : Object.assign(s, { rows: 0, last_at: null, last_by: null, submitted_at: null, submitted_by_name: null, reopened: null }));
         return { status: 200, body: { ok: true, month: m, stores: list, no_company: M.kind === 'admin' ? ['Пазарджик'] : [] } };
       }
       case 'load_month': {
@@ -964,13 +965,17 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     realClick(rg.w, btn(mod(rg), 'Обекти')); await ticks(8);
     ok('регионален: обзорът — само своите (Шумен), без реда „без дружество“', ovRows(rg).length === 1 && /Шумен/.test(ovRows(rg)[0].textContent) && !rg.doc.getElementById('gr-ov-nocomp'));
 
-    // ТРЗ: Кърджали още е чернова → празен обзор.
+    // ТРЗ: Кърджали още е чернова → в обзора с числата, без „Отвори →“ (08.12.2026).
     const t = env(TRZ, { server: S, beta: BETA_ALL });
     const n0 = S.calls.length;                                            // сървърът е общ — броим само заявките на ТРЗ
     await load(t);
     const tc = S.calls.slice(n0);
     ok('ТРЗ: започва от обзора (без load_month)', t.w.grView === 'overview' && tc.filter(c => c.action === 'overview').length === 1 && !tc.some(c => c.action === 'load_month'), tc.map(c => c.action).join(','));
-    ok('ТРЗ: няма подадени → „Няма подадени графици за ноември 2026 г.“', /Няма подадени графици за ноември 2026 г\./.test((t.doc.getElementById('gr-ov-empty') || {}).textContent || ''));
+    const td = ovRows(t).filter(tr => /Кърджали/.test(tr.querySelector('b').textContent))[0];
+    ok('ТРЗ: черновата Кърджали — в обзора, „✎ Чернова“, без „Отвори →“', !!td && /Чернова/.test(td.querySelector('.gr-ov-st').textContent) && !td.querySelector('.gr-ov-open') && !btn(td, 'Отвори'), td && td.textContent);
+    ok('ТРЗ: колоните „Служители“ / „Активни“ — да; служителите на черновата — числото, не 0', Array.from(t.doc.querySelectorAll('#gr-ov-tbl th')).map(th => th.textContent).join('|').indexOf('Служители|Активни') >= 0 &&
+      td.querySelector('.gr-ov-staff').textContent === String(S.staff.filter(x => x.store_name === 'Кърджали' && !x.left_on).length) && +td.querySelector('.gr-ov-staff').textContent > 0, td && td.querySelector('.gr-ov-staff') && td.querySelector('.gr-ov-staff').textContent);
+    ok('ТРЗ: броят — „0 подадени от 2“, черновите се броят', /^0 подадени от 2$/.test(t.doc.getElementById('gr-ov-count').textContent) && /1 чернови/.test(t.doc.getElementById('gr-ov-sum').textContent), t.doc.getElementById('gr-ov-count').textContent + ' ' + t.doc.getElementById('gr-ov-sum').textContent);
     ok('ТРЗ: без „👥 Персонал“', !btn(mod(t), 'Персонал'));
     t.w.grSetView('staff'); await ticks(4);
     ok('ТРЗ: grSetView(\'staff\') не прави нищо', t.w.grView === 'overview');
@@ -980,9 +985,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       snapshot: { rows: [], header: {} } });
     await load(t);
     const tr = ovRows(t);
-    ok('ТРЗ: подаденият Кърджали — „✔ Подаден“, „от Управител Кърджали · 04.11.2026 …“; без колона „Служители“', tr.length === 1 && /Подаден/.test(tr[0].querySelector('.gr-ov-st').textContent) &&
-      /^от Управител Кърджали · 04\.11\.2026 \d\d:\d\d$/.test(tr[0].querySelector('.gr-ov-when').textContent) &&
-      !Array.from(t.doc.querySelectorAll('#gr-ov-tbl th')).some(th => th.textContent === 'Служители'), tr[0] && tr[0].textContent);
+    ok('ТРЗ: подаденият Кърджали — „✔ Подаден“, „от Управител Кърджали · 04.11.2026 …“, с „Отвори →“', tr.length === 2 && /Кърджали/.test(tr[0].textContent) && !!tr[0].querySelector('.gr-ov-open') && /Подаден/.test(tr[0].querySelector('.gr-ov-st').textContent) &&
+      /^от Управител Кърджали · 04\.11\.2026 \d\d:\d\d$/.test(tr[0].querySelector('.gr-ov-when').textContent), tr[0] && tr[0].textContent);
     ok('ТРЗ: извън нормата — от снимката, червено', /Красимира Павлова: 40 ч\. вместо 168 ч\./.test((tr[0].querySelector('.gr-ov-off') || {}).textContent || ''));
     mk.off_norm = []; await load(t);
     ok('подаден, празен списък → „всички на нормата“', /всички на нормата/.test(ovRows(t)[0].textContent));
@@ -1000,7 +1004,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     await wait(1000); await ticks();
     ok('ТРЗ: клавиатурата не пише (няма save_rows)', t.S.calls.filter(c => c.action === 'save_rows').length === before);
     realClick(t.w, btn(tm, 'Обекти')); await ticks(8);
-    ok('ТРЗ: „🏬 Обекти“ връща към обзора', t.w.grView === 'overview' && ovRows(t).length === 1);
+    ok('ТРЗ: „🏬 Обекти“ връща към обзора', t.w.grView === 'overview' && ovRows(t).length === 2);
   }
 
   section('16. Етап 1е-3: табът по „me“ и картата „📆 График“ в Администрация');
@@ -2577,6 +2581,17 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('обобщение: колоните по плана', head.join('|') === 'Обект|Дружество|Статус|Подаден от|Подаден на|Одобрен от|Одобрен на|Служители|Активни (без целия месец Б / НО / майчинство)|Извън нормата (брой)|Извън нормата|Промени|Неотразени в ТРЗ|Коментар при връщане', head.join('|'));
     ok('обобщение: Кърджали — Одобрен, от ТРЗ, активни 3', !!kr && kr[2] === 'Одобрен' && kr[5] === 'ТРЗ' && kr[8] === 3, JSON.stringify(kr));
     ok('одит: log export_summary без обект', S.calls.some(c => c.action === 'log' && c.what === 'export_summary' && c.store === undefined));
+    // Печат (08.12.2026): A4 хоризонтално, една страница по ширина, ред 3 — на всяка страница.
+    const ps = ws.pageSetup || {};
+    ok('обобщение: печат — A4 (9), хоризонтално, 1 по ширина, без ограничение по височина', ps.paperSize === 9 && ps.orientation === 'landscape' && ps.fitToPage === true && ps.fitToWidth === 1 && ps.fitToHeight === 0, JSON.stringify(ps));
+    ok('обобщение: повтарящ се заглавен ред 3:3', ps.printTitlesRow === '3:3', JSON.stringify(ps.printTitlesRow));
+    // ТРЗ сваля същите „Служители“ / „Активни“ като admin (находката от 04.12: 0 и празно).
+    const gotT = []; t.w.grWithExcelJS = () => Promise.resolve(ExcelJS); t.w.grDownload = (buf, name) => gotT.push({ buf, name });
+    await guard('grExportSummary ТРЗ', () => t.w.grExportSummary()); await ticks(10); await new Promise(r => setTimeout(r, 200));
+    const wbT = new ExcelJS.Workbook(); await wbT.xlsx.load(gotT[0].buf);
+    const nums = w => { const sh = w.getWorksheet('Обобщение'), out = []; for (let i = 4; i <= sh.rowCount; i++) { const v = sh.getRow(i).values.slice(1); if (v[0]) out.push([v[0], v[7], v[8]]); } return JSON.stringify(out); };
+    const kt = JSON.parse(nums(wbT)).filter(r => r[0] === 'Кърджали')[0];
+    ok('обобщение от ТРЗ: „Служители“ и „Активни“ = admin, не 0 / празно', nums(wbT) === nums(wb) && !!kt && kt[1] > 0 && kt[2] === 3, nums(wbT) + ' vs ' + nums(wb));
   }
   {
     // „🖨 Присъствена към днес“ — само за текущия месец; дните след днес са празни; надпис „към дд.мм.гггг“.

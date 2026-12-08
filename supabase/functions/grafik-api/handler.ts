@@ -2332,37 +2332,41 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const names = await repo.storeNames();
       const sc = await scopeStores(repo, names, m.start);
       const visible = (acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0)).filter((n) => !!sc.company[n]);
-      const months = (await repo.listMonths(m.start, visible))
-        .filter((r) => acc.kind !== "trz" || hasSubmission(r));
+      // ТРЗ (решение на Тенчо 08.12.2026): „Служители“ / „Активни“ — същите числа като за admin, за
+      // всички обекти (вкл. черновите; броят се от allMonths). Статусът / подаването / промените — само
+      // за подадените (months); за черновата — само статусът, без редове и последна промяна.
+      const allMonths = await repo.listMonths(m.start, visible);
+      const months = allMonths.filter((r) => acc.kind !== "trz" || hasSubmission(r));
       // ТРЗ: върнатият месец е „подаден“ с последното подаване; за останалите е чернова (с бележка „върнат“).
       const asSub = (r: MonthRow) => isFiled(r) || (acc.kind === "trz" && !!reopenedOf(r));
       const stats = await repo.rowStats(months.map((r) => r.id));
       const chs = await repo.changeStats(months.filter(asSub).map((r) => r.id));   // П3: „промени / неотразени“
       // „Служители“ — активните в месеца (назначен до края му, не напуснал преди началото му; 20.11.2026).
       const staffN: Record<string, number> = {}, activeN: Record<string, number> = {};
-      const byStore: Record<string, MonthRow> = {};
+      const byStore: Record<string, MonthRow> = {}, byAll: Record<string, MonthRow> = {};
       months.forEach((r) => { byStore[r.store_name] = r; });
-      if (acc.kind !== "trz") {
+      allMonths.forEach((r) => { byAll[r.store_name] = r; });
+      {
         // Пакет 1, т.4: „Активни“ — без целия месец Б / НО / майчинство (activeInMonth). Буквите — от графика;
         // за подаден / одобрен — и промените (имат предимство). Месец без график → всички активни.
         const inMonth = (await repo.staffDates(visible)).filter((s) => staffInMonth(s, m.start, m.end));
-        const [lets, chg] = await Promise.all([repo.monthLetters(months.map((r) => r.id)), repo.monthChanges(months.filter(isFiled).map((r) => r.id))]);
+        const [lets, chg] = await Promise.all([repo.monthLetters(allMonths.map((r) => r.id)), repo.monthChanges(allMonths.filter(isFiled).map((r) => r.id))]);
         const L: Record<string, string[]> = {}, C: Record<string, Record<number, string>> = {};
         lets.forEach((x) => { L[x.month_id + "|" + x.staff_id] = x.letters; });
         chg.forEach((x) => { const k = x.month_id + "|" + x.staff_id; (C[k] = C[k] || {})[x.day] = x.actual; });
         inMonth.forEach((s) => {
           staffN[s.store_name] = (staffN[s.store_name] || 0) + 1;
-          const mo = byStore[s.store_name], k = mo ? mo.id + "|" + s.id : "";
+          const mo = byAll[s.store_name], k = mo ? mo.id + "|" + s.id : "";
           if (outOfStoreHours(s)) return;   // т.6: в „Служители“ — да, в „Активни“ — не
           if (activeInMonth(s, mo ? L[k] : [], mo ? C[k] || {} : {}, m.start, m.days)) activeN[s.store_name] = (activeN[s.store_name] || 0) + 1;
         });
       }
       const who = await repo.userNames(Array.from(new Set(Object.values(stats).map((s) => (s.last_by || "").toLowerCase()).filter(Boolean))));
-      const list = (acc.kind === "trz" ? visible.filter((n) => !!byStore[n]) : visible).map((n) => {
+      const list = visible.map((n) => {
         const r = byStore[n], st = r ? stats[r.id] : null, sub = !!r && asSub(r), reo = reopenedOf(r), trzReo = sub && !!reo;
         const lastBy = st && st.last_by ? st.last_by.toLowerCase() : null;
         return {
-          store: n, company: sc.company[n], status: r ? (trzReo ? "submitted" : r.status) : null,
+          store: n, company: sc.company[n], status: r ? (trzReo ? "submitted" : r.status) : byAll[n] ? byAll[n].status : null,
           submitted_at: r ? (trzReo ? reo!.submitted_at : r.submitted_at) : null,
           submitted_by_name: r ? (trzReo ? reo!.submitted_by_name : r.submitted_by_name) : null, rows: st ? st.rows : 0,
           reopened: reo ? { at: reo.at, by_name: reo.by_name, comment: reo.comment || null } : null,
@@ -2370,7 +2374,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           approved_at: r && r.status === "approved" ? r.approved_at || null : null,
           approved_by_name: r && r.status === "approved" ? r.approved_by_name || null : null,
           can_approve: canApprove(acc) && !!r && r.status === "submitted", can_return: canReturn(acc, n, r),
-          staff: (staffN as Record<string, number>)[n] || 0, active: acc.kind === "trz" ? null : activeN[n] || 0, can_edit: canEdit(acc, n),
+          staff: (staffN as Record<string, number>)[n] || 0, active: activeN[n] || 0, can_edit: canEdit(acc, n),
           last_at: st ? st.last_at : null, last_by: lastBy ? (who[lastBy] || lastBy) : null,
           off_norm: sub ? snapshotOffNorm(r!.snapshot) : null,
           changes: sub ? (chs[r!.id] || { n: 0, open: 0 }).n : null, changes_open: sub ? (chs[r!.id] || { n: 0, open: 0 }).open : null,
