@@ -1896,6 +1896,13 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('Excel / печат: „Майч“ НЕ спира износа (не е код на ВТР, но не е грешка)', !em.blocking.some(t => t.indexOf('Майч') >= 0), em.blocking.join(' | '));
     const emM = em.rows.filter(r => r.name === "Мария Д'Анджело")[0];
     ok('Excel: Мария — 0 човекодни, сиви клетки с бележка „майчинство“', !!emM && emM.days === 0 && !!emM.cell[1] && emM.cell[1].note.indexOf('майчинство') === 0, emM && JSON.stringify([emM.days, emM.cell[1]]));
+    ok('Excel (чернова): Мария — 30 × „Майч“ (като снимката)', em.draft === true && !!emM && emM.codes.length === 30 && emM.codes.every(c => c === 'Майч'), emM && JSON.stringify(emM.codes.slice(0, 3)));
+    // Станислава 07.12: в черновата „👁 Официален график“ — и целият месец майчинство, с „Майч“; блокът „🍼“ — не.
+    realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
+    const orow = d.getElementById('gr-row-st-2');
+    ok('👁 Официален (чернова): Мария е ред в мрежата, клетките — „Майч“; без блока „🍼“', W.grOfficialOn() && !!orow && /Майч/.test(orow.textContent) && !d.getElementById('gr-maternity'), orow && orow.textContent.slice(0, 120));
+    realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
+    ok('… обратно към буквите — пак в блока, не в мрежата', !W.grOfficialOn() && !d.getElementById('gr-row-st-2') && !!d.getElementById('gr-maternity'));
     const wi = W.grWarnItems().filter(w => w.t === 'maternity');
     ok('„⚠ Предупреждения“: буквата в майчинство е с 🚫 (спира „Подай“) и с указание', wi.length === 1 && wi[0].block === true && wi[0].todo.indexOf('майчинство') >= 0, JSON.stringify(wi));
     ok('буквата в майчинство не е „на смяна“: покритие и дневни сборове на 17.11 — 0 от Иван',

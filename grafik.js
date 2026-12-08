@@ -945,6 +945,7 @@ function grMatPeriod(s){ return 'от ' + fmtDate(s.maternity_from) + (s.materni
 var grMatOpen = false;
 function grMatToggle(){ grMatOpen = !grMatOpen; grRender(); }
 function grMatBlockHtml(){
+  if(grOfficialOn()) return '';                       // в официалния изглед редовете са в мрежата („Майч“)
   var list = grCalc.rows.filter(grMatFull);
   if(!list.length) return '';
   return '<div id="gr-maternity" style="margin:6px 0 0;font-size:12px;color:#475569;">' +
@@ -956,7 +957,7 @@ function grMatBlockHtml(){
 }
 function grViewOrderAll(){
   var off = grOfficialOn();
-  var idx = grCalc.rows.map(function(x, i){ return i; }).filter(function(i){ return !grMatFull(grCalc.rows[i]) && (off || !grPairFollower(grCalc.rows[i])); });
+  var idx = grCalc.rows.map(function(x, i){ return i; }).filter(function(i){ return (off || !grMatFull(grCalc.rows[i])) && (off || !grPairFollower(grCalc.rows[i])); });   // Станислава 07.12: в официалния — и майчинството (като снимката)
   if(grGroupMode() !== 'sector') return idx;
   var pos = {};
   grSectors().forEach(function(x, i){ pos[x.name] = i; });

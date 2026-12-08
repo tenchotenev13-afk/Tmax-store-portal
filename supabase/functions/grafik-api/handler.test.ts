@@ -2780,6 +2780,36 @@ Deno.test("т.5 staff_second: нов ред със същите три имен�
   eq((await second(r, U.mgrK, b, { short_name: "Х2" })).status, 409, "вторият — също");
 });
 
+Deno.test("т.5 07.12: двата договора — със същото „Име в графика“; на друг човек — пак не; разделяне — първо различно име", async () => {
+  const r = new MemRepo();
+  const [a, c] = kStaff(r);
+  const A = r.staff.filter((x) => x.id === a)[0];
+  Object.assign(A, { full_name: "Добромира Стоянова Велинова", short_name: "ДОБРОМИРА", contract_title: "Продавач-консултант", hours_per_day: 8 });
+  // Реалният случай (Станислава): вторият договор със СЪЩОТО име като първия.
+  const x = await second(r, U.mgrK, a, { short_name: " добромира ", contract_title: "Касиер" }, 4);
+  eq(x.status, 200, "същото име (без главни / малки, интервали) — може: " + JSON.stringify(x.body));
+  const B = r.staff.filter((s0) => s0.pair_id === A.pair_id && s0.id !== a)[0];
+  eq([B.short_name, B.pair_part, A.pair_part], ["добромира", 2, 1], "вторият ред — със същото име");
+  // Редакция на всеки от двата реда със същото име — да; името на друг човек — не.
+  eq((await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id: B.id, fields: { short_name: "ДОБРОМИРА" } })).status, 200, "вторият ред ← името на първия");
+  eq((await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id: a, fields: { short_name: "ДОБРОМИРА" } })).status, 200, "първият ред — пак същото");
+  const other = String(r.staff.filter((s0) => s0.id === c)[0].short_name);
+  eq((await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id: B.id, fields: { short_name: other } })).body.reason, "duplicate", "името на друг човек — не");
+  eq((await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id: c, fields: { short_name: "Добромира" } })).body.reason, "duplicate", "друг човек ← името на двойката — не");
+  eq((await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", fields: { short_name: "ДОБРОМИРА", full_name: "Нова Новакова" } })).body.reason, "duplicate", "нов служител с името — не");
+  // Вторият договор на друг човек с името на двойката — не.
+  const r2 = new MemRepo();
+  const [a2, c2] = kStaff(r2);
+  const nm2 = String(r2.staff.filter((s0) => s0.id === c2)[0].short_name);
+  eq((await second(r2, U.mgrK, a2, { short_name: nm2 }, 4)).body.reason, "duplicate", "втори договор с името на ДРУГ човек — не");
+  // Разделяне при еднакви имена → отказ (после са отделни служители); след смяна на името — да.
+  const u = await call(r, U.mgrK, { action: "staff_unpair", store: "Кърджали", id: a });
+  eq([u.status, u.body.reason], [409, "duplicate"], "раздели при същото име — отказ");
+  eq(r.staff.filter((s0) => s0.pair_id === A.pair_id).length, 2, "нищо не е разделено");
+  eq((await call(r, U.mgrK, { action: "staff_save", store: "Кърджали", id: B.id, fields: { short_name: "ДОБРОМИРА (каса)" } })).status, 200, "смяна на името");
+  eq((await call(r, U.mgrK, { action: "staff_unpair", store: "Кърджали", id: a })).status, 200, "после — разделя");
+});
+
 Deno.test("т.5 staff_second: отказите — часове, длъжност, име, напуснал, чужд обект, склад", async () => {
   const r = new MemRepo();
   const [a] = kStaff(r);

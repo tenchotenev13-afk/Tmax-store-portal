@@ -1556,10 +1556,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       }
       // „Име в графика“ е уникално в обекта (бланката: Персонал!B — оцветява дубликата; 05.11.2026 — отказ).
       // Сравнява се без главни/малки букви и интервали в краищата; напусналите също се броят.
+      // Двата реда на един човек с 2 договора (същият pair_id) може да са със същото име (Станислава, 07.12.2026).
       if (typeof fields.short_name === "string" && fields.short_name.trim()) {
         const nm = fields.short_name.trim().toLowerCase();
         const self = b.id === undefined || b.id === null ? null : String(b.id);
-        const dup = (await repo.listStaff(store)).filter((x) => x.id !== self && String(x.short_name || "").trim().toLowerCase() === nm)[0];
+        const lst = await repo.listStaff(store), me0 = self ? lst.filter((x) => x.id === self)[0] : null;
+        const pid0 = me0 && isPaired(me0) ? me0.pair_id : null;
+        const dup = lst.filter((x) => x.id !== self && !(pid0 && x.pair_id === pid0) && String(x.short_name || "").trim().toLowerCase() === nm)[0];
         if (dup) throw new HttpError(409, "duplicate", "„" + fields.short_name.trim() + "“ вече е в графика на обекта" + (dup.left_on ? " (напуснал на " + dup.left_on + ")" : "") + " — сложи различно име в графика.");
       }
       if (b.id === undefined || b.id === null) {
@@ -1609,7 +1612,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const short = typeof f.short_name === "string" ? f.short_name.trim() : "";
       if (!short) throw new HttpError(400, "bad_request", "„Име в графика“ за втория ред е задължително (напр. „ИВАН (шофьор)“).");
       const all = await repo.listStaff(store);
-      const dup = all.filter((x) => String(x.short_name || "").trim().toLowerCase() === short.toLowerCase())[0];
+      // Същото име като на първия договор — да (същият човек, 07.12.2026); на друг човек — не.
+      const dup = all.filter((x) => x.id !== A.id && String(x.short_name || "").trim().toLowerCase() === short.toLowerCase())[0];
       if (dup) throw new HttpError(409, "duplicate", "„" + short + "“ вече е в графика на обекта — сложи различно име в графика.");
       const pid = crypto.randomUUID(), at = new Date().toISOString();
       const copy: Record<string, unknown> = {};
@@ -1658,6 +1662,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
       if (!isPaired(cur)) throw new HttpError(400, "bad_request", "Редът не е с 2 договора.");
       const both = (await repo.listStaff(store)).filter((x) => x.pair_id === cur.pair_id);
+      // След разделянето двата реда са отделни служители — името трябва да е различно (уникално в обекта).
+      const nms = both.map((x) => String(x.short_name || "").trim().toLowerCase());
+      if (nms.length === 2 && nms[0] === nms[1]) throw new HttpError(409, "duplicate", "Двата договора са със същото „Име в графика“ („" + String(both[0].short_name || "").trim() + "“) — смени името на единия, после раздели.");
       const at = new Date().toISOString();
       for (const x of both) await repo.updateStaff(x.id, { pair_id: null, pair_part: null, updated_by: acc.email, updated_at: at });
       await audit(repo, acc, "grafik_staff_unpair", store, { pair_id: cur.pair_id, ids: both.map((x) => x.id) });
