@@ -295,8 +295,11 @@ function noAmountInDom(name, h) {
     ok('закритите и под прага — сив текст; незакритите — не', rows.every(r => (cellTxt(r)[4].indexOf('незакрит') === 0) === !/148, 163, 184/.test(r.style.color)), rows.map(r => r.style.color).join('|'));
     ok('най-новите отгоре', rows.map(r => cellTxt(r)[2].split('.').reverse().join('')).every((d, i, a) => !i || a[i - 1] >= d));
     ok('бутонът: „Дневен (общо 11 · незакрити 3)“', h.doc.getElementById('mn-v-daily').textContent.indexOf('общо 11 · незакрити 3') >= 0, h.doc.getElementById('mn-v-daily').textContent);
-    ok('контролингът не попълва: няма бутон „Запази“', !btn(mod(h), 'Запази'));
-    ok('филтър „само непопълнени“ (11)', !!h.doc.getElementById('mn-unfilled') && h.doc.getElementById('mn-unfilled').parentNode.textContent.indexOf('(11)') >= 0);
+    /* От 08.12.2026 (minusi-zaklyuchvane) admin коригира закритите редове при
+       избран обект — „Запази“ има САМО на тях; незакритите не попълва. */
+    ok('admin не попълва незакрит: „Запази“ само на закритите', rows.every(r => !!btn(r, 'Запази') === (cellTxt(r)[4].indexOf('закрит') === 0)), rows.map(r => cellTxt(r)[4] + ':' + !!btn(r, 'Запази')).join('|'));
+    /* 11 реда − 7 закрити = 4 (решение А, 08.12: закритите не се броят). */
+    ok('филтър „само непопълнени“ (4) — без закритите', !!h.doc.getElementById('mn-unfilled') && h.doc.getElementById('mn-unfilled').parentNode.textContent.indexOf('(4)') >= 0, h.doc.getElementById('mn-unfilled') && h.doc.getElementById('mn-unfilled').parentNode.textContent);
     const oo = h.doc.getElementById('mn-onlyopen');
     ok('отметка „само незакрити“ — и за контролинга, изключена', !!oo && !oo.checked);
     oo.checked = true; fire(h.w, oo, 'change');
@@ -306,7 +309,7 @@ function noAmountInDom(name, h) {
     const uf = h.doc.getElementById('mn-unfilled'); uf.checked = true; fire(h.w, uf, 'change');
     ok('„само незакрити“ И „само непопълнени“ → 3 (нищо не е попълнено)', dailyRows(h).length === 3);
     const ooOff = h.doc.getElementById('mn-onlyopen'); ooOff.checked = false; fire(h.w, ooOff, 'change');
-    ok('само „само непопълнени“ → 11', dailyRows(h).length === 11);
+    ok('само „само непопълнени“ → 4 (3 незакрити + 1 под прага, без закритите)', dailyRows(h).length === 4, dailyRows(h).length);
     const ufOff = h.doc.getElementById('mn-unfilled'); ufOff.checked = false; fire(h.w, ufOff, 'change');
     noAmountInDom('DOM на контролинга без суми (дневен)', h);
     realClick(h.w, h.doc.getElementById('mn-v-bymat'));
@@ -374,22 +377,19 @@ function noAmountInDom(name, h) {
     ok('sklad вижда попълненото: причината е избрана', h.doc.getElementById('mn-reason-' + fillId).value === '5');
   }
   {
-    /* Попълването работи и на ЗАКРИТ ред (история). Отделно копие на базата,
-       за да не пипа реда, на който стъпват 3б и 4. */
+    /* ЗАКРИТ ред — за обекта само за четене (08.12.2026, minusi-zaklyuchvane;
+       до тогава обектът го попълваше). Пълното правило —
+       tests/minusi-zaklyuchvane.test.js. Отделно копие на базата. */
     const dbc = fakeDb({ movs: db.movs.map(x => Object.assign({}, x)) });
     const h = env(GD, dbc); await open(h);
     const closed = dailyRows(h).find(r => cellTxt(r)[0] === '23030');
     const cid = closed && closed.getAttribute('data-mn-id');
-    ok('23030 е закрит ред с жълти полета и „Запази“', closed && cellTxt(closed)[4] === 'закрит 14.10' && !!h.doc.getElementById('mn-reason-' + cid) && !!btn(closed, 'Запази'));
+    ok('23030 е закрит ред: полетата disabled, без „Запази“', closed && cellTxt(closed)[4] === 'закрит 14.10' && !!h.doc.getElementById('mn-reason-' + cid) && h.doc.getElementById('mn-reason-' + cid).disabled && !btn(closed, 'Запази'));
+    ok('… надпис „🔒 закрит — коригира admin“', closed && !!closed.querySelector('.mn-lock') && closed.querySelector('.mn-lock').textContent === '🔒 закрит — коригира admin');
     ok('… жълтите колони остават жълти и при закрит ред', closed && closed.querySelector('#mn-code-' + cid).parentNode.style.background.indexOf('254, 249, 195') >= 0, closed && closed.querySelector('#mn-code-' + cid).parentNode.getAttribute('style'));
-    h.doc.getElementById('mn-reason-' + cid).value = '4';
-    h.doc.getElementById('mn-emp-' + cid).value = 'Здравка';
-    realClick(h.w, btn(closed, 'Запази')); await ticks(4);
+    const res = await h.w.mnSave(cid);
     const pc = dbc.log.filter(x => x.m === 'PATCH' && x.tbl === 'minus_movements');
-    ok('закрит ред: един PATCH, на точния ред', pc.length === 1 && pc[0].q === 'id=eq.' + cid, pc.map(x => x.q).join(','));
-    ok('закрит ред: само полетата за попълване', pc[0] && Object.keys(pc[0].body).sort().join(',') === 'employee_name,filled_at,filled_by,note,real_code,reason_id', pc[0] && Object.keys(pc[0].body).join(','));
-    const after = h.doc.getElementById('mn-row-' + cid);
-    ok('закритият ред остава в Дневен, с ✅ и „закрит 14.10“', after && !!after.querySelector('.mn-done') && cellTxt(after)[4] === 'закрит 14.10');
+    ok('закрит ред: mnSave отказва, 0 PATCH', res === false && pc.length === 0, pc.map(x => x.q).join(','));
   }
 
   section('3б. „Причина“ — фиксирана ширина 180px, целият текст в title');
@@ -418,7 +418,8 @@ function noAmountInDom(name, h) {
        оставяше „Запази“ сив текст без фон и рамка (на живо, 21.10.2026). */
     const h = env(GD, db); await open(h);
     const saves = Array.from(mod(h).querySelectorAll('button')).filter(b => b.textContent.trim() === 'Запази');
-    ok('11 бутона „Запази“ (и на закритите)', saves.length === 11, saves.length);
+    /* 11 − 7 закрити (за обекта заключени от 08.12.2026, minusi-zaklyuchvane). */
+    ok('4 бутона „Запази“ (закритите — без)', saves.length === 4, saves.length);
     ok('„Запази“: btn + btn-green, без btn-primary и btn-sm', saves.every(b => b.classList.contains('btn') && b.classList.contains('btn-green') && !b.classList.contains('btn-primary') && !b.classList.contains('btn-sm')), saves.map(b => b.className).join(' | '));
     const ha = env(ADMIN, db); await open(ha);
     const lbl = ha.doc.getElementById('mn-file') && ha.doc.getElementById('mn-file').parentNode;
@@ -854,7 +855,10 @@ function noAmountInDom(name, h) {
       const er = Array.from(he.doc.querySelectorAll('#mn-early tbody tr')).map(cellTxt);
       ok(usr.role + ': картата — „⚠ Сторно преди минуса“, 1 ред: 17279 · 21.10.2026 · 20.10.2026 · 4903360010', er.length === 1 && er[0].join('|') === '17279|ПЯНА WHITETEQ МОНТАЖНА РЪЧНА 750МЛ/12|21.10.2026|20.10.2026|4903360010', JSON.stringify(er));
       ok(usr.role + ': без свръхсторно — няма таблицата „956 над 955“, картата е само за сторното', !!he.doc.getElementById('mn-over') && he.doc.getElementById('mn-over').textContent.indexOf('956 над 955') < 0);
-      ok(usr.role + ': редът със сторно преди минуса остава попълваем само за обекта', usr === GD ? !!he.doc.getElementById('mn-reason-k955') : !he.doc.getElementById('mn-reason-k955'));
+      /* Закрит ред (08.12.2026, minusi-zaklyuchvane): обектът — полета disabled;
+         admin при избран обект — активни. */
+      const k = he.doc.getElementById('mn-reason-k955');
+      ok(usr.role + ': закритият ред със сторно преди минуса — обект само чете, admin коригира', usr === GD ? !!k && k.disabled : !!k && !k.disabled);
     }
     const hep = env(GD, fakeDb({ movs: copy(EARLY) })); await open(hep);
     realClick(hep.w, hep.doc.getElementById('mn-print'));

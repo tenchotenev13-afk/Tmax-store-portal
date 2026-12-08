@@ -63,7 +63,7 @@ const mv = (material, date, extra) => Object.assign({
 }, extra || {});
 const MOVS = () => { seq = 0; return [
   mv('10001', '2026-11-02'),                                                   /* mv-1 — нов ред */
-  mv('10002', '2026-11-03', { reason_id: 16, employee_name: 'Петя', filled_by: 'Управител ГД', filled_at: '2026-11-04T08:00:00Z' }), /* mv-2 — стара причина */
+  mv('10002', '2026-11-03', { reason_id: 16, employee_name: 'Петя', filled_by: 'Управител ГД', filled_at: new Date().toISOString() }), /* mv-2 — стара причина; попълнен днес — от 08.12.2026 обектът поправя само в деня на попълване (minusi-zaklyuchvane) */
   mv('10003', '2026-11-04'),                                                   /* mv-3 — клиентска поръчка */
   mv('10004', '2026-11-05')                                                    /* mv-4 — нова причина, без служител */
 ]; };

@@ -191,6 +191,45 @@ function mnIsStoreUser(){ return !!currentUser && MN_STORE_ROLES.indexOf(current
 function mnIsCO(){ return !!currentUser && MN_CO_ROLES.indexOf(currentUser.role) >= 0; }
 function mnCanSee(){ return mnIsStoreUser() || mnIsCO(); }
 function mnCanFill(){ return mnIsStoreUser() && !!mnStore && mnStore === currentUser.store_name; }
+/* Заключване на попълнените и закритите (08.12.2026; писма на Миглена 07.12 —
+   Шумен, Силистра; решения на Тенчо 08.12). ЕДНО правило за рисуването и за
+   mnSave. r — ред от mnCompute (с _state).
+   · закрит ('closed') — само admin при избран конкретен обект (не „Всички
+     обекти"), по всяко време, празен или попълнен; обектът — само за четене;
+   · незакрит (вкл. „под прага") — само обектът (mnCanFill); празен
+     (filled_at null) — винаги; попълнен — до края на деня на filled_at по
+     Europe/Sofia, после само за четене за всички.
+   Връща { ok, why: '' | 'closed' | 'filled' | 'role', on: 'дд.мм' }. */
+function mnSofiaDay(d){
+  var x = d instanceof Date ? d : new Date(d);
+  if(isNaN(x.getTime())) return '';
+  try {
+    var p = {};
+    new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(x).forEach(function(o){ p[o.type] = o.value; });
+    if(p.year && p.month && p.day) return p.year + '-' + p.month + '-' + p.day;
+  } catch(e){}
+  return x.getFullYear() + '-' + mnPad(x.getMonth() + 1) + '-' + mnPad(x.getDate());
+}
+function mnIsAdmin(){ return !!currentUser && currentUser.role === 'admin'; }
+function mnRowEditable(r){
+  if(!r) return { ok: false, why: 'role', on: '' };
+  if(r._state === 'closed') return { ok: mnIsAdmin() && !!mnStore && mnStore !== MN_ALL, why: 'closed', on: '' };
+  if(!mnCanFill()) return { ok: false, why: 'role', on: '' };
+  if(r.filled_at){
+    var fd = mnSofiaDay(r.filled_at);
+    if(fd !== mnSofiaDay(new Date())) return { ok: false, why: 'filled', on: fd ? fd.slice(8, 10) + '.' + fd.slice(5, 7) : '' };
+  }
+  return { ok: true, why: '', on: '' };
+}
+function mnLockHtml(ed){
+  if(ed.why === 'filled') return '<span class="mn-lock" style="font-size:11px;color:#64748b;white-space:nowrap;">🔒 попълнено на ' + esc(ed.on) + '</span>';
+  if(ed.why === 'closed') return '<span class="mn-lock" style="font-size:11px;color:#64748b;white-space:nowrap;">🔒 закрит — коригира admin</span>';
+  return '';
+}
+/* „Само непопълнени" на офиса — без закритите (08.12.2026, решение А на
+   Тенчо): както броячът на обекта и „Днес". „Под прага" остава. */
+function mnUnfilledCo(r){ return r._state !== 'closed' && mnUnfilled(r); }
 function mnParseStores(v){
   return String(v == null ? '' : v).split(',').map(function(s){ return s.trim(); }).filter(Boolean);
 }
@@ -925,7 +964,7 @@ function mnRender(){
   if(mnView === 'daily'){
     h += '<label style="margin-left:auto;"><input type="checkbox" id="mn-onlyopen"' + (mnOnlyOpen ? ' checked' : '') + ' onchange="mnSetOnlyOpen(this.checked)"> само незакрити</label>';
     if(mnIsCO()){
-      var nUnf = (mnOnlyOpen ? calc.open : calc.all).filter(mnUnfilled).length;
+      var nUnf = (mnOnlyOpen ? calc.open : calc.all).filter(mnUnfilledCo).length;
       h += '<label><input type="checkbox" id="mn-unfilled"' + (mnOnlyUnfilled ? ' checked' : '') + ' onchange="mnSetUnfilled(this.checked)"> само непопълнени (' + nUnf + ')</label>';
       h += '<label><input type="checkbox" id="mn-preoc"' + (mnOnlyPreoc ? ' checked' : '') + ' onchange="mnSetPreoc(this.checked)"> само с преоценени (<span id="mn-preoc-n">' + mnPreocCount(calc) + '</span>)</label>';
     }
@@ -997,7 +1036,7 @@ function mnViewRows(calc){
   var rows = calc.all;
   if(mnOnlyOpen) rows = rows.filter(function(r){ return r._state === 'open'; });
   /* „Непопълнен" е и повторение с причина, но без действие. */
-  if(mnIsCO() && mnOnlyUnfilled) rows = rows.filter(mnUnfilled);
+  if(mnIsCO() && mnOnlyUnfilled) rows = rows.filter(mnUnfilledCo);
   if(mnIsCO() && mnOnlyPreoc){ var dOf = mnRevDescOf(); rows = rows.filter(function(r){ return mnPreocRow(r, dOf); }); }
   return rows.filter(function(r){ return mnMatchSearch(r, true); });
 }
@@ -1098,29 +1137,33 @@ function mnDailyHtml(rows){
        1342 px срещу карта 1246 и „Запази" излизаше навън (Playwright, 22.10). */
     h += '<td class="mn-qty" style="text-align:right;white-space:nowrap;">' + esc(mnFmtQty(Number(r.qty))) + (r.uom ? ' ' + esc(r.uom) : '') + '</td>';
     h += '<td class="mn-state"' + (r._early ? ' style="color:#b91c1c;font-weight:600;"' : '') + '>' + esc(mnStateText(r)) + '</td>';
-    if(fill){
-      h += '<td style="' + yel + '"><input id="mn-code-' + escAttr(id) + '" value="' + escAttrVal(val('real_code')) + '" style="width:90px;"></td>';
+    /* Заключване (08.12.2026): обектът вижда заключения ред с disabled полета,
+       без „Запази" и със сив надпис; admin пише по закрит ред (mnRowEditable). */
+    var ed = mnRowEditable(r), dis = ed.ok ? '' : ' disabled';
+    if(ed.ok || fill){
+      h += '<td style="' + yel + '"><input id="mn-code-' + escAttr(id) + '" value="' + escAttrVal(val('real_code')) + '" style="width:90px;"' + dis + '></td>';
       var cur = String(val('reason_id'));
       /* Фиксирана ширина: най-дългата причина разтягаше менюто до ~378 px и
          „Запази“ излизаше извън картата (21.10.2026). Целият текст — в title. */
-      h += '<td style="' + yel + '"><select id="mn-reason-' + escAttr(id) + '" style="width:180px;max-width:180px;" title="' + escAttrVal(mnReasonLabel(cur)) + '"' +
+      h += '<td style="' + yel + '"><select id="mn-reason-' + escAttr(id) + '" style="width:180px;max-width:180px;" title="' + escAttrVal(mnReasonLabel(cur)) + '"' + dis +
         ' onchange="this.title=this.value?this.options[this.selectedIndex].text:\'\';mnCoPickToggle(\'' + escAttr(id) + '\',this.value)"><option value="">— избери —</option>';
       mnReasons.forEach(function(x){
         if(x.active === false && String(x.id) !== cur) return;
         h += '<option value="' + escAttr(String(x.id)) + '"' + (String(x.id) === cur ? ' selected' : '') + '>' + esc(x.label) + '</option>';
       });
       h += '</select></td>';
-      h += '<td style="' + yel + '"><input id="mn-emp-' + escAttr(id) + '" value="' + escAttrVal(val('employee_name')) + '" style="width:110px;"></td>';
+      h += '<td style="' + yel + '"><input id="mn-emp-' + escAttr(id) + '" value="' + escAttrVal(val('employee_name')) + '" style="width:110px;"' + dis + '></td>';
       /* „Действие" — само на повторенията, под „Бележка" (без нова колона);
          при многократен минус — „Становище" (същата колона action). */
-      h += '<td style="' + yel + '"><input id="mn-note-' + escAttr(id) + '" value="' + escAttrVal(val('note')) + '" style="width:110px;">' +
+      h += '<td style="' + yel + '"><input id="mn-note-' + escAttr(id) + '" value="' + escAttrVal(val('note')) + '" style="width:110px;"' + dis + '>' +
         (mnNoteMissing(r) ? MN_NOTE_MISSING : '') +
-        '<div id="mn-co-pick-' + escAttr(id) + '">' + mnCoPickHtml(id, cur) + '</div>' +
+        (ed.ok ? '<div id="mn-co-pick-' + escAttr(id) + '">' + mnCoPickHtml(id, cur) + '</div>' : '') +
         (r._multi ? '<div class="mn-action-lbl" style="font-size:11px;font-weight:600;color:#c2410c;margin-top:4px;">Становище</div>' : '') +
         (r._repeat || r._multi || r._coMulti ? '<input id="mn-action-' + escAttr(id) + '" value="' + escAttrVal(val('action')) + '" placeholder="' +
           (mnIsCoReason(r) ? (r._coMulti ? 'Становище (по желание)' : 'Действие (по желание)') : r._multi ? 'Становище' : 'Действие срещу повторение') +
-          '" style="width:110px;display:block;margin-top:' + (r._multi ? '1' : '4') + 'px;">' : '') + '</td>';
-      h += '<td style="white-space:nowrap;">' + (done ? '<span class="mn-done" title="' + escAttr('Попълнено: ' + (r.filled_by || '') + ' ' + mnFmtTs(r.filled_at)) + '">✅</span> ' : '') + '<button class="btn btn-green" onclick="mnSave(\'' + escAttr(id) + '\')">Запази</button></td>';
+          '" style="width:110px;display:block;margin-top:' + (r._multi ? '1' : '4') + 'px;"' + dis + '>' : '') + '</td>';
+      h += '<td style="white-space:nowrap;">' + (done ? '<span class="mn-done" title="' + escAttr('Попълнено: ' + (r.filled_by || '') + ' ' + mnFmtTs(r.filled_at)) + '">✅</span> ' : '') +
+        (ed.ok ? '<button class="btn btn-green" onclick="mnSave(\'' + escAttr(id) + '\')">Запази</button>' : mnLockHtml(ed)) + '</td>';
     } else {
       h += '<td>' + esc(r.real_code || '') + '</td><td>' + esc(mnReasonLabel(r.reason_id)) + '</td><td>' + esc(r.employee_name || '') + '</td><td>' + esc(r.note || '') +
         (mnNoteMissing(r) ? MN_NOTE_MISSING : '') +
@@ -1727,10 +1770,18 @@ function mnSetStore(s){
   loadMinusi();
 }
 function mnSave(id){
-  if(!mnCanFill()){ toast('Попълва само обектът', '#dc2626'); return Promise.resolve(false); }
   var row = null;
   mnMovs.forEach(function(m){ if(String(m.id) === String(id)) row = m; });
-  if(!row) return Promise.resolve(false);
+  /* Същото правило като при рисуването (08.12.2026) — с _state от mnCompute. */
+  var srow = null;
+  if(row) mnCompute(mnMovs, mnThresholds).all.forEach(function(x){ if(String(x.id) === String(id)) srow = x; });
+  var ed = mnRowEditable(srow);
+  if(!ed.ok){
+    toast(ed.why === 'closed' ? 'Закрит ред — коригира само admin' : ed.why === 'filled' ? 'Попълнено на ' + ed.on + ' — вече само за четене' : 'Попълва само обектът', '#dc2626');
+    return Promise.resolve(false);
+  }
+  /* admin по закрит ред: filled_by / filled_at остават на обекта. */
+  var byAdmin = ed.why === 'closed';
   var g = function(p){ var e = document.getElementById(p + id); return e ? String(e.value || '').trim() : ''; };
   var reason = g('mn-reason-'), emp = g('mn-emp-');
   if(!reason){ toast('Избери причина от списъка', '#dc2626'); return Promise.resolve(false); }
@@ -1753,10 +1804,12 @@ function mnSave(id){
     real_code: g('mn-code-') || null,
     reason_id: parseInt(reason, 10),
     employee_name: emp || null,
-    note: g('mn-note-') || null,
-    filled_by: currentUser.display_name || currentUser.email || '',
-    filled_at: new Date().toISOString()
+    note: g('mn-note-') || null
   };
+  if(!byAdmin){
+    body.filled_by = currentUser.display_name || currentUser.email || '';
+    body.filled_at = new Date().toISOString();
+  }
   /* По желание при клиентска поръчка: полето го има → записва се (празно → null). */
   if(isRep || isMulti) body.action = action;
   else if(document.getElementById('mn-action-' + id)) body.action = action || null;
