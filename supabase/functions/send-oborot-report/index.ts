@@ -1,5 +1,21 @@
 /* send-oborot-report — вечерният имейл с оборота.
 
+   v16 (08.12.2026, сесия online-oborot-2; Теодор, решение на Тенчо 06.12) —
+      онлайн магазинът (online_turnover, чете се със service ключа):
+      1) ред „🛒 Онлайн магазин“ под обектите — оборотът + % спрямо същия ден
+         преди седмица, под него петте бройки; влиза в ОБЩО, в „общ оборот“ и
+         в „От началото на месеца“ (и в сравнението с предния месец). Без запис
+         за деня → като обект без оборот („не е подал оборот“, не 0); празен
+         оборот с бройки → оборотът „—“, бройките се виждат. Средният чек е
+         само по обектите (онлайн няма клиенти в сводката).
+      2) блок „🛒 Онлайн магазин спрямо <година−1>“ по месеци с натрупване;
+         лева (currency BGN) ÷ 1,95583; текущият месец — до датата на писмото
+         срещу същите дни на миналата година.
+      И двете — САМО в писмата с обхват „всички“ (scopeLabel 'all'); в личните
+      копия по обекти онлайн магазинът не влиза. Браузърно копие на писмото няма.
+      Грешка при четенето на online_turnover не спира писмото — вместо реда и
+      блока стои „не се зареди“.
+
    v15 (12.11.2026) — ЕДНО нещо: CORS. OPTIONS → 200 и CORS заглавките на всеки
       отговор (таблицата „📋 Кой какво получава“ вика функцията от браузъра).
       Логиката не е пипана.
@@ -171,14 +187,17 @@ async function collect(dateISO: string) {
   const mFrom = firstOfMonth(dateISO);
   const pm = prevMonthSameDay(dateISO);
   const sel = 'select=store_name,date,total_turnover,cash_turnover,card_turnover,bank_turnover,customers,note,created_by,created_at';
+  const onFrom = (+dateISO.slice(0, 4) - 1) + '-01-01';
 
-  const [todayRows, prevRows, monthRows, pmRows, usersRaw, ordersRaw] = await Promise.all([
+  const [todayRows, prevRows, monthRows, pmRows, usersRaw, ordersRaw, onlineRaw] = await Promise.all([
     sbGet('daily_turnover', sel + '&date=eq.' + dateISO),
     sbGet('daily_turnover', 'select=store_name,total_turnover&date=eq.' + prevISO),
     sbGet('daily_turnover', 'select=total_turnover&date=gte.' + mFrom + '&date=lte.' + dateISO),
     sbGet('daily_turnover', 'select=total_turnover&date=gte.' + pm.from + '&date=lte.' + pm.to),
     sbGet('users', 'select=store_name,display_name,email,role,active,assigned_stores,oborot_report'),
-    sbGet('client_orders', 'select=store_name,status,delivery')
+    sbGet('client_orders', 'select=store_name,status,delivery'),
+    sbGet('online_turnover', 'select=' + ONLINE_SEL + '&date=gte.' + onFrom + '&date=lte.' + dateISO + '&order=date.asc')
+      .catch(function () { return null; })
   ]);
 
   const users = Array.isArray(usersRaw) ? usersRaw : [];
@@ -219,7 +238,128 @@ async function collect(dateISO: string) {
   const monthTotal = sum((Array.isArray(monthRows) ? monthRows : []).map((r: any) => +r.total_turnover));
   const pmTotal = sum((Array.isArray(pmRows) ? pmRows : []).map((r: any) => +r.total_turnover));
 
-  return { dateISO, prevISO, rows, users, monthTotal, pmTotal, pmLabel: shortDate(pm.from) + '–' + shortDate(pm.to), mFrom };
+  const online = onlineCollect(onlineRaw, dateISO, prevISO, mFrom, pm);
+
+  return { dateISO, prevISO, rows, users, monthTotal, pmTotal, pmLabel: shortDate(pm.from) + '–' + shortDate(pm.to), mFrom, online };
+}
+
+/* ══════════════ ОНЛАЙН МАГАЗИН (v16) ══════════════
+   online_turnover: един ред на делничен ден, turnover може да е NULL (ден без
+   фактуриране), 2025 е в лева (currency 'BGN') — превръща се по реда, не по
+   годината. Не е обект: няма store_name, не влиза в „Подали N от M обекта“. */
+const BGN_PER_EUR = 1.95583;
+const ONLINE_LABEL = '🛒 Онлайн магазин';
+const ONLINE_SEL = 'date,currency,turnover,invoices,ki_returns_cod,refused_cod,unconfirmed,complaints,note';
+const ONLINE_COUNTS: [string, string][] = [['invoices', 'бр. фактури'], ['ki_returns_cod', 'КИ/върнати НП'],
+  ['refused_cod', 'отказани НП'], ['unconfirmed', 'непотвърдени'], ['complaints', 'рекламации']];
+const MONTH_BG = ['януари', 'февруари', 'март', 'април', 'май', 'юни', 'юли', 'август', 'септември', 'октомври', 'ноември', 'декември'];
+
+/* Оборотът на реда в EUR; null = няма число (празен оборот). Без закръгляне —
+   закръгля се само при показване. */
+function onlineEur(r: any): number | null {
+  if (!r || r.turnover === null || r.turnover === undefined || r.turnover === '') return null;
+  const n = +r.turnover;
+  if (!isFinite(n)) return null;
+  return r.currency === 'BGN' ? n / BGN_PER_EUR : n;
+}
+
+/* Сбор в EUR за [from, to] (ISO, включително) и дали има поне едно число. */
+function onlineSum(list: any[], from: string, to: string) {
+  let sum = 0, has = false;
+  list.forEach((r: any) => {
+    const d = String(r.date).slice(0, 10);
+    if (d < from || d > to) return;
+    const e = onlineEur(r);
+    if (e === null) return;
+    sum += e; has = true;
+  });
+  return { sum, has };
+}
+
+/* Таблицата „спрямо миналата година“: януари … месеца на датата.
+   Текущият месец — от 1-во до датата, срещу СЪЩИТЕ дни на миналата година;
+   натрупаното — от 01.01 до края на реда (последният ред — до датата). */
+function onlineYearTable(list: any[], dateISO: string) {
+  const y = +dateISO.slice(0, 4), py = y - 1, mNow = +dateISO.slice(5, 7), mmdd = dateISO.slice(5);
+  const p = (n: number) => String(n).padStart(2, '0');
+  const out: any[] = [];
+  let cumCur = 0, cumPrev = 0;
+  for (let m = 1; m <= mNow; m++) {
+    const last = m === mNow ? mmdd : p(m) + '-31';
+    const cur = onlineSum(list, y + '-' + p(m) + '-01', y + '-' + last);
+    const prv = onlineSum(list, py + '-' + p(m) + '-01', py + '-' + last);
+    cumCur += cur.sum; cumPrev += prv.sum;
+    out.push({
+      month: m, partial: m === mNow,
+      cur: cur.has ? cur.sum : null, prev: prv.has ? prv.sum : null,
+      pct: cur.has && prv.has ? pctDiff(cur.sum, prv.sum) : null,
+      cumCur, cumPrev, cumPct: cumPrev ? pctDiff(cumCur, cumPrev) : null
+    });
+  }
+  return { year: y, prevYear: py, dateISO, months: out };
+}
+
+function onlineCollect(raw: any, dateISO: string, prevISO: string, mFrom: string, pm: { from: string; to: string }) {
+  if (!Array.isArray(raw)) return { error: true };
+  const byDate: Record<string, any> = {};
+  raw.forEach((r: any) => { byDate[String(r.date).slice(0, 10)] = r; });
+  const r = byDate[dateISO] || null;
+  const total = onlineEur(r);
+  const prevTotal = onlineEur(byDate[prevISO] || null);
+  const counts: Record<string, number | null> = {};
+  ONLINE_COUNTS.forEach((c) => { counts[c[0]] = r && r[c[0]] !== null && r[c[0]] !== undefined ? +r[c[0]] : null; });
+  return {
+    error: false,
+    has: !!r,
+    total,                     /* null при празен оборот или без запис */
+    prevTotal: prevTotal || 0,
+    diff: total !== null ? pctDiff(total, prevTotal || 0) : null,
+    counts,
+    note: r ? (r.note || '') : '',
+    monthTotal: onlineSum(raw, mFrom, dateISO).sum,
+    pmTotal: onlineSum(raw, pm.from, pm.to).sum,
+    year: onlineYearTable(raw, dateISO)
+  };
+}
+
+function onlineCountsText(o: any) {
+  return ONLINE_COUNTS.map((c) => c[1] + ' ' + (o.counts[c[0]] === null ? '—' : o.counts[c[0]])).join(' · ');
+}
+
+/* Онлайн в това писмо ли е — само обхват „всички“. Връща online обекта (може
+   с error:true) или null. */
+function onlineIn(d: any, scopeLabel: string) {
+  return scopeLabel === 'all' && d && d.online ? d.online : null;
+}
+
+/* Таблицата по месеци — 7 колони в картата: числата без десетични, клетките
+   се пречупват (overflow-wrap/word-break — като minusi-mail-shir). */
+function onlineYearHtml(on: any) {
+  const t = on.year;
+  const cell = 'padding:6px 4px;overflow-wrap:anywhere;word-break:break-word;';
+  const num = (v: number | null) => v === null ? '<span style="color:#9CA3AF;">—</span>' : money0(v);
+  const th = (x: string, al: string) => '<th align="' + al + '" style="' + cell + 'color:#6B7280;font-size:10px;text-transform:uppercase;font-weight:700;white-space:normal;">' + x + '</th>';
+  let h = '<div style="margin-top:16px;padding:12px 10px;background:#F9FAFC;border:1px solid #eef1f6;border-radius:8px;">' +
+    '<div style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">' +
+    ONLINE_LABEL + ' спрямо ' + t.prevYear + '</div>' +
+    '<table role="presentation" style="width:100%;border-collapse:collapse;font-size:11.5px;">' +
+    '<tr style="background:#F4F6FB;">' + th('Месец', 'left') + th(String(t.prevYear), 'right') + th(String(t.year), 'right') + th('%', 'right') +
+    th('натрупано ' + t.prevYear, 'right') + th('натрупано ' + t.year, 'right') + th('%', 'right') + '</tr>';
+  t.months.forEach((m: any) => {
+    h += '<tr style="border-bottom:1px solid #eef1f6;">' +
+      '<td style="' + cell + 'color:#1F2937;font-weight:600;">' + MONTH_BG[m.month - 1] +
+        (m.partial ? ' <span style="color:#9CA3AF;font-size:10px;font-weight:400;">до ' + shortDate(t.dateISO) + '</span>' : '') + '</td>' +
+      '<td align="right" style="' + cell + 'color:#4B5563;">' + num(m.prev) + '</td>' +
+      '<td align="right" style="' + cell + 'color:#1F2937;font-weight:700;">' + num(m.cur) + '</td>' +
+      '<td align="right" style="' + cell + '">' + diffHtml(m.pct) + '</td>' +
+      '<td align="right" style="' + cell + 'color:#4B5563;">' + num(m.cumPrev || null) + '</td>' +
+      '<td align="right" style="' + cell + 'color:#1F2937;">' + num(m.cumCur || null) + '</td>' +
+      '<td align="right" style="' + cell + '">' + diffHtml(m.cumPct) + '</td></tr>';
+  });
+  h += '</table><div style="font-size:10.5px;color:#94a3b8;margin-top:6px;">Суми в ' + CUR + '; ' + t.prevYear +
+    ' е превърната от лева по 1,95583. Текущият месец и натрупаното — до ' + shortDate(t.dateISO) +
+    ' срещу същите дни на ' + t.prevYear + '.</div></div>';
+  return h;
 }
 
 /* ══════════════ HTML ══════════════ */
@@ -234,20 +374,29 @@ function buildHtml(d: any, rows: any[], scopeLabel: string) {
   const filed = rows.filter((r) => r.has);
   const missing = rows.filter((r) => !r.has);
   const s = (f: (r: any) => number) => filed.reduce((a, r) => a + f(r), 0);
-  const total = s((r) => r.total), cash = s((r) => r.cash), card = s((r) => r.card),
+  const storeTotal = s((r) => r.total), cash = s((r) => r.cash), card = s((r) => r.card),
         bank = s((r) => r.bank), cust = s((r) => r.customers);
+
+  /* v16 — онлайн магазинът: само при обхват „всички“. on.error → „не се
+     зареди“; без запис → като обект без оборот; празен оборот → „—“. */
+  const on = onlineIn(d, scopeLabel);
+  const onOk = on && !on.error ? on : null;
+  const onTotal = onOk && onOk.total !== null ? onOk.total : 0;
+  const total = storeTotal + onTotal;
 
   const hasBank = filed.some((r) => r.bank !== 0);
   const nCols = hasBank ? 8 : 7;
 
   const both = filed.filter((r) => r.prevTotal > 0);
-  const overallDiff = both.length
-    ? pctDiff(both.reduce((a, r) => a + r.total, 0), both.reduce((a, r) => a + r.prevTotal, 0))
+  const onBoth = onOk && onOk.total !== null && onOk.prevTotal > 0;
+  const overallDiff = both.length || onBoth
+    ? pctDiff(both.reduce((a, r) => a + r.total, 0) + (onBoth ? onOk.total : 0),
+              both.reduce((a, r) => a + r.prevTotal, 0) + (onBoth ? onOk.prevTotal : 0))
     : null;
 
   let b = '<table role="presentation" style="width:100%;border-collapse:separate;border-spacing:6px;margin-bottom:2px;"><tr>' +
     statCell(money0(total) + ' ' + CUR, 'общ оборот') +
-    statCell(cust ? money0(cust) : '—', 'клиенти' + (cust ? ' · среден чек ' + money(total / cust) + ' ' + CUR : '')) +
+    statCell(cust ? money0(cust) : '—', 'клиенти' + (cust ? ' · среден чек ' + money(storeTotal / cust) + ' ' + CUR : '')) +
     '</tr></table>';
 
   if (total) {
@@ -257,6 +406,7 @@ function buildHtml(d: any, rows: any[], scopeLabel: string) {
     b += '<div style="text-align:center;font-size:12px;color:#6B7280;margin:6px 0 8px;line-height:1.9;">' +
       part('в брой', cash) + ' &nbsp;·&nbsp; ' + part('с карта', card) +
       (bank !== 0 ? ' &nbsp;·&nbsp; ' + part('по банка', bank) : '') +
+      (onTotal ? ' &nbsp;·&nbsp; ' + part('онлайн', onTotal) : '') +
       '</div>';
   }
 
@@ -268,9 +418,12 @@ function buildHtml(d: any, rows: any[], scopeLabel: string) {
   b += '<div style="font-size:12px;color:#6B7280;text-align:center;margin-bottom:12px;">Подали: <b style="color:#1F2937;">' +
     filed.length + ' от ' + rows.length + '</b> обекта</div>';
 
-  const drops = filed.filter((r) => r.diff !== null && r.diff <= -25);
+  /* Онлайн влиза в „Не са подали“, „Спад над 25%“ и бележките като обект. */
+  const onRow = onOk ? { store: ONLINE_LABEL, diff: onOk.diff, note: onOk.note } : null;
+  if (onOk && !onOk.has) missing.push(onRow);
+  const drops = filed.concat(onOk && onOk.has ? [onRow] : []).filter((r) => r.diff !== null && r.diff <= -25);
   const withOverdue = rows.filter((r) => r.overdue > 0);
-  const notes = filed.filter((r) => r.note);
+  const notes = filed.concat(onOk && onOk.has ? [onRow] : []).filter((r) => r.note);
   /* Разминаване между общия оборот и сбора от трите начина.
      Не е грешка по определение — най-честата причина е банково плащане,
      маркирано от касиера като "в брой". Показва се, за да се знае. */
@@ -321,7 +474,27 @@ function buildHtml(d: any, rows: any[], scopeLabel: string) {
       '<td align="right" style="padding:7px 8px;">' + diffHtml(r.diff) + '</td></tr>';
   });
 
-  if (filed.length) {
+  /* v16 — редът на онлайн магазина: под обектите, преди ОБЩО. */
+  if (on) {
+    if (on.error || !on.has) {
+      b += '<tr id="online-row" style="border-bottom:1px solid #eef1f6;background:#FFFBEB;">' +
+        '<td style="padding:7px 8px;color:#92400e;font-weight:600;">' + ONLINE_LABEL + '</td>' +
+        '<td colspan="' + (nCols - 1) + '" style="padding:7px 8px;color:#92400e;font-size:11px;">' +
+        (on.error ? 'данните не се заредиха' : 'не е подал оборот') + '</td></tr>';
+    } else {
+      b += '<tr id="online-row">' +
+        '<td style="padding:7px 8px 2px;color:#1F2937;font-weight:600;">' + ONLINE_LABEL + '</td>' +
+        '<td align="right" style="padding:7px 8px 2px;color:#1F2937;font-weight:700;">' +
+          (on.total === null ? '<span style="color:#9CA3AF;">—</span>' : money(on.total)) + '</td>' +
+        '<td colspan="' + (nCols - 3) + '" style="padding:7px 8px 2px;"></td>' +
+        '<td align="right" style="padding:7px 8px 2px;">' + diffHtml(on.diff) + '</td></tr>' +
+        '<tr id="online-counts" style="border-bottom:1px solid #eef1f6;">' +
+        '<td colspan="' + nCols + '" style="padding:0 8px 7px;color:#6B7280;font-size:11px;overflow-wrap:anywhere;word-break:break-word;">' +
+        onlineCountsText(on) + '</td></tr>';
+    }
+  }
+
+  if (filed.length || onTotal) {
     b += '<tr style="background:#F4F6FB;">' +
       '<td style="padding:8px;font-weight:800;color:#1E2761;">ОБЩО</td>' +
       '<td align="right" style="padding:8px;font-weight:800;color:#1E2761;">' + money(total) + '</td>' +
@@ -329,19 +502,31 @@ function buildHtml(d: any, rows: any[], scopeLabel: string) {
       '<td align="right" style="padding:8px;font-weight:700;color:#1E2761;">' + money(card) + '</td>' +
       (hasBank ? '<td align="right" style="padding:8px;font-weight:700;color:#1E2761;">' + money(bank) + '</td>' : '') +
       '<td align="right" style="padding:8px;font-weight:700;color:#1E2761;">' + cust + '</td>' +
-      '<td align="right" style="padding:8px;font-weight:700;color:#1E2761;">' + (cust ? money(total / cust) : '—') + '</td>' +
+      '<td align="right" style="padding:8px;font-weight:700;color:#1E2761;">' + (cust ? money(storeTotal / cust) : '—') + '</td>' +
       '<td align="right" style="padding:8px;">' + diffHtml(overallDiff) + '</td></tr>';
   }
   b += '</table>';
 
-  if (scopeLabel === 'all' && d.monthTotal) {
+  /* От началото на месеца — обектите + онлайн (v16), и в сравнението с
+     предния месец. */
+  const monthAll = d.monthTotal + (onOk ? onOk.monthTotal : 0);
+  const pmAll = d.pmTotal + (onOk ? onOk.pmTotal : 0);
+  if (scopeLabel === 'all' && monthAll) {
     b += '<div style="margin-top:16px;padding:12px 14px;background:#F9FAFC;border:1px solid #eef1f6;border-radius:8px;">' +
       '<div style="font-size:11px;font-weight:700;color:#94a3b8;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">От началото на месеца</div>' +
-      '<div style="font-size:13px;color:#1F2937;">' + shortDate(d.mFrom) + '–' + shortDate(d.dateISO) + ': <b>' + money0(d.monthTotal) + ' ' + CUR + '</b></div>' +
-      (d.pmTotal
-        ? '<div style="font-size:13px;color:#6B7280;margin-top:3px;">' + d.pmLabel + ': ' + money0(d.pmTotal) + ' ' + CUR + ' &nbsp; ' + diffHtml(pctDiff(d.monthTotal, d.pmTotal)) + '</div>'
+      '<div style="font-size:13px;color:#1F2937;">' + shortDate(d.mFrom) + '–' + shortDate(d.dateISO) + ': <b>' + money0(monthAll) + ' ' + CUR + '</b>' +
+      (onOk && onOk.monthTotal ? ' <span style="color:#6B7280;font-size:11px;">(в т.ч. онлайн ' + money0(onOk.monthTotal) + ' ' + CUR + ')</span>' : '') + '</div>' +
+      (pmAll
+        ? '<div style="font-size:13px;color:#6B7280;margin-top:3px;">' + d.pmLabel + ': ' + money0(pmAll) + ' ' + CUR + ' &nbsp; ' + diffHtml(pctDiff(monthAll, pmAll)) + '</div>'
         : '') +
       '</div>';
+  }
+
+  /* v16 — онлайн магазинът спрямо миналата година (само обхват „всички“). */
+  if (on) {
+    b += on.error
+      ? '<div style="margin-top:16px;font-size:12px;color:#92400e;">' + ONLINE_LABEL + ' спрямо миналата година — данните не се заредиха.</div>'
+      : onlineYearHtml(on);
   }
 
   b += '<div style="margin-top:14px;font-size:11px;color:#94a3b8;font-style:italic;">Вечерната сводка е информативна. Счетоводните отчети се попълват на следващия ден и минават по своя ред.</div>';
@@ -361,8 +546,10 @@ function buildHtml(d: any, rows: any[], scopeLabel: string) {
     '</div></div></body></html>';
 }
 
-function buildSubject(dateISO: string, rows: any[]) {
-  const total = rows.filter((r) => r.has).reduce((a, r) => a + r.total, 0);
+/* online — само в писмата с обхват „всички“ (иначе не се подава). */
+function buildSubject(dateISO: string, rows: any[], online?: any) {
+  const total = rows.filter((r) => r.has).reduce((a, r) => a + r.total, 0) +
+    (online && !online.error && online.total !== null ? online.total : 0);
   return '💰 ТеМАХ — Оборот ' + shortDate(dateISO) + ' — ' + Math.round(total).toLocaleString('bg-BG') + ' ' + CUR;
 }
 
@@ -397,14 +584,14 @@ Deno.serve(async (req: Request) => {
 
     if (body && Array.isArray(body.to) && body.to.length) {
       const html = buildHtml(d, d.rows, 'all');
-      const subj = buildSubject(dateISO, d.rows);
+      const subj = buildSubject(dateISO, d.rows, d.online);
       if (body.dry_run) return new Response(JSON.stringify({ ok: true, dry_run: true, subject: subj, html }), { headers: { ...CORS, 'Content-Type': 'application/json' } });
       const res = await sendMail(body.to, subj, html);
       return new Response(JSON.stringify({ ok: true, sent: res.ok, status: res.status, to: body.to, subject: subj }), { headers: { ...CORS, 'Content-Type': 'application/json' } });
     }
 
     if (body && body.dry_run) {
-      return new Response(JSON.stringify({ ok: true, dry_run: true, date: dateISO, stores: d.rows.length, subject: buildSubject(dateISO, d.rows), html: buildHtml(d, d.rows, 'all') }), { headers: { ...CORS, 'Content-Type': 'application/json' } });
+      return new Response(JSON.stringify({ ok: true, dry_run: true, date: dateISO, stores: d.rows.length, subject: buildSubject(dateISO, d.rows, d.online), html: buildHtml(d, d.rows, 'all') }), { headers: { ...CORS, 'Content-Type': 'application/json' } });
     }
 
     const recips = oborotRecipientPlan(d.users, d.rows.map((r: any) => r.store));
@@ -422,7 +609,7 @@ Deno.serve(async (req: Request) => {
         scope = rows.length + ' обекта';
         if (!rows.length) { out.push({ email: u.email, sent: false, reason: 'no_assigned_stores' }); continue; }
       }
-      const res = await sendMail([u.email], buildSubject(dateISO, rows), buildHtml(d, rows, scope));
+      const res = await sendMail([u.email], buildSubject(dateISO, rows, scope === 'all' ? d.online : null), buildHtml(d, rows, scope));
       out.push({ email: u.email, scope: u.oborot_report, stores: rows.length, sent: res.ok, status: res.status });
     }
 

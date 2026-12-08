@@ -24,6 +24,9 @@
      9. Бърза смяна на датата — късният отговор за стария ден не попълва формата;
         докато денят се проверява, бутонът е заключен; грешка → „Опитай пак“.
     10. Нула заявки към /rest/v1/online_turnover; всяка към функцията — с пропуска.
+    11. (online-oborot-2, 08.12.2026) Събота / неделя → формата предлага
+        последния петък (list за петъка); петък и понеделник — самия ден;
+        max на полето остава днес.
 
    МУТАЦИИ (ръчно, 04.12.2026 — всяка чупи поне една проверка, после върната):
      М1 oorSyncButton: `oorOk ? '' : 'none'` → `''` → пада „обект (403) — скрит“.
@@ -34,6 +37,7 @@
         отговор не попълва формата“.
      М6 oorLoadDay: list {from: d, to: d} → {from: година-01-01, to: d} → пада
         „list само за деня“.
+     М7 (08.12.2026) oorWorkday: неделя `? 2` → `? 1` → пада „неделя → петък“.
 
    Пускане:  node tests/online-oborot-tab.test.js .
 */
@@ -67,7 +71,7 @@ function server(user, opts) {
       if (opts.down) return { status: 0, body: null };
       if (!b || !b.session) return { status: 401, body: { ok: false, reason: 'session_expired' } };
       if (!can) return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Нямате достъп.' } };
-      if (b.action === 'me') return { status: 200, body: { ok: true, admin: user.role === 'admin', group: !!can, name: user.display_name, today: TODAY, currency: 'EUR' } };
+      if (b.action === 'me') return { status: 200, body: { ok: true, admin: user.role === 'admin', group: !!can, name: user.display_name, today: opts.today || TODAY, currency: 'EUR' } };
       if (b.action === 'list') {
         if (opts.listFail) return { status: 500, body: { ok: false, reason: 'db', message: 'Базата не отговори.' } };
         return { status: 200, body: { ok: true, from: b.from, to: b.to, today: TODAY, rows: rows.filter(r => r.date >= b.from && r.date <= b.to).map(r => Object.assign({}, r)) } };
@@ -329,6 +333,26 @@ const turnoverLabel = (h) => h.$('mod-online-oborot').querySelector('label[for="
     ok('нула заявки към /rest/v1/online_turnover (всички среди)', all.length > 0 && !all.some(u => /\/rest\/v1\/online_turnover/.test(u)));
     ok('заявките към функцията са ' + h.api().length + ' и всички с пропуска', h.api().length > 5 && h.api().every(b => b.session === 'p.s'));
     ok('адресът е /functions/v1/online-oborot-api', h.urls.filter(u => /online-oborot-api/.test(u)).length === h.api().length);
+  }
+
+  section('11. Уикенд → последният петък (реален клик по таба)');
+  {
+    const cases = [
+      ['2026-12-05', '2026-12-04', 'събота 05.12 → петък 04.12'],
+      ['2026-12-06', '2026-12-04', 'неделя 06.12 → петък 04.12'],
+      ['2026-12-04', '2026-12-04', 'петък 04.12 → същият ден'],
+      ['2026-12-07', '2026-12-07', 'понеделник 07.12 → същият ден'],
+      ['2027-01-03', '2027-01-01', 'неделя 03.01.2027 → петък 01.01.2027 (през годината)']
+    ];
+    for (const c of cases) {
+      const x = env(ADMIN, { today: c[0] }); await login(x);
+      await openTab(x);
+      const list = x.api().filter(b => b.action === 'list');
+      ok(c[2] + ': датата във формата', x.$('oor-date').value === c[1], x.$('oor-date').value);
+      ok(c[2] + ': list за същия ден', list.length === 1 && list[0].from === c[1] && list[0].to === c[1], JSON.stringify(list));
+      ok(c[2] + ': max = днес', x.$('oor-date').getAttribute('max') === c[0]);
+    }
+    ok('oorWorkday с празно → без промяна', h.w.oorWorkday('') === '');
   }
 
   report();

@@ -14,14 +14,17 @@
 
    Проверката на числата е oorValidate — копие ТЕКСТ В ТЕКСТ в
    supabase/functions/online-oborot-api/rule.js (tests/online-oborot-rule-sync.test.js).
-   Етап 2 (писмото с вечерния оборот, сравнение по месеци) — не е тук.
+   Етап 2 (писмото с вечерния оборот, сравнение по месеци) — в send-oborot-report.
 
    1б (04.12.2026, решение на Тенчо след проверка на живо): в таба е САМО
    формата за деня — без списък, сборове, филтър и Excel; историята не се
    показва никъде тук (данните остават в базата за етап 2). Поправка: смяна на
    датата → list {from: ден, to: ден}; има запис → полетата се попълват,
    бутонът е „💾 Поправи“ и праща edit (валутата на реда се пази — edit не я
-   пипа, 2025 е в лева); няма → празна форма и save. */
+   пипа, 2025 е в лева); няма → празна форма и save.
+
+   Етап 2 (08.12.2026): в събота и неделя формата предлага последния петък
+   (oorWorkday). Писмото с вечерния оборот е в send-oborot-report (v16). */
 
 var OOR_COUNTS = [['invoices','бр. фактури'],['ki_returns_cod','бр. КИ/върнати пратки НП'],['refused_cod','бр. отказани поръчки НП'],
   ['unconfirmed','бр. непотвърдени'],['complaints','бр. постъпили рекламации']];
@@ -110,6 +113,16 @@ function oorLoadAccess(){
 function oorToday(){ return (oorMe && oorMe.today) || today(); }
 function oorFmtDate(iso){ var p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : '—'; }
 function oorDow(iso){ var d = new Date(String(iso) + 'T00:00:00Z'); return isNaN(d.getTime()) ? '' : OOR_DOW[d.getUTCDay()]; }
+/* Денят, който формата предлага: в събота и неделя — последният петък
+   (уикенд не се записва; online-oborot-2, 08.12.2026). */
+function oorWorkday(iso){
+  var d = new Date(String(iso) + 'T00:00:00Z');
+  if(isNaN(d.getTime())) return iso;
+  var back = d.getUTCDay() === 6 ? 1 : d.getUTCDay() === 0 ? 2 : 0;
+  if(!back) return iso;
+  d.setUTCDate(d.getUTCDate() - back);
+  return d.toISOString().slice(0, 10);
+}
 function oorCur(c){ return c === 'BGN' ? 'лв.' : '€'; }
 /* Поле от формата → число / null / NaN (празно = null; запетая = десетична точка). */
 function oorParse(v){
@@ -130,7 +143,7 @@ function loadOnlineOborot(){
     });
     return;
   }
-  if(!oorDate) oorDate = oorToday();
+  if(!oorDate) oorDate = oorWorkday(oorToday());
   oorLoadDay();
 }
 

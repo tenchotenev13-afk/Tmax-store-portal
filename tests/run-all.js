@@ -642,6 +642,7 @@ const TESTS = [
   'catalog-index-schema.test.js',
   'online-oborot-tab.test.js',
   'online-oborot-rule-sync.test.js',
+  'oborot-online-mail.test.js',
   'admin-notify-groups-keep.test.js'
 ];
 
