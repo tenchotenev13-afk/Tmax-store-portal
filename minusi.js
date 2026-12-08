@@ -1038,15 +1038,17 @@ function mnLoadPreocCat(seq){
 }
 function mnBodyHtml(calc){
   var rows = mnViewRows(calc);
-  var h = mnView === 'bymat' ? mnByMatHtml(rows) : mnDailyHtml(rows);
+  var tbl = mnView === 'bymat' ? mnByMatHtml(rows) : mnDailyHtml(rows);
+  var h = '';
   if(mnOdErr) h = '<div id="mn-od-err" style="color:#94a3b8;font-size:12px;margin:0 0 6px 4px;">Разликите не се заредиха</div>' + h;
   if(mnView === 'daily' && mnUrErr) h = '<div id="mn-ur-err" style="color:#94a3b8;font-size:12px;margin:0 0 6px 4px;">Стоката на път / разликите не се заредиха</div>' + h;
   if(mnView === 'daily' && mnIsCO() && mnPriceState === 'err') h = '<div id="mn-price-err" style="color:#94a3b8;font-size:12px;margin:0 0 6px 4px;">Цените не се заредиха</div>' + h;
   if(mnView === 'daily' && mnIsCO() && mnOnlyPreoc && mnRevCatFail) h = '<div id="mn-preoc-catfail" style="color:#94a3b8;font-size:12px;margin:0 0 6px 4px;">Каталогът не се зареди — преоценените се разпознават само по описание</div>' + h;
   if(mnView === 'daily' && mnCoErr) h = '<div id="mn-co-err" style="color:#94a3b8;font-size:12px;margin:0 0 6px 4px;">Клиентските заявки не се заредиха</div>' + h;
-  /* Свръхсторното е грешка на магазина — вижда го и обектът (Миглена, 21.10.2026). */
+  /* Свръхсторното е грешка на магазина — вижда го и обектът (Миглена, 21.10.2026).
+     Над таблицата, под сивите редове — отдолу обектите го пропускаха (Тенчо, 07.12.2026). */
   if(calc.over.length || calc.early.length) h += mnOverHtml(calc.over, calc.early);
-  return h;
+  return h + tbl;
 }
 function mnRenderBody(){
   var b = document.getElementById('mn-body');
