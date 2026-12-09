@@ -462,6 +462,16 @@ function renderKasa(){
 }
 
 /* ─── ПОС ФОРМА ─────────────────────────────────────────────── */
+/* Незаписана работа (portal-version-refresh, 08.12.2026): формите на Каса
+   (ПОС отчет, Главна каса, Z-оборот, Сторно) стоят направо в #mod-kasa, не в
+   модал. Външният елемент на формата получава data-dirty-track — въвеждане в
+   нея спира автоматичното презареждане при нова версия (лента вместо reload).
+   Маркерът е на елемента, който всеки рендер създава наново, тоест
+   записът/смяната на изгледа го маха сам. */
+function kasaDirtyTrack(wrap){
+  var f=wrap&&wrap.firstElementChild;
+  if(f) f.setAttribute('data-dirty-track','1');
+}
 function openKasaForm(report){
   kasaEditId=report?report.id:null;
   var r=report||{};
@@ -577,7 +587,7 @@ function openKasaForm(report){
     '</div></div>'+
   '</div>';
 
-  wrap.innerHTML=html;
+  wrap.innerHTML=html; kasaDirtyTrack(wrap);
   kasaLiveCalc();
 }
 
@@ -1053,7 +1063,7 @@ function renderGlavna(){
     '</div></div>'+
   '</div>';
 
-  wrap.innerHTML=html;
+  wrap.innerHTML=html; kasaDirtyTrack(wrap);
 }
 
 /* ─── ГЛАВНА КАСА LIVE CALC ──────────────────────────────────── */
@@ -1825,7 +1835,7 @@ function renderZoborot(){
       (z.status==='confirmed'?' · Потвърден от '+esc(z.confirmed_by||''):'')+'</div>':'')+
   '</div>';
 
-  wrap.innerHTML=html;
+  wrap.innerHTML=html; kasaDirtyTrack(wrap);
 }
 
 /* ─── LIVE CALC ─────────────────────────────────────────────── */
@@ -2319,7 +2329,7 @@ function renderStornoForm(r){
     '</div>'+
   '</div>';
 
-  wrap.innerHTML=html;
+  wrap.innerHTML=html; kasaDirtyTrack(wrap);
   renderStornoItemRows('returned');
   renderStornoItemRows('replacement');
   stornoLiveCalc();

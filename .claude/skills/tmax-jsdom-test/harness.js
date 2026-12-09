@@ -616,6 +616,14 @@ function boot(opts) {
   /* Липсващите load* функции се stub-ват, за да не гърми showModule(). */
   LOADERS.forEach(fn => { if (typeof w[fn] !== 'function') w[fn] = () => {}; });
 
+  /* initApp() идва от DOMContentLoaded АСИНХРОННО — след като тестът вече е
+     почнал. От 08.12.2026 (portal-version-refresh) той чете
+     app_settings.portal_version и възстановява входа от sessionStorage, тоест
+     пуска заявка посред „нула заявки“ проверките на тестовете. Тук остава
+     no-op, както беше дотогава; tests/portal-version-refresh.test.js връща
+     portalInitDone=false и го вика изрично. */
+  if ('portalInitDone' in w) w.portalInitDone = true;
+
   /* ── currentUser и глобални ── */
   if (opts.user) w.currentUser = opts.user;
   Object.keys(opts.globals || {}).forEach(k => { w[k] = opts.globals[k]; });

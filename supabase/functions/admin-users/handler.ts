@@ -2,7 +2,7 @@
 // Записите в users от Администрация (етап 3 от затварянето на users).
 // Тук е цялата логика; index.ts само вдига сървъра с истинския клиент.
 // Разделено е, за да се тества без мрежа и без база (handler.test.ts).
-import { requireAdmin } from "../_shared/session.ts";
+import { requireAdmin, verifySession } from "../_shared/session.ts";
 
 // Бели списъци. Нищо извън тях не стига до базата — нито password,
 // password_hash, history_pin_hash, нито email при update.
@@ -86,6 +86,51 @@ function dbFail(r: DbResult) {
 
 const NOT_FOUND = { ok: false, reason: "not_found", message: "Потребителят не е намерен." };
 
+// ── Нова версия на портала (08.12.2026, portal-version-refresh) ──────────
+// session_check — всеки ВАЛИДЕН пропуск (не само admin): порталът го вика при
+// презареждане на таба, за да възстанови входа от sessionStorage. Връща
+// потребителя със същите безопасни колони като auth-login (без хешове).
+// Неактивен, изтрит или със сменена роля → 401 session_expired (нов вход).
+// portal_version_bump — само admin; бял списък от ЕДИН ключ. Стойността я
+// слага сървърът (ISO време), не клиентът.
+export const SESSION_USER_COLS = "id,email,store_name,role,display_name,assigned_stores,active";
+export const BUMP_KEYS: readonly string[] = ["portal_version"];
+const EXPIRED = { ok: false, reason: "session_expired", message: "Сесията е изтекла." };
+
+async function sessionCheck(body: Record<string, unknown>, getDb: () => Db): Promise<Response> {
+  const p = await verifySession(body.session);
+  if (!p) return json(EXPIRED, 401);
+  try {
+    const r: DbResult = await getDb().from("users").select(SESSION_USER_COLS).eq("id", p.uid).eq("active", true);
+    if (r.error) return dbFail(r);
+    const rows = Array.isArray(r.data) ? r.data as Record<string, unknown>[] : [];
+    if (rows.length !== 1 || rows[0].role !== p.role) return json(EXPIRED, 401);
+    return json({ ok: true, user: rows[0], exp: p.exp }, 200);
+  } catch (e) {
+    console.error("admin-users session_check error:", e);
+    return json({ ok: false, message: "Вътрешна грешка." }, 500);
+  }
+}
+
+async function portalVersionBump(body: Record<string, unknown>, getDb: () => Db, who: string): Promise<Response> {
+  if (typeof body.key !== "string" || BUMP_KEYS.indexOf(body.key) < 0) {
+    return json({ ok: false, reason: "bad_request", message: "Непозволен ключ." }, 400);
+  }
+  const value = new Date().toISOString();
+  try {
+    const r: DbResult = await getDb().from("app_settings")
+      .update({ value, updated_at: value, updated_by: who })
+      .eq("key", body.key).select("key,value");
+    if (r.error) return dbFail(r);
+    const n = Array.isArray(r.data) ? r.data.length : 0;
+    if (n === 0) return json({ ok: false, reason: "not_found", message: "Ключът липсва в app_settings." }, 404);
+    return json({ ok: true, value }, 200);
+  } catch (e) {
+    console.error("admin-users portal_version_bump error:", e);
+    return json({ ok: false, message: "Вътрешна грешка." }, 500);
+  }
+}
+
 export async function handleAdminUsers(req: Request, getDb: () => Db): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
   if (req.method !== "POST") return json({ ok: false, message: "Method not allowed" }, 405);
@@ -97,10 +142,14 @@ export async function handleAdminUsers(req: Request, getDb: () => Db): Promise<R
     return json({ ok: false, reason: "bad_request", message: "Невалидна заявка." }, 400);
   }
 
+  if (isPlainObject(body) && body.action === "session_check") return sessionCheck(body, getDb);
+
   // Първо пропускът — преди валидацията и преди базата.
-  if (!(await requireAdmin(body))) {
+  const adm = await requireAdmin(body);
+  if (!adm) {
     return json({ ok: false, reason: "forbidden", message: "Нямате права за тази операция." }, 403);
   }
+  if (isPlainObject(body) && body.action === "portal_version_bump") return portalVersionBump(body, getDb, adm.email);
 
   const v = validateAdminUsers(body);
   if (!v.ok) return json({ ok: false, reason: "bad_request", message: v.message }, 400);

@@ -158,6 +158,15 @@ Netlify се ползва само за тестване/staging.
 или `users.history_pin_hash` — всички `sbGet('users', …)` ползват явен
 `select=` списък с безопасни колони. Не добавяй заявка, която ги иска.
 
+Входът оцелява при презареждане на ТАБА (08.12.2026): пропускът и
+`currentUser` се пазят в `sessionStorage` (`portalSessionSave`), никога в
+`localStorage`, парола — никога. При зареждане `admin-users` „session_check“
+го проверява; одит `login_success` се пише САМО при истински вход (с
+`details.portal_version`), не при възстановяване. Срокът (12 ч,
+`_shared/session.ts`) не се пипа. Нова версия: `app_settings.portal_version`
++ `portalVersionCheck` (5 мин) + „незаписана работа“ (`data-portal-dirty` в
+модал, `portalHasUnsaved`) — виж т.5 и `tests/portal-version-refresh.test.js`.
+
 ## ЗАДЪЛЖИТЕЛЕН процес при всяка промяна на код
 
 1. **Винаги градя върху текущия `origin/main` в собствен worktree** (т.13),
@@ -233,6 +242,28 @@ Netlify се ползва само за тестване/staging.
      `taskTabDrop`, но същият низ стои в `submitTask` от по-рано.) Преди да
      ползвам маркер: `grep -c` срещу СТАРАТА версия — трябва да е 0.
      Това е същата грешка като тавтологичен тест, приложена към деплоя.
+   - **След сверката — вдигам `app_settings.portal_version`** (от 08.12.2026,
+     сесия portal-version-refresh). САМО когато push-ът пипа файлове на
+     портала (`.js` / `.html` / `.css` в корена), не при `.md`, тестове,
+     SQL или едж функции. Влиза в „давай“ за push-а — без отделно питане.
+     Отворените портали го хващат до 5 мин (или при връщане към таба) и се
+     презареждат; с незаписана работа — виждат лента. Входът оцелява.
+     Кога: Pages сверен по горния начин И същият файл БЕЗ `?cb=` също е
+     новият (CDN възелът) И минали ≥ 20 мин от push-а — браузърът пази
+     скриптовете до 10 мин (max-age=600), а CDN може да подава стария до
+     10 мин след push; reload по-рано може да вдигне стария код и той остава
+     до следващото вдигане. Командата (MCP `execute_sql`):
+
+     ```sql
+     update public.app_settings
+        set value = to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+            updated_at = now(), updated_by = 'push <кратък-sha>'
+      where key = 'portal_version'
+     returning value;
+     ```
+
+     Върнатата стойност се пише в отчета и в лога на сесията. 0 реда →
+     ключът липсва (`portal-version-data.sql`), не се вмъква на ръка.
 5б. **Кешът на `raw.githubusercontent.com` е ДРУГ механизъм, не този от т.5.**
    Пътят `/<клон>/ФАЙЛ` се обслужва с `Cache-Control: max-age=300` от edge
    възел (`X-Served-By: cache-sof…`). До пет минути след push същият URL

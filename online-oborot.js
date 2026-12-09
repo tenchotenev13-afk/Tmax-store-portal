@@ -171,7 +171,7 @@ function oorRender(){
     (oorDate ? ' <button class="oor-btn2" id="oor-retry" onclick="oorLoadDay()">🔁 Опитай пак</button>' : '');
   else if(day) status = 'Записано за ' + oorFmtDate(day.date) + ' · от ' + esc(day.updated_by || day.created_by || '—');
 
-  var form = '<div class="oor-card" id="oor-form">' +
+  var form = '<div class="oor-card" id="oor-form" data-dirty-track="1">' +
     '<div style="font-size:15px;font-weight:700;margin-bottom:10px;" id="oor-title">' + title + '</div>' +
     '<div class="oor-grid">' +
       '<div><label for="oor-date">Дата</label><input id="oor-date" type="date" max="' + escAttrVal(oorToday()) + '" value="' + escAttrVal(oorDate) + '" onchange="oorSetDate(this.value)"></div>' +

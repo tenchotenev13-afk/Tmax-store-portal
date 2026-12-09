@@ -163,3 +163,88 @@ Deno.test("OPTIONS → 200 без база; GET → 405; счупен JSON → 4
   assert((await handleAdminUsers(req("{не е json"), f.getDb)).status === 400, "счупен JSON");
   assert(f.opened() === 0, "базата е отворена");
 });
+
+// ── Нова версия на портала: session_check / portal_version_bump (08.12.2026) ──
+// Верига, която се чака (thenable) след всяка стъпка — като supabase-js.
+function thenDb(result: { data: unknown; error: unknown; status?: number }) {
+  const calls: Call[] = [];
+  let opened = 0;
+  const chain: Record<string, unknown> = {
+    then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(result).then(res, rej),
+  };
+  for (const op of ["insert", "update", "delete", "eq", "select"]) {
+    chain[op] = (...args: unknown[]) => { calls.push({ op, args }); return chain; };
+  }
+  const db: Db = { from: (t: string) => { calls.push({ op: "from", args: [t] }); return chain; } };
+  return { calls, opened: () => opened, getDb: () => { opened++; return db; } };
+}
+const USER_ROW = { id: UID, email: "s@temax.bg", store_name: "Раднево", role: "store", display_name: "С", assigned_stores: null, active: true };
+
+Deno.test("session_check: валиден пропуск на НЕ-admin → 200 с потребителя и exp", async () => {
+  const session = await signSession({ uid: UID, role: "store", email: "s@temax.bg" });
+  const f = thenDb({ data: [USER_ROW], error: null });
+  const r = await handleAdminUsers(req({ session, action: "session_check" }), f.getDb);
+  const b = await r.json();
+  assert(r.status === 200 && b.ok === true && b.user.id === UID && typeof b.exp === "number", JSON.stringify(b));
+  assert(f.calls.some((c) => c.op === "from" && c.args[0] === "users"), "не чете users");
+  const sel = f.calls.find((c) => c.op === "select")!.args[0] as string;
+  assert(sel === "id,email,store_name,role,display_name,assigned_stores,active", "select е извън белия списък (колоните на auth-login): " + sel);
+  assert(f.calls.some((c) => c.op === "eq" && c.args[0] === "id" && c.args[1] === UID), "без eq(id)");
+  assert(f.calls.some((c) => c.op === "eq" && c.args[0] === "active" && c.args[1] === true), "без eq(active)");
+});
+
+Deno.test("session_check: без / подправен / изтекъл пропуск → 401 session_expired, базата не се отваря", async () => {
+  const old = await signSession({ uid: UID, role: "store", email: "s@temax.bg" }, Math.floor(Date.now() / 1000) - 13 * 3600);
+  for (const session of [undefined, null, "", "abc.def", old]) {
+    const f = thenDb({ data: [USER_ROW], error: null });
+    const r = await handleAdminUsers(req({ session, action: "session_check" }), f.getDb);
+    const b = await r.json();
+    assert(r.status === 401 && b.reason === "session_expired", "очаквах 401 за " + String(session).slice(0, 12) + ", дойде " + r.status);
+    assert(f.opened() === 0, "базата е отворена без валиден пропуск");
+  }
+});
+
+Deno.test("session_check: неактивен / липсващ / сменена роля → 401", async () => {
+  const session = await signSession({ uid: UID, role: "store", email: "s@temax.bg" });
+  for (const data of [[], [{ ...USER_ROW, role: "admin" }]]) {
+    const f = thenDb({ data, error: null });
+    const r = await handleAdminUsers(req({ session, action: "session_check" }), f.getDb);
+    assert(r.status === 401, "очаквах 401 за " + JSON.stringify(data) + ", дойде " + r.status);
+  }
+});
+
+Deno.test("portal_version_bump: не-admin → 403, базата не се отваря", async () => {
+  const store = await signSession({ uid: UID, role: "store", email: "s@temax.bg" });
+  for (const session of [undefined, "", store]) {
+    const f = thenDb({ data: [{ key: "portal_version" }], error: null });
+    const r = await handleAdminUsers(req({ session, action: "portal_version_bump", key: "portal_version" }), f.getDb);
+    assert(r.status === 403, "очаквах 403, дойде " + r.status);
+    assert(f.opened() === 0, "базата е отворена");
+  }
+});
+
+Deno.test("portal_version_bump: admin + друг ключ → 400, базата не се отваря", async () => {
+  const session = await admin();
+  for (const key of [undefined, "", "minus_stores", "picking_users", "PORTAL_VERSION", ["portal_version"]]) {
+    const f = thenDb({ data: [{ key }], error: null });
+    const r = await handleAdminUsers(req({ session, action: "portal_version_bump", key }), f.getDb);
+    assert(r.status === 400, "очаквах 400 за " + JSON.stringify(key) + ", дойде " + r.status);
+    assert(f.opened() === 0, "базата е отворена");
+  }
+});
+
+Deno.test("portal_version_bump: admin → update само на portal_version, стойността е от сървъра", async () => {
+  const session = await admin();
+  const f = thenDb({ data: [{ key: "portal_version" }], error: null });
+  const r = await handleAdminUsers(req({ session, action: "portal_version_bump", key: "portal_version", value: "от-клиента" }), f.getDb);
+  const b = await r.json();
+  assert(r.status === 200 && b.ok === true && /^\d{4}-\d\d-\d\dT/.test(b.value), JSON.stringify(b));
+  assert(f.calls.some((c) => c.op === "from" && c.args[0] === "app_settings"), "не пише в app_settings");
+  const up = f.calls.find((c) => c.op === "update")!.args[0] as Record<string, unknown>;
+  assert(up.value === b.value && up.value !== "от-клиента" && up.updated_by === "a@temax.bg", JSON.stringify(up));
+  assert(f.calls.some((c) => c.op === "eq" && c.args[0] === "key" && c.args[1] === "portal_version"), "без eq(key)");
+  assert(!f.calls.some((c) => c.op === "insert" || c.op === "delete"), "insert/delete");
+  const f0 = thenDb({ data: [], error: null });
+  const r0 = await handleAdminUsers(req({ session, action: "portal_version_bump", key: "portal_version" }), f0.getDb);
+  assert(r0.status === 404, "липсващ ред: " + r0.status);
+});

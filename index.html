@@ -658,6 +658,15 @@ OneSignalDeferred.push(async function(OneSignal) {
   <div id="mod-admin" class="page" style="display:none;">
     <div class="pg-title">⚙ Администрация</div>
     <div class="pg-sub">Управление на магазини и потребители.</div>
+    <div class="card" id="portal-version-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div>
+          <div class="card-title" style="margin-bottom:2px;">🔄 Версия на портала</div>
+          <div style="font-size:12px;color:#64748b;">Заредена в този таб: <span id="portal-version-loaded">—</span>. „Обнови всички“ презарежда отворените портали; който има незаписана работа, вижда лента.</div>
+        </div>
+        <button id="portal-version-bump-btn" onclick="adminPortalVersionBump()" style="border:none;background:#0f766e;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">🔄 Обнови всички</button>
+      </div>
+    </div>
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
         <div class="card-title" style="margin-bottom:0;">👥 Потребители</div>

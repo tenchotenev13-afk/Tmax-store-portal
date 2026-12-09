@@ -183,7 +183,7 @@ function logAudit(event,extra){
 
 /* STATE */
 var currentUser=null; /* {email,display_name,store_name,role} */
-var currentSession=null; /* подписан пропуск от auth-login ("payload.подпис"); само в паметта, не в localStorage */
+var currentSession=null; /* подписан пропуск от auth-login ("payload.подпис"); в паметта + sessionStorage на таба (portalSessionSave, 08.12.2026), никога localStorage */
 var transportOrders=[],clientOrders=[],docs=[];
 var transportFilter='active',orderFilter='active',docFilter='all';
 var statusTargetId=null,statusTargetTable=null;
@@ -1022,7 +1022,8 @@ function kasaReauthSubmit(){
       return;
     }
     currentSession=d.session;
-    logAudit('login_success',{details:{reauth:'kasa-api'}});
+    portalSessionSave();
+    logAudit('login_success',{details:{reauth:'kasa-api',portal_version:portalVersionLoaded}});
     kasaReauthFinish(null);
   }).catch(function(){
     showErr('Грешка при връзка. Опитай отново.');
@@ -1183,7 +1184,7 @@ function diffLineWaitsStore(l){
 }
 function fmtDate(d){if(!d||d==='—')return'—';var p=String(d).split('-');return p.length===3?p[2]+'.'+p[1]+'.'+p[0]:d;}
 function v(id){var el=document.getElementById(id);return el?(el.value||'').trim():'';}
-function closeModal(id){var el=document.getElementById(id);if(el)el.classList.remove('open');}
+function closeModal(id){var el=document.getElementById(id);if(el){el.classList.remove('open');el.removeAttribute('data-portal-dirty');}}
 /* UUID v4 — нужен е, за да свържем клиентска заявка и транспортна заявка ЕДНА С ДРУГА
    в момента на записа. sbPost() не връща създадения ред (Prefer: return=minimal),
    затова генерираме id-то от клиента и го подаваме и на двата INSERT-а. */
@@ -1856,9 +1857,192 @@ function renderMetrics(){
 }
 function loadAll(){loadTransport();loadClientOrders();loadDocs();}
 
-/* AUTH — без session restore */
+/* ─── Входът оцелява при презареждане на същия таб (08.12.2026) ─────────────
+   portal-version-refresh. При истински вход пропускът и потребителят се пазят
+   в sessionStorage — само за този таб, изчезват при затварянето му. Парола —
+   никога. При зареждане: запазен пропуск с exp в бъдещето → admin-users
+   „session_check“ (подпис, активен, същата роля; връща потребителя наново)
+   → влиза без екран за вход и БЕЗ одит (одитът е само за истински вход).
+   Невалиден / изтекъл (401) → чисти и показва входа. Мрежов срив → показва
+   входа, но пази записа (следващото презареждане опитва пак). Срокът на
+   пропуска (12 ч, _shared/session.ts) не се променя. */
+var PORTAL_SS_KEY='tmax_portal_session';
+function portalSessionSave(){
+  try{
+    if(currentSession&&currentUser) sessionStorage.setItem(PORTAL_SS_KEY,JSON.stringify({session:currentSession,user:currentUser}));
+    else sessionStorage.removeItem(PORTAL_SS_KEY);
+  }catch(e){}
+}
+function portalSessionClear(){ try{ sessionStorage.removeItem(PORTAL_SS_KEY); }catch(e){} }
+/* exp (секунди) от payload-а на пропуска; 0 при всякаква грешка. Само за да
+   не се пита сървърът за очевидно изтекъл пропуск — истинската проверка е там. */
+function portalSessionExp(tok){
+  try{
+    var p=String(tok).split('.')[0].replace(/-/g,'+').replace(/_/g,'/');
+    while(p.length%4) p+='=';
+    var j=JSON.parse(atob(p));
+    return typeof j.exp==='number'?j.exp:0;
+  }catch(e){ return 0; }
+}
+function portalSessionRestore(){
+  var raw=null, st=null;
+  try{ raw=sessionStorage.getItem(PORTAL_SS_KEY); }catch(e){}
+  if(!raw) return Promise.resolve(false);
+  try{ st=JSON.parse(raw); }catch(e){}
+  if(!st||typeof st.session!=='string'||!st.user||portalSessionExp(st.session)*1000<=Date.now()){
+    portalSessionClear();
+    return Promise.resolve(false);
+  }
+  var btn=document.getElementById('l-btn'), btnText=btn?btn.textContent:'';
+  if(btn){ btn.disabled=true; btn.textContent='Проверка на входа...'; }
+  var done=function(){ if(btn&&!currentUser){ btn.disabled=false; btn.textContent=btnText||'Влез →'; } };
+  return fetch(SB_URL+'/functions/v1/admin-users',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},
+    body:JSON.stringify({action:'session_check',session:st.session})
+  }).then(function(r){
+    return r.json().catch(function(){return null;}).then(function(d){ return {status:r.status,data:d}; });
+  },function(){ return {status:0,data:null}; }).then(function(res){
+    var d=res.data;
+    if(currentUser){ return false; } /* междувременно истински вход — той печели */
+    if(!d||d.ok!==true||!d.user){
+      if(res.status===401||res.status===403) portalSessionClear();
+      done();
+      return false;
+    }
+    currentUser=d.user;
+    currentSession=st.session;
+    portalSessionSave();
+    if(btn){ btn.disabled=false; btn.textContent=btnText||'Влез →'; }
+    startApp();
+    /* Картата „при вход“ (notifications.js) — само при истински вход, не при
+       F5 / „Обнови всички“ (обвивката на startApp я нулира синхронно). */
+    if(typeof _notifShown!=='undefined') _notifShown=true;
+    return true;
+  });
+}
+
+/* ─── Нова версия на портала (08.12.2026) ──────────────────────────────────
+   app_settings.portal_version (публично четим, не е тайна; пише се само през
+   admin-users „portal_version_bump“ — бутонът „🔄 Обнови всички“ — или от
+   сесията след push, CLAUDE.md т.5). Стойността при зареждане се помни; на
+   всеки 5 мин и при връщане към таба (видим) се сравнява. Разлика →
+   без незаписана работа: location.reload() (входът оцелява, виж горе);
+   с незаписана работа: лента „Има нова версия…“ с бутон, без принудително
+   презареждане — следващата проверка без незаписана работа презарежда сама. */
+var portalVersionLoaded=null, portalVersionTimer=null, portalVersionLastCheck=0;
+var PORTAL_VERSION_EVERY_MS=5*60*1000;
+/* Тихо четене (не sbGet): фонова проверка на 5 мин не бива да пише в
+   конзолата и да вади тостове при всеки мрежов срив. Провал → null. */
+function portalVersionFetch(){
+  return fetch(API+'/app_settings?key=eq.portal_version&select=value',{headers:H}).then(function(r){
+    return r.json().catch(function(){return null;});
+  }).then(function(rows){
+    return Array.isArray(rows)&&rows[0]&&rows[0].value?String(rows[0].value):null;
+  },function(){ return null; });
+}
+function portalVersionShowLoaded(){
+  var el=document.getElementById('portal-version-loaded');
+  if(el) el.textContent=portalVersionLoaded||'—';
+}
+function portalReload(){ try{ window.location.reload(); }catch(e){} }
+function portalVersionBanner(){
+  if(document.getElementById('portal-version-banner')) return;
+  var b=document.createElement('div');
+  b.id='portal-version-banner';
+  b.className='no-print';
+  b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#1e3a8a;color:#fff;padding:8px 12px;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+  b.innerHTML='<span>🔄 Има нова версия на портала — запиши и натисни „Презареди“.</span>'+
+    '<button id="portal-version-reload-btn" onclick="portalReload()" style="border:none;background:#fff;color:#1e3a8a;border-radius:6px;padding:5px 12px;font-weight:700;cursor:pointer;">Презареди</button>';
+  document.body.appendChild(b);
+}
+/* 'none' (няма стойност / грешка) | 'init' | 'same' | 'banner' | 'reload' */
+function portalVersionCheck(){
+  portalVersionLastCheck=Date.now();
+  return portalVersionFetch().then(function(v){
+    if(!v) return 'none';
+    if(portalVersionLoaded===null){ portalVersionLoaded=v; portalVersionShowLoaded(); return 'init'; }
+    if(v===portalVersionLoaded) return 'same';
+    if(portalHasUnsaved()){ portalVersionBanner(); return 'banner'; }
+    portalReload();
+    return 'reload';
+  });
+}
+function portalVersionStart(){
+  portalVersionCheck();
+  if(!portalVersionTimer) portalVersionTimer=setInterval(portalVersionCheck,PORTAL_VERSION_EVERY_MS);
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible'&&Date.now()-portalVersionLastCheck>30000) portalVersionCheck();
+  });
+}
+
+/* ─── „Незаписана работа“ (общ механизъм, 08.12.2026) ─────────────────────
+   input / change вътре в модал маркира модала с data-portal-dirty. Модал =
+   най-близкият .modal-bg или [data-dirty-track]; иначе най-външният предок
+   с position:fixed (динамичните overlays — .rv-form-bg, kasa-reauth и др.).
+   closeModal(id) чисти маркера; премахнат от DOM модал отпада сам; затворен
+   .modal-bg (без .open) не се брои и маркерът му се маха. Отворен модал за
+   повторен вход (#kasa-reauth) и попълнена парола на екрана за вход също
+   се броят. Формите направо в таба се включват с data-dirty-track на
+   елемент, който рендерът създава наново (08.12.2026: Каса — ПОС отчет,
+   Главна каса, Z-оборот, Сторно — kasaDirtyTrack; Онлайн магазин #oor-form;
+   бланката в Разлики #diff-submit-ov). НЕ хваща: други форми в таба без
+   data-dirty-track, качване на файл в ход, печат в #mod-print. */
+function portalDirtyContainer(el){
+  if(!el||el.nodeType!==1||!el.closest) return null;
+  var c=el.closest('.modal-bg,[data-dirty-track]');
+  if(c) return c;
+  var top=null;
+  for(var n=el; n&&n!==document.body&&n!==document.documentElement; n=n.parentElement){
+    try{ if(window.getComputedStyle(n).position==='fixed') top=n; }catch(e){}
+  }
+  return top;
+}
+/* Модали, които се отварят/затварят с клас .open (а не със style.display). */
+function portalDirtyOpenByClass(el){ return el.classList.contains('modal-bg')||el.classList.contains('bov'); }
+function portalDirtyMark(e){
+  var c=portalDirtyContainer(e&&e.target);
+  if(c&&c.id!=='portal-version-banner') c.setAttribute('data-portal-dirty','1');
+}
+function portalHasUnsaved(){
+  if(document.getElementById('kasa-reauth')) return true;
+  var login=document.getElementById('s-login'), pass=document.getElementById('l-pass');
+  if(login&&login.style.display!=='none'&&pass&&pass.value) return true;
+  var els=document.querySelectorAll('[data-portal-dirty]'), found=false;
+  Array.prototype.forEach.call(els,function(el){
+    if(portalDirtyOpenByClass(el)&&!el.classList.contains('open')){ el.removeAttribute('data-portal-dirty'); return; }
+    var hidden=false;
+    try{ hidden=el.style.display==='none'||window.getComputedStyle(el).display==='none'; }catch(e){}
+    if(!hidden) found=true;
+  });
+  return found;
+}
+document.addEventListener('input',portalDirtyMark,true);
+document.addEventListener('change',portalDirtyMark,true);
+/* Модал, скрит по друг път освен closeModal (клик по фона, classList.remove
+   ('open'), style.display='none' в модулите) — маркерът пада веднага, за да
+   не се брои като незаписан при следващото отваряне с празна форма. */
+function portalDirtyUnmarkHidden(muts){
+  muts.forEach(function(m){
+    var el=m.target;
+    if(!el||el.nodeType!==1||!el.hasAttribute('data-portal-dirty')) return;
+    var hidden=portalDirtyOpenByClass(el)?!el.classList.contains('open'):el.style.display==='none';
+    if(hidden) el.removeAttribute('data-portal-dirty');
+  });
+}
+try{
+  if(typeof MutationObserver!=='undefined')
+    new MutationObserver(portalDirtyUnmarkHidden).observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['class','style']});
+}catch(e){}
+
+/* AUTH — при зареждане: възстановяване от sessionStorage (виж горе).
+   Само веднъж — втори initApp() би пуснал втори session_check и втори таймер. */
+var portalInitDone=false;
 function initApp(){
-  /* Нищо не се зарежда автоматично — изчакваме логин */
+  if(portalInitDone) return;
+  portalInitDone=true;
+  portalVersionStart();
+  portalSessionRestore();
 }
 function doLogin(){
   var email=v('l-email').toLowerCase();
@@ -1885,7 +2069,8 @@ function doLogin(){
     }
     currentUser=d.user;
     currentSession=d.session||null;
-    logAudit('login_success');
+    portalSessionSave();
+    logAudit('login_success',{details:{portal_version:portalVersionLoaded}});
     startApp();
   }).catch(function(){
     document.getElementById('l-btn').disabled=false;
@@ -1897,6 +2082,7 @@ function doLogout(){
   logAudit('logout');
   currentUser=null;
   currentSession=null;
+  portalSessionClear();
   transportOrders=[];clientOrders=[];docs=[];
   if(typeof llResetState==='function') llResetState(); /* Товарни листи: склад и КЗ от предишния вход */
   document.getElementById('s-app').style.display='none';

@@ -6149,7 +6149,7 @@ function diffSubmitModalHtml(){
   else if(myS&&myS.length>1) storeField='<select class="fi" id="diff-store"><option value="">-- Избери --</option>'+myS.map(function(s){return '<option>'+esc(s)+'</option>';}).join('')+'</select>';
   else storeField='<select class="fi" id="diff-store"><option value="">-- Зарежда се... --</option></select>';
 
-  return '<div class="bov" id="diff-submit-ov"><div class="bmod" style="width:640px;max-height:88vh;overflow-y:auto;">'+
+  return '<div class="bov" id="diff-submit-ov" data-dirty-track="1"><div class="bmod" style="width:640px;max-height:88vh;overflow-y:auto;">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">'+
     '<div style="font-size:16px;font-weight:700;">📝 Подай бланка за разлики</div>'+
     '<button onclick="closeDiffSubmitModal()" style="border:none;background:none;font-size:20px;color:#94a3b8;cursor:pointer;">✕</button></div>'+

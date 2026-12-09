@@ -645,7 +645,9 @@ const TESTS = [
   'online-oborot-tab.test.js',
   'online-oborot-rule-sync.test.js',
   'oborot-online-mail.test.js',
-  'admin-notify-groups-keep.test.js'
+  'admin-notify-groups-keep.test.js',
+  'portal-version-refresh.test.js',
+  'portal-version-dirty-forms.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

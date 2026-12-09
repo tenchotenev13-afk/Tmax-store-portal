@@ -556,11 +556,12 @@ function submitUserModal(){
    работят sbErrMsg и извикващите както досега; плюс id (create) и count.
    delete, засегнал 0 реда, функцията връща като 404 — тук той става
    {ok:true, count:0}, тоест deleteUser си пази неутралния изход. */
-function adminUsers(action, id, fields){
+function adminUsers(action, id, fields, extra){
   var url=SB_URL+'/functions/v1/admin-users';
   var body={session:currentSession, action:action};
   if(id) body.id=id;
   if(fields) body.fields=fields;
+  if(extra) for(var k in extra) if(Object.prototype.hasOwnProperty.call(extra,k)) body[k]=extra[k];
   return fetch(url,{
     method:'POST',
     headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},
@@ -572,6 +573,29 @@ function adminUsers(action, id, fields){
       return sbWriteFail('adminUsers',url+' ('+action+')',r.status,d);
     });
   }).catch(sbNetFail('adminUsers',url));
+}
+
+/* „🔄 Обнови всички“ (08.12.2026, portal-version-refresh) — вдига
+   app_settings.portal_version през admin-users (само admin, бял списък от един
+   ключ; стойността я слага сървърът). Отворените портали я хващат при
+   следващата проверка (portalVersionCheck в shared.js, до 5 мин или при връщане
+   към таба). Този таб приема новата стойност веднага — не се презарежда сам. */
+function adminPortalVersionBump(){
+  if(!roleCanSeeAdmin()) return;
+  if(!confirm('Всички отворени портали ще се презаредят до 5 минути. Който има незаписана работа, ще види лента „Презареди“. Продължи?')) return;
+  var btn=document.getElementById('portal-version-bump-btn');
+  if(btn) btn.disabled=true;
+  return adminUsers('portal_version_bump',null,null,{key:'portal_version'}).then(function(res){
+    if(btn) btn.disabled=false;
+    if(res&&res.ok&&res.data&&res.data.value){
+      portalVersionLoaded=String(res.data.value);
+      portalVersionShowLoaded();
+      logAudit('portal_version_bump',{details:{portal_version:portalVersionLoaded}});
+      toast('✓ Версията е вдигната — порталите ще се обновят до 5 минути.');
+    } else {
+      toast('Грешка: '+sbErrMsg(res),'#dc2626');
+    }
+  });
 }
 
 /* Хеширане на парола през Edge Function — таблицата users никога не получава чист текст оттук насетне */

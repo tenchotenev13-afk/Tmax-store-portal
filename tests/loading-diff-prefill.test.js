@@ -73,8 +73,13 @@ const crypto = require('crypto');
      нов <div id="diff-outbound-wrap"> с полето „ИД № *“ (428 знака).
    Без тях HTML-ът е байт по байт старата снимка 1b7fae2a… (6642), проверено
    машинно. Виж razliki-id-nomer.test.js. */
-const MODAL_SHA = 'cfd6bdaad62f48ec7044b01ed2f86a0e116016e91274b03ac8f9e0b0971dd146';
-const MODAL_LEN = 7129;
+/* Обновена на 08.12.2026 (7129 -> 7150): „незаписана работа“ при нова версия
+   на портала (portal-version-refresh) — само data-dirty-track="1" на
+   #diff-submit-ov (21 знака) и нищо друго: без него HTML-ът е байт по байт
+   старата снимка cfd6bdaa… (7129), проверено машинно. Виж
+   portal-version-dirty-forms.test.js. */
+const MODAL_SHA = '226e30e3f1cdcf6e97ea5fa79e4220585c25bb4be314871b7557ffa73b2543a6';
+const MODAL_LEN = 7150;
 
 const WH = 'Логистичен склад Търговище';
 const STORE = { email: 'petrich@temax.bg', display_name: 'Управител Петрич',
