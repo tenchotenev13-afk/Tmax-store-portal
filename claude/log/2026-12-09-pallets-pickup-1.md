@@ -7,3 +7,4 @@
 - Не се показва в Excel на палетите, „Днес“, писмото от петък и седмичния (`report.js`, `send-scheduled-report`) — нито един не чете новите таблици.
 - Бекъп: `perform_daily_backup` копира фиксиран списък от 10 таблици (проверено от чата 09.12) — новите таблици не са в него, както и `transport_pallets`; отделна точка не се отваря (решение на Тенчо 09.12).
 - Тест `tests/pallets-pickup.test.js` — 88 проверки, мутации 6/6; `mirror-reader-all.test.js` обновен (LATER). Rollback: `drop table` на двете (в края на schema файла) + `git revert`.
+- Push: `02d7b069` (върху `e3b0ce4b`, пълен пакет 600 теста exit 0). Pages сверен 15:21:54Z — `pallets.js` и `admin.js` байт по байт с комита, и без `?cb=`; маркери `ppkNotify` / `pallets.js:ppkNotify` — 0/0 в старата версия, 5/1 в живата. `portal_version` = 2026-12-09T15:41:53Z (updated_by „push 02d7b069“).
