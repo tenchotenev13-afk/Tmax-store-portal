@@ -142,19 +142,11 @@ function kasaUnlock(op,btnId){
   if(b){b.disabled=false;b.style.opacity='';b.style.cursor='pointer';}
 }
 
-/* POST, който поема 409 от уникалния индекс и минава в PATCH — по образеца на
-   tcUpsert() в bulletin.js (10.09.2026). kasa_glavna и kasa_zoborot имат
-   уникален индекс по (store_name, date): удари ли се POST-ът в него, редът
-   ВЕЧЕ съществува и правилното нещо е да се допише, а не да се хвърли грешка
-   в лицето на човек, който просто е натиснал два пъти. Ключалката отгоре пази
-   от втория клик в СЪЩИЯ браузър; тази тук — от втория таб и от заявка,
-   тръгнала преди да се е върнал отговорът на първата. */
-function kasaUpsert(table,matchQuery,body){
-  return sbPost(table,body).then(function(r){
-    if(r.ok||r.status!==409)return r;
-    return sbPatch(table,matchQuery,body);
-  });
-}
+/* kasaUpsert() (POST → 409 → PATCH по обект + дата за kasa_glavna и
+   kasa_zoborot) го няма от 3а-2 (09.12.2026): дописването при уникалния
+   индекс (store_name, date) го прави kasa-api (glavna_save / zoborot_save) —
+   при втори таб или заявка в полет човекът пак не вижда 409. Ключалката
+   отгоре пази от втория клик в СЪЩИЯ браузър. */
 
 /* ─── ЧЕТЕНЕ ПРЕЗ kasa-api (етап 1б-2, 20.11.2026) ─────────────────────
    Всяко касово четене минава през един от двата помощника долу. От етап 3г
@@ -784,18 +776,20 @@ function confirmKasaReport(id){
   var LOCK='pos-confirm:'+id, BTN='k-btn-pos-confirm-'+id;
   if(!kasaLock(LOCK,BTN))return;
   /* Само през kasa-api (3а-1): кой и кога — от сървъра; той проверява и
-     статуса (само чернова) и празния отчет. Затварянето на върнатия ден
-     (W3, kasaCloseReturnedDay) остава тук до 3а-2 — с обекта, датата и
-     подписа от отговора, тоест от реда в базата. */
+     статуса (само чернова) и празния отчет. От 3а-2 (09.12.2026) сървърът
+     затваря и върнатия ден (W3 — Главна каса и Равнение стават confirmed,
+     когато всички ПОС отчети за обект+дата са потвърдени след връщането);
+     в браузъра няма резервен път. Отговорът носи day_close: {closed, failed}
+     или null. Тих провал тук е най-лошият изход — денят изглежда затворен, а
+     двата документа висят в дневния отчет. Затова провалът е червен toast. */
   kasaApi('report_confirm',{id:id}).then(function(d){
     kasaUnlock(LOCK,BTN);
     d=d||{};
     toast('✅ Отчетът е потвърден и заключен!');
-    kasaCloseReturnedDay(d.store||(rep?rep.store_name:currentUser.store_name),
-                         d.date||(rep?rep.date:kasaActiveDate()),
-                         d.confirmed_by||currentUser.display_name||currentUser.email,
-                         d.confirmed_at||new Date().toISOString(),
-                         function(){loadKasa();});
+    var dc=d.day_close;
+    if(dc&&Array.isArray(dc.failed)&&dc.failed.length)
+      toast('⚠️ Равнение/Главна каса НЕ се затвориха: '+dc.failed.join('; '),'#dc2626');
+    loadKasa();
   },function(e){
     kasaUnlock(LOCK,BTN);
     toast('Отчетът НЕ е потвърден: '+((e&&e.message)||'няма отговор'),'#dc2626');
@@ -822,44 +816,11 @@ function confirmKasaReport(id){
    returned_at НЕ се нулира при връщането: той е следата, по която този код
    разпознава преподадения ден.
 
-   Статусите се четат ОТ БАЗАТА, не от kasaReports: масивът се пълни от
-   различни табове (kasaTab('glavna') залепя свеж срез за активната дата) и
-   спокойно може да е с един PATCH назад.
-
-   ВНИМАНИЕ: kasa_zoborot НЯМА колона confirmed_at (само confirmed_by) —
-   подаването ѝ връща 400 от PostgREST. Същата засада като в
-   returnKasaForRevision(). */
-function kasaCloseReturnedDay(storeName,date,by,at,done){
-  var fin=function(){if(typeof done==='function')done();};
-  if(!storeName||!date){fin();return;}
-  var f='store_name=eq.'+encodeURIComponent(storeName)+'&date=eq.'+date;
-  kasaDayGet('kasa_reports',storeName,date).then(function(rows){
-    if(!Array.isArray(rows)||!rows.length){fin();return;}
-    var everReturned=false,allOk=true;
-    rows.forEach(function(r){
-      if(r.returned_at)everReturned=true;
-      if(r.status!=='confirmed'){allOk=false;return;}
-      if(r.returned_at&&!(r.confirmed_at&&new Date(r.confirmed_at)>new Date(r.returned_at)))allOk=false;
-    });
-    if(!everReturned||!allOk){fin();return;}
-    /* Филтърът status=eq.returned прави PATCH-а безобиден, ако документът
-       вече е потвърден или е чернова — не презаписва чужд статус. */
-    var jobs=[
-      {what:'Главна каса',p:sbPatch('kasa_glavna',f+'&status=eq.returned',
-        {status:'confirmed',confirmed_by:by,confirmed_at:at})},
-      {what:'Равнение',p:sbPatch('kasa_zoborot',f+'&status=eq.returned',
-        {status:'confirmed',confirmed_by:by})}
-    ];
-    /* Тих провал тук е най-лошият изход: денят изглежда затворен, а двата
-       документа остават да висят в дневния отчет. Червен toast. */
-    Promise.all(jobs.map(function(j){return j.p;})).then(function(res){
-      var bad=[];
-      res.forEach(function(r,i){if(!r||!r.ok)bad.push(jobs[i].what+' ('+sbErrMsg(r)+')');});
-      if(bad.length)toast('⚠️ Равнение/Главна каса НЕ се затвориха: '+bad.join('; '),'#dc2626');
-      fin();
-    });
-  }).catch(function(){fin();});
-}
+   От 3а-2 (09.12.2026) правилото е на СЪРВЪРА — closeReturnedDay() в
+   supabase/functions/kasa-api/handler.ts, част от report_confirm (до
+   тогава kasaCloseReturnedDay() тук, с два PATCH-а с публичния ключ).
+   Статусите се четат от базата; kasa_zoborot НЯМА колона confirmed_at
+   (само confirmed_by). Браузърът само показва провала (confirmKasaReport). */
 
 /* Банер „върнат за корекция" над картите на Главна каса и Равнение.
    Условието е СТАТУСЪТ, не наличието на return_reason: saveGlavna() и
@@ -1018,7 +979,7 @@ function renderGlavna(){
           '</div>':
           '<div style="display:flex;align-items:center;gap:8px;margin-top:20px;">'+
             '<span style="font-size:12px;color:#16a34a;font-weight:600;">✅ Потвърдена — заключена</span>'+
-            (canUnlockGlavna?'<button onclick="unlockGlavna()" style="border:1px solid #d97706;background:#fffbeb;color:#d97706;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">🔓 Разключи</button>':'')+
+            (canUnlockGlavna?'<button id="k-btn-glavna-unlock" onclick="unlockGlavna()" style="border:1px solid #d97706;background:#fffbeb;color:#d97706;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">🔓 Разключи</button>':'')+
           '</div>')+
       '</div>'+
     '</div></div>'+
@@ -1111,9 +1072,22 @@ function glavnaRazlikaFrom(g,reps){
 }
 
 /* ─── SAVE ГЛАВНА КАСА ───────────────────────────────────────── */
+/* Запис САМО през kasa-api (етап 3а-2, 09.12.2026) — без резервен път през
+   /rest/v1. store_name и status не се пращат: без id обектът е на
+   потребителя (users.store_name) и сървърът прави upsert по обект + дата
+   (уникалният индекс — дописване, не 409 в лицето на човека); с id — обектът
+   на ЗАПИСАНИЯ ред. Сървърът проверява и статуса (само чернова / върнат).
+   Грешка → червен toast, формата остава попълнена (data-dirty-track стои);
+   двоен клик — една заявка (kasaLock). */
+function kasaGlavnaReload(store,date){
+  kasaDayGet('kasa_glavna',store||currentUser.store_name,date||kasaActiveDate()).then(function(data){
+    kasaGlavna=(Array.isArray(data)&&data.length)?data[0]:null;
+    renderGlavna();
+  }).catch(kasaApiCatch);
+}
 function saveGlavna(){
   if(kasaGlavna&&kasaGlavna.status==='confirmed'){toast('Потвърдената Главна каса не може да се редактира — първо я разключи','#dc2626');return;}
-  var p={store_name:currentUser.store_name,date:kasaActiveDate(),status:'draft'};
+  var p={date:kasaActiveDate()};
   ALL_DENOM.forEach(function(v){
     var el=document.getElementById('gl-'+DENOM_KEY[v]);
     p[DENOM_KEY[v]]=el?parseInt(el.value)||0:0;
@@ -1133,22 +1107,16 @@ function saveGlavna(){
 
   var LOCK='glavna-save', BTN='k-btn-glavna-save';
   if(!kasaLock(LOCK,BTN))return;
-  var gq='store_name=eq.'+encodeURIComponent(p.store_name)+'&date=eq.'+p.date;
-  /* kasaUpsert, не sbPost: уникалният индекс (store_name, date) връща 409 при
-     втори запис и без него човекът вижда „Грешка при запис" върху съвсем
-     редовно действие. */
-  var req=kasaGlavna?
-    sbPatch('kasa_glavna','id=eq.'+kasaGlavna.id,p):
-    kasaUpsert('kasa_glavna',gq,p);
-  req.then(function(res){
+  var params={fields:p};
+  if(kasaGlavna&&kasaGlavna.id) params.id=kasaGlavna.id;
+  kasaApi('glavna_save',params).then(function(d){
     kasaUnlock(LOCK,BTN);
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+    d=d||{};
     toast('💾 Главна каса е запазена!');
-    /* Reload */
-    kasaDayGet('kasa_glavna',p.store_name,p.date).then(function(data){
-      kasaGlavna=(Array.isArray(data)&&data.length)?data[0]:null;
-      renderGlavna();
-    }).catch(kasaApiCatch);
+    kasaGlavnaReload(d.store,d.date||p.date);
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Главна каса НЕ е запазена: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
@@ -1158,31 +1126,31 @@ function confirmGlavna(){
   if(!confirm('Потвърди Главна каса? След потвърждението не може да се редактира.'))return;
   var LOCK='glavna-confirm', BTN='k-btn-glavna-confirm';
   if(!kasaLock(LOCK,BTN))return;
-  sbPatch('kasa_glavna','id=eq.'+kasaGlavna.id,{
-    status:'confirmed',
-    confirmed_at:new Date().toISOString(),
-    confirmed_by:currentUser.display_name||currentUser.email
-  }).then(function(res){
+  /* Само през kasa-api (3а-2): кой и кога — от сървъра. */
+  kasaApi('glavna_confirm',{id:kasaGlavna.id}).then(function(d){
     kasaUnlock(LOCK,BTN);
-    if(!res.ok){toast('Грешка при потвърждаване','#dc2626');return;}
+    d=d||{};
     toast('✅ Главна каса е потвърдена и заключена!');
-    kasaDayGet('kasa_glavna',currentUser.store_name,kasaActiveDate()).then(function(data){
-      kasaGlavna=(Array.isArray(data)&&data.length)?data[0]:null;
-      renderGlavna();
-    }).catch(kasaApiCatch);
+    kasaGlavnaReload(d.store,d.date);
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Главна каса НЕ е потвърдена: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
 function unlockGlavna(){
   if(!kasaGlavna||!kasaGlavna.id)return;
   if(!confirm('Разключи Главна каса за редакция? Статусът ще се върне на Чернова.'))return;
-  sbPatch('kasa_glavna','id=eq.'+kasaGlavna.id,{status:'draft',confirmed_at:null,confirmed_by:null}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  var LOCK='glavna-unlock', BTN='k-btn-glavna-unlock';
+  if(!kasaLock(LOCK,BTN))return;
+  kasaApi('glavna_unlock',{id:kasaGlavna.id}).then(function(d){
+    kasaUnlock(LOCK,BTN);
+    d=d||{};
     toast('🔓 Главна каса е разключена за редакция.');
-    kasaDayGet('kasa_glavna',currentUser.store_name,kasaActiveDate()).then(function(data){
-      kasaGlavna=(Array.isArray(data)&&data.length)?data[0]:null;
-      renderGlavna();
-    }).catch(kasaApiCatch);
+    kasaGlavnaReload(d.store,d.date);
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Главна каса НЕ е разключена: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
@@ -1737,7 +1705,7 @@ function renderZoborot(){
       '<div style="display:flex;gap:8px;">'+
         (isDraft&&canConfirm?'<button id="k-btn-zoborot-save" onclick="saveZoborot()" class="btn btn-green">💾 Запази</button>':'')+
         (isDraft&&canConfirm&&z.id?'<button id="k-btn-zoborot-confirm" onclick="confirmZoborot()" class="btn" style="background:#2563eb;color:#fff;">✅ Потвърди</button>':'')+
-        (!isDraft&&canUnlockZoborot?'<button onclick="unlockZoborot()" class="btn" style="background:#fffbeb;color:#d97706;border:1px solid #d97706;">🔓 Разключи</button>':'')+
+        (!isDraft&&canUnlockZoborot?'<button id="k-btn-zoborot-unlock" onclick="unlockZoborot()" class="btn" style="background:#fffbeb;color:#d97706;border:1px solid #d97706;">🔓 Разключи</button>':'')+
         '<button onclick="printZoborot()" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:8px;padding:7px 14px;font-size:13px;cursor:pointer;">🖨 Разпечатай</button>'+
       '</div>'+
     '</div>'+
@@ -1879,16 +1847,22 @@ function saveZoborot(){
   var p=zoborotFormValues();
   var LOCK='zoborot-save', BTN='k-btn-zoborot-save';
   if(!kasaLock(LOCK,BTN))return;
-  /* kasa_zoborot вече има уникален индекс (store_name, date) — както
-     kasa_glavna. Габрово 20.08.2026 имаше два реда в една минута точно преди
-     той да влезе; оттук нататък вторият POST се връща като 409 и става PATCH. */
-  var zq='store_name=eq.'+encodeURIComponent(p.store_name)+'&date=eq.'+p.date;
-  var req=zoborotData?sbPatch('kasa_zoborot','id=eq.'+zoborotData.id,p):kasaUpsert('kasa_zoborot',zq,p);
-  req.then(function(res){
+  /* Запис САМО през kasa-api (етап 3а-2, 09.12.2026) — без резервен път през
+     /rest/v1. store_name и status не се пращат: без id сървърът прави upsert
+     по обекта на потребителя + дата (уникалният индекс (store_name, date) —
+     Габрово 20.08.2026: два реда в една минута); с id — обектът на реда.
+     Грешка → червен toast, полетата остават (data-dirty-track стои). */
+  var fields=Object.assign({},p);
+  delete fields.store_name; delete fields.status;
+  var params={fields:fields};
+  if(zoborotData&&zoborotData.id) params.id=zoborotData.id;
+  kasaApi('zoborot_save',params).then(function(){
     kasaUnlock(LOCK,BTN);
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
     toast('💾 Равнението е запазено!');
     loadZoborot();
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Равнението НЕ е запазено: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 /* Стойностите от полетата на Равнение — същото тяло, което saveZoborot()
@@ -1923,29 +1897,27 @@ function confirmZoborot(){
   if(!zoborotData){saveZoborot();return;}
   var LOCK='zoborot-confirm', BTN='k-btn-zoborot-confirm';
   if(!kasaLock(LOCK,BTN))return;
-  fetch(API+'/kasa_zoborot?id=eq.'+zoborotData.id,{
-    method:'PATCH',
-    headers:Object.assign({},H,{'Prefer':'return=minimal'}),
-    body:JSON.stringify({status:'confirmed',confirmed_by:currentUser.display_name||currentUser.email})
-  }).then(function(res){
+  /* Само през kasa-api (3а-2): кой — от сървъра; kasa_zoborot няма confirmed_at. */
+  kasaApi('zoborot_confirm',{id:zoborotData.id}).then(function(){
     kasaUnlock(LOCK,BTN);
-    if(!res.ok){
-      res.text().then(function(errText){
-        console.error('kasa_zoborot PATCH грешка:', errText);
-        toast('Грешка: '+errText.slice(0,150),'#dc2626');
-      });
-      return;
-    }
     toast('✅ Равнението е потвърдено!');loadZoborot();
-  }).catch(function(){ kasaUnlock(LOCK,BTN); });
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Равнението НЕ е потвърдено: '+((e&&e.message)||'няма отговор'),'#dc2626');
+  });
 }
 function unlockZoborot(){
   if(!zoborotData)return;
   if(['admin','accounting'].indexOf(currentUser.role)<0){toast('Нямаш права за това действие','#dc2626');return;}
   if(!confirm('Разключи за редакция?'))return;
-  sbPatch('kasa_zoborot','id=eq.'+zoborotData.id,{status:'draft',confirmed_by:null}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  var LOCK='zoborot-unlock', BTN='k-btn-zoborot-unlock';
+  if(!kasaLock(LOCK,BTN))return;
+  kasaApi('zoborot_unlock',{id:zoborotData.id}).then(function(){
+    kasaUnlock(LOCK,BTN);
     toast('🔓 Разключено!');loadZoborot();
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Равнението НЕ е разключено: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 

@@ -1467,6 +1467,18 @@ anon/authenticated нямат никакви права върху `daily_turnov
 `claude/open/26-11-kasa-etap3-zapisi.md`. В main от `b90fb5b4` (09.12),
 kasa-api брояч 9; проверена на живо 09.12 (Троян) —
 `claude/open/closed/09-12-kasa-3a1-live.md`. Лог — `claude/log/2026-12-09-kasa-etap3a1.md`.
+**Каса, етап 3а-2 (09.12.2026, сесия kasa-etap3a2):** Главна каса и Равнение се
+записват, потвърждават и разключват само през kasa-api — `glavna_save` /
+`zoborot_save` (без id — обектът на потребителя и upsert по обект + дата, на
+мястото на `kasaUpsert`; с id — обектът на реда; само чернова / върнат → draft),
+`glavna_confirm` (kasa / manager / admin) / `zoborot_confirm` (+ accounting),
+`*_unlock` (admin / accounting, само потвърдено); кой / кога — от сървъра,
+audit_log при потвърждаване и разключване. W3 (затваряне на върнатия ден) е
+част от `report_confirm` — `kasaCloseReturnedDay` в браузъра я няма. Без
+миграция. С публичния ключ остават W19 / W20 (kasa-docs.js) — 3а-3; 3д за
+`kasa_glavna` / `kasa_zoborot` — т.10 в `claude/open/26-11-kasa-etap3-zapisi.md`.
+Проверка на живо — `claude/open/09-12-kasa-3a2-live.md`. Лог —
+`claude/log/2026-12-09-kasa-etap3a2.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
 бъговете от одита (`claude/ui-audit-2026-10-01.md`), после общ layout

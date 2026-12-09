@@ -436,7 +436,7 @@ report.js:1920). Данните са в паметта/мрежовия разд
 |---|---|---|---|---|---|
 | W1 | kasa.js:720 / 723 | `submitKasaForm` | kasa_reports | PATCH по id / POST | `report_save` |
 | W2 | kasa.js:799 | `confirmKasaReport` | kasa_reports | PATCH status=confirmed | `report_confirm` |
-| W3 | kasa.js:856, 858 | `kasaCloseReturnedDay` | kasa_glavna, kasa_zoborot | PATCH `status=eq.returned` по обект+дата | уточнява се в 3а (затваряне на върнат ден — вероятно част от `glavna_confirm` / `zoborot_confirm`) |
+| W3 | kasa.js:856, 858 | `kasaCloseReturnedDay` | kasa_glavna, kasa_zoborot | PATCH `status=eq.returned` по обект+дата | част от `report_confirm` (3а-2, 09.12.2026 — днес се вика само след потвърден ПОС отчет) |
 | W4 | kasa.js:1145 / 1149–1150 | `saveGlavna` | kasa_glavna | PATCH / `kasaUpsert` (POST → 409 → PATCH) | `glavna_save` |
 | W5 | kasa.js:1169 | `confirmGlavna` | kasa_glavna | PATCH | `glavna_confirm` |
 | W6 | kasa.js:1187 | `unlockGlavna` | kasa_glavna | PATCH обратно в draft | `glavna_unlock` |
@@ -494,6 +494,13 @@ service_role, тяло jsonb), `storno_return`, `storno_resubmit`,
   ПОС остава ЗАБРАНА (както в браузъра досега) — `force` заобикаля само
   `same_cashier`. W3 (`kasaCloseReturnedDay`), W4–W6, W8–W10, W19–W20 — 3а-2 /
   3а-3. Лог `claude/log/2026-12-09-kasa-etap3a1.md`.
+  **3а-2 — код готов 09.12.2026** (сесия kasa-etap3a2): W4–W6, W8–W10 →
+  `glavna_save` / `glavna_confirm` / `glavna_unlock`, `zoborot_save` /
+  `zoborot_confirm` / `zoborot_unlock`; запис без id = upsert по обект + дата
+  на сървъра (на мястото на `kasaUpsert`). W3 — част от `report_confirm`
+  (днес се викаше само след потвърден ПОС отчет); провалът се връща в
+  `day_close.failed`, отчетът остава потвърден. Остават W19–W20 (3а-3).
+  Лог `claude/log/2026-12-09-kasa-etap3a2.md`.
 - **3д** — миграциите (revoke на INSERT/UPDATE и колонния SELECT за
   anon/authenticated, `kasa_docs_upload`, MAINTAIN) — по таблица, веднага
   след своята част.

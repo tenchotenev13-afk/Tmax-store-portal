@@ -15,8 +15,8 @@
      2. kq(sbGet|reportGetAll, '<таблица>' в report.js се промени по брой ИЛИ
         reportKasaReader започне да вика първия си аргумент — там oldFn е
         само етикет (заковано в report-edge-sync), не заявка;
-     3. суров fetch към /rest/v1/<касова таблица> не е PATCH (единственият е
-        confirmZoborot — запис, етап 3);
+     3. суров fetch към /rest/v1/<касова таблица> не е PATCH (от 3а-2,
+        09.12.2026, сурови fetch-ове към касови таблици няма изобщо);
      4. има /object/sign/ (подписване с anon ключа) — очаквано 0;
      5. гейтът се върне: kasaApiOn( / kasaApiReady( / kasaApiLoadStores( или
         низът 'kasa_api_stores' в код;
@@ -84,7 +84,7 @@ const rkr = (rep.match(/function reportKasaReader\([\s\S]*?\n\}/) || [''])[0];
 ok('reportKasaReader намерен', rkr.length > 0);
 ok('…и не вика oldFn(…) — само сравнява с reportGetAll за .partial', rkr.length > 0 && !/\boldFn\s*\(/.test(rkr) && /kasaApi\('report_rows'/.test(rkr));
 
-section('3. Суров fetch към касова таблица — само PATCH (confirmZoborot)');
+section('3. Суров fetch към касова таблица — само PATCH (от 3а-2 — нито един)');
 ok('нула сурови четения / POST / DELETE', rawBad.length === 0, rawBad.join(' ; '));
 
 section('4. Подписване на файл с anon ключа — няма');

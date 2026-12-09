@@ -18,8 +18,8 @@
         бутонът е пак жив (втори опит тръгва).
      6. ✏️ Редактирай → report_save mode update с id; admin в ЦО редактира
         отчет на друг обект — без store_name в тялото.
-     7. ✅ Потвърди → report_confirm {id}; затварянето на върнатия ден (W3,
-        остава в браузъра) е с подписа от ОТГОВОРА; двоен клик → една заявка;
+     7. ✅ Потвърди → report_confirm {id}; затварянето на върнатия ден (W3) —
+        от 3а-2 на сървъра, браузърът не пише; двоен клик → една заявка;
         грешка → червен toast.
      8. 🔓 Разключи (admin) → report_unlock {id}; двоен клик → една заявка;
         грешка → червен toast.
@@ -279,10 +279,12 @@ async function openNew(h) {
   }
 
   /* ─────────────────────────────────────────────── */
-  section('7. ✅ Потвърди → report_confirm {id}; W3 — с подписа от отговора; двоен клик; грешка');
+  section('7. ✅ Потвърди → report_confirm {id}; W3 — на сървъра (3а-2); двоен клик; грешка');
   {
-    /* Върнат по-рано, поправен до чернова: след потвърждението денят се затваря
-       (Главна каса — PATCH към kasa_glavna, W3, остава в браузъра до 3а-2). */
+    /* Върнат по-рано, поправен до чернова. До 3а-2 браузърът затваряше деня сам
+       (PATCH към kasa_glavna с подписа от отговора); от 3а-2 (09.12.2026) W3 е
+       част от report_confirm на сървъра — браузърът не пише в kasa_glavna,
+       само показва day_close.failed (секция 7б и kasa-etap3a2-glavna-zoborot). */
     const h = env({ reports: [rep({ returned_at: Y + 'T09:00:00Z' })],
       glavna: [{ id: 'g1', store_name: KR, date: Y, status: 'returned' }] });
     const r = await openPos(h);
@@ -295,8 +297,8 @@ async function openNew(h) {
     const c = acts(h, 'report_confirm')[0] || {};
     ok('report_confirm — само {id} (без кой / кога / статус)', c.id === ID1 && !/confirmed_|status/.test(JSON.stringify(c)), JSON.stringify(c));
     ok('toast „потвърден и заключен“', /потвърден и заключен/.test(toasts(h)), toasts(h));
-    const gp = h.calls.patch.filter(x => x.table === 'kasa_glavna');
-    ok('Главна каса се затваря с подписа от ОТГОВОРА на сървъра', gp.length === 1 && gp[0].body.confirmed_by === 'Подпис от сървъра', JSON.stringify(gp.map(x => x.body)));
+    const gw = h.spy.all.filter(x => x.method !== 'GET' && /\/rest\/v1\/kasa_(glavna|zoborot)/.test(x.url));
+    ok('браузърът НЕ затваря деня сам (W3 е на сървъра): 0 записа към kasa_glavna / kasa_zoborot', gw.length === 0, JSON.stringify(gw));
     ok('0 POST/PATCH към /rest/v1/kasa_reports', forbidden(h).length === 0, JSON.stringify(forbidden(h)));
     h.close();
 

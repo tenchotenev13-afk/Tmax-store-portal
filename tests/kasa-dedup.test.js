@@ -131,22 +131,28 @@ function posRow(over) {
     h.close();
   }
 
-  section('1г) 409 от уникалния индекс → PATCH, не „Грешка при запис"');
+  section('1г) редът за обект+дата вече го има (втори таб) → дописване, не грешка');
   {
-    /* Вторият таб вече е записал реда; POST-ът се удря в
-       kasa_zoborot(store_name,date) и трябва да стане дописване. */
-    const h = env({ fail: { POST: { status: 409, url: /kasa_zoborot/,
-                                    body: { message: 'duplicate key value' } } } });
+    /* До 3а-2 (09.12.2026): POST → 409 от уникалния индекс → PATCH по обект и
+       дата в браузъра (kasaUpsert). От 3а-2 дописването е на СЪРВЪРА
+       (zoborot_save без id = upsert по обект + дата; надпреварата при INSERT —
+       Deno тест „надпревара“ в kasa-api/handler.test.ts). Тук: страницата не
+       знае за реда (zoborotData=null), вторият таб го е записал — една
+       заявка без id, емулираният сървър я прави PATCH по id, без POST. */
+    const h = env({ data: { kasa_reports: [], kasa_glavna: [], stores: [],
+      kasa_zoborot: function () { return [{ id: 'z-tab2', store_name: MGR.store_name, date: h.w.kasaActiveDate(), status: 'draft' }]; } } });
     h.w.zoborotData = null;
     if (guard('renderZoborot() не хвърля', function () { h.w.renderZoborot(); })) {
       realClick(h.w, btn(wrap(h), 'Запази'));
       await ticks(6);
+      const sv = h.calls.kasaApi.filter(function (x) { return x && x.action === 'zoborot_save'; });
+      ok('една заявка zoborot_save, без id', sv.length === 1 && !sv[0].id, JSON.stringify(sv));
       const pt = patchesTo(h, 'kasa_zoborot');
-      if (ok('409-ят е станал PATCH', pt.length === 1, 'реално: ' + pt.length)) {
-        ok('PATCH-ът е по обект и дата, не по id',
-           pt[0].url.indexOf('date=eq.') >= 0 && pt[0].url.indexOf('id=eq.') < 0, pt[0].url);
+      if (ok('дописване (PATCH) в съществуващия ред', pt.length === 1, 'реално: ' + pt.length)) {
+        ok('PATCH-ът е по id на заварения ред', pt[0].url.indexOf('id=eq.z-tab2') >= 0, pt[0].url);
       }
-      ok('няма съобщение за грешка', toastText(h).indexOf('Грешка при запис') < 0, toastText(h));
+      ok('няма POST', postsTo(h, 'kasa_zoborot').length === 0);
+      ok('няма съобщение за грешка', toastText(h).indexOf('НЕ е запазено') < 0, toastText(h));
     }
     h.close();
   }

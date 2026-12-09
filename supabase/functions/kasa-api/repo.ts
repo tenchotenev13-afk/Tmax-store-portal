@@ -24,6 +24,9 @@ export const STORNO_WRITE_TABLES: Record<string, string[]> = {
   kasa_documents: [],
   // Етап 3а-1 (09.12.2026): ПОС отчети — вмъкване и корекция по id, без изтриване.
   kasa_reports: [],
+  // Етап 3а-2 (09.12.2026): Главна каса и Равнение — вмъкване и корекция по id, без изтриване.
+  kasa_glavna: [],
+  kasa_zoborot: [],
 };
 // deno-lint-ignore no-explicit-any
 function writeResult(err: any, count: number | null | undefined, fallback: number): WriteResult {

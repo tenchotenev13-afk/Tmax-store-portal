@@ -207,8 +207,12 @@ const addUse = (t, c, where) => { (used[t] = used[t] || new Set()).add(c); };
    3а-1 (09.12.2026): W1 (PATCH в submitKasaForm), W2 (confirmKasaReport) и W7
    (unlockKasaReport) — на kasa-api, от 17 на 14. kasa_reports остава с id във
    филтрите заради W19 (markReady) и W20 (returnKasaForRevision) в kasa-docs.js
-   — 3а-3; затова таблицата още НЕ е във VIA_API. */
-ok('намерени са записите с филтър (W1–W23 без сторно и без W1/W2/W7: поне 14 места)', sites.length >= 14, sites.length + ': ' + sites.join(' ; '));
+   — 3а-3; затова таблицата още НЕ е във VIA_API.
+   3а-2 (09.12.2026): W3 (kasaCloseReturnedDay), W4–W6 (Главна каса) и W8–W10
+   (Равнение) — на kasa-api, от 14 на 4. Остават само W19 (markReady) и W20
+   (returnKasaForRevision ×3) в kasa-docs.js — 3а-3. */
+ok('намерени са записите с филтър (само W19 и W20 в kasa-docs.js: поне 4 места)', sites.length >= 4, sites.length + ': ' + sites.join(' ; '));
+ok('3а-2: нито едно от тях не е в kasa.js (W1–W10 са през kasa-api)', !sites.some(s => /^kasa\.js /.test(s)), sites.join(' ; '));
 /* Таблици, чиито записи вече са само през kasa-api (етап 3): браузърът не
    филтрира по тях с публичния ключ, а колонният SELECT остава до 3д за
    таблицата (revoke след 2 работни дни без anon записи — решение 6 от 02.12). */
@@ -218,6 +222,16 @@ TABLES.forEach(t => {
   const u = Array.from(used[t] || []).sort().join(',');
   if (VIA_API[t]) {
     ok(t + ': записите са през kasa-api (' + VIA_API[t] + ') — нула филтри с публичния ключ', u === '', 'филтри: ' + u);
+    return;
+  }
+  /* 3а-2 (09.12.2026): Главна каса и Равнение пишат през kasa-api; с
+     публичния ключ остава само W20 (returnKasaForRevision — store_name +
+     date) до 3а-3. id и status в колонния SELECT вече не трябват на браузъра —
+     махат се с 3д за двете таблици (след 3а-3). Тук: филтрите са ТОЧНО
+     store_name + date и са подмножество на grant-а. */
+  if (t === 'kasa_glavna' || t === 'kasa_zoborot') {
+    ok(t + ': филтрите с публичния ключ — само W20 (date,store_name) — подмножество на колонния SELECT',
+      u === 'date,store_name' && u.split(',').every(c => WANT_COLS[t].indexOf(c) >= 0), 'филтри: ' + u + ' · grant: ' + WANT_COLS[t].join(','));
     return;
   }
   ok(t + ': колоните във филтрите (' + (u || 'нищо') + ') = колонният SELECT', u === WANT_COLS[t].join(','), 'филтри: ' + u + ' · grant: ' + WANT_COLS[t].join(','));

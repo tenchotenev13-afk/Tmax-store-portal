@@ -506,8 +506,85 @@ function boot(opts) {
         }
         const store = ins ? user.store_name : (cur.store_name || user.store_name);
         if (b.action === 'report_save') out = { id: b.id, store, date: f.date, mode: b.mode, status: 'draft' };
-        else if (b.action === 'report_confirm') out = { id: b.id, store, date: cur.date || null, status: 'confirmed', confirmed_at: at, confirmed_by: who };
+        else if (b.action === 'report_confirm') {
+          out = { id: b.id, store, date: cur.date || null, status: 'confirmed', confirmed_at: at, confirmed_by: who, day_close: null };
+          /* W3 (3а-2): сървърът затваря върнатия ден — правилото от
+             closeReturnedDay() в kasa-api. Отчетите за деня — от
+             opts.data.kasa_reports (fn(url) може да прилага calls.patch); на
+             потвърдения ред тялото на потвърждението се слага и тук. Затварянето
+             се отразява в calls.patch с таблица kasa_glavna / kasa_zoborot и URL
+             …store_name=eq.<обект>&date=eq.<дата>&status=eq.returned&via=kasa-api;
+             opts.fail.PATCH за тези URL-и → day_close.failed. */
+          const me = read('kasa_reports', 'id=eq.' + enc(b.id)).find(r => r.id === b.id) || cur;
+          const st = me.store_name || store, dt = me.date || cur.date;
+          out.store = st; out.date = dt || null;
+          if (st && dt) {
+            const day = read('kasa_reports', 'store_name=eq.' + enc(st) + '&date=eq.' + dt)
+              .filter(r => (r.store_name === undefined || r.store_name === st) && (r.date === undefined || String(r.date) === String(dt)))
+              .map(r => r.id === b.id ? Object.assign({}, r, body) : r);
+            let ever = false, allOk = day.length > 0;
+            day.forEach(r => {
+              if (r.returned_at) ever = true;
+              if (r.status !== 'confirmed') { allOk = false; return; }
+              if (r.returned_at && !(r.confirmed_at && new Date(r.confirmed_at) > new Date(r.returned_at))) allOk = false;
+            });
+            if (ever && allOk) {
+              const dc = { closed: { glavna: 0, zoborot: 0 }, failed: [] };
+              [['kasa_glavna', 'glavna', 'Главна каса', { status: 'confirmed', confirmed_by: who, confirmed_at: at }],
+               ['kasa_zoborot', 'zoborot', 'Равнение', { status: 'confirmed', confirmed_by: who }]].forEach(j => {
+                const u = SB + '/rest/v1/' + j[0] + '?store_name=eq.' + enc(st) + '&date=eq.' + dt + '&status=eq.returned&via=kasa-api';
+                calls.patch.push({ url: u, table: j[0], body: j[3], via: 'kasa-api', action: 'report_confirm' });
+                const ff = failureFor('PATCH', u);
+                if (ff) dc.failed.push(j[2] + ' (' + ((ff.body && ff.body.message) || ('HTTP ' + ff.status)) + ')');
+                else dc.closed[j[1]] = 1;
+              });
+              out.day_close = dc;
+            }
+          }
+        }
         else out = { id: b.id, store, date: cur.date || null, status: 'draft' };
+        break;
+      }
+      /* Главна каса и Равнение (етап 3а-2, 09.12.2026): glavna_* / zoborot_*
+         се отразяват в calls.post / calls.patch с таблица kasa_glavna /
+         kasa_zoborot и синтетичен URL …&via=kasa-api — тялото е каквото
+         сървърът би записал. *_save без id — upsert по обекта на потребителя
+         + дата: има ред в opts.data[таблица] (масив или fn(url)) → PATCH по
+         id, няма → POST (store_name на потребителя); с id — PATCH по id.
+         opts.fail.POST / PATCH важат за URL-ите на записа. */
+      case 'glavna_save': case 'glavna_confirm': case 'glavna_unlock':
+      case 'zoborot_save': case 'zoborot_confirm': case 'zoborot_unlock': {
+        const gl = b.action.indexOf('glavna') === 0;
+        const table = gl ? 'kasa_glavna' : 'kasa_zoborot';
+        const op = b.action.split('_')[1];
+        const who = user.display_name || user.email || null;
+        const f = b.fields || {};
+        let id = b.id || null, body, ins = false;
+        if (op === 'save') {
+          if (!id) {
+            const have = read(table, 'store_name=eq.' + enc(user.store_name) + '&date=eq.' + f.date)
+              .filter(r => (r.store_name === undefined || r.store_name === user.store_name) && String(r.date) === String(f.date));
+            if (failed) break;
+            if (have.length) id = have[0].id; else ins = true;
+          }
+          body = Object.assign({}, f, { status: 'draft' });
+          if (ins) body.store_name = user.store_name;
+        } else if (op === 'confirm') {
+          body = gl ? { status: 'confirmed', confirmed_at: new Date().toISOString(), confirmed_by: who } : { status: 'confirmed', confirmed_by: who };
+        } else {
+          body = gl ? { status: 'draft', confirmed_at: null, confirmed_by: null } : { status: 'draft', confirmed_by: null };
+        }
+        const url = SB + '/rest/v1/' + table + '?' + (ins ? '' : 'id=eq.' + enc(id) + '&') + 'via=kasa-api';
+        (ins ? calls.post : calls.patch).push({ url, table, body, via: 'kasa-api', action: b.action });
+        const fl = failureFor(ins ? 'POST' : 'PATCH', url);
+        if (fl) {
+          calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: fl.status });
+          return reply(fl.status, { ok: false, reason: (fl.body && fl.body.reason) || 'internal', message: (fl.body && fl.body.message) || 'Вътрешна грешка.' });
+        }
+        const rowsT = Array.isArray(data[table]) ? data[table] : [];
+        const curT = id ? (rowsT.find(r => r.id === id) || {}) : {};
+        out = { id, store: curT.store_name || user.store_name, date: f.date || curT.date || null, status: body.status };
+        if (op === 'save') out.mode = ins ? 'insert' : 'update';
         break;
       }
       /* Вечерен оборот (етап 3в, 02.12.2026): записът се отразява в calls.post /

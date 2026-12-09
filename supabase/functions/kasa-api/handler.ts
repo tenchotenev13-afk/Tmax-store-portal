@@ -50,6 +50,15 @@
 // returned_exists (забрана, както днес — force НЕ я заобикаля); същият касиер
 // → 409 same_cashier, с force: true се записва. audit_log — само потвърждаване
 // и разключване (решение 4).
+//
+// Етап 3а-2 (09.12.2026): Главна каса (W4–W6) и Равнение (W8–W10) —
+// glavna_save / glavna_confirm / glavna_unlock, zoborot_save / zoborot_confirm /
+// zoborot_unlock; W3 (затваряне на върнатия ден) — част от report_confirm.
+// Правилата — 1:1 от kasa.js (saveGlavna, confirmGlavna, unlockGlavna,
+// saveZoborot, confirmZoborot, unlockZoborot, kasaCloseReturnedDay, бутоните в
+// renderGlavna / renderZoborot). Записът без id е upsert по обект + дата (като
+// kasaUpsert — уникалният индекс (store_name, date) го има и в двете таблици):
+// има ред → редакция, няма → нов; 23505 при надпревара → редакция.
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
@@ -105,10 +114,12 @@ export class HttpError extends Error {
 
 export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_save" | "storno_delete"
   | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit" | "doc_upload_url" | "doc_register"
-  | "report_save" | "report_confirm" | "report_unlock";
+  | "report_save" | "report_confirm" | "report_unlock"
+  | "glavna_save" | "glavna_confirm" | "glavna_unlock" | "zoborot_save" | "zoborot_confirm" | "zoborot_unlock";
 export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_save", "storno_delete",
   "storno_return", "storno_resubmit", "oborot_save", "oborot_edit", "doc_upload_url", "doc_register",
-  "report_save", "report_confirm", "report_unlock"];
+  "report_save", "report_confirm", "report_unlock",
+  "glavna_save", "glavna_confirm", "glavna_unlock", "zoborot_save", "zoborot_confirm", "zoborot_unlock"];
 export type Scope = {
   role: string;
   email: string;                      // за audit_log при запис
@@ -195,6 +206,38 @@ export const REPORT_FIELDS = ["date", "cashier_name"].concat(REPORT_INT_FIELDS, 
 export const REPORT_EDITABLE = ["draft", "returned"];   // renderKasa / renderHistTable: canEdit
 export const CASHIER_MAX = 200;
 
+// Главна каса и Равнение (3а-2). Роли — 1:1 от kasa.js:
+//   Главна каса: пише и потвърждава kasa / manager / admin (canInput,
+//   canConfirmGlavna — accounting няма полета); разключва admin / accounting.
+//   Равнение: пише и потвърждава kasa / manager / admin / accounting
+//   (canConfirm в renderZoborot); разключва admin / accounting.
+const GLAVNA_SAVE = ["glavna_save", "glavna_confirm"] as Action[];
+const GLAVNA_UNLOCK = ["glavna_unlock"] as Action[];
+const ZOBOROT_SAVE = ["zoborot_save", "zoborot_confirm"] as Action[];
+const ZOBOROT_UNLOCK = ["zoborot_unlock"] as Action[];
+// Белият списък — точно полетата, които saveGlavna / zoborotFormValues пращат
+// (без store_name и status — те са на сървъра). Всички задължителни.
+export const GLAVNA_NUM_FIELDS = ["counted_cash", "slujebno", "sap_balance", "razlika"];
+export const ZOBOROT_NUM_FIELDS = ["cash_bgn", "cash_eur", "card_eur", "bank_eur", "pos_total_eur",
+  "fu1_gross", "fu1_discount", "fu1_net", "fu2_gross", "fu2_discount", "fu2_net", "fu3_gross", "fu3_discount", "fu3_net",
+  "pos_no_bank", "fu_total_net", "razlika", "voucheri"];
+// Редактируеми: чернова и върнат (isDraft в renderGlavna / renderZoborot —
+// иначе връщането за корекция би заключило документа).
+export const DAYDOC_EDITABLE = ["draft", "returned"];
+type DayDoc = { kind: "glavna" | "zoborot"; table: string; ints: string[]; nums: string[]; confirmedAt: boolean; event: string;
+  locked: string; changed: string; notFound: string };
+export const DAYDOCS: Record<"glavna" | "zoborot", DayDoc> = {
+  glavna: { kind: "glavna", table: "kasa_glavna", ints: DENOM_COLS, nums: GLAVNA_NUM_FIELDS, confirmedAt: true, event: "kasa_glavna",
+    locked: "Потвърдената Главна каса не може да се редактира — първо я разключи",
+    changed: "Главна каса е променена междувременно — презареди и опитай пак.",
+    notFound: "Няма такава Главна каса във вашия обхват." },
+  // kasa_zoborot НЯМА колона confirmed_at (само confirmed_by) — подаването ѝ дава 400.
+  zoborot: { kind: "zoborot", table: "kasa_zoborot", ints: [], nums: ZOBOROT_NUM_FIELDS, confirmedAt: false, event: "kasa_zoborot",
+    locked: "Потвърденото равнение не може да се редактира — първо го разключи",
+    changed: "Равнението е променено междувременно — презареди и опитай пак.",
+    notFound: "Няма такова равнение във вашия обхват." },
+};
+
 type KindDef = { table: string; dateCol: string; select: string; order: string[]; embedOrder?: Query["embedOrder"] };
 export const KINDS: Record<string, KindDef> = {
   reports:   { table: "kasa_reports",   dateCol: "date",        select: "*", order: ["date.desc", "pos_number.asc", "id.desc"] },
@@ -239,14 +282,14 @@ function resolveScopeBase(u: User): Scope {
   if (u.role === "admin") {
     return { role: u.role, email, name: "", oborot: null, own, stores: "all", reportStores: "all",
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN, DOC_WRITE,
-        REPORT_SAVE, REPORT_CONFIRM, REPORT_UNLOCK), stornoBanner: true };
+        REPORT_SAVE, REPORT_CONFIRM, REPORT_UNLOCK, GLAVNA_SAVE, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK), stornoBanner: true };
   }
   // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
     return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN, DOC_WRITE,
-        REPORT_SAVE, REPORT_UNLOCK), stornoBanner: true };
+        REPORT_SAVE, REPORT_UNLOCK, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK), stornoBanner: true };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
@@ -256,7 +299,7 @@ function resolveScopeBase(u: User): Scope {
   if (STORE_ROLES.indexOf(u.role) >= 0) {
     return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList,
       actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE, DOC_WRITE,
-        REPORT_SAVE, REPORT_CONFIRM), stornoBanner: false };
+        REPORT_SAVE, REPORT_CONFIRM, GLAVNA_SAVE, ZOBOROT_SAVE), stornoBanner: false };
   }
   // 4) logistics и всички останали — само банерът за своя обект.
   return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList, actions: ["banner"], stornoBanner: false };
@@ -366,6 +409,155 @@ function reportRow(repo: Repo, sc: Scope, id: string, select: string): Promise<R
   return fetchRows(repo, scopedQuery(sc.stores, { table: "kasa_reports", select, eq: { id }, order: ["id.asc"], cap: 1 }));
 }
 const REPORT_CHANGED = "Отчетът е променен междувременно — презареди и опитай пак.";
+
+// ── Главна каса / Равнение (3а-2) ─────────────────────────────────────────
+// Полетата от тялото: дата (≤ днес по София) + числата от белия списък. Цели
+// числа за integer колоните (купюрите на Главна каса), иначе „крайно число“
+// (решение 2 — razlika и производните са от браузъра, без преизчисляване).
+export function needDayDocFields(d: DayDoc, v: unknown, today: string): Row {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "bad_request", "Невалидни полета.");
+  const f = v as Record<string, unknown>;
+  const allowed = ["date"].concat(d.ints, d.nums);
+  const extra = Object.keys(f).filter((k) => allowed.indexOf(k) < 0);
+  if (extra.length) throw new HttpError(400, "bad_request", "Непозволено поле: " + extra.join(", ") + ".");
+  const date = needDate(f.date, "date");
+  if (date > today) throw new HttpError(400, "future_date", "Денят още не е настъпил.");
+  const out: Row = { date };
+  for (const k of d.ints) {
+    const x = f[k];
+    if (typeof x !== "number" || !Number.isInteger(x)) throw new HttpError(400, "bad_request", "Невалидно число (" + k + ").");
+    out[k] = x;
+  }
+  for (const k of d.nums) {
+    const x = f[k];
+    if (typeof x !== "number" || !Number.isFinite(x)) throw new HttpError(400, "bad_request", "Невалидно число (" + k + ").");
+    out[k] = x;
+  }
+  return out;
+}
+const DAYDOC_COLS = "id,store_name,date,status,confirmed_by";
+function dayDocById(repo: Repo, sc: Scope, d: DayDoc, id: string): Promise<Row[]> {
+  return fetchRows(repo, scopedQuery(sc.stores, { table: d.table, select: d.confirmedAt ? DAYDOC_COLS + ",confirmed_at" : DAYDOC_COLS,
+    eq: { id }, order: ["id.asc"], cap: 1 }));
+}
+function dayDocByDay(repo: Repo, store: string, d: DayDoc, date: string): Promise<Row[]> {
+  return fetchRows(repo, scopedQuery([store], { table: d.table, select: DAYDOC_COLS, eq: { date }, order: ["id.asc"], cap: 5 }));
+}
+// Редакция на намерен ред: само чернова / върнат → чернова; статусът — и в
+// самия UPDATE (междувременно потвърден → 409 changed, нищо не се пише).
+// Датата на реда не се мести (с id — датата от тялото трябва да е неговата).
+async function dayDocUpdate(repo: Repo, d: DayDoc, cur: Row, fields: Row): Promise<Record<string, unknown>> {
+  if (DAYDOC_EDITABLE.indexOf(String(cur.status)) < 0) throw new HttpError(409, "locked", d.locked);
+  if (String(cur.date) !== String(fields.date)) throw new HttpError(409, "changed", d.changed);
+  const id = String(cur.id);
+  const r = await repo.updateById(d.table, id, { ...fields, status: "draft" }, DAYDOC_EDITABLE);
+  if (typeof r !== "number") throw new HttpError(r === "check" ? 400 : 500, r === "check" ? "invalid_numbers" : "internal",
+    r === "check" ? "Базата отказа числата — провери ги." : "Вътрешна грешка.");
+  if (!r) throw new HttpError(409, "changed", d.changed);
+  return { id, store: cur.store_name, date: cur.date, mode: "update", status: "draft" };
+}
+// W4 / W8. С id — редакция на реда (обектът е неговият). Без id — обектът на
+// потребителя (както днес: currentUser.store_name) и upsert по обект + дата.
+async function dayDocSave(repo: Repo, sc: Scope, d: DayDoc, b: Record<string, unknown>, now: number): Promise<Record<string, unknown>> {
+  const fields = needDayDocFields(d, b.fields, sofiaToday(now));
+  if (b.id !== undefined && b.id !== null && b.id !== "") {
+    const cur = await dayDocById(repo, sc, d, needId(b.id, "id"));
+    if (!cur.length) throw new HttpError(404, "not_found", d.notFound);
+    return dayDocUpdate(repo, d, cur[0], fields);
+  }
+  if (!sc.own) throw new HttpError(400, "bad_request", "Потребителят няма обект.");
+  if (!inScope(sc.stores, sc.own)) throw new HttpError(403, "forbidden_store", "Нямате достъп до касата на този обект.");
+  const store = sc.own, date = String(fields.date);
+  const have = await dayDocByDay(repo, store, d, date);
+  if (have.length) return dayDocUpdate(repo, d, have[0], fields);
+  const r = await repo.insertRow(d.table, { ...fields, store_name: store, status: "draft" });
+  if (r === "conflict") {
+    // Надпревара (втори таб / заявка в полет): редът вече го има → редакция (kasaUpsert).
+    const again = await dayDocByDay(repo, store, d, date);
+    if (!again.length) throw new HttpError(500, "internal", "Вътрешна грешка.");
+    return dayDocUpdate(repo, d, again[0], fields);
+  }
+  if (r === "check") throw new HttpError(400, "invalid_numbers", "Базата отказа числата — провери ги.");
+  if (!r) throw new HttpError(500, "internal", "Записът не мина — опитай пак.");
+  return { store, date, mode: "insert", status: "draft" };
+}
+// W5 / W9. Чернова или върнат → потвърден (бутонът е при isDraft); кой / кога —
+// от сървъра. kasa_zoborot — без confirmed_at.
+async function dayDocConfirm(repo: Repo, sc: Scope, d: DayDoc, b: Record<string, unknown>, now: number): Promise<Record<string, unknown>> {
+  const id = needId(b.id, "id");
+  const cur = await dayDocById(repo, sc, d, id);
+  if (!cur.length) throw new HttpError(404, "not_found", d.notFound);
+  const c = cur[0];
+  if (DAYDOC_EDITABLE.indexOf(String(c.status)) < 0) throw new HttpError(409, "already_confirmed", "Вече е потвърдено — презареди.");
+  const at = new Date(now).toISOString(), by = sc.name || sc.email;
+  const patch: Row = d.confirmedAt ? { status: "confirmed", confirmed_at: at, confirmed_by: by } : { status: "confirmed", confirmed_by: by };
+  const r = await repo.updateById(d.table, id, patch, DAYDOC_EDITABLE);
+  if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+  if (!r) throw new HttpError(409, "changed", d.changed);
+  await auditSafe(repo, { event: d.event + "_confirm", user_email: sc.email, user_role: sc.role, store_name: String(c.store_name),
+    details: { id, date: c.date, was_status: c.status } });
+  return { id, store: c.store_name, date: c.date, status: "confirmed", confirmed_by: by, ...(d.confirmedAt ? { confirmed_at: at } : {}) };
+}
+// W6 / W10. Само потвърден → чернова (бутонът при Равнение е само при
+// потвърдено; при Главна каса — виж бележката в отчета на 3а-2).
+async function dayDocUnlock(repo: Repo, sc: Scope, d: DayDoc, b: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const id = needId(b.id, "id");
+  const cur = await dayDocById(repo, sc, d, id);
+  if (!cur.length) throw new HttpError(404, "not_found", d.notFound);
+  const c = { ...cur[0] };
+  if (c.status !== "confirmed") throw new HttpError(409, "not_confirmed", "Не е потвърдено — презареди.");
+  const patch: Row = d.confirmedAt ? { status: "draft", confirmed_at: null, confirmed_by: null } : { status: "draft", confirmed_by: null };
+  const r = await repo.updateById(d.table, id, patch, ["confirmed"]);
+  if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+  if (!r) throw new HttpError(409, "changed", d.changed);
+  await auditSafe(repo, { event: d.event + "_unlock", user_email: sc.email, user_role: sc.role, store_name: String(c.store_name),
+    details: { id, date: c.date, was_confirmed_by: c.confirmed_by ?? null } });
+  return { id, store: c.store_name, date: c.date, status: "draft" };
+}
+
+// W3 (kasaCloseReturnedDay, 1:1) — след потвърден ПОС отчет. Денят е
+// преподаден, когато ВСИЧКИ ПОС отчети за обект + дата са confirmed И
+// потвърждението на всеки връщан е СЛЕД връщането (confirmed_at > returned_at).
+// Никой ред без returned_at → денят не е връщан, нищо не се пипа. Затварят се
+// САМО върнатите Главна каса / Равнение (onlyStatus returned — не презаписва
+// чужд статус). Провал тук не отменя потвърдения отчет — връща се в failed и
+// браузърът показва червен toast (както днес).
+export type DayClose = { closed: { glavna: number; zoborot: number }; failed: string[] } | null;
+async function closeReturnedDay(repo: Repo, sc: Scope, store: string, date: string, by: string, at: string): Promise<DayClose> {
+  const reps = await fetchRows(repo, scopedQuery([store], { table: "kasa_reports", select: "id,store_name,status,returned_at,confirmed_at",
+    eq: { date }, order: ["id.asc"], cap: 500 }));
+  if (!reps.length) return null;
+  let everReturned = false, allOk = true;
+  for (const r of reps) {
+    if (r.returned_at) everReturned = true;
+    if (r.status !== "confirmed") { allOk = false; continue; }
+    if (r.returned_at && !(r.confirmed_at && Date.parse(String(r.confirmed_at)) > Date.parse(String(r.returned_at)))) allOk = false;
+  }
+  if (!everReturned || !allOk) return null;
+  const out = { closed: { glavna: 0, zoborot: 0 }, failed: [] as string[] };
+  const jobs: [DayDoc, string, Row][] = [
+    [DAYDOCS.glavna, "Главна каса", { status: "confirmed", confirmed_by: by, confirmed_at: at }],
+    [DAYDOCS.zoborot, "Равнение", { status: "confirmed", confirmed_by: by }],
+  ];
+  for (const [d, what, patch] of jobs) {
+    try {
+      const rows = await fetchRows(repo, scopedQuery([store], { table: d.table, select: "id,status", eq: { date, status: "returned" }, order: ["id.asc"], cap: 5 }));
+      for (const row of rows) {
+        const r = await repo.updateById(d.table, String(row.id), patch, ["returned"]);
+        if (typeof r !== "number") { out.failed.push(what + " (" + r + ")"); continue; }
+        out.closed[d.kind] += r;
+      }
+    } catch (e) {
+      console.error("kasa-api W3:", e);
+      out.failed.push(what + " (" + (e instanceof Error ? e.message : String(e)) + ")");
+    }
+  }
+  if (out.closed.glavna || out.closed.zoborot) {
+    await auditSafe(repo, { event: "kasa_day_close", user_email: sc.email, user_role: sc.role, store_name: store,
+      details: { date, closed: out.closed, failed: out.failed } });
+  }
+  return out;
+}
 
 // ── Заявка с обхват ───────────────────────────────────────────────────────
 // Единственият начин да се построи Query: обхватът е задължителен аргумент.
@@ -897,8 +1089,18 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
       if (!r) throw new HttpError(409, "changed", REPORT_CHANGED);
       await auditSafe(repo, { event: "kasa_report_confirm", user_email: sc.email, user_role: sc.role, store_name: String(c.store_name),
         details: { report_id: id, date: c.date, pos_number: c.pos_number } });
-      return { id, store: c.store_name, date: c.date, status: "confirmed", confirmed_at: at, confirmed_by: by };
+      // W3 (3а-2): последният потвърден ПОС отчет на върнат ден затваря Главна каса и Равнение.
+      const dayClose = await closeReturnedDay(repo, sc, String(c.store_name), String(c.date), by, at);
+      return { id, store: c.store_name, date: c.date, status: "confirmed", confirmed_at: at, confirmed_by: by, day_close: dayClose };
     }
+
+    // Главна каса (W4–W6) и Равнение (W8–W10) — 3а-2.
+    case "glavna_save": return dayDocSave(repo, sc, DAYDOCS.glavna, b, now);
+    case "zoborot_save": return dayDocSave(repo, sc, DAYDOCS.zoborot, b, now);
+    case "glavna_confirm": return dayDocConfirm(repo, sc, DAYDOCS.glavna, b, now);
+    case "zoborot_confirm": return dayDocConfirm(repo, sc, DAYDOCS.zoborot, b, now);
+    case "glavna_unlock": return dayDocUnlock(repo, sc, DAYDOCS.glavna, b);
+    case "zoborot_unlock": return dayDocUnlock(repo, sc, DAYDOCS.zoborot, b);
 
     // Разключване (W7) — admin, accounting; само потвърден → чернова.
     case "report_unlock": {
