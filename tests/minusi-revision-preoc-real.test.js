@@ -129,7 +129,8 @@ function xlsxMock(w) {
   ok('… „55400 — ТЕСТ 55400 (заметнат с преоценен 8055312)“', hb && hb.textContent.indexOf('55400 — ТЕСТ 55400 (заметнат с преоценен 8055312)') >= 0);
   ok('преоценените — както досега (8055312, 8090757)', J(preocOf(h)) === J(['8055312', '8090757']), J(preocOf(h)));
   ok('„📥 Свали Excel (3)“', $(h, '#mn-rev-xlsx').textContent === '📥 Свали Excel (3)' && !$(h, '#mn-rev-xlsx').disabled, $(h, '#mn-rev-xlsx').textContent);
-  const cq = db.log.filter(x => x.tbl === 'product_catalog');
+  /* Само заявката на темплейта (с category) — от 09.12.2026 Дневен чете и имената на заметнатите (minusi-ime-zametnat, select=sap_code,product_name). */
+  const cq = db.log.filter(x => x.tbl === 'product_catalog' && /category/.test(x.q));
   ok('каталогът пита и за кодовете на засегнатите редове', cq.length === 1 && ['55312', '55400', '8055312'].every(c => cq[0].q.indexOf('"' + c + '"') >= 0));
 
   section('2. Excel — истински клик');

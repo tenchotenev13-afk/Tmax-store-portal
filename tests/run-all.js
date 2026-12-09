@@ -128,6 +128,7 @@ const TESTS = [
   'minusi-preoc-filter.test.js',
   'minusi-svrahstorno-gore.test.js',
   'minusi-zaklyuchvane.test.js',
+  'minusi-ime-zametnat.test.js',
   'pilot-tabs.test.js',
   'picking.test.js',
   'transport-subnav-calendar.test.js',

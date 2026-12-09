@@ -571,8 +571,9 @@ function loadMinusi(){
     else if(mnStore !== MN_ALL && (!mnStore || mnStoreList().indexOf(mnStore) < 0)) mnStore = mnStoresOn.filter(function(s){ return mnStoreList().indexOf(s) >= 0; })[0] || mnStoreList()[0] || '';
     if(mnIsStoreUser() && !mnStoreOn(mnStore)){ mnMovs = []; mnRender(); return; }
     /* „Всички обекти" (само контролингът) — без филтър по обект. */
-    /* co_comment — само офисът го чете (Минуси, т.3); обектът — без него. */
-    var q = 'select=' + MN_MOV_COLS + (mnIsCO() ? ',co_comment' : '') + (mnIsAll() ? '' : '&store_name=eq.' + encodeURIComponent(mnStore)) + '&order=posting_date.asc,mat_doc.asc,doc_item.asc,id.asc';
+    /* co_comment — офисът го пише (Минуси, т.3); от 09.12.2026 обектът го
+       чете само за показване в „📋 Дневен" (решение 6 на Тенчо). */
+    var q = 'select=' + MN_MOV_COLS + ',co_comment' + (mnIsAll() ? '' : '&store_name=eq.' + encodeURIComponent(mnStore)) + '&order=posting_date.asc,mat_doc.asc,doc_item.asc,id.asc';
     var reads = [sbGetAll('minus_movements', q)];
     if(mnIsCO()) reads.push(sbGetOk('minus_uploads', 'select=*&order=uploaded_at.desc&limit=1'));
     return Promise.all(reads).then(function(r2){
@@ -583,7 +584,7 @@ function loadMinusi(){
       mnLastUpload = r2[1] && r2[1].ok ? (r2[1].rows[0] || null) : null;
       if(mnIsCO()) mnPriceState = 'loading';
       mnRender();
-      return Promise.all([mnLoadCo(seq), mnLoadUr(seq), mnLoadPrices(seq), mnLoadPa(seq), mnLoadPreocCat(seq)]);
+      return Promise.all([mnLoadCo(seq), mnLoadUr(seq), mnLoadPrices(seq), mnLoadPa(seq), mnLoadPreocCat(seq), mnNamesLoad()]);
     });
   });
 }
@@ -979,6 +980,7 @@ function mnRender(){
   h += mnHelpHtml();
   h += '<div id="mn-body">' + mnBodyHtml(calc) + '</div>';
   el.innerHTML = h;
+  mnNamesLoad();
 }
 /* „💡 Какво да проверим" (Миглена, 13.11.2026 — „За тенчо жокер минуси.xlsx"):
    помощ за обекта, докато попълва причината. ЕДИН източник — MN_HELP. Само
@@ -1094,6 +1096,7 @@ function mnRenderBody(){
   if(!b){ mnRender(); return; }
   mnCaptureDrafts();
   b.innerHTML = mnBodyHtml(mnCompute(mnMovs, mnThresholds));
+  mnNamesLoad();
 }
 function mnUploadHtml(){
   var h = '<div class="card" id="mn-upload">';
@@ -1141,7 +1144,10 @@ function mnDailyHtml(rows){
        без „Запази" и със сив надпис; admin пише по закрит ред (mnRowEditable). */
     var ed = mnRowEditable(r), dis = ed.ok ? '' : ' disabled';
     if(ed.ok || fill){
-      h += '<td style="' + yel + '"><input id="mn-code-' + escAttr(id) + '" value="' + escAttrVal(val('real_code')) + '" style="width:90px;"' + dis + '></td>';
+      /* Името на заметнатия код (09.12.2026) — под полето, при писане (пауза
+         400 ms) и при напускане; само показва, записа не спира. */
+      h += '<td style="' + yel + '"><input id="mn-code-' + escAttr(id) + '" value="' + escAttrVal(val('real_code')) + '" style="width:90px;"' + dis +
+        ' oninput="mnNameInput(\'' + escAttr(id) + '\')" onblur="mnNameNow(\'' + escAttr(id) + '\')">' + mnNameBoxHtml(id, val('real_code'), false) + '</td>';
       var cur = String(val('reason_id'));
       /* Фиксирана ширина: най-дългата причина разтягаше менюто до ~378 px и
          „Запази“ излизаше извън картата (21.10.2026). Целият текст — в title. */
@@ -1165,13 +1171,18 @@ function mnDailyHtml(rows){
       h += '<td style="white-space:nowrap;">' + (done ? '<span class="mn-done" title="' + escAttr('Попълнено: ' + (r.filled_by || '') + ' ' + mnFmtTs(r.filled_at)) + '">✅</span> ' : '') +
         (ed.ok ? '<button class="btn btn-green" onclick="mnSave(\'' + escAttr(id) + '\')">Запази</button>' : mnLockHtml(ed)) + '</td>';
     } else {
-      h += '<td>' + esc(r.real_code || '') + '</td><td>' + esc(mnReasonLabel(r.reason_id)) + '</td><td>' + esc(r.employee_name || '') + '</td><td>' + esc(r.note || '') +
+      h += '<td>' + esc(r.real_code || '') + mnNameBoxHtml(id, r.real_code, true) + '</td><td>' + esc(mnReasonLabel(r.reason_id)) + '</td><td>' + esc(r.employee_name || '') + '</td><td>' + esc(r.note || '') +
         (mnNoteMissing(r) ? MN_NOTE_MISSING : '') +
         (r.action ? '<div class="mn-action-txt" style="margin-top:2px;">' + mnActionLabel(r) + ': ' + esc(r.action) + '</div>' : '') + '</td>';
       h += '<td>' + (done ? '<span class="mn-done" title="' + escAttr((r.filled_by || '') + ' ' + mnFmtTs(r.filled_at)) + '">✅</span>' : '') + '</td>';
     }
     if(co) h += mnValCellsHtml(r, tot);
     h += '</tr>';
+    /* „Коментар (офис)" — обектът го вижда само за четене, под реда, ако има
+       текст (09.12.2026, решение 6). Офисът — полето и 💾 в оранжевите колони. */
+    var occ = co ? '' : String(r.co_comment || '').trim();
+    if(occ) h += '<tr class="mn-cocmt-ro-row" data-mn-of="' + escAttr(id) + '"><td colspan="' + ((all ? 1 : 0) + 10) + '" style="padding-top:0;">' +
+      '<div class="mn-cocmt-ro" style="font-size:12px;color:#1e40af;background:#eff6ff;border-radius:5px;padding:3px 8px;">💬 Офис: ' + esc(occ) + '</div></td></tr>';
   });
   return h + '</tbody>' + (co ? '<tfoot>' + mnValTotalHtml(tot, (all ? 1 : 0) + 10) + '</tfoot>' : '') + '</table></div>';
 }
@@ -1309,6 +1320,94 @@ function mnSaveCoComment(id){
     delete mnCoCmtDraft[id];
     toast('Коментарът е записан');
     return true;
+  });
+}
+/* ─── Името на заметнатия код (09.12.2026) ─────────────────────────────
+   Писма 07–08.12 (Шумен 102558 вместо 101558; Враца, Силистра); Теодор 08.12:
+   „като въведат артикулния номер … да им изкарва името". Решение на Тенчо:
+   под „Заметнат код" — „код — име" от product_catalog за всеки код от
+   mnRevRealCodes(стойността); липсващ → червено „няма такъв код"; име с
+   „НЕ ИЗПОЛЗВАЙ" — червено. Само product_name — БЕЗ цени. Само показва:
+   записът не се спира. Паднало четене → сиво „имената не се заредиха", без
+   toast. Само екранът („📋 Дневен") — не Excel, печат, темплейт, отчети. */
+var mnNames = {};        /* код → product_name | null (няма го в каталога) */
+var mnNameErr = {};      /* код → 1, четенето му е паднало (опитва се пак) */
+var mnNameWait = {};     /* код → Promise, докато се чете */
+var mnNameTimer = {};    /* id на ред → таймер за паузата при писане */
+var MN_NAME_BATCH = 100;
+var MN_NAME_DELAY = 400;
+function mnNameCodes(raw){ return mnRevRealCodes(mnCoKey(raw)); }
+function mnNameFetch(codes){
+  var miss = [], waits = [];
+  (codes || []).forEach(function(c){
+    if(Object.prototype.hasOwnProperty.call(mnNames, c)) return;
+    if(mnNameWait[c]){ if(waits.indexOf(mnNameWait[c]) < 0) waits.push(mnNameWait[c]); return; }
+    if(miss.indexOf(c) < 0) miss.push(c);
+  });
+  for(var i = 0; i < miss.length; i += MN_NAME_BATCH) (function(p){
+    var pr = sbGetOk('product_catalog', 'select=sap_code,product_name&sap_code=in.(' +
+      p.map(function(c){ return '"' + encodeURIComponent(c) + '"'; }).join(',') + ')').then(function(res){
+      if(!res || !res.ok) throw new Error('catalog');
+      var got = {};
+      (res.rows || []).forEach(function(x){ if(x) got[mnCoKey(x.sap_code)] = String(x.product_name == null ? '' : x.product_name); });
+      p.forEach(function(c){ mnNames[c] = Object.prototype.hasOwnProperty.call(got, c) ? got[c] : null; delete mnNameErr[c]; });
+    }).catch(function(){
+      p.forEach(function(c){ mnNameErr[c] = 1; });
+    }).then(function(){
+      p.forEach(function(c){ delete mnNameWait[c]; });
+    });
+    p.forEach(function(c){ mnNameWait[c] = pr; });
+    waits.push(pr);
+  })(miss.slice(i, i + MN_NAME_BATCH));
+  return Promise.all(waits);
+}
+function mnNameHtml(raw){
+  var h = '', fail = false;
+  mnNameCodes(raw).forEach(function(c){
+    if(Object.prototype.hasOwnProperty.call(mnNames, c)){
+      var n = mnNames[c];
+      if(n == null){ h += '<div class="mn-name mn-name-none" style="color:#b91c1c;">' + esc(c) + ' — няма такъв код</div>'; return; }
+      var bad = /НЕ\s*ИЗПОЛЗВАЙ/i.test(n);
+      h += '<div class="mn-name' + (bad ? ' mn-name-bad' : '') + '" style="color:' + (bad ? '#b91c1c;font-weight:600' : '#334155') + ';">' + esc(c) + ' — ' + esc(n || '(без име)') + '</div>';
+    } else if(mnNameErr[c]) fail = true;
+  });
+  if(fail) h += '<div class="mn-name-fail" style="color:#94a3b8;">имената не се заредиха</div>';
+  return h;
+}
+/* ro — ред само за четене: стойността е в data-raw (няма поле). */
+function mnNameBoxHtml(id, raw, ro){
+  return '<div id="mn-name-' + escAttr(id) + '" class="mn-names"' + (ro ? ' data-raw="' + escAttrVal(raw == null ? '' : raw) + '"' : '') +
+    ' style="font-size:11px;line-height:1.3;max-width:170px;white-space:normal;margin-top:2px;">' + mnNameHtml(raw) + '</div>';
+}
+function mnNameSrc(box){
+  var id = String(box.id || '').replace(/^mn-name-/, '');
+  var inp = document.getElementById('mn-code-' + id);
+  return inp ? inp.value : (box.getAttribute('data-raw') || '');
+}
+function mnNamesPaint(){
+  document.querySelectorAll('#mod-minusi .mn-names').forEach(function(b){ b.innerHTML = mnNameHtml(mnNameSrc(b)); });
+}
+/* При рисуване — имената на видимите заметнати кодове, после пребоядисва. */
+function mnNamesLoad(){
+  var codes = [];
+  document.querySelectorAll('#mod-minusi .mn-names').forEach(function(b){
+    mnNameCodes(mnNameSrc(b)).forEach(function(c){ if(codes.indexOf(c) < 0) codes.push(c); });
+  });
+  if(!codes.length) return Promise.resolve();
+  return mnNameFetch(codes).then(mnNamesPaint);
+}
+function mnNameInput(id){
+  if(mnNameTimer[id]) clearTimeout(mnNameTimer[id]);
+  mnNameTimer[id] = setTimeout(function(){ mnNameNow(id); }, MN_NAME_DELAY);
+}
+function mnNameNow(id){
+  if(mnNameTimer[id]){ clearTimeout(mnNameTimer[id]); delete mnNameTimer[id]; }
+  var box = document.getElementById('mn-name-' + id);
+  if(!box) return Promise.resolve();
+  box.innerHTML = mnNameHtml(mnNameSrc(box));
+  return mnNameFetch(mnNameCodes(mnNameSrc(box))).then(function(){
+    var b = document.getElementById('mn-name-' + id);
+    if(b) b.innerHTML = mnNameHtml(mnNameSrc(b));
   });
 }
 /* „↻ предишен дд.мм" (цвят по давност) + „×N за 30 дни" при N ≥ 2. */

@@ -141,7 +141,8 @@ function xlsxMock(w) {
   ok('… „код — описание“', blk.textContent.indexOf('8057488 — ПРЕОЦ.ТЕСТ СТОКА') >= 0 && blk.textContent.indexOf('70003 — ПРЕОЦ.ТЕСТ 70003') >= 0 && blk.textContent.indexOf('8055312 — ТЕСТ 8055312') >= 0);
   ok('бутонът „📥 Свали Excel (2)“ — без преоценените', $(h, '#mn-rev-xlsx').textContent === '📥 Свали Excel (2)' && !$(h, '#mn-rev-xlsx').disabled, $(h, '#mn-rev-xlsx').textContent);
   ok('няма ред „каталогът не се зареди“', !$(h, '#mn-rev-catfail'));
-  const cq = db.log.filter(x => x.tbl === 'product_catalog');
+/* Само заявката на темплейта (с category) — от 09.12.2026 Дневен чете и имената на заметнатите (minusi-ime-zametnat, select=sap_code,product_name). */
+  const cq = db.log.filter(x => x.tbl === 'product_catalog' && /category/.test(x.q));
   ok('каталогът — една заявка с category за всички кодове', cq.length === 1 && /select=sap_code,product_name,category/.test(cq[0].q) &&
     KEEP.concat(OUT).every(c => cq[0].q.indexOf('"' + c + '"') >= 0), cq[0] && cq[0].q);
 
@@ -156,7 +157,7 @@ function xlsxMock(w) {
   const xc = cap.aoa.slice(1).map(r => r[1]);
   ok('кодовете = прегледа, без преоценените', J(xc) === J(KEEP), J(xc));
   ok('нито един преоценен във файла', OUT.every(c => xc.indexOf(c) < 0));
-  ok('каталогът не се пита втори път', db.log.filter(x => x.tbl === 'product_catalog').length === 1);
+  ok('каталогът не се пита втори път', db.log.filter(x => x.tbl === 'product_catalog' && /category/.test(x.q)).length === 1);
   ok('нищо не се записва в базата', db.log.filter(x => x.m !== 'GET').length === 0);
 
   section('3. Каталогът гърми — само по описание');

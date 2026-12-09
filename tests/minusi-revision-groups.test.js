@@ -122,7 +122,8 @@ async function env(cat) {
   ok('минусът — от реда', desc(h, '60010') === 'ТЕСТ 60010');
   ok('заметнат с име в каталога → името', desc(h, '60020') === 'КАТАЛОГ 60020' && desc(h, '60040') === 'КАТАЛОГ 60040');
   ok('заметнат без име в каталога → „—“', desc(h, '60030') === '—');
-  const cq = db.log.filter(x => x.tbl === 'product_catalog');
+/* Само заявката на темплейта (с category) — от 09.12.2026 Дневен чете и имената на заметнатите (minusi-ime-zametnat, select=sap_code,product_name). */
+  const cq = db.log.filter(x => x.tbl === 'product_catalog' && /category/.test(x.q));
   /* От 17.11 (minusi-rev-no-preoc) заявката е за ВСИЧКИ кодове и носи category —
      преоценен може да е и минус-кодът. Кодът се пита веднъж. */
   ok('една заявка към каталога, за всички кодове, с category', cq.length === 1 && /select=sap_code,product_name,category&sap_code=in\.\(/.test(cq[0].q) &&

@@ -3,7 +3,9 @@
    21.10: обектът НЕ вижда суми). Цените — product_catalog.sale_price (VKP2).
 
    Заковано (истински клик, фалшив PostgREST):
-     1. обект — нито колона, нито заявка към product_catalog, нито co_comment в select-а;
+     1. обект — нито колона, нито заявка за цени (sale_price); от 09.12.2026
+        (minusi-ime-zametnat) чете от product_catalog САМО имената и co_comment
+        (само за показване под реда);
      2. офис — „Стойност минус“ = ОСТАТЪКЪТ (не първоначалното количество) × цена;
         „Стойност заметнат“ — само при един заметнат код; „Разлика“ — при двете;
         без цена → „—“ + „няма цена“; два кода → „—“ + „няколко кода“; различна
@@ -104,9 +106,11 @@ const catalogGets = db => db.log.filter(x => x.m === 'GET' && x.tbl === 'product
     const { h, db } = env(GD); await open(h);
     ok('таблицата е там (4 реда 955)', h.doc.querySelectorAll('#mn-daily tbody tr').length === 4);
     ok('няма колони за суми', h.doc.querySelectorAll('.mn-val-h, .mn-val-minus, .mn-cocmt, #mn-val-total').length === 0);
-    ok('нула заявки към product_catalog', catalogGets(db).length === 0, catalogGets(db).length);
+    /* От 09.12.2026 обектът чете имената на заметнатите кодове — само sap_code,product_name. */
+    ok('към product_catalog — само имената, без цени', priceGets(db).length === 0 && catalogGets(db).every(x => /select=sap_code,product_name(&|$)/.test(x.q)), JSON.stringify(catalogGets(db).map(x => x.q)));
     const mq = db.log.filter(x => x.tbl === 'minus_movements' && x.m === 'GET').map(x => x.q).join(' ');
-    ok('select-ът на обекта е без co_comment', mq.length > 0 && mq.indexOf('co_comment') < 0, mq);
+    /* От 09.12.2026 (решение 6) обектът чете co_comment — само за „💬 Офис: …“ под реда. */
+    ok('select-ът на обекта — с co_comment, без sale_price', mq.length > 0 && mq.indexOf('co_comment') >= 0 && mq.indexOf('sale_price') < 0, mq);
     realClick(h.w, h.doc.getElementById('mn-excel'), 'Excel обект'); await ticks(3);
     ok('Excel на обекта — без колоните на офиса (последна „Отворена разлика“, 19.11.2026)', h.cap && h.cap[0][h.cap[0].length - 1] === 'Отворена разлика' && h.cap[0].join('|').indexOf('Стойност') < 0, h.cap && h.cap[0].join('|'));
     h.close();
