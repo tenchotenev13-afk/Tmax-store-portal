@@ -470,7 +470,18 @@ function grEmptyRow(x){
 function grOffCount(){ return grCalc.rows.filter(function(x){ return x.diff !== 0 || !!grEmptyRow(x); }).length; }
 /* Броячът е по законовата норма (тя спира „Подай“), а „До нормата“ в работния изглед — по вътрешната цел (т.3 В);
    затова там пише „(офиц.)“, за да не се бъркат (09.12.2026). В „👁 Официален график“ — без бележката. */
-function grOffText(off){ return (off ? off + ' извън нормата' : 'всички на нормата') + (grOfficialOn() ? '' : ' (офиц.)'); }
+function grOffText(off){
+  var t = (off ? off + ' извън нормата' : 'всички на нормата') + (grOfficialOn() ? '' : ' (офиц.)');
+  if(grOfficialOn()) return t;
+  var u = grUnderInternal().length, n = grHrsTxt(grIntNormMonth());   // вътрешната — само предупреждение (09.12.2026)
+  return (u ? u + ' под ' + n : 'всички ≥ ' + n) + ' · ' + t;
+}
+/* Вътрешната норма — само предупреждение (решение на Тенчо 09.12.2026): брояч в работния изглед и
+   прозорец при „📤 Подай“ с избор „Подай все пак“ / „Откажи“; не спира. Числото в брояча — делниците
+   на месеца × 8 (декември 2026: 184); на човек — x.intTarget (делници × договора, минус отсъствията). */
+function grIntNormMonth(){ var M = grCalc.month; return M.dow.filter(function(d){ return d <= 5; }).length * 8; }
+function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return x.intDiff < 0; }) : []; }
+function grColorOff(off){ return off ? '#dc2626' : grUnderInternal().length ? '#b45309' : '#16a34a'; }
 /* Секторът е от списъка на магазина (grafik_sectors → setup.sectors) по sector_id.
    Старият текст от бланката (staff.sector) НЕ се ползва — от него се разпадаше покритието. */
 var GR_NO_SECTOR = 'Без сектор';
@@ -1355,7 +1366,7 @@ function grUpdate(){
       if(now && open !== null) now.open = open;
     }
     var off = grOffCount(), oe = document.getElementById('gr-offnorm');
-    if(oe){ oe.textContent = grOffText(off); oe.style.color = off ? '#dc2626' : '#16a34a'; }
+    if(oe){ oe.textContent = grOffText(off); oe.style.color = grColorOff(off); }
   }
   var ds = grDrop ? document.getElementById('gr-drop-sel') : null;
   if(ds){ try { ds.focus({ preventScroll: true }); } catch(e){ ds.focus(); } } else grFocusGrid();
@@ -1523,7 +1534,7 @@ function grGridPageHtml(){
   var off = grOffCount();
   h += '<div class="card" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">' + grStatusBadge() +
     '<span>Работни дни: <b>' + M.workDays + '</b> · норма <b>' + M.norm + ' ч.</b> · <b id="gr-season">' + escVal(grSeasonLabel(setup)) + '</b></span>' +
-    '<span id="gr-offnorm" style="color:' + (off ? '#dc2626' : '#16a34a') + ';font-weight:600;">' + escVal(grOffText(off)) + '</span>' +
+    '<span id="gr-offnorm" style="color:' + grColorOff(off) + ';font-weight:600;">' + escVal(grOffText(off)) + '</span>' +
     '<span id="gr-save" style="color:#64748b;font-size:12px;">' + escVal(grSaveState) + '</span><span style="flex:1"></span>';
   if(grCellEdit()){
     h += '<button class="btn-sm" onclick="grCopyRhythm()" title="Попълва празните клетки по дните от седмицата на предходния месец">📋 Ритъмът от предходния месец</button>';
@@ -2421,8 +2432,27 @@ function grSubmit(){
   grCommitEdit();
   var issues = grSubmitIssues();
   if(issues.length){ grSubmitBlocked(issues); return; }
-  var q = 'Подаване на графика за ' + grMonthLabel(grMonth) + ' — ' + grStore + '?\nСлед подаване промени се правят само ако графикът бъде върнат с „↩ Върни с коментар“ — от регионалния (докато е подаден), ТРЗ или admin.';
+  var under = grUnderInternal();
+  if(under.length){ grSubmitUnderWarn(under); return; }               // само предупреждение — „Подай все пак“ → grSubmitGo
+  var q = 'Подаване на графика за ' + grMonthLabel(grMonth) + ' — ' + grStore + '?\n' + GR_SUBMIT_AFTER;
   if(!confirm(q)) return;
+  return grSubmitGo();
+}
+var GR_SUBMIT_AFTER = 'След подаване промени се правят само ако графикът бъде върнат с „↩ Върни с коментар“ — от регионалния (докато е подаден), ТРЗ или admin.';
+/* Под вътрешната цел (x.intDiff < 0) — прозорец с хората; „Подай все пак“ подава без второ питане. */
+function grSubmitUnderName(x){ return (x.staff.full_name || x.staff.short_name || '') + (grPairPart(x.staff) && x.staff.contract_title ? ' (' + x.staff.contract_title + ')' : ''); }
+function grSubmitUnderWarn(under){
+  var old = document.getElementById('gr-under-modal');
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-under-modal"><div class="modal"><h3>⚠ Под вътрешната норма</h3>' +
+    '<p style="font-size:13px;margin:0;">' + under.length + (under.length === 1 ? ' човек е' : ' души са') + ' под вътрешната цел (делниците × договора, минус отсъствията). Официалната норма е наред — графикът може да се подаде.</p>' +
+    '<ul id="gr-under-list" style="margin:6px 0 0 18px;font-size:13px;">' + under.map(function(x){ return '<li>' + escVal(grSubmitUnderName(x) + ' — ' + grHrsTxt(x.intHours) + ' ч. вместо поне ' + grHrsTxt(x.intTarget)) + '</li>'; }).join('') + '</ul>' +
+    '<p style="font-size:12px;color:#64748b;margin:10px 0 0;">' + escVal(GR_SUBMIT_AFTER) + '</p>' +
+    '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-under-modal\')">Откажи</button>' +
+    '<button class="btn btn-green" id="gr-under-go" onclick="closeModal(\'gr-under-modal\');grSubmitGo()">📤 Подай все пак</button></div></div></div>');
+}
+function grSubmitGo(){
+  if(!grCanEdit() || !grCalc) return;
   return grFlush().then(function(saved){
     if(!saved){ toast('Не е подаден: първо графикът трябва да се запише.', '#dc2626'); return; }
     /* Всеки служител в графика за месеца трябва да има ред — дори празен. */

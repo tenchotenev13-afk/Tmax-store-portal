@@ -453,6 +453,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
   realClick(h.w, btn(h.doc.getElementById('gr-submit-modal'), 'Затвори'));
   h.w.grSelect(2, 0); key(h, 'Delete');
   await wait(1000); await ticks();
+  // Ноември — без празници: вътрешната = законовата; всички на нормата → „всички ≥ 168“, зелено, без прозореца за вътрешната.
+  ok('броячът: „всички ≥ 168 · всички на нормата (офиц.)“', h.doc.getElementById('gr-offnorm').textContent === 'всички ≥ 168 · всички на нормата (офиц.)', h.doc.getElementById('gr-offnorm').textContent);
   realClick(h.w, btn(M, 'Подай'));
   await ticks(8);
   ok('всичко в нормата → confirm и подаване', h.calls.confirm.length === 1 && !h.doc.querySelector('#gr-submit-modal.open'), h.calls.confirm.length);
@@ -684,6 +686,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     r.w.grSaveNow();                                                     // записът тръгва и виси 300 мс
     r.w.grSelect(1, 1); typeIn(r, 'В'); key(r, 'Enter');                 // още промяна, докато виси
     r.w.grSubmitIssues = () => [];                                       // тук се проверява редът на записите, не нормата (тя — в раздел 7)
+    r.w.grUnderInternal = () => [];                                      // … нито вътрешната (тя — в раздел 23в-2)
     realClick(r.w, btn(mod(r), 'Подай'));
     await wait(1200); await ticks(8);
     const order = S.log.join(' ');
@@ -697,6 +700,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     await load(f);
     f.w.grSelect(0, 1); typeIn(f, 'П'); key(f, 'Enter');
     f.w.grSubmitIssues = () => [];                                       // същото — тук е падналият запис
+    f.w.grUnderInternal = () => [];
     realClick(f.w, btn(mod(f), 'Подай'));
     await wait(200); await ticks(8);
     ok('паднал запис → НЕ се подава', !f.S.calls.some(c => c.action === 'submit') && f.calls.toast.some(t => /първо графикът трябва да се запише/.test(t)), f.calls.toast.join(' | '));
@@ -790,7 +794,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     // Същото на екрана: предупреждение, брояч, мрежа.
     const nw = x.doc.querySelector('#gr-warnings .gr-warn-norow');
     ok('екранът: „ПЕТЯ: няма ред в графика за месеца (0 ч. вместо 84 ч.)“', !!nw && wtxt(nw) === 'ПЕТЯ: няма ред в графика за месеца (0 ч. вместо 84 ч.)', nw && nw.textContent);
-    ok('екранът: броячът „2 извън нормата (офиц.)“ (Иван + Петя) — в работния изглед с „(офиц.)“ (броят е по законовата норма)', /^2 извън нормата \(офиц\.\)$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
+    ok('екранът: броячът „… · 2 извън нормата (офиц.)“ (Иван + Петя) — в работния изглед с „(офиц.)“ (броят е по законовата норма), пред него вътрешната (09.12.2026)', /^(\d+ под 168|всички ≥ 168) · 2 извън нормата \(офиц\.\)$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
     realClick(x.w, x.doc.getElementById('gr-official-btn')); await ticks(1);
     ok('екранът: в „👁 Официален график“ броячът е без „(офиц.)“ — „2 извън нормата“', /^2 извън нормата$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
     realClick(x.w, x.doc.getElementById('gr-official-btn')); await ticks(1);
@@ -1902,6 +1906,64 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grRender();
     ok('изравняването не сменя А1 / А2 / А3', row('st-1').codes[23] === 'А1' && row('st-1').codes[24] === 'А2' && row('st-1').codes[30] === 'А3' &&
       !row('st-1').changed.some(c => [24, 25, 31].indexOf(c.day) >= 0), JSON.stringify(row('st-1').changed));
+  }
+
+  section('23в-2. Вътрешна норма — само предупреждение (решение на Тенчо 09.12.2026): брояч и „📤 Подай все пак“');
+  {
+    const S = makeServer();
+    const A = (code, h, st, en) => ({ code, hours: h, kind: 'work', start_time: st, end_time: en, seasons: null, legend: null });
+    S.dayCodes = { codes: SETUP11.codes.concat([A('А1', 7, '08:00:00', '16:00:00'), A('А2', 7, '09:00:00', '17:00:00'), A('А3', 6, '08:00:00', '15:00:00')]),
+      day_codes: [{ day: '2026-12-24', code: 'А1' }, { day: '2026-12-25', code: 'А2' }, { day: '2026-12-31', code: 'А3' }] };
+    const KL = ',П,П,П,,,П,П,П,П,П,,,П,П,П,П,П,,,П,П,П,,П,,,,П,П,П'.split(',');          // на 184 (23в)
+    // П във всеки делник без празниците (24, 25, 28.12): законово 160 — наред; вътрешно 8 ч. → изравнено до 184,
+    // а договорът 4 ч. не се изравнява → 80 вместо поне 92 (под вътрешната, на законовата).
+    const WD = []; for (let i = 0; i < 31; i++) { const dw = new Date(Date.UTC(2026, 11, i + 1)).getUTCDay(); WD.push(dw >= 1 && dw <= 5 && [24, 25, 28].indexOf(i + 1) < 0 ? 'П' : ''); }
+    S.months['Кърджали|2026-12-01'] = { id: 'm-d', store_name: 'Кърджали', month: '2026-12-01', status: 'draft' };
+    S.rows.push({ month_id: 'm-d', staff_id: 'st-1', letters: KL.slice(), locked: {} }, { month_id: 'm-d', staff_id: 'st-2', letters: WD.slice(), locked: {} },
+      { month_id: 'm-d', staff_id: 'st-3', letters: WD.slice(), locked: {} });
+    const x = env(MGR, { server: S }); await load(x);
+    realClick(x.w, btn(x.doc.getElementById('mod-grafik'), '▶')); await ticks(8);
+    const d = x.doc, W = x.w, M = () => d.getElementById('mod-grafik');
+    const row = id => W.grCalc.rows.filter(r => r.staff.id === id)[0];
+    ok('данните: Петя (4 ч.) — 80 / 92 вътрешно, законово на нормата; другите двама ≥ 184', row('st-3').intDiff === -12 && row('st-3').diff === 0 && row('st-1').intDiff >= 0 && row('st-2').intDiff >= 0 && W.grOffCount() === 0,
+      JSON.stringify(W.grCalc.rows.map(r => [r.intHours, r.intTarget, r.diff])));
+    const oe = () => d.getElementById('gr-offnorm');
+    ok('1. броячът: „1 под 184 · всички на нормата (офиц.)“', oe().textContent === '1 под 184 · всички на нормата (офиц.)', oe().textContent);
+    ok('1. … в оранжево (само предупреждение), не в червено', /180, 83, 9|#b45309/.test(oe().getAttribute('style')), oe().getAttribute('style'));
+    realClick(W, d.getElementById('gr-official-btn')); await ticks(1);
+    ok('1. в „👁 Официален график“ — само законовата: „всички на нормата“', oe().textContent === 'всички на нормата', oe().textContent);
+    realClick(W, d.getElementById('gr-official-btn')); await ticks(1);
+    // 2. „📤 Подай“ → предупреждение с хората; „Откажи“ — нищо не тръгва.
+    x.calls.confirm.length = 0;
+    realClick(W, btn(M(), 'Подай')); await ticks(8);
+    const um = d.getElementById('gr-under-modal');
+    const li = um ? Array.from(um.querySelectorAll('#gr-under-list li')).map(l => l.textContent) : [];
+    ok('2. прозорец „⚠ Под вътрешната норма“, не ⛔', !!um && /open/.test(um.className) && /Под вътрешната норма/.test(um.textContent) && !d.getElementById('gr-submit-modal'));
+    ok('2. изброени: „Петя Петрова — 80 ч. вместо поне 92“ (само тя)', li.length === 1 && li[0] === 'Петя Петрова — 80 ч. вместо поне 92', li.join(' | '));
+    ok('2. без confirm и без submit, докато не избере', x.calls.confirm.length === 0 && !S.calls.some(c => c.action === 'submit'));
+    realClick(W, btn(um, 'Откажи')); await ticks(4);
+    ok('2. „Откажи“ → затворен, без submit', !/open/.test(d.getElementById('gr-under-modal').className) && !S.calls.some(c => c.action === 'submit'));
+    realClick(W, btn(M(), 'Подай')); await ticks(8);
+    realClick(W, d.getElementById('gr-under-go')); await wait(1200); await ticks(10);
+    const sub = S.calls.filter(c => c.action === 'submit')[0];
+    ok('2. „📤 Подай все пак“ → подаден, без второ питане (confirm)', !!sub && x.calls.confirm.length === 0, S.log.slice(-6).join(' '));
+    ok('2. снимката — законовата разлика 0 и вътрешната цел (norm_internal) за Петя', !!sub && sub.snapshot.rows.filter(r => r.staff_id === 'st-3')[0].diff === 0 && sub.snapshot.rows.filter(r => r.staff_id === 'st-3')[0].norm_internal === 92);
+  }
+  {
+    // Официалната проверка — без промяна и с предимство: извън законовата → ⛔, без предупреждението за вътрешната.
+    const S = makeServer();
+    const WD = []; for (let i = 0; i < 31; i++) { const dw = new Date(Date.UTC(2026, 11, i + 1)).getUTCDay(); WD.push(dw >= 1 && dw <= 5 && [24, 25, 28].indexOf(i + 1) < 0 ? 'П' : ''); }
+    S.dayCodes = { codes: SETUP11.codes.slice(), day_codes: [] };
+    S.months['Кърджали|2026-12-01'] = { id: 'm-d', store_name: 'Кърджали', month: '2026-12-01', status: 'draft' };
+    S.rows.push({ month_id: 'm-d', staff_id: 'st-1', letters: WD.map((v, i) => i < 10 ? '' : v), locked: {} }, { month_id: 'm-d', staff_id: 'st-2', letters: WD.slice(), locked: {} },
+      { month_id: 'm-d', staff_id: 'st-3', letters: WD.slice(), locked: {} });
+    const x = env(MGR, { server: S }); await load(x);
+    realClick(x.w, btn(x.doc.getElementById('mod-grafik'), '▶')); await ticks(8);
+    const d = x.doc, W = x.w;
+    ok('3. Иван извън законовата → броячът „N под 184 · 1 извън нормата (офиц.)“, червено', /^\d+ под 184 · 1 извън нормата \(офиц\.\)$/.test(d.getElementById('gr-offnorm').textContent) && /220, 38, 38|#dc2626/.test(d.getElementById('gr-offnorm').getAttribute('style')),
+      d.getElementById('gr-offnorm').textContent);
+    realClick(W, btn(d.getElementById('mod-grafik'), 'Подай')); await ticks(8);
+    ok('3. „Подай“ → ⛔ (спира), без прозореца за вътрешната и без submit', !!d.getElementById('gr-submit-modal') && !d.getElementById('gr-under-modal') && !S.calls.some(c => c.action === 'submit'));
   }
 
 

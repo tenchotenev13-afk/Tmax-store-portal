@@ -417,7 +417,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     await load(m);
     ok('„Не са в подадения график“ — „↩ Върни с коментар“ (регионален / ТРЗ / admin)', /Върни с коментар.*регионалният.*ТРЗ или admin/.test(m.doc.getElementById('gr-att-missing').textContent));
     const src = require('fs').readFileSync(require('path').join(process.argv[2] || '.', 'grafik.js'), 'utf8');
-    ok('„📤 Подай“ — без „връщане в чернова (admin / регионален)“', src.indexOf('връщане в чернова (admin / регионален)') < 0 && /Подаване на графика[^\n]*Върни с коментар[^\n]*ТРЗ или admin/.test(src));
+    ok('„📤 Подай“ — без „връщане в чернова (admin / регионален)“', src.indexOf('връщане в чернова (admin / регионален)') < 0 &&
+      /Подаване на графика[^\n]*GR_SUBMIT_AFTER/.test(src) && /var GR_SUBMIT_AFTER = '[^\n]*Върни с коментар[^\n]*ТРЗ или admin/.test(src));   // текстът — в константа (и в „Подай все пак“, 09.12.2026)
   }
 
   report();
