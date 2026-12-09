@@ -37,6 +37,8 @@ notification_schedules
 notification_topics
 online_turnover
 order_restrictions
+pallet_pickup_lines
+pallet_pickups
 picking_batches
 picking_lines
 picking_pallet_items

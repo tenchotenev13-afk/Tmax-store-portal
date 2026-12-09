@@ -13,6 +13,11 @@
 отбелязва.
 
 ## Чака изпращане
+(pallet-pickups-schema.sql — миграция pallet_pickups, версия 20261209135154, приложена 09.12.2026, „Теглене на палети“ етап 1; огледалото чете с mirror_reader — grant select + политика в същата миграция, редове в mirror-tables.txt)
+- 09.12 · нова таблица pallet_pickups — id uuid NOT NULL default gen_random_uuid(), kind text NOT NULL, destination text NOT NULL, pickup_date date NOT NULL, transport_note text NULL, status text NOT NULL default 'reserved', note text NULL, notify_error text NULL, notified_at timestamptz NULL, created_by text NULL, created_at timestamptz NOT NULL default now(), updated_by text NULL, updated_at timestamptz NOT NULL default now()
+- 09.12 · pallet_pickups.kind — стойности 'supplier', 'warehouse'; pallet_pickups.status — стойности 'reserved', 'done', 'cancelled'
+- 09.12 · нова таблица pallet_pickup_lines — id uuid NOT NULL default gen_random_uuid(), pickup_id uuid NOT NULL (→ pallet_pickups.id), store_name text NOT NULL, euro_pallets integer NOT NULL default 0, small_pallets integer NOT NULL default 0, nonstandard_pallets integer NOT NULL default 0, grate_pallets integer NOT NULL default 0, bilka_pallets integer NOT NULL default 0, handed_over boolean NOT NULL default false, handed_by text NULL, handed_at timestamptz NULL
+
 (grafik-egn-schema.sql — миграция grafik_staff_egn, версия 20261209065035, приложена 09.12.2026, т.5 ЕГН; таблицата НЕ се огледава — решение на Тенчо 07.12, няма grant за mirror_reader; редът е само за записа)
 - 09.12 · нова таблица grafik_staff_egn — staff_id uuid NOT NULL (→ grafik_staff.id), enc text NOT NULL (само шифър), key_ver smallint NOT NULL default 1, updated_at timestamptz NOT NULL default now(), updated_by text NULL
 

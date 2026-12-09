@@ -66,7 +66,8 @@ ok(listRaw.charCodeAt(0) !== 0xFEFF, 'без BOM');
 const list = listRaw.split(/\r?\n/).filter(Boolean);
 /* Таблиците след mirror-reader-all — всяка със своя миграция (grant select +
    политика в същата, CLAUDE.md „Схемни промени“). */
-const LATER = { online_turnover: 'online-oborot-schema.sql' };
+const LATER = { online_turnover: 'online-oborot-schema.sql',
+  pallet_pickups: 'pallet-pickups-schema.sql', pallet_pickup_lines: 'pallet-pickups-schema.sql' };
 const LATER_T = Object.keys(LATER);
 ok(list.length === 93 + LATER_T.length, (93 + LATER_T.length) + ' реда (' + list.length + ')');
 ok(new Set(list).size === list.length, 'без повторения');

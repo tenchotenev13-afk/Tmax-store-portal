@@ -407,6 +407,7 @@ const TESTS = [
   'pallets-drop-lock.test.js',
   'pallets-export.test.js',
   'pallets-supply-access.test.js',
+  'pallets-pickup.test.js',
   'weekly-storno-short.test.js',
   'storno-short-weekly.test.js',
   'weekly-diff-stale.test.js',
