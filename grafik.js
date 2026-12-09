@@ -4206,7 +4206,7 @@ function grShiftsHtml(){
   var h = '<div class="card" id="gr-shifts">' +
     '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Буквите в графика → официалният код на ТРЗ, вътрешните часове и от–до. ' +
     '<b>Общо</b> важи за всички магазини; ред <b>за магазин</b> бие общия за същата буква, вид ден и договор. ' +
-    'Вътрешните часове не може да са повече от часовете на кода, а кодът трябва да е за сезона на деня — затова ЛД 11 ч. през зимата не става, докато ТРЗ не дадат такъв код (изключение — само admin, за отделен магазин и с причина: <b>⚠ извън сезона</b>). ' +
+    'Вътрешните часове може да са повече от часовете на кода (ЛД 11 ч. върху Д5/З 10,5 ч.) — работният график брои вътрешните, официалният — кода. Кодът трябва да е за сезона на деня (изключение — само admin, за отделен магазин и с причина: <b>⚠ извън сезона</b>). ' +
     'Сивото е подразбирането (ред без стойност). Подадените графици не се променят — новото важи при следващото отваряне на чернова.' +
     (can ? '' : ' <b>Само преглед.</b>') + '</div>' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:6px;">Обхват: <select class="fi" id="gr-sh-scope" style="flex:0 0 auto;" onchange="grShScope(this.value)">' +
@@ -4268,11 +4268,12 @@ function grShEdit(id, base){
     lbl('Буква *', '<input class="fi" id="gr-sh-f-letter" maxlength="7" placeholder="напр. ЗД или ЗД/1" value="' + escAttrVal(src.letter || '') + '"' + dis + '>') +
     lbl('Вид ден *', '<select class="fi" id="gr-sh-f-dk"' + dis + ' onchange="grShDkChange()">' + GR_DAY_KINDS.map(function(k){ return '<option value="' + k + '"' + (k === src.day_kind ? ' selected' : '') + '>' + escVal(GR_DK_LABEL[k]) + ' (' + k + ')</option>'; }).join('') + '</select>') +
     lbl('Договор (празно = 8 ч.)', '<input class="fi" id="gr-sh-f-hpd" inputmode="decimal" value="' + escAttrVal(grShNum(src.hours_per_day)) + '"' + dis + '>') +
-    lbl('Код на ТРЗ * (само кодовете за сезона на деня)', '<select class="fi" id="gr-sh-f-code">' + grShCodeOpts(vtr, src.day_kind || GR_DAY_KINDS[0], src.code, osOn) + '</select>') +
+    lbl('Код на ТРЗ * (само кодовете за сезона на деня)', '<select class="fi" id="gr-sh-f-code" onchange="grShIhWarn(\'' + escAttrVal(id || '') + '\')">' + grShCodeOpts(vtr, src.day_kind || GR_DAY_KINDS[0], src.code, osOn) + '</select>') +
     (osOk ? '<div style="border:1px solid #fcd34d;background:#fffbeb;border-radius:6px;padding:6px 8px;margin:6px 0;font-size:12px;">' +
       '<label><input type="checkbox" id="gr-sh-f-os"' + (osOn ? ' checked' : '') + ' onchange="grShDkChange()"> ⚠ извън сезона — код от другия сезон само за ' + escVal(store) + '</label>' +
       lbl('Причина * (влиза в одита)', '<input class="fi" id="gr-sh-f-osr" maxlength="200" placeholder="напр. работи до 20:00 и през зимата">') + '</div>' : '') +
-    lbl('Вътрешни часове (празно = подразбирането; задължително за нова работна буква)', '<input class="fi" id="gr-sh-f-ih" inputmode="decimal" value="' + escAttrVal(grShNum(src.internal_hours)) + '">') +
+    lbl('Вътрешни часове (празно = подразбирането; задължително за нова работна буква)', '<input class="fi" id="gr-sh-f-ih" inputmode="decimal" oninput="grShIhWarn(\'' + escAttrVal(id || '') + '\')" value="' + escAttrVal(grShNum(src.internal_hours)) + '">') +
+    '<div id="gr-sh-f-ihw" style="color:#b45309;font-size:12px;margin:-2px 0 4px;"></div>' +
     '<div style="display:flex;gap:6px;">' + lbl('Вътрешно от', '<input class="fi" type="time" id="gr-sh-f-st" value="' + escAttrVal(grShTime(src.internal_start)) + '">') +
       lbl('до', '<input class="fi" type="time" id="gr-sh-f-en" value="' + escAttrVal(grShTime(src.internal_end)) + '">') + '</div>' +
     lbl('Изравняването мести ли кода', grShTri('gr-sh-f-flex', src.flex, grShDefFlex(src))) +
@@ -4285,6 +4286,7 @@ function grShEdit(id, base){
     '<div id="gr-sh-f-err" style="color:#dc2626;font-size:12px;"></div>' +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-sh-modal\')">Отказ</button>' +
     '<button class="btn btn-green" id="gr-sh-save" onclick="grShSave(\'' + escAttrVal(id || '') + '\')">Запиши</button></div></div></div>');
+  grShIhWarn(id || '');
 }
 /* Кодовете за избора: на ВТР-то, валидни днес и за сезона на вида ден (З1 / З2 → З; неделя — всички). */
 function grShCodeOpts(vtr, dk, cur, all){
@@ -4299,9 +4301,22 @@ function grShDkChange(){
   var sel = document.getElementById('gr-sh-f-code');
   var os = document.getElementById('gr-sh-f-os');
   if(sel) sel.innerHTML = grShCodeOpts(v('gr-sh-f-vtr'), v('gr-sh-f-dk'), sel.value, !!(os && os.checked));
+  grShIhWarn('');
 }
 function grShNumIn(id){ var t = String(v(id) || '').trim().replace(',', '.'); return t === '' ? null : +t; }
 function grShTriIn(id){ var t = v(id); return t === '1' ? true : t === '0' ? false : null; }
+/* Вътрешните над часовете на кода — може (решение на Тенчо 09.12.2026: ЛД 11 ч. върху Д5/З 10,5 ч.);
+   само предупреждение в модала и в съобщението след записа, записът не спира. '' — няма разлика. */
+function grShIhWarnText(id){
+  var r = id ? grShRow(id) : null, ih = grShNumIn('gr-sh-f-ih'), code = v('gr-sh-f-code') || '';
+  var c = code ? grShCode(v('gr-sh-f-vtr'), code, (r ? r.valid_from : v('gr-sh-f-from')) || grShToday()) : null;
+  if(!c || c.kind !== 'work' || c.hours === null || c.hours === undefined || ih === null || !(ih > +c.hours)) return '';
+  return 'Работният график ще брои ' + grShNum(ih) + ' ч., официалният — ' + grShNum(+c.hours) + ' ч. по кода ' + code + '.';
+}
+function grShIhWarn(id){
+  var el = document.getElementById('gr-sh-f-ihw');
+  if(el) el.textContent = grShIhWarnText(id) ? '⚠ ' + grShIhWarnText(id) : '';
+}
 function grShSave(id){
   var err = document.getElementById('gr-sh-f-err');
   var say = function(t){ if(err) err.textContent = t; toast(t, '#dc2626'); };
@@ -4316,9 +4331,8 @@ function grShSave(id){
     f.hours_per_day = grShNumIn('gr-sh-f-hpd'); f.valid_from = v('gr-sh-f-from') || null;
     if(!f.letter) return say('Попълни буквата.');
     if(f.valid_from && f.valid_to && f.valid_to < f.valid_from) return say('„До“ е преди „от“.');
-    var c = grShCode(f.vtr_id, f.code, f.valid_from || grShToday());
-    if(c && c.kind === 'work' && c.hours !== null && f.internal_hours !== null && f.internal_hours > +c.hours) return say('Вътрешните часове (' + grShNum(f.internal_hours) + ') са повече от часовете на кода ' + f.code + ' (' + grShNum(c.hours) + ').');
   }
+  var ihWarn = grShIhWarnText(id);
   var body = { id: id || null, fields: f }, osBox = document.getElementById('gr-sh-f-os');
   if(osBox && osBox.checked){
     var osR = grShRow(id), osStore = osR ? osR.store_name : grShiftsScope;
@@ -4332,7 +4346,7 @@ function grShSave(id){
   return grApi('letter_save', body).then(function(res){
     if(!res.ok) return say('Не е записано: ' + grErrText(res));
     closeModal('gr-sh-modal');
-    toast('✔ Записано. Важи при следващото отваряне на чернова; подадените не се променят.');
+    toast('✔ Записано. ' + (ihWarn ? '⚠ ' + ihWarn + ' ' : '') + 'Важи при следващото отваряне на чернова; подадените не се променят.', ihWarn ? '#d97706' : undefined);
     grWorkPFor = null;
     return grShiftsShow();
   });

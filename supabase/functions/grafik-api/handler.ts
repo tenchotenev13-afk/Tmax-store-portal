@@ -1429,9 +1429,8 @@ export function letterRowError(r: { day_kind: string; hours_per_day: number | nu
   const ch = code.hours === null || code.hours === undefined ? null : +code.hours;
   if (requireHours && code.kind === "work" && r.internal_hours === null) return "Вътрешните часове са задължителни за работна буква.";
   if (code.kind === "absence" && r.internal_hours !== null) return "Отсъствие няма вътрешни часове (смята се по договора).";
-  if (r.internal_hours !== null && ch !== null && r.internal_hours > ch) {
-    return "Вътрешните часове (" + r.internal_hours + ") са повече от часовете на кода „" + r.code + "“ (" + ch + "). Трябва код от ТРЗ с толкова часове.";
-  }
+  // Вътрешните часове МОГАТ да са повече от часовете на кода (решение на Тенчо 09.12.2026: ЛД = 11 ч. в графика,
+  // официално Д5/З 10,5 ч.) — графикът брои вътрешните, ТРЗ — кода. Границата 0,5–12 е в letter_save.
   if (r.hours_per_day !== null && code.kind === "work" && ch !== null && ch > r.hours_per_day) {
     return "Кодът „" + r.code + "“ (" + ch + " ч.) е по-дълъг от договора (" + r.hours_per_day + " ч.).";
   }

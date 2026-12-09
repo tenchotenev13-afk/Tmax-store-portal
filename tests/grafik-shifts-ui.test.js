@@ -133,10 +133,20 @@ async function openShifts(h, pre) {
     const h = env(ADM);
     await openShifts(h, true);
     realClick(h.w, h.doc.getElementById('gr-sh-add'), '➕ Буква');
-    setVal(h, 'gr-sh-f-letter', 'лд'); setVal(h, 'gr-sh-f-dk', 'З1'); fire(h.w, h.doc.getElementById('gr-sh-f-dk'), 'change'); setVal(h, 'gr-sh-f-code', 'Д5/З'); setVal(h, 'gr-sh-f-ih', '11');
+    setVal(h, 'gr-sh-f-letter', 'лд'); setVal(h, 'gr-sh-f-dk', 'З1'); fire(h.w, h.doc.getElementById('gr-sh-f-dk'), 'change'); setVal(h, 'gr-sh-f-code', 'Д5/З');
     const n0 = h.S.calls.length;
-    realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(3);
-    ok('11 ч. върху Д5/З (10,5) — отказ преди сървъра, текстът в модала', h.S.calls.length === n0 && /повече от часовете на кода Д5\/З/.test(h.doc.getElementById('gr-sh-f-err').textContent));
+    const ihw = () => h.doc.getElementById('gr-sh-f-ihw').textContent;
+    ok('без вътрешни часове — без предупреждение', ihw() === '', ihw());
+    setVal(h, 'gr-sh-f-ih', '11'); fire(h.w, h.doc.getElementById('gr-sh-f-ih'), 'input');
+    ok('11 ч. върху Д5/З (10,5) — само предупреждение в модала (09.12.2026), без заявка и без грешка',
+      h.S.calls.length === n0 && ihw() === '⚠ Работният график ще брои 11 ч., официалният — 10,5 ч. по кода Д5/З.' && h.doc.getElementById('gr-sh-f-err').textContent === '', ihw());
+    setVal(h, 'gr-sh-f-ih', '10,5'); fire(h.w, h.doc.getElementById('gr-sh-f-ih'), 'input');
+    ok('точно на кода (10,5) — без предупреждение', ihw() === '', ihw());
+    setVal(h, 'gr-sh-f-ih', '11'); setVal(h, 'gr-sh-f-code', 'Д4/З'); fire(h.w, h.doc.getElementById('gr-sh-f-code'), 'change');
+    ok('смяна на кода → предупреждението следва (11 срещу Д4/З 10)', /брои 11 ч\., официалният — 10 ч\. по кода Д4\/З/.test(ihw()), ihw());
+    setVal(h, 'gr-sh-f-code', 'Д5/З');
+    setVal(h, 'gr-sh-f-ih', '12,5'); realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(3);
+    ok('12,5 — отказ (над 12)', h.S.calls.length === n0 && /от 0,5 до 12/.test(h.doc.getElementById('gr-sh-f-err').textContent));
     setVal(h, 'gr-sh-f-ih', '10,3'); realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(3);
     ok('10,3 — отказ (0,5 стъпка)', h.S.calls.length === n0 && /0,5/.test(h.doc.getElementById('gr-sh-f-err').textContent));
     setVal(h, 'gr-sh-f-ih', '10,5'); setVal(h, 'gr-sh-f-st', '08:00');
@@ -160,6 +170,32 @@ async function openShifts(h, pre) {
     realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
     ok('отказът на сървъра — в модала, модалът остава', !!h.doc.querySelector('#gr-sh-modal.open') && /само за сезон З/.test(h.doc.getElementById('gr-sh-f-err').textContent));
     ok('буквата — главни (лд → ЛД)', last(h, 'letter_save').fields.letter === 'ЛД');
+  }
+
+  section('3б. Вътрешни над кода (09.12.2026): записът минава, предупреждението — в съобщението; нов ред и редакция');
+  {
+    const h = env(ADM);
+    await openShifts(h, true);
+    realClick(h.w, h.doc.getElementById('gr-sh-add'), '➕ Буква');
+    setVal(h, 'gr-sh-f-letter', 'ЛД'); setVal(h, 'gr-sh-f-dk', 'З2'); fire(h.w, h.doc.getElementById('gr-sh-f-dk'), 'change'); setVal(h, 'gr-sh-f-code', 'Д5/З');
+    setVal(h, 'gr-sh-f-ih', '11'); setVal(h, 'gr-sh-f-st', '08:00'); setVal(h, 'gr-sh-f-en', '20:00');
+    realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
+    const s = last(h, 'letter_save');
+    ok('нов ред ЛД · З2 → Д5/З с 11 ч. стига до сървъра', !!s && !s.id && s.fields.code === 'Д5/З' && s.fields.internal_hours === 11 && s.fields.internal_end === '20:00', JSON.stringify(s && s.fields));
+    ok('модалът е затворен; съобщението носи предупреждението', !h.doc.querySelector('#gr-sh-modal.open') &&
+      h.calls.toast.some(t => /^✔ Записано\. ⚠ Работният график ще брои 11 ч\., официалният — 10,5 ч\. по кода Д5\/З\./.test(t)), JSON.stringify(h.calls.toast));
+    realClick(h.w, row(h, 'ЛД', 'З1').querySelector('.gr-sh-edit'), '✏️ ЛД');
+    ok('редакция на общия ЛД (Д5/З, без часове) — без предупреждение при отваряне', h.doc.getElementById('gr-sh-f-ihw').textContent === '');
+    setVal(h, 'gr-sh-f-ih', '11'); setVal(h, 'gr-sh-f-st', '08:00'); setVal(h, 'gr-sh-f-en', '20:00'); fire(h.w, h.doc.getElementById('gr-sh-f-ih'), 'input');
+    ok('редакция → 11 ч. — предупреждение в модала', /брои 11 ч\., официалният — 10,5 ч\./.test(h.doc.getElementById('gr-sh-f-ihw').textContent));
+    realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
+    const e = last(h, 'letter_save');
+    ok('редакцията записва 11 ч. върху Д5/З (l1)', e.id === 'l1' && e.fields.code === 'Д5/З' && e.fields.internal_hours === 11 && e.fields.internal_start === '08:00', JSON.stringify(e));
+    realClick(h.w, row(h, 'ЛД', 'З1').querySelector('.gr-sh-edit'), '✏️ ЛД');
+    ok('повторно отваряне на реда с 11 ч. — предупреждението се вижда веднага', /брои 11 ч\., официалният — 10,5 ч\./.test(h.doc.getElementById('gr-sh-f-ihw').textContent), h.doc.getElementById('gr-sh-f-ihw').textContent);
+    const nT = h.calls.toast.length;
+    setVal(h, 'gr-sh-f-ih', '10,5'); realClick(h.w, h.doc.getElementById('gr-sh-save'), 'Запиши'); await ticks(6);
+    ok('без разлика — обичайното съобщение, без ⚠', h.calls.toast.slice(nT).some(t => /^✔ Записано\. Важи/.test(t)) && !h.calls.toast.slice(nT).some(t => /⚠/.test(t)), JSON.stringify(h.calls.toast.slice(nT)));
   }
 
   section('4. Редакция: само позволените полета; ✕ само на магазинен ред');

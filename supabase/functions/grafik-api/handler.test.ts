@@ -2640,10 +2640,11 @@ Deno.test("т.4 letterRows: магазинният ред бие общия са
   eq(dec.filter((l) => !l.store).map((l) => Object.keys(l).sort().join(",")).filter((k, i, a) => a.indexOf(k) === i), ["code,day_kind,hours_per_day,letter"], "общите — точно както досега (без новите полета)");
 });
 
-Deno.test("т.4 letterRowError: 11 ч. през зимата — няма; часове над кода — няма", () => {
+Deno.test("т.4 letterRowError: 11 ч. през зимата с летен код — няма; часове над кода — може (09.12.2026)", () => {
   const d4l = { hours: 11, kind: "work", seasons: ["Л"] }, d5z = { hours: "10.5", kind: "work", seasons: ["З"] };
   assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д4/Л" }, d4l, true)!.indexOf("само за сезон Л") >= 0, "Д4/Л не е за зимата");
-  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д5/З" }, d5z, true)!.indexOf("повече от часовете") >= 0, "11 > 10,5");
+  eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д5/З" }, d5z, true), null, "11 върху Д5/З 10,5 — може (ЛД = 11 ч.)");
+  eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 12, code: "Д4/З" }, { hours: 10, kind: "work", seasons: ["З"] }, true), null, "12 върху 10-часов код — може");
   eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 10.5, code: "Д5/З" }, d5z, true), null, "точно на кода — може");
   eq(letterRowError({ day_kind: "Л", hours_per_day: null, internal_hours: 11, code: "Д4/Л" }, d4l, true), null, "лятото — може");
   eq(letterRowError({ day_kind: "Н", hours_per_day: null, internal_hours: 9, code: "Д6/1" }, { hours: 9, kind: "work", seasons: null }, true), null, "неделя, код без сезон");
@@ -2687,7 +2688,9 @@ Deno.test("т.4 letter_save: Враца ЗД → Д5/З 10,5 ч.; отказит
     assert(String(x.body.error || x.body.message || JSON.stringify(x.body)).indexOf(part) >= 0, what + " — текст: " + JSON.stringify(x.body));
   };
   await bad({ letter: "ЛД", code: "Д4/Л", internal_hours: 11, internal_end: "20:00" }, "само за сезон Л", "ЛД 11 ч. през зимата");
-  await bad({ letter: "ЛД", internal_hours: 11 }, "повече от часовете", "11 ч. върху 10,5-часов код");
+  const ld11 = await call(r, U.admin, LS({ ...ZD, letter: "ЛД", valid_from: "2027-02-01", internal_hours: 11, internal_start: "08:00", internal_end: "20:00" }));
+  eq([ld11.status, ld11.body.row && ld11.body.row.code, ld11.body.row && ld11.body.row.internal_hours], [200, "Д5/З", 11], "11 ч. върху 10,5-часов код — записва се (09.12.2026)");
+  await bad({ internal_hours: 12.5 }, "0,5", "12,5 ч. — над 12");
   await bad({ internal_hours: 10.3 }, "0,5", "10,3 ч.");
   await bad({ internal_hours: null }, "задължителни", "без часове");
   await bad({ store_name: "Несъществуващ" }, "Непознат магазин", "магазин");
@@ -2714,14 +2717,15 @@ Deno.test("т.4 letter_save редакция: само EDIT полетата; з
   eq([gen.valid_to, gen.internal_hours, gen.updated_by], ["2026-12-31", null, "ten.tenev@temax.bg"], "записът");
   eq((await call(r, U.admin, LS({ letter: "ЛД" }, gen.id as string))).status, 400, "буквата не се сменя");
   eq((await call(r, U.admin, LS({ store_name: "Враца" }, gen.id as string))).status, 400, "магазинът не се сменя");
-  eq((await call(r, U.admin, LS({ internal_hours: 10.5 }, gen.id as string))).status, 400, "10,5 върху Д4/З (10 ч.) — не");
+  eq((await call(r, U.admin, LS({ internal_hours: 10.5 }, gen.id as string))).status, 200, "10,5 върху Д4/З (10 ч.) — може (09.12.2026)");
+  eq((await call(r, U.admin, LS({ internal_hours: 12.5 }, gen.id as string))).status, 400, "12,5 — над 12");
   eq((await call(r, U.admin, LS({ internal_hours: 10, flex: true, in_hint: false }, gen.id as string))).status, 200, "10 върху Д4/З — да");
   eq([gen.internal_hours, gen.flex, gen.in_hint], [10, true, false], "записано");
   eq((await call(r, U.admin, LS({ internal_start: "08:00" }, gen.id as string))).status, 400, "само „от“ при редакция");
   eq((await call(r, U.admin, LS({ flex: "да" }, gen.id as string))).status, 400, "flex не е boolean");
   eq((await call(r, U.admin, LS({ valid_to: "2026-12-31" }, nid()))).status, 404, "непознат ред");
   const ev = r.gaudits.filter((a) => a.event === "grafik_letter_update");
-  eq(ev.length, 2, "одит на всяка редакция");
+  eq(ev.length, 3, "одит на всяка редакция");
 });
 
 Deno.test("т.4 letter_delete: само магазинен ред; после важи общият (и в клетката)", async () => {
@@ -2863,8 +2867,8 @@ Deno.test("т.4 offSeason: Д4/Л през зимата — да; лятото, 
   eq([offSeason("З1", d4l), offSeason("З2", d4l), offSeason("Л", d4l), offSeason("Н", d4l)], [true, true, false, false], "Д4/Л");
   eq([offSeason("З1", { seasons: null }), offSeason("З1", { seasons: [] }), offSeason("З1", null)], [false, false, false], "без сезон / без код");
   eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11, code: "Д4/Л" }, { hours: 11, kind: "work", seasons: ["Л"] }, true, true), null, "позволено → без грешка");
-  assert(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11.5, code: "Д4/Л" }, { hours: 11, kind: "work", seasons: ["Л"] }, true, true)!.indexOf("повече от часовете") >= 0,
-    "извън сезона не пуска часове над кода");
+  eq(letterRowError({ day_kind: "З1", hours_per_day: null, internal_hours: 11.5, code: "Д4/Л" }, { hours: 11, kind: "work", seasons: ["Л"] }, true, true), null,
+    "извън сезона — часове над кода също може (09.12.2026)");
 });
 
 Deno.test("т.4 извън сезона: admin записва ЛД · З1 → Д4/Л за магазина, с причина; одит", async () => {
@@ -2914,13 +2918,13 @@ Deno.test("т.4 извън сезона: отказите — без отмет�
   eq(r2.admin.grafik_letter_map.filter((x) => x.code === "Д4/Л" && x.day_kind === "З1").length, 0, "нищо не е записано");
 });
 
-Deno.test("т.4 извън сезона: отметка при код В сезона — нищо не се отбелязва; часовете над кода — пак отказ", async () => {
+Deno.test("т.4 извън сезона: отметка при код В сезона — нищо не се отбелязва; часовете над кода — може (09.12.2026)", async () => {
   const r = vr(new MemRepo());
   const x = await call(r, U.trz, OS(ZD, "без значение"));
   eq(x.status, 200, "ТРЗ, кодът е в сезона — отметката не пречи");
   const d = r.gaudits.filter((e) => e.event === "grafik_letter_create").pop()!.details as Record<string, unknown>;
   eq("off_season" in d, false, "одитът без отметка");
-  eq((await call(r, U.admin, OS({ ...MLD, internal_hours: 11.5, valid_from: "2027-01-01" }, "Работи до 20:00"))).status, 400, "11,5 върху Д4/Л — пак не");
+  eq((await call(r, U.admin, OS({ ...MLD, internal_hours: 11.5, valid_from: "2027-01-01" }, "Работи до 20:00"))).status, 200, "11,5 върху Д4/Л — може");
 });
 
 // ── Т.5 — човек с 2 договора (02.12.2026): „➕ Втори договор“, буквата на втория — от първия, отказите.
