@@ -3562,7 +3562,26 @@ function sendWeeklyReportTest(toEmail, done){
    По-старите редове се теглят само за 56 дни преди понеделника и с
    order=report_date.desc: таванът на PostgREST (1000) реже НАЙ-СТАРИТЕ, а
    за всеки обект трябва най-новият. Обект без ред в тези 8 седмици остава
-   само в „не са попълнили", без сив ред. */
+   само в „не са попълнили", без сив ред.
+
+   Етап 2 на „Теглене на палети" (09.12.2026, сесия pallets-pickup-2):
+   · ПРЕДАДЕНИТЕ палети (pallet_pickup_lines.handed_over = true) с
+     handed_at между предходното и последното подаване на обекта се
+     приспадат ПО ВИД: спадът = cur − (prev − предадени), тоест
+     delta + предадени. Под прага → не е в „⚠️ Спад за проверка". Статусът на
+     тегленето НЕ е филтър — предаден ред от отменено теглене също се брои.
+   · Границите са по дата в Europe/Sofia: prevDate ≤ ден на предаване ≤
+     curDate. В ДЕНЯ на подаване решава часът спрямо updated_at на реда в
+     transport_pallets: в деня на предходното — само предадено СЛЕД него
+     (преди него вече е в prev); в деня на последното — само предадено ДО
+     него (след него още не е в cur). Така всеки предаден ред се приспада
+     точно веднъж за две поредни подавания. Без updated_at: денят на
+     предходното не се брои, денят на последното — брои се.
+   · Обект без prev — без делти, без приспадане.
+   · reserved: тегленията със status = 'reserved' с всичките им редове
+     (при обхват — само редовете на обектите в него).
+   · Паднала заявка за тегленията → handedOk:false / reserved:null и червен
+     ред в писмото; спадът тогава е без приспадане, както преди етап 2. */
 function collectPalletsReportData(scope, cb){
   var reportDay = reportDailyTargetDate(new Date());
   var dayISO = toLocalISO(reportDay);
@@ -3572,11 +3591,17 @@ function collectPalletsReportData(scope, cb){
   var oldFrom = reportMondayOfWeek(reportDay);
   oldFrom.setDate(oldFrom.getDate() - 56);
   var oldISO = toLocalISO(oldFrom);
+  var hFrom = new Date(oldFrom.getFullYear(), oldFrom.getMonth(), oldFrom.getDate() - 1);
+  var lineCols = 'store_name,' + cols.join(',') + ',handed_over,handed_at';
   Promise.all([
     sbGet('users','select=store_name&order=store_name'),
     sbGet('transport_pallets', sel + '&report_date=gte.' + monISO + '&report_date=lte.' + dayISO + '&order=report_date.desc'),
     sbGet('transport_pallets', sel + '&report_date=gte.' + oldISO + '&report_date=lt.' + monISO + '&order=report_date.desc'),
-    sbGet('app_settings','key=eq.pallets_drop_threshold&select=key,value&limit=1')
+    sbGet('app_settings','key=eq.pallets_drop_threshold&select=key,value&limit=1'),
+    sbGetOk('pallet_pickup_lines', 'select=' + lineCols + ',pickup_id,pallet_pickups(kind,destination,pickup_date,status)' +
+      '&handed_over=is.true&handed_at=gte.' + toLocalISO(hFrom) + '&order=handed_at'),
+    sbGetOk('pallet_pickups', 'select=id,kind,destination,pickup_date,transport_note,status,created_at,pallet_pickup_lines(' + lineCols + ')' +
+      '&status=eq.reserved&order=pickup_date,created_at')
   ]).then(function(r){
     var users = Array.isArray(r[0]) ? r[0] : [];
     var seen = {};
@@ -3608,10 +3633,47 @@ function collectPalletsReportData(scope, cb){
     var threshold = Number.isFinite(thNum) && thNum > 0 ? thNum : 10;
 
     var rowOf = function(store, x){
-      var out = { store: store, reportDate: x.report_date, note: x.sent_note || '', total: 0 };
+      var out = { store: store, reportDate: x.report_date, updatedAt: x.updated_at || null, note: x.sent_note || '', total: 0 };
       cols.forEach(function(c){ var v = Number(x[c]) || 0; out[c] = v; out.total += v; });
       return out;
     };
+
+    /* Тегленията. Денят по Europe/Sofia изрично — едж функцията тече в UTC. */
+    var sofiaDay = function(ts){
+      var d = ts ? new Date(ts) : null;
+      if (!d || isNaN(d.getTime())) return '';
+      var q = {};
+      new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', year: 'numeric', month: '2-digit', day: '2-digit' })
+        .formatToParts(d).forEach(function(x){ q[x.type] = x.value; });
+      return q.year + '-' + q.month + '-' + q.day;
+    };
+    var tsNum = function(ts){ var n = ts ? Date.parse(ts) : NaN; return isNaN(n) ? null : n; };
+    var pickupsError = [];
+    var hRes = r[4] || { ok: false, error: 'няма отговор' };
+    var rRes = r[5] || { ok: false, error: 'няма отговор' };
+    if (!hRes.ok) pickupsError.push('предадени: ' + (hRes.error || 'грешка'));
+    if (!rRes.ok) pickupsError.push('резервирани: ' + (rRes.error || 'грешка'));
+    var handedOk = !!hRes.ok;
+    var handedBy = {};
+    (handedOk ? (hRes.rows || []) : []).forEach(function(l){
+      if (!l || l.handed_over !== true || !l.store_name || !l.handed_at) return;
+      (handedBy[l.store_name] = handedBy[l.store_name] || []).push(l);
+    });
+    var inPeriod = function(l, prev, cur){
+      var d = sofiaDay(l.handed_at);
+      if (!d || d < prev.reportDate || d > cur.reportDate) return false;
+      var t = tsNum(l.handed_at);
+      if (d === prev.reportDate) {
+        var pu = tsNum(prev.updatedAt);
+        if (pu == null || t == null || t <= pu) return false;
+      }
+      if (d === cur.reportDate) {
+        var cu = tsNum(cur.updatedAt);
+        if (cu != null && t != null && t > cu) return false;
+      }
+      return true;
+    };
+
     var filled = [], missing = [], drops = [];
     var totals = { total: 0 };
     cols.forEach(function(c){ totals[c] = 0; });
@@ -3620,13 +3682,30 @@ function collectPalletsReportData(scope, cb){
         var row = rowOf(s, weekRows[s]);
         row.prev = lastRows[s] ? rowOf(s, lastRows[s]) : null;
         row.delta = null;
+        row.adjDelta = null;
+        row.handed = null;
+        row.pickups = [];
         if (row.prev) {
+          var h = { total: 0 };
+          cols.forEach(function(c){ h[c] = 0; });
+          (handedBy[s] || []).forEach(function(l){
+            if (!inPeriod(l, row.prev, row)) return;
+            var lt = 0;
+            cols.forEach(function(c){ var v = Number(l[c]) || 0; h[c] += v; lt += v; });
+            h.total += lt;
+            var pk = l.pallet_pickups || {};
+            row.pickups.push({ total: lt, kind: pk.kind || '', destination: pk.destination || '',
+                               date: sofiaDay(l.handed_at), status: pk.status || '' });
+          });
+          if (row.pickups.length) row.handed = h;
           row.delta = { total: row.total - row.prev.total };
+          row.adjDelta = { total: row.delta.total + h.total };
           cols.forEach(function(c){
             row.delta[c] = row[c] - row.prev[c];
-            if (row.delta[c] <= -threshold) {
-              drops.push({ store: s, type: c, prev: row.prev[c], cur: row[c], delta: row.delta[c],
-                           prevDate: row.prev.reportDate, note: row.note });
+            row.adjDelta[c] = row.delta[c] + h[c];
+            if (row.adjDelta[c] <= -threshold) {
+              drops.push({ store: s, type: c, prev: row.prev[c], cur: row[c], delta: row.adjDelta[c],
+                           raw: row.delta[c], handed: h[c], prevDate: row.prev.reportDate, note: row.note });
             }
           });
         }
@@ -3646,8 +3725,31 @@ function collectPalletsReportData(scope, cb){
         cols.indexOf(a.type) - cols.indexOf(b.type);
     });
 
+    var scoped = !!(scope && scope.length);
+    var reserved = null;
+    if (rRes.ok) {
+      reserved = [];
+      (rRes.rows || []).forEach(function(p){
+        if (!p || p.status !== 'reserved') return;
+        var lines = (Array.isArray(p.pallet_pickup_lines) ? p.pallet_pickup_lines : []).filter(function(l){
+          return l && l.store_name && (!scoped || stores.indexOf(l.store_name) >= 0);
+        }).map(function(l){
+          var o = { store: l.store_name, total: 0, handed: l.handed_over === true,
+                    handedDate: l.handed_over === true ? sofiaDay(l.handed_at) : '' };
+          cols.forEach(function(c){ var v = Number(l[c]) || 0; o[c] = v; o.total += v; });
+          return o;
+        }).sort(function(a,b){ return String(a.store).localeCompare(String(b.store)); });
+        if (scoped && !lines.length) return;
+        reserved.push({ date: p.pickup_date || '', kind: p.kind || '', destination: p.destination || '',
+                        transport: p.transport_note || '', lines: lines,
+                        handedCount: lines.filter(function(l){ return l.handed; }).length });
+      });
+      reserved.sort(function(a,b){ return String(a.date).localeCompare(String(b.date)); });
+    }
+
     cb({ reportDate: dayISO, storeCount: stores.length, filled: filled, missing: missing,
-         totals: totals, threshold: threshold, drops: drops, scoped: !!(scope && scope.length) });
+         totals: totals, threshold: threshold, drops: drops, scoped: scoped,
+         handedOk: handedOk, reserved: reserved, pickupsError: pickupsError });
   }).catch(function(){ cb(null); });
 }
 
@@ -3668,10 +3770,11 @@ function reportPalletsHtml(data){
                   grate_pallets:'Скари', bilka_pallets:'Билка' };
   var signed = function(n){ return (n > 0 ? '+' : '−') + Math.abs(n); };
   /* Малкият ред под числото: спад >= прага — червено и удебелено, друга
-     промяна — сиво, 0 или без prev — нищо. */
-  var deltaLine = function(n){
+     промяна — сиво, 0 или без prev — нищо. Числото е суровата промяна;
+     червено решава спадът СЛЕД приспадане на предадените (adj, етап 2). */
+  var deltaLine = function(n, adj){
     if (n == null || n === 0) return '';
-    var red = n <= -thr;
+    var red = (adj == null ? n : adj) <= -thr;
     return '<div style="font-size:10px;line-height:1.2;color:' + (red ? '#dc2626' : '#94a3b8') + ';' +
       (red ? 'font-weight:700;' : 'font-weight:400;') + '">' + signed(n) + '</div>';
   };
@@ -3695,12 +3798,26 @@ function reportPalletsHtml(data){
       drops.map(function(x){
         return '<div style="font-size:12px;color:#1f2937;padding:2px 0;">' + esc(x.store) + ' · ' +
           esc(colName[x.type] || x.type) + ' · ' + x.prev + ' → ' + x.cur +
+          (x.handed > 0 ? ' · изтеглени ' + x.handed : '') +
           ' <b style="color:#dc2626;">(' + signed(x.delta) + ')</b> · спрямо ' + esc(reportDM(x.prevDate)) + ' · ' +
           (x.note ? '<span style="color:#475569;">' + esc(x.note) + '</span>'
                   : '<span style="color:#dc2626;font-weight:600;">без бележка</span>') + '</div>';
       }).join('') + '</div>';
   }
 
+  if (data && data.pickupsError && data.pickupsError.length) {
+    body += '<div style="font-size:12px;font-weight:600;color:#dc2626;margin-bottom:10px;">Непълни данни (тегления на палети): ' +
+      esc(data.pickupsError.join('; ')) + (data.handedOk === false ? ' — спадът е без приспадане на изтеглените.' : '') + '</div>';
+  }
+
+  var kindName = { supplier:'доставчик', warehouse:'склад' };
+  /* „изтеглени: N (към <накъде>, дд.мм)" — по един ред за всяко предаване в периода. */
+  var pickupNote = function(x){
+    return (x.pickups || []).map(function(p){
+      return '<div style="font-size:11px;color:#0369a1;">изтеглени: ' + p.total + ' (към ' + esc(p.destination || '—') +
+        (p.date ? ', ' + esc(reportDM(p.date)) : '') + ')' + (p.status === 'cancelled' ? ' · отменено теглене' : '') + '</div>';
+    }).join('');
+  };
   var dayShort = ['пн','вт','ср','чт','пт','сб','нд'];
   var rows = filled.map(function(x){
     /* Датата — само ако редът е от друг ден на седмицата, не от отчетния. */
@@ -3709,8 +3826,9 @@ function reportPalletsHtml(data){
         dayShort[reportWeekdayIdx(new Date(x.reportDate+'T00:00:00'))] + ' ' + esc(reportDM(x.reportDate)) + ')</span>'
       : '';
     return '<tr>' + td(reportStoreLinkHtml(x.store, '#1E2761') + when, '#1E2761') +
-      cols.map(function(c){ return td(String(x[c]) + deltaLine(x.delta && x.delta[c]), '#1f2937', true); }).join('') +
-      td(String(x.total) + deltaLine(x.delta && x.delta.total), '#1E2761', true, true) + td(esc(x.note), '#475569') + '</tr>';
+      cols.map(function(c){ return td(String(x[c]) + deltaLine(x.delta && x.delta[c], x.adjDelta && x.adjDelta[c]), '#1f2937', true); }).join('') +
+      td(String(x.total) + deltaLine(x.delta && x.delta.total, x.adjDelta && x.adjDelta.total), '#1E2761', true, true) +
+      td(esc(x.note) + pickupNote(x), '#475569') + '</tr>';
   }).join('');
   /* Сивите — последният ред на непопълнилите, с датата му. */
   rows += missing.filter(function(m){ return !!m.last; }).map(function(m){
@@ -3730,9 +3848,38 @@ function reportPalletsHtml(data){
       td(String(tot.total || 0), '#1E2761', true, true) + td('', '#1E2761') + '</tr>' +
       '</table></div>' +
       '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">Сравнението е спрямо предходното подаване на обекта. ' +
-      'Червено = спад от ' + thr + ' или повече палета от един тип.</div>';
+      'Червено = спад от ' + thr + ' или повече палета от един тип. ' +
+      'Предадените при теглене между двете подавания се приспадат от спада.</div>';
   } else {
     body += '<div style="font-size:12px;color:#94a3b8;">Няма данни за палети.</div>';
+  }
+
+  /* „🚚 Резервирани тегления (непредадени)" — status = 'reserved'. null =
+     заявката е паднала (червеният ред горе), [] = сив ред. */
+  var reserved = data ? data.reserved : null;
+  if (Array.isArray(reserved)) {
+    body += '<div style="margin-top:14px;">' +
+      '<div style="font-size:13px;font-weight:700;color:#1E2761;margin-bottom:4px;">🚚 Резервирани тегления (непредадени)' +
+      (reserved.length ? ' (' + reserved.length + ')' : '') + '</div>';
+    if (!reserved.length) {
+      body += '<div style="font-size:12px;color:#94a3b8;">Няма резервирани тегления</div>';
+    } else {
+      body += reserved.map(function(p){
+        return '<div style="margin:0 0 8px;padding:6px 8px;border:1px solid #e2e8f0;border-radius:6px;">' +
+          '<div style="font-size:12px;color:#1E2761;font-weight:700;">' + esc(reportDM(p.date)) + ' · към ' + esc(p.destination || '—') +
+          (kindName[p.kind] ? ' (' + kindName[p.kind] + ')' : '') +
+          ' · транспорт: ' + (p.transport ? esc(p.transport) : '—') +
+          ' · предадени ' + p.handedCount + ' от ' + p.lines.length + '</div>' +
+          p.lines.map(function(l){
+            var parts = cols.filter(function(c){ return l[c] > 0; }).map(function(c){ return colName[c] + ' ' + l[c]; });
+            return '<div style="font-size:12px;color:#1f2937;padding:1px 0;">' + esc(l.store) + ' — ' +
+              (parts.length ? parts.join(' · ') : '0') + ' · общо ' + l.total + ' · ' +
+              (l.handed ? '<span style="color:#16a34a;">✅ предадени' + (l.handedDate ? ' ' + esc(reportDM(l.handedDate)) : '') + '</span>'
+                        : '<span style="color:#c2410c;">⏳ чака</span>') + '</div>';
+          }).join('') + '</div>';
+      }).join('');
+    }
+    body += '</div>';
   }
 
   var d = data && data.reportDate ? new Date(data.reportDate+'T00:00:00') : new Date();
