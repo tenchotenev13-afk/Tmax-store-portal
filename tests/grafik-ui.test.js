@@ -2714,7 +2714,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
           { id: 'st-8', short_name: 'ГЕОРГИ', full_name: 'Георги Николов Илиев', contract_title: 'склад', hours_per_day: 8 },
         ],
         rows: [{ staff_id: 'st-8', letters: M12.dow.map((w, d) => (w <= 5 && !M12.holiday[d] ? 'П' : '')), locked: {} }] },
-    ] };
+    ], egn: { 'st-1': '0452057773', 'st-8': '7501020018' } };
     const mkS = () => {
       const S = makeServer(); S.stageB = true;
       const h0 = S.handle;
@@ -2736,7 +2736,11 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(got[0].buf);
     const ws = wb.getWorksheet('Отчет по хора');
     const head = ws.getRow(3).values.slice(1);
-    ok('колоните — по плана (ЕГН още няма)', head.join('|') === t.w.GR_PEOPLE_HEAD.join('|') && head.indexOf('ЕГН') < 0 && head[3] === 'Три имена' && head[head.length - 1] === 'Бележка', head.join('|'));
+    ok('колоните — по плана: ЕГН след „Три имена“; „Разлика (норма минус отсъствията)“', head.join('|') === t.w.GR_PEOPLE_HEAD.join('|') && head[3] === 'Три имена' && head[4] === 'ЕГН' && head.indexOf('Разлика (норма минус отсъствията)') > 0 && head.indexOf('Разлика спрямо нормата (ч.)') < 0 && head[head.length - 1] === 'Бележка', head.join('|'));
+    const iE = head.indexOf('ЕГН');
+    const eRow = n => { for (let i = 4; i <= ws.rowCount; i++) if (ws.getRow(i).getCell(4).value === n) return ws.getRow(i).getCell(iE + 1); return null; };
+    ok('ЕГН (измислени): текст с водещата нула; формат „@“; без ЕГН — празно', eRow('Иван Иванов Иванов').value === '0452057773' && eRow('Иван Иванов Иванов').numFmt === '@' && eRow('Георги Николов Илиев').value === '7501020018' && !eRow('Мария Петрова Стоянова').value, JSON.stringify([eRow('Иван Иванов Иванов').value, eRow('Иван Иванов Иванов').numFmt, eRow('Георги Николов Илиев').value]));
+    ok('без бележка „липсва ключът“, когато ключът е наред', !/липсва ключът/.test(ws.getRow(2).getCell(1).value), ws.getRow(2).getCell(1).value);
     const rows = []; for (let i = 4; i <= ws.rowCount; i++) { const v = ws.getRow(i).values.slice(1); if (v[0]) rows.push(v); }
     const H = n => head.indexOf(n), row = name => rows.filter(r => r[H('Три имена')] === name)[0];
     ok('4 реда: по дружество, обект, име; „официално на обект“ — към Шумен', rows.length === 4 && rows.map(r => r[H('Обект')] + ':' + r[H('Три имена')].split(' ')[0]).join(',') === 'Кърджали:Иван,Шумен:Георги,Шумен:Мария,Шумен:Петя' && row('Мария Петрова Стоянова')[H('Дружество')] === 'Дружество Б', rows.map(r => r[H('Обект')] + ':' + r[H('Три имена')]).join(','));
@@ -2760,7 +2764,104 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const a2 = await open(ADM); const got2 = []; a2.w.grWithExcelJS = () => Promise.resolve(ExcelJS); a2.w.grDownload = (b, n) => got2.push(n);
     const h1 = a2.S.handle; a2.S.handle = (u, b) => b.action === 'report_people' ? { status: 500, body: { ok: false, reason: 'error', message: 'грешка в данните' } } : h1(u, b);
     realClick(a2.w, a2.doc.getElementById('gr-ov-people')); await ticks(10); await new Promise(r => setTimeout(r, 200));
+    {
+      const a3 = await open(ADM); const got3 = []; a3.w.grWithExcelJS = () => Promise.resolve(ExcelJS); a3.w.grDownload = (b, n) => got3.push(b);
+      const h3 = a3.S.handle; a3.S.handle = (u, b) => { const r = h3(u, b); if (b.action === 'report_people') r.body.egn = null; return r; };
+      realClick(a3.w, a3.doc.getElementById('gr-ov-people')); await ticks(10); await new Promise(r => setTimeout(r, 300)); await ticks(4);
+      const wb3 = new ExcelJS.Workbook(); await wb3.xlsx.load(got3[0]); const ws3 = wb3.getWorksheet('Отчет по хора');
+      ok('без ключ: файлът излиза, ЕГН празно, ред 2 казва „липсва ключът“', /липсва ключът/.test(ws3.getRow(2).getCell(1).value) && !ws3.getRow(4).getCell(5).value, ws3.getRow(2).getCell(1).value);
+    }
     ok('сървърна грешка → „Отчетът не се направи: грешка в данните“, без файл', !got2.length && a2.calls.toast.some(x => x === 'Отчетът не се направи: грешка в данните'), a2.calls.toast.slice(-2).join(' | '));
+  }
+
+  section('28г. т.5 „🔐 ЕГН“ (09.12.2026): само admin и ТРЗ, маска, въвеждане, импорт от Excel с преглед');
+  {
+    const ExcelJS = require(path.join(ROOT, 'node_modules', 'exceljs'));
+    // Измислени ЕГН с вярна контролна цифра.
+    const E1 = '7501020018', E2 = '8805151235', E3 = '0452057773';
+    const mk = () => {
+      const S = makeServer(); S.stageB = true; S.egn = {};
+      const h0 = S.handle;
+      S.handle = (u, b) => {
+        if (/^egn_/.test(b.action)) {
+          S.calls.push(b);
+          if (u.email !== ADM.email && u.email !== TRZ.email) return { status: 403, body: { ok: false, reason: 'forbidden', message: 'ЕГН въвеждат и виждат само admin и ТРЗ.' } };
+          if (b.action === 'egn_list') return { status: 200, body: { ok: true, store: b.store, staff: S.staff.filter(x => x.store_name === b.store).map(x => ({ id: x.id, full_name: x.full_name, contract_title: x.contract_title || '', egn: S.egn[x.id] ? '••••••' + S.egn[x.id].slice(-4) : null, egn_bad: false, pair_id: null, official_store: null, left_on: null })) } };
+          if (b.action === 'egn_set') { if (b.egn) S.egn[b.staff_id] = b.egn; else delete S.egn[b.staff_id]; return { status: 200, body: { ok: true, egn: b.egn ? '••••••' + b.egn.slice(-4) : null } }; }
+          if (b.action === 'egn_import') {
+            const rows = b.rows.map((r, i) => ({ i, status: r.name === 'Непознат Човек Тестов' ? 'no_match' : /^\d{9,10}$/.test(r.egn) ? 'new' : 'invalid_egn', egn: '••••••' + String(r.egn).slice(-4) }));
+            const counts = {}; rows.forEach(x => { counts[x.status] = (counts[x.status] || 0) + 1; });
+            if (b.apply) rows.filter(x => x.status === 'new').forEach(x => { S.egn['imp-' + x.i] = b.rows[x.i].egn; });
+            return { status: 200, body: { ok: true, applied: !!b.apply, written: b.apply ? (counts.new || 0) : 0, counts, rows } };
+          }
+        }
+        return h0(u, b);
+      };
+      return S;
+    };
+    const open = async (user) => { const S = mk(); const x = env(user, { server: S, beta: BETA_ALL }); await load(x); return x; };
+    const a = await open(ADM), t = await open(TRZ), m = await open(MGR), g = await open(REG);
+    ok('табът „🔐 ЕГН“ — admin и ТРЗ да; управител и регионален — не', !!a.doc.getElementById('gr-egn-tab') && !!t.doc.getElementById('gr-egn-tab') && !m.doc.getElementById('gr-egn-tab') && !g.doc.getElementById('gr-egn-tab'));
+    const n0 = m.S.calls.length; await guard('grSetView(egn) — управител', () => m.w.grSetView('egn')); await ticks(4);
+    ok('управител: grSetView("egn") — нищо (без заявка)', m.w.grView !== 'egn' && !m.S.calls.slice(n0).some(c => c.action === 'egn_list'));
+    realClick(a.w, a.doc.getElementById('gr-egn-tab')); await ticks(8);
+    ok('admin: клик → egn_list за обекта; таблица с хората; „—“ без ЕГН', a.w.grView === 'egn' && a.S.calls.some(c => c.action === 'egn_list' && c.store === a.w.grStore) && a.doc.querySelectorAll('#gr-egn tbody tr').length === a.S.staff.filter(x => x.store_name === a.w.grStore).length, a.doc.getElementById('mod-grafik').textContent.slice(0, 200));
+    ok('без месеца в лентата (ЕГН не е по месеци)', !a.doc.getElementById('gr-month-label'));
+    // Въвеждане: невалидно → отказ без заявка; валидно → egn_set → маска; полето се чисти.
+    const id1 = a.doc.querySelector('#gr-egn tbody tr').getAttribute('data-id');
+    realClick(a.w, a.doc.querySelector('#gr-egn tbody tr .gr-egn-edit')); await ticks(2);
+    a.doc.getElementById('gr-egn-in').value = '7501020019';
+    const s0 = a.S.calls.length; realClick(a.w, a.doc.getElementById('gr-egn-save')); await ticks(4);
+    ok('невалидно (контролна) → съобщение, без заявка', !a.S.calls.slice(s0).some(c => c.action === 'egn_set') && a.calls.toast.some(x => /не е валидно/.test(x)));
+    ok('полето — изчистено и след отказа', !a.doc.getElementById('gr-egn-in') || a.doc.getElementById('gr-egn-in').value === '');
+    if (!a.doc.getElementById('gr-egn-in')) { realClick(a.w, a.doc.querySelector('#gr-egn tbody tr .gr-egn-edit')); await ticks(2); }
+    a.doc.getElementById('gr-egn-in').value = ' 750 102 0018 ';
+    realClick(a.w, a.doc.getElementById('gr-egn-save')); await ticks(8);
+    const sc = a.S.calls.filter(c => c.action === 'egn_set').pop();
+    ok('валидно (с интервали) → egn_set с чистите 10 цифри за човека', sc && sc.egn === E1 && sc.staff_id === id1 && sc.store === a.w.grStore, JSON.stringify(sc));
+    ok('на екрана — маската „••••••0018“, никъде пълното ЕГН', a.doc.querySelector('#gr-egn tbody tr .gr-egn-mask').textContent === '••••••0018' && a.doc.getElementById('mod-grafik').innerHTML.indexOf(E1) < 0);
+    // Изтриване (празно).
+    realClick(a.w, a.doc.querySelector('#gr-egn tbody tr .gr-egn-edit')); await ticks(2);
+    realClick(a.w, a.doc.getElementById('gr-egn-save')); await ticks(8);
+    ok('празно → egn_set с празно (изтриване) → „—“', a.S.calls.filter(c => c.action === 'egn_set').pop().egn === '' && !a.doc.querySelector('#gr-egn tbody tr .gr-egn-mask'));
+    // Клиентската проверка = сървърната (egn.ts) за същите случаи.
+    const W = a.w;
+    ok('grEgnValid: както в egn.ts (контролна, дата, дължина)', [E1, E2, E3, '7552300010'].every(e => W.grEgnValid(e)) && !W.grEgnValid('7501020019') && !W.grEgnValid('7513020014') && !W.grEgnValid('7502300013') && !W.grEgnValid('750102001') && !W.grEgnValid('75O1020018'));
+    // ТРЗ: в избора — всички обекти (не само подадените); импорт от Excel → преглед → запис.
+    realClick(t.w, t.doc.getElementById('gr-egn-tab')); await ticks(8);
+    ok('ТРЗ: табът се отваря, egn_list', t.w.grView === 'egn' && t.S.calls.some(c => c.action === 'egn_list'));
+    const topt = Array.from(t.doc.querySelectorAll('#gr-store option')).map(o => o.value);
+    ok('ТРЗ: в избора — всички обекти, не само подадените', topt.length > 1 && topt.length === t.w.grScopeStores().length, JSON.stringify(topt));
+    const wbx = new ExcelJS.Workbook(), wsx = wbx.addWorksheet('ТРЗ');
+    wsx.addRow(['Справка ЕГН — декември']);
+    wsx.addRow(['№', 'Три имена', 'Обект', 'ЕГН']);
+    wsx.addRow([1, 'Иван Иванов Иванов', 'Кърджали', 452057773]);         // число — загубена водеща нула
+    wsx.addRow([2, '', '', '']);                                             // само №, без данни — прескача се
+    wsx.addRow([3, 'Непознат Човек Тестов', 'Кърджали', E2]);
+    wsx.addRow([4, 'Мария Петрова', 'Кърджали', '12345']);
+    wsx.addRow([]);
+    const bufx = await wbx.xlsx.writeBuffer();
+    t.w.grWithExcelJS = () => Promise.resolve(ExcelJS);
+    const fakeFile = { name: 'egn.xlsx', arrayBuffer: () => Promise.resolve(bufx) };
+    await t.w.grEgnFile({ files: [fakeFile], value: 'x' }); await ticks(8);
+    const imp = t.S.calls.filter(c => c.action === 'egn_import');
+    ok('импорт: заглавният ред — намерен (ред 2); 3 реда (празният — прескочен); преглед без apply', imp.length === 1 && imp[0].rows.length === 3 && !imp[0].apply && imp[0].rows[0].name === 'Иван Иванов Иванов' && imp[0].rows[0].store === 'Кърджали', JSON.stringify(imp.map(c => c.rows.length)));
+    ok('ЕГН-то от числова клетка — като текст (сървърът връща водещата нула)', imp[0].rows[0].egn === '452057773', imp[0].rows[0].egn);
+    const pv = t.doc.getElementById('gr-egn-imp');
+    ok('прегледът: нови 1, не съвпадат 2 — с номера на реда от файла и причината', !!pv && /нови: 1/.test(pv.textContent) && t.doc.querySelectorAll('#gr-egn-imp .gr-egn-bad').length === 2 && /няма такъв човек/.test(pv.textContent) && /невалидно ЕГН/.test(pv.textContent) && pv.querySelector('.gr-egn-bad td').textContent === '5', pv && pv.textContent);
+    ok('прегледът — без пълни ЕГН на екрана', t.doc.getElementById('mod-grafik').innerHTML.indexOf(E2) < 0 && t.doc.getElementById('mod-grafik').innerHTML.indexOf('452057773') < 0);
+    realClick(t.w, t.doc.getElementById('gr-egn-apply')); await ticks(8);
+    const ap = t.S.calls.filter(c => c.action === 'egn_import').pop();
+    ok('„💾 Запиши“ → egn_import apply: true със същите редове → „Записани 1“, прегледът изчезва', ap.apply === true && ap.rows.length === 3 && t.calls.toast.some(x => x === '🔐 Записани 1 ЕГН') && !t.doc.getElementById('gr-egn-imp'), t.calls.toast.slice(-2).join(' | '));
+    // Файл без нужните колони.
+    const wby = new ExcelJS.Workbook(); wby.addWorksheet('x').addRow(['Име', 'Град']);
+    const bufy = await wby.xlsx.writeBuffer(); const k0 = t.S.calls.length;
+    await t.w.grEgnFile({ files: [{ name: 'x.xlsx', arrayBuffer: () => Promise.resolve(bufy) }], value: 'x' }); await ticks(4);
+    ok('файл без „Обект“ / „ЕГН“ → съобщение, без заявка', !t.S.calls.slice(k0).some(c => c.action === 'egn_import') && t.calls.toast.some(x => /Не намирам колоните/.test(x)));
+    // Отказ от сървъра (напр. без ключ) → съобщението на екрана.
+    const z = await open(ADM); const hz = z.S.handle; z.S.handle = (u, b) => b.action === 'egn_list' ? { status: 503, body: { ok: false, reason: 'egn_key_missing', message: 'ЕГН не е настроено (липсва ключът) — обади се на администратора.' } } : hz(u, b);
+    realClick(z.w, z.doc.getElementById('gr-egn-tab')); await ticks(8);
+    ok('без ключ → „ЕГН не е настроено…“ на екрана', z.doc.getElementById('gr-egn-err') && /не е настроено/.test(z.doc.getElementById('gr-egn-err').textContent));
   }
 
   section('29. т.7 (03.12.2026): общ списък със сектори — 🔗 в „👥 Персонал“, скриване за обекта, падащото „Сектор“, картата в Администрация');

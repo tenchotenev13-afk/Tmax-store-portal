@@ -13,6 +13,10 @@ import {
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
+import { egnClean, egnMask, egnValid } from "./egn.ts";
+// Т.5: тестов ключ (32 байта, base64) — само за тестовете.
+const EGN_TEST_KEY = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256)));
+Deno.env.set("GRAFIK_EGN_KEY", EGN_TEST_KEY);
 
 Deno.env.set("PORTAL_SESSION_SECRET", "test-secret-" + "x".repeat(48));
 
@@ -264,6 +268,10 @@ class MemRepo implements Repo {
   async audit(e: { event: string; store_name: string | null }) { this.audits.push(e); }
   // ── Етап В: grafik_audit (dedup_key — като unique индекса в базата).
   gaudits: (GAuditEntry & { at: string })[] = [];
+  egns: Record<string, { enc: string; by: string }> = {};
+  async egnGet(ids: string[]) { return ids.filter((i) => this.egns[i]).map((i) => ({ staff_id: i, enc: this.egns[i].enc })); }
+  async egnPut(id: string, enc: string, by: string) { this.egns[id] = { enc, by }; }
+  async egnDel(id: string) { delete this.egns[id]; }
   async gAudit(e: GAuditEntry) { if (e.dedup_key && this.gaudits.some((x) => x.dedup_key === e.dedup_key)) return; this.gaudits.push({ ...e, at: new Date().toISOString() }); }
   async auditList(q: { since: string; email: string | null; store: string | null; limit: number }) {
     return this.gaudits.filter((e) => e.at >= q.since && (!q.email || e.user_email === q.email) && (!q.store || e.store_name === q.store))
@@ -735,6 +743,142 @@ Deno.test("report_people 09.12: admin и ТРЗ — всички обекти; �
   const t2 = by((await call(r, U.trz, { action: "report_people", month: "2026-11" })).body, "Кърджали");
   const a2 = by((await call(r, U.admin, { action: "report_people", month: "2026-11" })).body, "Кърджали");
   eq([t2.filed, t2.status, a2.filed, a2.status], [true, "submitted", false, "draft"], "върнат: ТРЗ — последното подаване; admin — черновата");
+});
+
+// ── Т.5 (09.12.2026): ЕГН. Всички имена и ЕГН — измислени (ЕГН с вярна контролна цифра).
+const E1 = "7501020018", E2 = "8805151235", E3 = "0452057773", E4 = "9901010002";
+const egnDigits = (x: unknown) => { const t = JSON.stringify(x); return [E1, E2, E3, E4].filter((e) => t.indexOf(e) >= 0); };
+const withoutKey = async (fn: () => Promise<void>) => { Deno.env.delete("GRAFIK_EGN_KEY"); try { await fn(); } finally { Deno.env.set("GRAFIK_EGN_KEY", EGN_TEST_KEY); } };
+
+Deno.test("т.5 egnValid / egnClean / egnMask: 10 цифри, дата, контролна; водеща нула от Excel", () => {
+  for (const e of [E1, E2, E3, E4, "7552300010"]) eq(egnValid(e), true, "валидно " + e);
+  eq(egnValid("7501020019"), false, "грешна контролна");
+  eq(egnValid("7513020014"), false, "месец 13 (контролната е вярна)");
+  eq(egnValid("7502300013"), false, "30 февруари (контролната е вярна)");
+  eq([egnValid("750102001"), egnValid("75010200181"), egnValid("75O1020018"), egnValid(7501020018), egnValid(null)], [false, false, false, false, false], "дължина / буква / не низ");
+  eq([egnClean(" 750 102-0018 "), egnClean("452057773"), egnClean(452057773), egnClean(7501020018), egnClean(null)], [E1, E3, E3, E1, ""], "изчистване; 9 цифри → водеща 0");
+  eq(egnMask(E1), "••••••0018", "маска");
+});
+
+Deno.test("т.5 egn_set / egn_list: само admin и ТРЗ; маска; в базата — шифър, вързан за човека; одит без стойността", async () => {
+  const r = new MemRepo();
+  const [a, c] = kStaff(r);
+  const set = (u: User, id: string, egn: unknown) => call(r, u, { action: "egn_set", store: "Кърджали", staff_id: id, egn });
+  const x = await set(U.trz, a, " " + E1 + " ");
+  eq([x.status, x.body.egn], [200, "••••••0018"], "ТРЗ записва; връща маска: " + JSON.stringify(x.body));
+  eq((await set(U.admin, c, E2)).status, 200, "admin записва");
+  for (const u of [U.mgrK, U.regSh, U.sklK, U.admReg]) {
+    eq((await set(u, a, E3)).status, 403, "запис — не: " + u.email);
+    eq((await call(r, u, { action: "egn_list", store: "Кърджали" })).status, 403, "списък — не: " + u.email);
+  }
+  eq(egnDigits(r.egns).length, 0, "в базата — без чисто ЕГН");
+  assert(r.egns[a].enc !== r.egns[c].enc && r.egns[a].enc.length >= 40, "шифър");
+  const ls = await call(r, U.admin, { action: "egn_list", store: "Кърджали" });
+  eq(ls.status, 200, "списък");
+  const A = ls.body.staff.filter((z: { id: string }) => z.id === a)[0], C = ls.body.staff.filter((z: { id: string }) => z.id === c)[0];
+  eq([A.egn, C.egn, A.egn_bad], ["••••••0018", "••••••1235", false], "маските");
+  eq(egnDigits(ls.body).length, 0, "списъкът — само маски");
+  // Шифърът, преместен към друг човек, не се отваря (AAD = staff_id).
+  r.egns[c] = { ...r.egns[a] };
+  const C2 = (await call(r, U.trz, { action: "egn_list", store: "Кърджали" })).body.staff.filter((z: { id: string }) => z.id === c)[0];
+  eq([C2.egn, C2.egn_bad], [null, true], "преместен шифър → „не се отваря“, не чуждото ЕГН");
+  // Невалидно → 400, нищо не се пипа.
+  const before = r.egns[a].enc;
+  const bad = await set(U.trz, a, "7501020019");
+  eq([bad.status, bad.body.reason, r.egns[a].enc === before], [400, "egn_invalid", true], "невалидно — отказ, старото остава");
+  // Изтриване.
+  eq((await set(U.trz, a, "")).body.egn, null, "празно → изтрито");
+  eq(a in r.egns, false, "редът е махнат");
+  const au = r.gaudits.filter((e) => e.event === "grafik_egn_set");
+  eq(au.length, 3, "одит — всяко въвеждане / смяна / изтриване");
+  eq(au.map((e) => (e.details as { what: string }).what), ["ЕГН сменено", "ЕГН сменено", "ЕГН изтрито"], "одит: какво");
+  eq(egnDigits(r.gaudits).length + egnDigits(r.audits).length, 0, "одитът — без стойността");
+  assert(r.gaudits.some((e) => e.event === "grafik_view_egn" && e.store_name === "Кърджали"), "четенето на списъка — в одита");
+  eq((await set(U.trz, "00000000-0000-4000-8000-999999999999", E1)).status, 404, "чужд / несъществуващ служител");
+});
+
+Deno.test("т.5 двата договора — едно ЕГН и за двата реда", async () => {
+  const r = new MemRepo();
+  const { a, b } = await paired(r);
+  eq((await call(r, U.admin, { action: "egn_set", store: "Кърджали", staff_id: b, egn: E3 })).body.staff_ids.slice().sort(), [a, b].sort(), "и двата");
+  eq([!!r.egns[a], !!r.egns[b]], [true, true], "записано за двата");
+});
+
+Deno.test("т.5 без ключ → 503 egn_key_missing, нищо не се пише; отчетът тръгва без ЕГН", async () => {
+  const r = new MemRepo();
+  const [a] = kStaff(r);
+  await withoutKey(async () => {
+    const x = await call(r, U.trz, { action: "egn_set", store: "Кърджали", staff_id: a, egn: E1 });
+    eq([x.status, x.body.reason], [503, "egn_key_missing"], "запис");
+    eq((await call(r, U.trz, { action: "egn_list", store: "Кърджали" })).status, 503, "списък");
+    eq((await call(r, U.trz, { action: "egn_import", rows: [{ name: "Х", store: "Кърджали", egn: E1 }] })).status, 503, "импорт");
+    const rp = await call(r, U.trz, { action: "report_people", month: "2026-11" });
+    eq([rp.status, rp.body.egn], [200, null], "отчетът — без ЕГН");
+  });
+  eq(Object.keys(r.egns).length, 0, "нищо не е записано");
+});
+
+Deno.test("т.5 НИКЪДЕ другаде: снимката при „Подай“, load_month, staff_list, overview, changes_list — без ЕГН", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  await call(r, U.admin, { action: "egn_set", store: "Кърджали", staff_id: ids[0], egn: E1 });
+  await call(r, U.admin, { action: "egn_set", store: "Кърджали", staff_id: ids[1], egn: E2 });
+  await submittedK(r);
+  eq(egnDigits(r.months).length, 0, "снимката");
+  for (const [u, body] of [[U.admin, { action: "load_month", store: "Кърджали", month: "2026-11" }], [U.mgrK, { action: "staff_list", store: "Кърджали" }],
+    [U.admin, { action: "overview", month: "2026-11" }], [U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" }], [U.admin, { action: "changes_list", store: "Кърджали", month: "2026-11" }]] as [User, Record<string, unknown>][]) {
+    const x = await call(r, u, body);
+    eq([x.status, egnDigits(x.body).length], [200, 0], body.action + " — без ЕГН");
+  }
+  // Отчетът по хора (само admin и ТРЗ) — единственото място с чисто ЕГН.
+  const rp = await call(r, U.trz, { action: "report_people", month: "2026-11" });
+  eq([rp.body.egn[ids[0]], rp.body.egn[ids[1]]], [E1, E2], "отчетът — чистото ЕГН по staff_id");
+  eq((rp.body.egn && Object.keys(rp.body.egn).length), 2, "само въведените");
+  assert((r.gaudits.filter((e) => e.event === "grafik_report_people").pop()!.details as { egn: number }).egn === 2, "одит на свалянето — броят, без стойности");
+  eq(egnDigits(r.gaudits).length, 0, "одитът — без стойности");
+});
+
+Deno.test("т.5 egn_import: три имена + обект; преглед не пише; запис — нов / смяна; не съвпадат — по номер; одит", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  const S = (id: string) => r.staff.filter((x) => x.id === id)[0];
+  Object.assign(S(ids[0]), { full_name: "Петя Колева Маринова" });
+  Object.assign(S(ids[1]), { full_name: "Стоян Илиев Ганев" });
+  const sh = kStaff(r, "Шумен");
+  Object.assign(r.staff.filter((x) => x.id === sh[0])[0], { full_name: "Мира Дончева Янкова", official_store: "Кърджали" });   // официално в Кърджали
+  if (sh[1]) Object.assign(r.staff.filter((x) => x.id === sh[1])[0], { full_name: "Мира Дончева Янкова" });                  // съименник в Шумен
+  await call(r, U.admin, { action: "egn_set", store: "Кърджали", staff_id: ids[1], egn: E2 });
+  const rows = [
+    { name: "  петя  колева маринова ", store: "кърджали", egn: E1 },      // 0 нов (интервали, малки букви)
+    { name: "Стоян Илиев Ганев", store: "Кърджали", egn: E2 },             // 1 същото
+    { name: "Мира Дончева Янкова", store: "Кърджали", egn: E3 },           // 2 нов — официално в Кърджали
+    { name: "Непознат Човек Тестов", store: "Кърджали", egn: E4 },         // 3 няма такъв
+    { name: "Петя Колева Маринова", store: "Кърджали", egn: "7501020019" }, // 4 невалидно
+    { name: "Петя Колева Маринова", store: "Нямаше-го", egn: E1 },         // 5 няма обект
+    { name: "Петя Колева Маринова", store: "Кърджали", egn: E4 },          // 6 повторен човек във файла
+  ];
+  const pv = await call(r, U.trz, { action: "egn_import", rows });
+  eq(pv.status, 200, "преглед: " + JSON.stringify(pv.body).slice(0, 200));
+  eq(pv.body.rows.map((x: { status: string }) => x.status), ["new", "same", "new", "no_match", "invalid_egn", "no_store", "duplicate"], "статусите по ред");
+  eq([pv.body.applied, pv.body.written, Object.keys(r.egns).length], [false, 0, 1], "прегледът не пише");
+  eq(egnDigits(pv.body).length, 0, "в отговора — само маски");
+  eq(pv.body.rows[0].egn, "••••••0018", "маската на новото");
+  // Смяна на ЕГН през импорта.
+  const rows2 = rows.concat([]); rows2[1] = { name: "Стоян Илиев Ганев", store: "Кърджали", egn: E4 };
+  const pv2 = await call(r, U.trz, { action: "egn_import", rows: rows2 });
+  eq([pv2.body.rows[1].status, pv2.body.rows[1].old], ["change", "••••••1235"], "смяна — със старата маска");
+  const ap = await call(r, U.trz, { action: "egn_import", rows: rows2, apply: true });
+  eq([ap.status, ap.body.applied, ap.body.written], [200, true, 3], "записани 3 (2 нови + 1 смяна)");
+  eq(Object.keys(r.egns).length, 3, "в базата — 3");
+  const imp = r.gaudits.filter((e) => e.event === "grafik_egn_import");
+  eq(imp.length, 1, "одит на импорта — веднъж (само при запис)");
+  eq(r.gaudits.filter((e) => e.event === "grafik_egn_set" && (e.details as { via?: string }).via === "import").length, 3, "одит — всяка смяна");
+  eq(egnDigits(r.gaudits).length, 0, "одитът — без стойности");
+  for (const u of [U.mgrK, U.regSh]) eq((await call(r, u, { action: "egn_import", rows })).status, 403, "импорт — само admin и ТРЗ: " + u.email);
+  eq((await call(r, U.trz, { action: "egn_import", rows: [] })).status, 400, "празен файл");
+  // Двама с едни и същи три имена в обекта (не двойка) → „двама“, не се записва.
+  Object.assign(S(ids[1]), { full_name: "Петя Колева Маринова" });
+  eq((await call(r, U.trz, { action: "egn_import", rows: [rows[0]] })).body.rows[0].status, "ambiguous", "двама със същите имена");
 });
 
 Deno.test("snapshotOffNorm: празно, стара снимка без norm, норма 0", () => {

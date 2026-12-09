@@ -820,12 +820,12 @@ function grExportSummary(){
    „ЧЕРНОВА“ и жълт ред. Данните — grafik-api report_people (одитът е там). ЕГН — след т.5. */
 function grCanPeopleReport(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz'); }
 var GR_PEOPLE_ABS = [['Б', 'Б'], ['О', 'О'], ['Н', 'НО'], ['К', 'К'], ['М', 'Майч'], ['Д', 'Д'], ['А', 'А'], ['С', 'С']];
-var GR_PEOPLE_HEAD = ['№', 'Дружество', 'Обект', 'Три имена', 'Длъжност по договор', 'Часове по договор', 'Статус на месеца', 'Норма (ч.)', 'Отработени (ч.)', 'Вътрешни (ч.)', 'Разлика спрямо нормата (ч.)']
+var GR_PEOPLE_HEAD = ['№', 'Дружество', 'Обект', 'Три имена', 'ЕГН', 'Длъжност по договор', 'Часове по договор', 'Статус на месеца', 'Норма (ч.)', 'Отработени (ч.)', 'Вътрешни (ч.)', 'Разлика (норма минус отсъствията)']
   .concat([].concat.apply([], GR_PEOPLE_ABS.map(function(a){ return [a[1] + ' дни', a[1] + ' ч.']; })))
   .concat(['К — в кой обект', 'Работа на празник (дни)', 'Работа на празник (ч.)', 'Бележка']);
 /* data — отговорът на report_people; връща { rows: [[...клетки]], draft: [булеви], counts }. Без DOM — тестваемо. */
 function grPeopleModel(data, ym){
-  var stores = (data && data.stores) || [], company = {}, out = [];
+  var stores = (data && data.stores) || [], company = {}, out = [], egnOf = data && data.egn;
   stores.forEach(function(st){ company[st.store] = st.company || ''; });
   stores.forEach(function(st){
     var setup = st.setup || {}, P = GrafikEngine.prepare(setup), snapRows, changes = [], draft = !st.filed;
@@ -862,7 +862,7 @@ function grPeopleModel(data, ym){
       var empty = !r.days && !(r['О'] || r['Б'] || r['Н'] || r['М']) && (+sr.norm || 0) > 0;
       var note = empty ? 'няма ред в графика / празен ред' : (typeof sr.diff === 'number' && sr.diff !== 0 ? grHrsTxt(sr.official) + ' ч. вместо ' + grHrsTxt(sr.target) + ' ч. — извън нормата' : '');
       out.push({ sort: [company[off] || '', off, r.name], draft: draft,
-        cells: [0, company[off] || '', off, r.name, r.title, hpd, draft ? 'ЧЕРНОВА' + (st.status ? '' : ' (не е започнат)') : stTxt,
+        cells: [0, company[off] || '', off, r.name, (egnOf && egnOf[sr.staff_id]) || '', r.title, hpd, draft ? 'ЧЕРНОВА' + (st.status ? '' : ' (не е започнат)') : stTxt,
           typeof sr.norm === 'number' ? sr.norm : '', grNum(r.hours), typeof sr.internal === 'number' ? grNum(sr.internal) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
           .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), hd, grNum(hh), note]) });
     });
@@ -870,7 +870,156 @@ function grPeopleModel(data, ym){
   out.sort(function(a, b){ for(var i = 0; i < 3; i++){ var c = String(a.sort[i]).localeCompare(String(b.sort[i]), 'bg'); if(c) return c; } return 0; });
   out.forEach(function(x, i){ x.cells[0] = i + 1; });
   return { rows: out.map(function(x){ return x.cells; }), draft: out.map(function(x){ return x.draft; }),
-    counts: { stores: stores.length, filed: stores.filter(function(x){ return x.filed; }).length, people: out.length } };
+    counts: { stores: stores.length, filed: stores.filter(function(x){ return x.filed; }).length, people: out.length }, egn: egnOf === null ? null : egnOf ? Object.keys(egnOf).length : 0 };
+}
+/* ─── „🔐 ЕГН“ (т.5, 09.12.2026; решение на Тенчо 07.12) ───────────────────────────────────────────────
+   Въвеждат и виждат САМО admin и ТРЗ. На екрана — маска „••••••1234“ (сървърът не връща друго);
+   пълното ЕГН — само в „📤 Месечен отчет по хора“. Шифрира и проверява grafik-api (egn.ts); тук
+   grEgnValid е само за бързия отказ преди заявката. Импорт от Excel на ТРЗ: три имена + обект + ЕГН →
+   преглед (кои съвпадат, кои не) → „💾 Запиши“. Въведеното се чисти от екрана веднага след заявката. */
+function grCanEgn(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz'); }
+var grEgn = null, grEgnErr = '', grEgnEditId = '', grEgnImp = null;
+function grEgnValid(v){
+  if(!/^[0-9]{10}$/.test(v)) return false;
+  var d = v.split('').map(Number), y = d[0] * 10 + d[1], m = d[2] * 10 + d[3], day = d[4] * 10 + d[5];
+  if(m > 40){ m -= 40; y += 2000; } else if(m > 20){ m -= 20; y += 1800; } else y += 1900;
+  var dt = new Date(Date.UTC(y, m - 1, day));
+  if(dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== day) return false;
+  var W = [2, 4, 8, 5, 10, 9, 7, 3, 6], t = 0;
+  for(var i = 0; i < 9; i++) t += d[i] * W[i];
+  return (t % 11) % 10 === d[9];
+}
+function grEgnShow(seq){
+  seq = seq || ++grLoadSeq;
+  grEgn = null; grEgnErr = ''; grEgnEditId = '';
+  grRender();
+  return grApi('egn_list', { store: grStore }).then(function(res){
+    if(seq !== grLoadSeq || grView !== 'egn') return;
+    if(res.ok) grEgn = res.data;
+    else grEgnErr = (res.data && res.data.message) || grErrText(res);
+    grRender();
+  });
+}
+function grEgnHtml(){
+  var h = '<div class="card" id="gr-egn">' +
+    '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;"><b>🔐 ЕГН — ' + escVal(grStore) + '</b><span style="flex:1"></span>' +
+    '<label class="btn-sm" style="cursor:pointer;" title="Excel с колони „Три имена“, „Обект“, „ЕГН“ — всички обекти наведнъж">📥 Импорт от Excel (ТРЗ)<input type="file" id="gr-egn-file" accept=".xlsx" style="display:none;" onchange="grEgnFile(this)"></label></div>' +
+    '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Виждат и въвеждат само admin и ТРЗ. На екрана — само последните 4 цифри; пълното ЕГН излиза само в „📤 Месечен отчет по хора (Excel)“. Двата договора на един човек — едно ЕГН.</div>';
+  if(grEgnImp) h += grEgnImpHtml();
+  if(grEgnErr) return h + '<div id="gr-egn-err" style="color:#dc2626;">' + escVal(grEgnErr) + '</div></div>';
+  if(!grEgn) return h + '<div>⏳ Зареждане…</div></div>';
+  var rows = grEgn.staff || [];
+  if(!rows.length) return h + '<div>Няма служители в този обект.</div></div>';
+  h += '<table class="gr-egn-tbl" style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th>№</th><th style="text-align:left;">Три имена</th><th style="text-align:left;">Длъжност по договор</th><th>ЕГН</th><th></th></tr></thead><tbody>';
+  rows.forEach(function(x, i){
+    var tag = (x.pair_id ? ' <span style="color:#7c3aed;font-size:11px;">· 2 договора</span>' : '') +
+      (x.official_store ? ' <span style="color:#64748b;font-size:11px;">· официално в ' + escVal(x.official_store) + '</span>' : '') +
+      (x.left_on ? ' <span style="color:#94a3b8;font-size:11px;">· напуснал ' + escVal(fmtDate(x.left_on)) + '</span>' : '');
+    var val = x.egn_bad ? '<span style="color:#dc2626;" title="Шифърът не се отваря — въведи го наново">⚠ не се отваря</span>' : x.egn ? '<span class="gr-egn-mask" style="font-family:monospace;">' + escVal(x.egn) + '</span>' : '<span style="color:#94a3b8;">—</span>';
+    var act = grEgnEditId === x.id
+      ? '<input id="gr-egn-in" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="10 цифри; празно — изтрий" style="width:150px;" onkeydown="if(event.key===\'Enter\')grEgnSave(\'' + x.id + '\');if(event.key===\'Escape\')grEgnEdit(\'\')"> ' +
+        '<button class="btn-sm" id="gr-egn-save" onclick="grEgnSave(\'' + x.id + '\')">💾</button> <button class="btn-sm" onclick="grEgnEdit(\'\')">✕</button>'
+      : '<button class="btn-sm gr-egn-edit" onclick="grEgnEdit(\'' + x.id + '\')" title="Въведи / смени ЕГН">✏️</button>';
+    h += '<tr data-id="' + escAttrVal(x.id) + '"><td style="text-align:center;">' + (i + 1) + '</td><td>' + escVal(x.full_name || x.short_name || '') + tag + '</td><td>' + escVal(x.contract_title || '') + '</td><td style="text-align:center;">' + val + '</td><td style="white-space:nowrap;">' + act + '</td></tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+function grEgnEdit(id){
+  grEgnEditId = id || ''; grRender();
+  var el = document.getElementById('gr-egn-in'); if(el) el.focus();
+}
+function grEgnSave(id){
+  var el = document.getElementById('gr-egn-in');
+  var v = el ? String(el.value || '').replace(/[\s.\-]/g, '') : '';
+  if(el) el.value = '';
+  if(v && !grEgnValid(v)){ toast('ЕГН не е валидно — 10 цифри с вярна дата и контролна цифра.', '#dc2626'); return Promise.resolve(); }
+  return grApi('egn_set', { store: grStore, staff_id: id, egn: v }).then(function(res){
+    if(!res.ok){ toast((res.data && res.data.message) || grErrText(res), '#dc2626'); return; }
+    toast(v ? '🔐 ЕГН записано' : '🔐 ЕГН изтрито');
+    return grEgnShow();
+  });
+}
+/* Импорт: първият лист; заглавният ред — в първите 10 реда (клетки с „ЕГН“, „име“, „обект“/„магазин“). */
+function grEgnCell(v){
+  if(v && typeof v === 'object'){
+    if(v.richText) return v.richText.map(function(t){ return t.text; }).join('');
+    if('result' in v) return v.result;
+    if('text' in v) return v.text;
+    return '';
+  }
+  return v === undefined || v === null ? '' : v;
+}
+function grEgnRowsFromAoa(aoa){
+  var hr = -1, ci = {};
+  for(var i = 0; i < Math.min(aoa.length, 10) && hr < 0; i++){
+    var c = { n: -1, s: -1, e: -1 };
+    (aoa[i] || []).forEach(function(v, j){
+      var t = String(grEgnCell(v)).trim().toLowerCase();
+      if(c.e < 0 && /^егн/.test(t)) c.e = j;
+      else if(c.s < 0 && /(обект|магазин)/.test(t)) c.s = j;
+      else if(c.n < 0 && /им/.test(t)) c.n = j;
+    });
+    if(c.n >= 0 && c.s >= 0 && c.e >= 0){ hr = i; ci = c; }
+  }
+  if(hr < 0) return null;
+  var out = [];
+  for(var k = hr + 1; k < aoa.length; k++){
+    var r = aoa[k] || [], nm = String(grEgnCell(r[ci.n])).trim(), st = String(grEgnCell(r[ci.s])).trim(), eg = grEgnCell(r[ci.e]);
+    if(!nm && !st && (eg === '' || eg === null)) continue;
+    out.push({ line: k + 1, name: nm, store: st, egn: typeof eg === 'number' ? String(eg) : String(eg).trim() });
+  }
+  return out;
+}
+function grEgnFile(input){
+  var f = input && input.files && input.files[0];
+  if(!f) return Promise.resolve();
+  input.value = '';
+  return grWithExcelJS().then(function(X){
+    return (f.arrayBuffer ? f.arrayBuffer() : new Promise(function(ok, no){ var rd = new FileReader(); rd.onload = function(e){ ok(e.target.result); }; rd.onerror = no; rd.readAsArrayBuffer(f); })).then(function(buf){
+      var wb = new X.Workbook();
+      return wb.xlsx.load(buf).then(function(){
+        var ws = wb.worksheets[0], aoa = [];
+        if(ws) ws.eachRow({ includeEmpty: true }, function(row, n){ aoa[n - 1] = row.values.slice(1); });
+        return grEgnImportRows(grEgnRowsFromAoa(aoa));
+      });
+    });
+  }).catch(function(e){ toast('Файлът не се прочете: ' + (e && e.message ? e.message : e), '#dc2626'); });
+}
+function grEgnImportRows(rows){
+  if(!rows){ toast('Не намирам колоните „Три имена“, „Обект“ и „ЕГН“ в първите 10 реда.', '#dc2626'); return Promise.resolve(); }
+  if(!rows.length){ toast('Във файла няма редове под заглавния.', '#dc2626'); return Promise.resolve(); }
+  var send = rows.map(function(r){ return { name: r.name, store: r.store, egn: r.egn }; });
+  return grApi('egn_import', { rows: send }).then(function(res){
+    if(!res.ok){ toast((res.data && res.data.message) || grErrText(res), '#dc2626'); return; }
+    grEgnImp = { rows: rows, res: res.data };
+    grRender();
+  });
+}
+var GR_EGN_IMP_TXT = { 'new': 'ново', change: 'смяна', same: 'без промяна', no_match: 'няма такъв човек в обекта', ambiguous: 'двама със същите три имена в обекта', invalid_egn: 'невалидно ЕГН', no_store: 'няма такъв обект', duplicate: 'човекът е вече по-горе във файла' };
+function grEgnImpHtml(){
+  var res = grEgnImp.res, c = res.counts || {}, rows = grEgnImp.rows;
+  var n = (c['new'] || 0) + (c.change || 0);
+  var bad = (res.rows || []).filter(function(x){ return x.status !== 'new' && x.status !== 'change' && x.status !== 'same'; });
+  var h = '<div id="gr-egn-imp" style="border:1px solid #cbd5e1;border-radius:8px;padding:10px;margin-bottom:10px;background:#f8fafc;">' +
+    '<b>Преглед на импорта</b> — редове: ' + (res.rows || []).length + ' · нови: <b>' + (c['new'] || 0) + '</b> · смени: <b>' + (c.change || 0) + '</b> · без промяна: ' + (c.same || 0) + ' · не съвпадат: <b style="color:' + (bad.length ? '#dc2626' : '#16a34a') + ';">' + bad.length + '</b>';
+  if(bad.length){
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px;margin-top:6px;"><thead><tr><th>Ред</th><th style="text-align:left;">Три имена</th><th style="text-align:left;">Обект</th><th style="text-align:left;">Защо</th></tr></thead><tbody>' +
+      bad.map(function(x){ var r = rows[x.i] || {}; return '<tr class="gr-egn-bad"><td style="text-align:center;">' + (r.line || x.i + 1) + '</td><td>' + escVal(r.name || '') + '</td><td>' + escVal(r.store || '') + '</td><td>' + escVal(GR_EGN_IMP_TXT[x.status] || x.status) + '</td></tr>'; }).join('') + '</tbody></table>';
+  }
+  h += '<div style="margin-top:8px;display:flex;gap:8px;">' + (n ? '<button class="btn-sm" id="gr-egn-apply" style="background:#16a34a;color:#fff;" onclick="grEgnApply()">💾 Запиши ' + n + ' (нови и смени)</button>' : '<span>Няма нищо за записване.</span>') +
+    '<button class="btn-sm" onclick="grEgnImpCancel()">✕ Откажи</button></div></div>';
+  return h;
+}
+function grEgnImpCancel(){ grEgnImp = null; grRender(); }
+function grEgnApply(){
+  if(!grEgnImp) return Promise.resolve();
+  var send = grEgnImp.rows.map(function(r){ return { name: r.name, store: r.store, egn: r.egn }; });
+  return grApi('egn_import', { rows: send, apply: true }).then(function(res){
+    if(!res.ok){ toast((res.data && res.data.message) || grErrText(res), '#dc2626'); return; }
+    grEgnImp = null;
+    toast('🔐 Записани ' + res.data.written + ' ЕГН');
+    return grEgnShow();
+  });
 }
 function grExportPeople(){
   if(!grCanPeopleReport()) return;
@@ -883,15 +1032,16 @@ function grExportPeople(){
       var wb = new X.Workbook(), ws = wb.addWorksheet('Отчет по хора');
       var put = function(n, vals, style){ var row = ws.getRow(n); vals.forEach(function(v, i){ row.getCell(i + 1).value = v; }); if(style) style(row); row.commit(); };
       put(1, ['Месечен отчет по хора — ' + grMonthLabel(ym)], function(r){ r.font = { bold: true, size: 13 }; });
-      put(2, ['Подадени и одобрени — снимката + „Промени“; ЧЕРНОВА (жълто) — изчислено от буквите, без „Промени“. Обекти: ' + m.counts.stores + ', подадени: ' + m.counts.filed + ', редове: ' + m.counts.people + '.'], function(r){ r.font = { italic: true, size: 9 }; });
+      put(2, ['Подадени и одобрени — снимката + „Промени“; ЧЕРНОВА (жълто) — изчислено от буквите, без „Промени“. Обекти: ' + m.counts.stores + ', подадени: ' + m.counts.filed + ', редове: ' + m.counts.people + '.' + (m.egn === null ? ' ЕГН: не е настроено (липсва ключът) — колоната е празна.' : '')], function(r){ r.font = { italic: true, size: 9 }; });
       put(3, GR_PEOPLE_HEAD, function(r){ r.font = { bold: true, size: 9 }; r.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; });
       m.rows.forEach(function(v, i){
         put(4 + i, v, function(r){
           r.font = { size: 9 }; r.alignment = { vertical: 'top', wrapText: true };
           if(m.draft[i]) r.eachCell({ includeEmpty: true }, function(c){ c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }; });
+          r.getCell(GR_PEOPLE_HEAD.indexOf('ЕГН') + 1).numFmt = '@';   // текст — водещата нула остава
         });
       });
-      var W = [5, 26, 16, 28, 20, 8, 13, 8, 10, 9, 10].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 30]);
+      var W = [5, 26, 16, 28, 12, 20, 8, 13, 8, 10, 9, 12].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 30]);
       W.forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
       ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 4 }];
       ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' };
@@ -1102,7 +1252,7 @@ function grTitle(){ return '<div class="pg-title">📆 Работен графи
 function grToolbar(){
   var stores = grScopeStores(), trz = !!grMe && grMe.kind === 'trz';
   /* ТРЗ: в избора — само обектите с подаден график за месеца (от обзора). */
-  if(trz && grOverview) stores = grTrzFiled().map(function(s){ return { name: s.store }; });
+  if(trz && grOverview && grView !== 'egn') stores = grTrzFiled().map(function(s){ return { name: s.store }; });
   var h = '<div class="card" id="gr-toolbar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">';
   if(grView === 'overview') h += '<b>Всички обекти</b>';
   else if(grView === 'shifts') h += '<b>Смени и букви</b>';
@@ -1111,7 +1261,7 @@ function grToolbar(){
       return '<option value="' + escAttrVal(s.name) + '"' + (s.name === grStore ? ' selected' : '') + '>' + escVal(s.name) + '</option>';
     }).join('') + '</select>';
   } else h += '<b>' + escVal(grStore) + '</b>';
-  if(grView !== 'shifts') h += '<button class="btn-sm" onclick="grGoMonth(-1)" title="Предходен месец">◀</button>' +
+  if(grView !== 'shifts' && grView !== 'egn') h += '<button class="btn-sm" onclick="grGoMonth(-1)" title="Предходен месец">◀</button>' +
        '<b id="gr-month-label" style="min-width:150px;text-align:center;">' + escVal(grMonthLabel(grMonth)) + '</b>' +
        '<button class="btn-sm" onclick="grGoMonth(1)" title="Следващ месец">▶</button>';
   h += '<span style="flex:1"></span>';
@@ -1121,6 +1271,7 @@ function grToolbar(){
   h += '<button class="filter-btn' + (grView === 'changes' ? ' active' : '') + '" onclick="grSetView(\'changes\')">✎ Промени</button>';
   if(!trz) h += '<button class="filter-btn' + (grView === 'staff' ? ' active' : '') + '" onclick="grSetView(\'staff\')">👥 Персонал</button>';
   if(grCanShifts()) h += '<button class="filter-btn' + (grView === 'shifts' ? ' active' : '') + '" id="gr-shifts-tab" onclick="grSetView(\'shifts\')">🕐 Смени и букви</button>';
+  if(grCanEgn()) h += '<button class="filter-btn' + (grView === 'egn' ? ' active' : '') + '" id="gr-egn-tab" onclick="grSetView(\'egn\')">🔐 ЕГН</button>';
   /* 03.12.2026: смяната на ПИН — за всеки с достъп до графика, не само в Администрация. */
   h += '<button class="btn-sm" id="gr-pin-btn" onclick="grPinChangeOpen()" title="Смени личния си ПИН за графика">🔑 Смени моя ПИН</button>';
   h += '</div>';
@@ -1291,6 +1442,7 @@ function grRender(){
   if(grView === 'overview'){ el.innerHTML = grTitle() + grToolbar() + grOverviewHtml(); return; }
   if(grView === 'att'){ el.innerHTML = grTitle() + grToolbar() + grAttHtml(); return; }   // пакет 2А — дневна присъствена
   if(grView === 'shifts'){ el.innerHTML = grTitle() + grToolbar() + grShiftsHtml(); return; }   // т.4 — смени и букви
+  if(grView === 'egn'){ el.innerHTML = grTitle() + grToolbar() + grEgnHtml(); return; }   // т.5 — ЕГН (admin и ТРЗ)
   if(!grData){ el.innerHTML = grTitle() + grToolbar(); return; }
   var h = grTitle() + grToolbar();
   if(grView === 'staff') h += grStaffHtml();
@@ -1840,7 +1992,7 @@ function grWarningsHtml(){
    тръгват с новия обект. Откаже ли човекът да изостави незаписаното — остава. */
 function grPickStore(v){
   if(!grAttLeaveOk()){ grRender(); return Promise.resolve(); }
-  return grFlushThen(function(){ grStore = v; grSel = { r: 0, d: 0 }; grAnc = null; grDrop = false; return grView === 'att' ? grAttShow() : grLoadMonth(); }, function(){ grRender(); });
+  return grFlushThen(function(){ grStore = v; grSel = { r: 0, d: 0 }; grAnc = null; grDrop = false; return grView === 'att' ? grAttShow() : grView === 'egn' ? grEgnShow() : grLoadMonth(); }, function(){ grRender(); });
 }
 function grGoMonth(n){
   if(!grAttLeaveOk()) return Promise.resolve();
@@ -1861,10 +2013,14 @@ function grSetView(v){
     if(!grCanShifts()) return;
     return grFlushThen(function(){ grView = 'shifts'; grEdit = ''; return grShiftsShow(); });
   }
+  if(v === 'egn'){
+    if(!grCanEgn() || !grStore) return;
+    return grFlushThen(function(){ grView = 'egn'; grEdit = ''; return grEgnShow(); });
+  }
   var from = grView;
   grView = v; grEdit = ''; grAnc = null; grDrop = false;
   if(v === 'att') return grAttShow();
-  if(from === 'overview' || from === 'shifts' || !grData) return grLoadMonthTrz();
+  if(from === 'overview' || from === 'shifts' || from === 'egn' || !grData) return grLoadMonthTrz();
   grRender();
 }
 function grSelect(r, d, ev){
@@ -4284,7 +4440,7 @@ function grPinChange(pfx){
 /* „📜 Кой отваря“ (етап В) — grafik_audit, само admin; зарежда се при натискане. */
 var GR_AUDIT_LABEL = {
   grafik_staff_pair: '⚭ втори договор', grafik_staff_unpair: '✂ раздели договорите', grafik_staff_official: '📄 официално на обект',
-  grafik_unlock: '🔓 отключи', grafik_view_month: '👁 график', grafik_view_overview: '👁 обзор', grafik_view_staff: '👁 персонал', grafik_view_changes: '👁 промени',
+  grafik_unlock: '🔓 отключи', grafik_view_month: '👁 график', grafik_view_overview: '👁 обзор', grafik_view_staff: '👁 персонал', grafik_view_changes: '👁 промени', grafik_view_egn: '👁 ЕГН (маски)', grafik_egn_set: '🔐 ЕГН сменено', grafik_egn_import: '🔐 ЕГН импорт',
   grafik_print: '🖨 печат', grafik_print_presence: '🖨 присъствена', grafik_print_changes: '🖨 промени', grafik_export_trz: '📥 файл за ТРЗ', grafik_export_presence: '📥 присъствена',
   grafik_pin_set: '🔑 зададе ПИН', grafik_pin_fail: '✕ грешен ПИН', grafik_pin_change: '🔑 смени ПИН', grafik_pin_change_fail: '✕ грешен ПИН (смяна)', grafik_pin_reset: '↺ нулира ПИН',
   // Пакет 2А — „✅ Днес“

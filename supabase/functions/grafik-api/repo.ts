@@ -324,6 +324,17 @@ export function makeRepo(): Repo {
     async audit(e) {
       await db.from("audit_log").insert({ ...e, success: true });
     },
+    // ── Т.5 (09.12.2026): grafik_staff_egn — само шифърът (egn.ts); без права за anon / mirror_reader.
+    async egnGet(ids) {
+      if (!ids.length) return [];
+      return ok<{ staff_id: string; enc: string }[]>(await db.from("grafik_staff_egn").select("staff_id,enc").in("staff_id", ids));
+    },
+    async egnPut(staffId, enc, by) {
+      ok(await db.from("grafik_staff_egn").upsert({ staff_id: staffId, enc, key_ver: 1, updated_at: new Date().toISOString(), updated_by: by }, { onConflict: "staff_id" }));
+    },
+    async egnDel(staffId) {
+      ok(await db.from("grafik_staff_egn").delete().eq("staff_id", staffId));
+    },
     // ── Етап В: grafik_audit (повторното четене в същите 10 мин — dedup_key, on conflict do nothing).
     async gAudit(e) {
       if (e.dedup_key) ok(await db.from("grafik_audit").upsert(e, { onConflict: "dedup_key", ignoreDuplicates: true }));

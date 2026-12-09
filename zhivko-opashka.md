@@ -13,6 +13,8 @@
 отбелязва.
 
 ## Чака изпращане
+(grafik-egn-schema.sql — миграция grafik_staff_egn, версия 20261209065035, приложена 09.12.2026, т.5 ЕГН; таблицата НЕ се огледава — решение на Тенчо 07.12, няма grant за mirror_reader; редът е само за записа)
+- 09.12 · нова таблица grafik_staff_egn — staff_id uuid NOT NULL (→ grafik_staff.id), enc text NOT NULL (само шифър), key_ver smallint NOT NULL default 1, updated_at timestamptz NOT NULL default now(), updated_by text NULL
 
 (grafik-positions-schema.sql — миграция grafik_positions, версия 20261203215401, приложена 03.12.2026, т.1 общ списък с длъжности; „Работен график“ не е в огледалото — редовете са само за записа)
 - 03.12 · нова таблица grafik_positions — id uuid NOT NULL default gen_random_uuid(), name text NOT NULL, sort_order integer NOT NULL default 500, daily_group_id uuid NULL (→ grafik_positions.id), active boolean NOT NULL default true, created_at timestamptz NOT NULL default now(), created_by text NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL

@@ -17,6 +17,7 @@
 //      останалите → чете своя обект.
 import { verifySession } from "../_shared/session.ts";
 import { signPinToken, verifyPinToken } from "./pin-token.ts";
+import { egnClean, egnDecrypt, egnEncrypt, egnKey, egnMask, egnValid } from "./egn.ts";
 
 // ── Типове ────────────────────────────────────────────────────────────────
 export type User = {
@@ -179,6 +180,10 @@ export interface Repo {
   audit(entry: { event: string; user_email: string; user_role: string; store_name: string | null; details: unknown }): Promise<void>;
   // Етап В (27.11.2026): grafik_audit — и четенето; без права за anon (audit_log е четим с публичния ключ).
   gAudit(entry: GAuditEntry): Promise<void>;
+  // Т.5 (09.12.2026): ЕГН — само шифърът (grafik_staff_egn, без права за anon / mirror_reader; egn.ts).
+  egnGet(staffIds: string[]): Promise<{ staff_id: string; enc: string }[]>;
+  egnPut(staffId: string, enc: string, by: string): Promise<void>;
+  egnDel(staffId: string): Promise<void>;
   auditList(q: { since: string; email: string | null; store: string | null; limit: number }): Promise<GAuditRow[]>;
   // Етап Б (27.11.2026): ПИН за графика (grafik_pin, без права за anon). Хешът не излиза от repo
   // освен в pinReserve — за сравнението в handler-а.
@@ -1214,6 +1219,7 @@ async function notifyReturned(repo: Repo, acc: Access, store: string, start: str
 export const READ_EVENTS: Record<string, string> = {
   load_month: "grafik_view_month", overview: "grafik_view_overview", staff_list: "grafik_view_staff", changes_list: "grafik_view_changes",
   daily_get: "grafik_view_daily", daily_range: "grafik_view_daily_range",
+  egn_list: "grafik_view_egn",
 };
 // Печат и файлове — браузърът казва какво е направил (log), сървърът пише кой и за кой обект.
 export const LOG_WHAT: Record<string, string> = {
@@ -1332,6 +1338,16 @@ async function pinDispatch(repo: Repo, acc: Access, b: Record<string, unknown>, 
   throw new HttpError(400, "bad_request", "Непознато действие.");
 }
 
+// Т.5: ЕГН — само admin (роля „редакция“ в графика) и ТРЗ.
+function needEgnAccess(acc: Access) {
+  if (acc.kind !== "admin" && acc.kind !== "trz") throw new HttpError(403, "forbidden", "ЕГН въвеждат и виждат само admin и ТРЗ.");
+}
+// Напусналите преди повече от 62 дни — извън списъка и импорта (иначе стар съименник прави „двама“).
+function egnSince(nowS: number): string { return new Date((nowS - 62 * 86400) * 1000).toISOString().slice(0, 10); }
+// Двата договора на един човек (pair_id) — едно ЕГН и за двата реда.
+function egnMates(me: Staff, all: Staff[]): string[] {
+  return isPaired(me) ? all.filter((x) => isPaired(x) && x.pair_id === me.pair_id).map((x) => x.id) : [me.id];
+}
 async function needStore(repo: Repo, acc: Access, v: unknown, mode: "read" | "edit"): Promise<string> {
   if (typeof v !== "string" || !v) throw new HttpError(400, "bad_request", "Липсва обект.");
   const names = await repo.storeNames();
@@ -2423,8 +2439,122 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,
           staff: staff.filter((x) => staffInMonth(x, m.start, m.end)).map(slim), rows: rows.map((r) => ({ staff_id: r.staff_id, letters: r.letters, locked: r.locked })) };
       }));
-      await repo.gAudit(gEntry(acc, "grafik_report_people", null, m.start.slice(0, 7), true, { stores: stores.length, filed: stores.filter((x) => x.filed).length }, null)).catch(() => {});
-      return { month: m.start, stores };
+      // Т.5: ЕГН — по staff_id, чисто; само в този отговор. Без ключ → egn: null (отчетът тръгва, колоната — празна с бележка).
+      const ids: string[] = [];
+      stores.forEach((x) => {
+        const list = x.filed ? ((x as { snapshot: { rows: { staff_id?: unknown }[] } }).snapshot.rows) : ((x as { staff: { id?: unknown }[] }).staff);
+        list.forEach((r) => { const id = (r as { staff_id?: unknown }).staff_id ?? (r as { id?: unknown }).id; if (typeof id === "string" && ids.indexOf(id) < 0) ids.push(id); });
+      });
+      let egn: Record<string, string> | null = {};
+      try {
+        await egnKey();
+        for (const e of await repo.egnGet(ids)) { const v = await egnDecrypt(e.enc, e.staff_id); if (v) egn[e.staff_id] = v; }
+      } catch (e) { if (e instanceof HttpError && e.reason === "egn_key_missing") egn = null; else throw e; }
+      await repo.gAudit(gEntry(acc, "grafik_report_people", null, m.start.slice(0, 7), true, { stores: stores.length, filed: stores.filter((x) => x.filed).length, egn: egn ? Object.keys(egn).length : null }, null)).catch(() => {});
+      return { month: m.start, stores, egn };
+    }
+
+    // ── Т.5 (09.12.2026): ЕГН — въвеждат и виждат САМО admin и ТРЗ; на екрана — маска; одит без стойността.
+    case "egn_list": {
+      needEgnAccess(acc);
+      const store = await needStore(repo, acc, b.store, "read");
+      await egnKey();
+      const since = egnSince(nowS);
+      const staff = (await repo.listStaff(store)).filter((x) => !x.left_on || String(x.left_on) >= since);
+      const got = await repo.egnGet(staff.map((x) => x.id));
+      const by: Record<string, string> = {};
+      got.forEach((e) => { by[e.staff_id] = e.enc; });
+      const out = [];
+      for (const x of staff) {
+        const v = by[x.id] ? await egnDecrypt(by[x.id], x.id) : null;
+        out.push({ id: x.id, full_name: x.full_name, short_name: x.short_name, contract_title: x.contract_title || "", left_on: x.left_on || null,
+          pair_id: isPaired(x) ? x.pair_id : null, official_store: x.official_store || null,
+          egn: v ? egnMask(v) : null, egn_bad: !!by[x.id] && !v });
+      }
+      return { store, staff: out };
+    }
+
+    case "egn_set": {
+      needEgnAccess(acc);
+      const store = await needStore(repo, acc, b.store, "read");
+      const id = uuid(b.staff_id, "staff_id");
+      const all = await repo.listStaff(store);
+      const me = all.filter((x) => x.id === id)[0];
+      if (!me) throw new HttpError(404, "not_found", "Няма такъв служител в този обект.");
+      const ids = egnMates(me, all);
+      const v = egnClean(b.egn);
+      if (v === "") {
+        for (const sid of ids) await repo.egnDel(sid);
+        for (const sid of ids) await gaudit(repo, acc, "grafik_egn_set", { store, staff_id: sid, what: "ЕГН изтрито" });
+        return { egn: null, staff_ids: ids };
+      }
+      if (!egnValid(v)) throw new HttpError(400, "egn_invalid", "ЕГН не е валидно — 10 цифри с вярна дата и контролна цифра.");
+      for (const sid of ids) await repo.egnPut(sid, await egnEncrypt(v, sid), acc.email);
+      for (const sid of ids) await gaudit(repo, acc, "grafik_egn_set", { store, staff_id: sid, what: "ЕГН сменено" });
+      return { egn: egnMask(v), staff_ids: ids };
+    }
+
+    // Импорт от Excel на ТРЗ (три имена + обект + ЕГН): съвпадение по три имена и обект (обектът в графика
+    // ИЛИ „официално на обект“). apply: false → преглед (нищо не се пише); true → записва „нов“ и „смяна“.
+    // В отговора — само маски; редът от файла се връща по номер (i), не по стойност.
+    case "egn_import": {
+      needEgnAccess(acc);
+      if (!Array.isArray(b.rows) || !b.rows.length) throw new HttpError(400, "bad_request", "Файлът е празен.");
+      if (b.rows.length > 3000) throw new HttpError(400, "bad_request", "Повече от 3000 реда — раздели файла.");
+      const apply = b.apply === true;
+      await egnKey();
+      const names = await repo.storeNames();
+      const lc = (t: unknown) => String(t ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+      const storeOf: Record<string, string> = {};
+      names.forEach((n) => { storeOf[lc(n)] = n; });
+      const since = egnSince(nowS);
+      const pool: Record<string, Staff[]> = {};
+      const poolFor = async (st: string) => {
+        if (!pool[st]) {
+          const own = await repo.listStaff(st), guests = (await repo.listOfficialGuests(st)) || [];
+          const seen: Record<string, 1> = {};
+          pool[st] = own.concat(guests).filter((x) => { if (seen[x.id]) return false; seen[x.id] = 1; return !x.left_on || String(x.left_on) >= since; });
+        }
+        return pool[st];
+      };
+      type Res = { i: number; status: string; staff_ids?: string[]; egn?: string; old?: string | null };
+      const res: Res[] = [];
+      const taken: Record<string, number> = {};
+      for (let i = 0; i < b.rows.length; i++) {
+        const r = (b.rows[i] && typeof b.rows[i] === "object" ? b.rows[i] : {}) as Record<string, unknown>;
+        const v = egnClean(r.egn);
+        if (!egnValid(v)) { res.push({ i, status: "invalid_egn" }); continue; }
+        const st = storeOf[lc(r.store)];
+        if (!st) { res.push({ i, status: "no_store", egn: egnMask(v) }); continue; }
+        const nm = lc(r.name).replace(/\./g, "");
+        const hit = (await poolFor(st)).filter((x) => lc(x.full_name).replace(/\./g, "") === nm);
+        if (!hit.length) { res.push({ i, status: "no_match", egn: egnMask(v) }); continue; }
+        const pid = isPaired(hit[0]) ? hit[0].pair_id : null;
+        if (hit.length > 1 && !(pid && hit.every((x) => x.pair_id === pid))) { res.push({ i, status: "ambiguous", egn: egnMask(v) }); continue; }
+        const sids = hit.map((x) => x.id);
+        if (sids.some((x) => taken[x] !== undefined)) { res.push({ i, status: "duplicate", egn: egnMask(v), staff_ids: sids }); continue; }
+        sids.forEach((x) => { taken[x] = i; });
+        res.push({ i, status: "match", staff_ids: sids, egn: v });
+      }
+      const ids = ([] as string[]).concat(...res.filter((x) => x.status === "match").map((x) => x.staff_ids!));
+      const old: Record<string, string | null> = {};
+      for (const e of ids.length ? await repo.egnGet(ids) : []) old[e.staff_id] = await egnDecrypt(e.enc, e.staff_id);
+      let written = 0;
+      for (const x of res) {
+        if (x.status !== "match") continue;
+        const v = x.egn!, prev = old[x.staff_ids![0]] ?? null;
+        x.status = prev === v ? "same" : prev ? "change" : "new";
+        x.old = prev ? egnMask(prev) : null;
+        if (apply && x.status !== "same") {
+          for (const sid of x.staff_ids!) { await repo.egnPut(sid, await egnEncrypt(v, sid), acc.email); await gaudit(repo, acc, "grafik_egn_set", { staff_id: sid, what: "ЕГН сменено", via: "import" }); }
+          written++;
+        }
+        x.egn = egnMask(v);
+      }
+      const counts: Record<string, number> = {};
+      res.forEach((x) => { counts[x.status] = (counts[x.status] || 0) + 1; });
+      if (apply) await gaudit(repo, acc, "grafik_egn_import", { rows: res.length, written, counts });
+      return { applied: apply, written, counts, rows: res };
     }
 
     case "admin_get": {
