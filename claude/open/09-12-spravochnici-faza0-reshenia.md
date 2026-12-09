@@ -28,4 +28,5 @@
   проверка на живо — `claude/open/09-12-spravochnici-s1-live.md`).
   **3д за 7-те** (revoke INSERT / UPDATE / DELETE от anon и authenticated,
   махане на `portal_insert/update/delete`) — след 2 работни дни с 0 anon
-  записа към тях в `edge_logs` (Mozilla) от push-а на С1. Следва С2 (каталог).
+  записа към тях в `edge_logs` (Mozilla) от push-а на С1 (`42b81aea`,
+  09.12 18:20 UTC). Следва С2 (каталог).
