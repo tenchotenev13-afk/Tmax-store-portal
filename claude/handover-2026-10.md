@@ -1490,7 +1490,7 @@ admin; обектът на потребителя; `ready_at` / `ready_by` от 
 `kasa-day-return-schema.sql`; audit_log `kasa_day_return`). С това в Каса няма
 запис от браузъра с публичния ключ; 3д за `kasa_reports` / `kasa_glavna` /
 `kasa_zoborot` — т.10 в `claude/open/26-11-kasa-etap3-zapisi.md`. Проверка на
-живо — `claude/open/09-12-kasa-3a3-live.md`. Лог —
+живо — мина 09.12 (`claude/open/closed/09-12-kasa-3a3-live.md`). Лог —
 `claude/log/2026-12-09-kasa-etap3a3.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо

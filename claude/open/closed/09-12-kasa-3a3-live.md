@@ -1,4 +1,5 @@
 Отворено: 09.12 · Кой чака: Тенчо · Сесия: kasa-etap3a3
+Затворено: 09.12 · Как: проверка на живо от чата след push 70dbef26 (Pages сверен 13:12:48Z, portal_version 2026-12-09T13:32:44Z) — Троян „📤“ → day_mark_ready {date}; admin „↩“ → day_return {store, date, reason}; 0 записа към /rest/v1/kasa_*; при грешка — червено. Истинският отговор на сървъра (ready_at / ready_by, audit_log kasa_day_return) — при първото реално ползване, не е видян.
 
 **Каса 3а-3 — проверка на живо („📤 Изпрати за проверка“ и „↩ Върни за корекция“ през kasa-api).** След миграцията `kasa-day-return-schema.sql`, деплоя на kasa-api и push-а (лог `claude/log/2026-12-09-kasa-etap3a3.md`), в DevTools → Network — нито една заявка POST / PATCH към `/rest/v1/kasa_reports`, `/rest/v1/kasa_glavna` или `/rest/v1/kasa_zoborot`, само `functions/v1/kasa-api` с `day_mark_ready` / `day_return`:
 
