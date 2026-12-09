@@ -489,6 +489,11 @@ service_role, тяло jsonb), `storno_return`, `storno_resubmit`,
 - **3б-2** — Документи (W17–W18): `doc_upload_url` + `doc_register`, лимит
   за размер и тип.
 - **3а** — ПОС отчети, Главна каса, Равнение, денят (W1–W10, W19–W20).
+  **3а-1 — код готов 09.12.2026** (сесия kasa-etap3a1): W1, W2, W7 →
+  `report_save` / `report_confirm` / `report_unlock`. Върнат отчет за същия
+  ПОС остава ЗАБРАНА (както в браузъра досега) — `force` заобикаля само
+  `same_cashier`. W3 (`kasaCloseReturnedDay`), W4–W6, W8–W10, W19–W20 — 3а-2 /
+  3а-3. Лог `claude/log/2026-12-09-kasa-etap3a1.md`.
 - **3д** — миграциите (revoke на INSERT/UPDATE и колонния SELECT за
   anon/authenticated, `kasa_docs_upload`, MAINTAIN) — по таблица, веднага
   след своята част.

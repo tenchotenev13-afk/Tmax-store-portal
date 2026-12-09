@@ -203,8 +203,12 @@ const addUse = (t, c, where) => { (used[t] = used[t] || new Set()).add(c); };
     sites.push(f + ' fetch ' + m[1] + ' [' + Array.from(colsOf(m[2], '')).join(',') + ']');
   }
 });
-/* 3б-1а (03.12.2026): W11–W13 (сторно) минаха на kasa-api — от 20 на 17 места. */
-ok('намерени са записите с филтър (W1–W23 без сторно: поне 17 места)', sites.length >= 17, sites.length + ': ' + sites.join(' ; '));
+/* 3б-1а (03.12.2026): W11–W13 (сторно) минаха на kasa-api — от 20 на 17 места.
+   3а-1 (09.12.2026): W1 (PATCH в submitKasaForm), W2 (confirmKasaReport) и W7
+   (unlockKasaReport) — на kasa-api, от 17 на 14. kasa_reports остава с id във
+   филтрите заради W19 (markReady) и W20 (returnKasaForRevision) в kasa-docs.js
+   — 3а-3; затова таблицата още НЕ е във VIA_API. */
+ok('намерени са записите с филтър (W1–W23 без сторно и без W1/W2/W7: поне 14 места)', sites.length >= 14, sites.length + ': ' + sites.join(' ; '));
 /* Таблици, чиито записи вече са само през kasa-api (етап 3): браузърът не
    филтрира по тях с публичния ключ, а колонният SELECT остава до 3д за
    таблицата (revoke след 2 работни дни без anon записи — решение 6 от 02.12). */

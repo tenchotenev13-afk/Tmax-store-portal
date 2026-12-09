@@ -147,10 +147,11 @@ class MemRepo implements Repo {
     this.t[table].push({ id: nid(), ...row });
     return 1;
   }
-  async updateById(table: string, id: string, patch: Row): Promise<WriteResult> {
+  async updateById(table: string, id: string, patch: Row, onlyStatus?: string[]): Promise<WriteResult> {
     this.calls++; guardWrite(table); this.writes.push("UPDATE " + table + " " + id);
     const r = this.t[table].find((x) => x.id === id);
     if (!r) return 0;
+    if (onlyStatus && onlyStatus.indexOf(String(r.status)) < 0) return 0;  // .in("status", …) в repo.ts
     if (this.taken(table, { ...r, ...patch }, id)) return "conflict";
     Object.assign(r, patch);
     return 1;
@@ -1050,5 +1051,217 @@ Deno.test("guardWrite: kasa_documents — вмъкване да, изтрива�
   guardWrite("kasa_documents");
   let threw = false;
   try { guardWrite("kasa_documents", "id"); } catch { threw = true; }
+  assert(threw, "изтриване по id");
+});
+
+// ── ПОС отчети (етап 3а-1, 09.12.2026): report_save / _confirm / _unlock ──
+// NOW = 19.11.2026 10:00 UTC → днес по София е 2026-11-19.
+const RF: Record<string, unknown> = {
+  date: "2026-11-19", pos_number: 3, cashier_name: "Мария Иванова", kasa_number: 1,
+  total_turnover: 120, cash_turnover: 100, card_turnover: 20, storna_total: 0, counted_cash: 100, razlika: 0,
+  bills_500: 0, bills_200: 0, bills_100: 1, bills_50: 0, bills_20: 0, bills_10: 0, bills_5: 0, bills_2: 0, bills_1: 0,
+  coins_50: 0, coins_20: 0, coins_10: 0, coins_5: 0, coins_2: 0, coins_1: 0,
+  inkaso_500: 0, inkaso_200: 0, inkaso_100: 0, inkaso_50: 0, inkaso_20: 0, inkaso_10: 0, inkaso_5: 0,
+};
+const repsOf = (repo: MemRepo, store: string, date: string, pos?: number) =>
+  repo.t.kasa_reports.filter((r) => r.store_name === store && r.date === date && (pos === undefined || r.pos_number === pos));
+function addRep(repo: MemRepo, over: Row): Row {
+  const r: Row = { id: nid(), store_name: K, date: "2026-11-19", pos_number: 3, cashier_name: "Мария Иванова", status: "draft",
+    total_turnover: 120, cash_turnover: 100, counted_cash: 100, confirmed_at: null, confirmed_by: null, ...over };
+  repo.t.kasa_reports.push(r);
+  return r;
+}
+
+Deno.test("report_save insert: обектът — своя от users (не от тялото), статус draft; всичките полета", async () => {
+  const repo = new MemRepo();
+  const r = await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: RF });
+  eq([r.status, r.data.store, r.data.status], [200, K, "draft"], "нов отчет на Кърджали");
+  const row = repsOf(repo, K, "2026-11-19", 3)[0];
+  eq([row.store_name, row.status, row.cashier_name, row.razlika, row.bills_100], [K, "draft", "Мария Иванова", 0, 1], "записаният ред");
+  eq(repo.audits.length, 0, "обикновеното „запази“ — без audit_log (решение 4)");
+  // Обектът не идва от тялото — store_name в полетата е непозволено поле.
+  const bad = await call(repo, U.kasaR, { action: "report_save", mode: "insert", fields: { ...RF, store_name: K } });
+  eq(bad.status, 400, "store_name в полетата");
+  eq(repsOf(repo, K, "2026-11-19").length, 1, "Раднево не пише в Кърджали");
+});
+
+Deno.test("report_save: непозволено поле (status, created_by, confirmed_by, inkaso_2, store_name) → 400 без запис", async () => {
+  const repo = new MemRepo();
+  for (const extra of [{ status: "confirmed" }, { created_by: "x" }, { confirmed_by: "x" }, { inkaso_2: 1 }, { store_name: K }, { ready_at: "2026-11-19T10:00:00Z" }]) {
+    const r = await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: { ...RF, ...extra } });
+    eq([r.status, r.data.reason], [400, "bad_request"], "поле " + Object.keys(extra)[0]);
+  }
+  eq(repo.writes.length, 0, "без запис");
+});
+
+Deno.test("report_save: невалидни числа, липсващо поле, празен касиер, бъдеща дата → 400 без запис", async () => {
+  const repo = new MemRepo();
+  const st = async (fields: Record<string, unknown>) => (await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields })).status;
+  eq(await st({ ...RF, razlika: "0" }), 400, "низ вместо число");
+  eq(await st({ ...RF, total_turnover: null }), 400, "null");
+  eq(await st({ ...RF, counted_cash: 1e400 }), 400, "Infinity (1e400 в JSON → null)");
+  eq(await st({ ...RF, bills_100: 1.5 }), 400, "дробни купюри (integer колона)");
+  eq(await st({ ...RF, pos_number: "1" }), 400, "ПОС низ");
+  const { razlika: _r, ...noRaz } = RF;
+  eq(await st(noRaz), 400, "липсва razlika");
+  eq(await st({ ...RF, cashier_name: "   " }), 400, "празен касиер");
+  eq(await st({ ...RF, date: "2026-11-20" }), 400, "бъдеща дата");
+  eq(await st({ ...RF, date: "20.11.2026" }), 400, "невалидна дата");
+  eq(repo.writes.length, 0, "без запис");
+  // Граници, които МИНАВАТ: отрицателна разлика, дробна сума, днес.
+  const ok = await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: { ...RF, razlika: -12.35, cash_turnover: 99.99, date: "2026-11-19" } });
+  eq(ok.status, 200, "отрицателна разлика, дробна сума, днешна дата");
+});
+
+Deno.test("report_save insert: повторен ПОС — същият касиер → 409 same_cashier; с force → записва", async () => {
+  const repo = new MemRepo();
+  addRep(repo, { cashier_name: "  мария ИВАНОВА " });
+  const r = await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: RF });
+  eq([r.status, r.data.reason], [409, "same_cashier"], "същият касиер (нормализирано име)");
+  assert(String(r.data.message).indexOf("ПОС 3") >= 0, "съобщението носи ПОС: " + r.data.message);
+  eq(repsOf(repo, K, "2026-11-19", 3).length, 1, "без втори ред");
+  const f = await call(repo, U.mgrK, { action: "report_save", mode: "insert", force: true, fields: RF });
+  eq(f.status, 200, "force: true → втора смяна");
+  eq(repsOf(repo, K, "2026-11-19", 3).length, 2, "вторият ред е записан");
+  // force трябва да е точно true — низ не заобикаля въпроса.
+  const s = await call(repo, U.mgrK, { action: "report_save", mode: "insert", force: "true", fields: RF });
+  eq(s.status, 409, "force: \"true\" не е true");
+});
+
+Deno.test("report_save insert: различен касиер / друг ПОС / друг обект → без въпрос", async () => {
+  const repo = new MemRepo();
+  addRep(repo, { cashier_name: "Мария Иванова" });
+  addRep(repo, { store_name: R, cashier_name: "Петър Петров", status: "returned" });
+  eq((await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: { ...RF, cashier_name: "Петър Петров" } })).status, 200, "различен касиер");
+  eq((await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: { ...RF, pos_number: 4 } })).status, 200, "друг ПОС");
+  eq((await call(repo, U.mgrK, { action: "report_save", mode: "insert", fields: { ...RF, date: "2026-11-18" } })).status, 200, "друг ден");
+});
+
+Deno.test("report_save insert: има върнат отчет за ПОС-а → 409 returned_exists; force НЕ го заобикаля", async () => {
+  const repo = new MemRepo();
+  addRep(repo, { cashier_name: "Друг Касиер", status: "returned" });
+  for (const force of [false, true]) {
+    const r = await call(repo, U.mgrK, { action: "report_save", mode: "insert", force, fields: RF });
+    eq([r.status, r.data.reason], [409, "returned_exists"], "force=" + force);
+    assert(/Има върнат отчет за ПОС 3/.test(String(r.data.message)) && /Редактирай/.test(String(r.data.message)), "съобщението: " + r.data.message);
+  }
+  eq(repsOf(repo, K, "2026-11-19", 3).length, 1, "без нов ред");
+});
+
+Deno.test("report_save update: обектът — на реда; чернова и върнат → draft; потвърден → 409 locked", async () => {
+  const repo = new MemRepo();
+  const ret = addRep(repo, { store_name: R, status: "returned", return_reason: "грешка" });
+  // admin в ЦО редактира върнат отчет на Раднево — обектът остава Раднево.
+  const r = await call(repo, U.admin, { action: "report_save", mode: "update", id: ret.id, fields: { ...RF, cashier_name: "Поправено" } });
+  eq([r.status, r.data.store], [200, R], "admin редактира върнат");
+  eq([ret.store_name, ret.status, ret.cashier_name], [R, "draft", "Поправено"], "Раднево, draft, полетата");
+  const dr = addRep(repo, { status: "draft" });
+  eq((await call(repo, U.mgrK, { action: "report_save", mode: "update", id: dr.id, fields: { ...RF, razlika: 5 } })).status, 200, "чернова");
+  eq(dr.razlika, 5, "чернова — записана");
+  const cf = addRep(repo, { status: "confirmed", confirmed_by: "X" });
+  const lk = await call(repo, U.mgrK, { action: "report_save", mode: "update", id: cf.id, fields: { ...RF, razlika: 9 } });
+  eq([lk.status, lk.data.reason, cf.status, cf.razlika], [409, "locked", "confirmed", undefined], "потвърден не се пипа");
+  // Редакцията не минава през проверката за повторен ПОС (върнатият е самият ред).
+  eq(repo.audits.length, 0, "без audit_log");
+});
+
+Deno.test("report_save update: чужд обект → 404; accounting с assigned — само в обхвата; невалиден id / mode → 400", async () => {
+  const repo = new MemRepo();
+  const rk = addRep(repo, { store_name: K });
+  eq((await call(repo, U.kasaR, { action: "report_save", mode: "update", id: rk.id, fields: RF })).status, 404, "Раднево → ред на Кърджали");
+  eq((await call(repo, U.accAsg, { action: "report_save", mode: "update", id: rk.id, fields: RF })).status, 404, "accounting [Шумен] → Кърджали");
+  const rs = addRep(repo, { store_name: SH, status: "returned" });
+  eq((await call(repo, U.accAsg, { action: "report_save", mode: "update", id: rs.id, fields: RF })).status, 200, "accounting [Шумен] → Шумен");
+  eq(rs.store_name, SH, "обектът е на реда");
+  eq((await call(repo, U.admin, { action: "report_save", mode: "update", id: "abc", fields: RF })).status, 400, "невалиден id");
+  eq((await call(repo, U.admin, { action: "report_save", mode: "upsert", fields: RF })).status, 400, "невалиден mode");
+  eq(rk.cashier_name, "Мария Иванова", "Кърджали непокътнат");
+});
+
+Deno.test("report_save insert: accounting със собствен обект извън обхвата → 403; контролинг / логистика / склад → 403", async () => {
+  const repo = new MemRepo();
+  eq((await call(repo, U.accAsg, { action: "report_save", mode: "insert", fields: RF })).status, 403, "ЦО извън [Шумен]");
+  for (const who of [U.ctrl, U.logi, U.sklK]) {
+    eq((await call(repo, who, { action: "report_save", mode: "insert", fields: RF })).status, 403, who.email);
+  }
+  eq(repo.writes.length, 0, "без запис");
+});
+
+Deno.test("report_confirm: чернова → confirmed, кой и кога от сървъра; audit_log; повторно → 409", async () => {
+  const repo = new MemRepo();
+  const d = addRep(repo, { status: "draft" });
+  const r = await call(repo, U.mgrK, { action: "report_confirm", id: d.id, confirmed_by: "Лъжа", confirmed_at: "2020-01-01T00:00:00Z" });
+  eq([r.status, d.status, d.confirmed_by, d.confirmed_at], [200, "confirmed", "Управител К", "2026-11-19T10:00:00.000Z"], "статус, кой, кога");
+  eq([r.data.store, r.data.date, r.data.confirmed_by], [K, "2026-11-19", "Управител К"], "отговорът (за затварянето на деня в браузъра)");
+  eq(repo.audits.map((a) => [a.event, a.store_name, (a.details as Row).report_id]), [["kasa_report_confirm", K, d.id]], "audit_log");
+  const again = await call(repo, U.mgrK, { action: "report_confirm", id: d.id });
+  eq([again.status, again.data.reason], [409, "not_draft"], "вече потвърден");
+  const ret = addRep(repo, { status: "returned" });
+  eq((await call(repo, U.mgrK, { action: "report_confirm", id: ret.id })).status, 409, "върнат не се потвърждава без редакция");
+});
+
+Deno.test("report_confirm: празен отчет (и трите нули) → 400; само оборот 0 при преброени пари → минава", async () => {
+  const repo = new MemRepo();
+  const e = addRep(repo, { total_turnover: 0, cash_turnover: "0", counted_cash: null });
+  const r = await call(repo, U.mgrK, { action: "report_confirm", id: e.id });
+  eq([r.status, r.data.reason, e.status], [400, "empty_report", "draft"], "празен");
+  const c = addRep(repo, { total_turnover: 0, cash_turnover: 0, counted_cash: 45.5 });
+  eq((await call(repo, U.mgrK, { action: "report_confirm", id: c.id })).status, 200, "преброени пари");
+});
+
+Deno.test("report_confirm: роли — kasa / manager / admin; accounting, контролинг → 403; чужд обект → 404", async () => {
+  const repo = new MemRepo();
+  const d = addRep(repo, { store_name: R });
+  eq((await call(repo, U.accAll, { action: "report_confirm", id: d.id })).status, 403, "accounting не потвърждава (canConfirm)");
+  eq((await call(repo, U.ctrl, { action: "report_confirm", id: d.id })).status, 403, "контролинг");
+  eq((await call(repo, U.mgrK, { action: "report_confirm", id: d.id })).status, 404, "Кърджали → Раднево");
+  eq(d.status, "draft", "непокътнат");
+  eq((await call(repo, U.kasaR, { action: "report_confirm", id: d.id })).status, 200, "kasa Раднево");
+});
+
+Deno.test("report_unlock: admin / accounting → draft, confirmed_* = null; audit_log; kasa / manager → 403", async () => {
+  const repo = new MemRepo();
+  const c = addRep(repo, { store_name: R, status: "confirmed", confirmed_by: "Каса Р", confirmed_at: "2026-11-19T08:00:00Z" });
+  for (const who of [U.kasaR, U.mgrK, U.ctrl]) {
+    const r = await call(repo, who, { action: "report_unlock", id: c.id });
+    eq([r.status, r.data.reason], [403, "forbidden"], who.email);
+  }
+  eq(c.status, "confirmed", "непокътнат след отказите");
+  const r = await call(repo, U.accAll, { action: "report_unlock", id: c.id });
+  eq([r.status, c.status, c.confirmed_by, c.confirmed_at], [200, "draft", null, null], "accounting разключва");
+  eq(repo.audits.map((a) => [a.event, a.user_role, (a.details as Row).was_confirmed_by]), [["kasa_report_unlock", "accounting", "Каса Р"]], "audit_log");
+  eq((await call(repo, U.admin, { action: "report_unlock", id: c.id })).data.reason, "not_confirmed", "чернова не се разключва");
+  const ck = addRep(repo, { store_name: K, status: "confirmed" });
+  eq((await call(repo, U.accAsg, { action: "report_unlock", id: ck.id })).status, 404, "accounting [Шумен] → Кърджали");
+  eq((await call(repo, U.admin, { action: "report_unlock", id: ck.id })).status, 200, "admin — всеки обект");
+});
+
+Deno.test("report_*: статусът се сменя между четенето и записа → 409 changed, без промяна", async () => {
+  const repo = new MemRepo();
+  const d = addRep(repo, { status: "draft" });
+  // Записът проверява статуса сам (onlyStatus) — подменяме реда точно след четенето.
+  const orig = repo.rows.bind(repo);
+  repo.rows = async (q: Query) => {
+    const out = (await orig(q)).map((x) => ({ ...x }));   // копие, като от базата
+    if (q.table === "kasa_reports" && q.eq && q.eq.id === d.id) d.status = "confirmed";
+    return out;
+  };
+  const r = await call(repo, U.mgrK, { action: "report_save", mode: "update", id: d.id, fields: { ...RF, razlika: 7 } });
+  eq([r.status, r.data.reason, d.razlika], [409, "changed", undefined], "потвърден междувременно — редакцията не минава");
+});
+
+Deno.test("report_*: изтекъл пропуск → 401 при 0 обръщения към repo", async () => {
+  const repo = new MemRepo();
+  const id = nid();
+  for (const body of [{ action: "report_save", mode: "insert", fields: RF }, { action: "report_confirm", id }, { action: "report_unlock", id }]) {
+    eq((await call(repo, U.admin, body, { now: NOW + 13 * 3600 })).status, 401, String(body.action));
+  }
+  eq(repo.calls, 0, "repo не се пипа");
+});
+
+Deno.test("guardWrite: kasa_reports — запис да, изтриване не", () => {
+  guardWrite("kasa_reports");
+  let threw = false;
+  try { guardWrite("kasa_reports", "id"); } catch { threw = true; }
   assert(threw, "изтриване по id");
 });

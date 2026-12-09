@@ -452,6 +452,64 @@ function boot(opts) {
       case 'storno_delete':
         out = { id: b.id, deleted: 1 };
         break;
+      /* ПОС отчети (етап 3а-1, 09.12.2026): report_save / report_confirm /
+         report_unlock се отразяват в calls.post / calls.patch с таблица
+         kasa_reports и синтетичен URL …&via=kasa-api — тялото е каквото
+         сървърът би записал (status draft; при нов — store_name на
+         потребителя; confirmed_by/at — от „сървъра"). Нов отчет минава през
+         проверката за повторен ПОС като сървъра: редовете от
+         opts.data.kasa_reports (масив или fn(url) — URL-ът носи обект, дата и
+         pos_number) със същия обект+дата+ПОС; върнат → 409 returned_exists,
+         същият касиер без force → 409 same_cashier. Те НЕ влизат в calls.post.
+         opts.fail.POST / PATCH важат за URL-ите на записа. */
+      case 'report_save':
+      case 'report_confirm':
+      case 'report_unlock': {
+        const ins = b.action === 'report_save' && b.mode === 'insert';
+        const who = user.display_name || user.email || null;
+        const f = b.fields || {};
+        if (ins) {
+          const q = 'store_name=eq.' + enc(user.store_name) + '&date=eq.' + f.date + '&pos_number=eq.' + f.pos_number;
+          const same = read('kasa_reports', q).filter(r => (r.store_name === undefined || r.store_name === user.store_name) &&
+            String(r.date) === String(f.date) && String(r.pos_number) === String(f.pos_number));
+          if (failed) break;
+          const norm = x => String(x == null ? '' : x).trim().toLowerCase();
+          let rej = null;
+          if (same.some(r => r.status === 'returned')) {
+            rej = { reason: 'returned_exists', message: 'Има върнат отчет за ПОС ' + f.pos_number + ' — поправи него (✏️ Редактирай)' };
+          } else if (b.force !== true && same.some(r => norm(r.cashier_name) === norm(f.cashier_name))) {
+            rej = { reason: 'same_cashier', message: 'Вече има отчет на ' + String(f.cashier_name).trim() + ' за ПОС ' + f.pos_number + ' на тази дата.' };
+          }
+          if (rej) {
+            calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: 409 });
+            return reply(409, Object.assign({ ok: false }, rej));
+          }
+        }
+        const rowsArr = Array.isArray(data.kasa_reports) ? data.kasa_reports : [];
+        const cur = rowsArr.find(r => r.id === b.id) || {};
+        const at = new Date().toISOString();
+        let body;
+        if (b.action === 'report_save') {
+          body = Object.assign({}, f, { status: 'draft' });
+          if (ins) body.store_name = user.store_name;
+        } else if (b.action === 'report_confirm') {
+          body = { status: 'confirmed', confirmed_at: at, confirmed_by: who };
+        } else {
+          body = { status: 'draft', confirmed_at: null, confirmed_by: null };
+        }
+        const url = SB + '/rest/v1/kasa_reports?' + (ins ? '' : 'id=eq.' + enc(b.id) + '&') + 'via=kasa-api';
+        (ins ? calls.post : calls.patch).push({ url, table: 'kasa_reports', body, via: 'kasa-api', action: b.action });
+        const fl = failureFor(ins ? 'POST' : 'PATCH', url);
+        if (fl) {
+          calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: fl.status });
+          return reply(fl.status, { ok: false, reason: (fl.body && fl.body.reason) || 'internal', message: (fl.body && fl.body.message) || 'Вътрешна грешка.' });
+        }
+        const store = ins ? user.store_name : (cur.store_name || user.store_name);
+        if (b.action === 'report_save') out = { id: b.id, store, date: f.date, mode: b.mode, status: 'draft' };
+        else if (b.action === 'report_confirm') out = { id: b.id, store, date: cur.date || null, status: 'confirmed', confirmed_at: at, confirmed_by: who };
+        else out = { id: b.id, store, date: cur.date || null, status: 'draft' };
+        break;
+      }
       /* Вечерен оборот (етап 3в, 02.12.2026): записът се отразява в calls.post /
          calls.patch с таблица daily_turnover и синтетичен URL …&via=kasa-api —
          тялото е каквото сървърът би записал (обект и дата: обект → своя и днес,

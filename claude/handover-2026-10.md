@@ -1456,6 +1456,16 @@ anon/authenticated нямат никакви права върху `daily_turnov
 Миграция, комит, деплой и push — по отделно „давай“ (виж лога). Проверка на
 живо — `claude/open/03-12-kasa-3b2-live.md`; 3д за kasa-docs / kasa_documents —
 т.9 в `claude/open/26-11-kasa-etap3-zapisi.md`. Лог — `claude/log/2026-12-03-kasa-etap3b2.md`.
+**Каса, етап 3а-1 (09.12.2026, сесия kasa-etap3a1):** ПОС отчетите се записват,
+потвърждават и разключват само през kasa-api — `report_save` (нов: обектът на
+потребителя; редакция: обектът на реда, само чернова / върнат; повторен ПОС —
+върнат → 409 забрана, същият касиер → 409 + въпрос в браузъра + `force`),
+`report_confirm` (kasa / manager / admin, само чернова, не празен),
+`report_unlock` (admin / accounting); кой / кога — от сървъра, audit_log при
+потвърждаване и разключване. Без миграция. W19 / W20 (kasa-docs.js) и W3
+остават за 3а-2 / 3а-3; 3д за `kasa_reports` — т.10 в
+`claude/open/26-11-kasa-etap3-zapisi.md`. Проверка на живо —
+`claude/open/09-12-kasa-3a1-live.md`. Лог — `claude/log/2026-12-09-kasa-etap3a1.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
 бъговете от одита (`claude/ui-audit-2026-10-01.md`), после общ layout

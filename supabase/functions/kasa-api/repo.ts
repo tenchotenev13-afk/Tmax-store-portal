@@ -22,6 +22,8 @@ export const STORNO_WRITE_TABLES: Record<string, string[]> = {
   daily_turnover: [],
   // Етап 3б-2 (03.12.2026): ред за качен документ — само вмъкване.
   kasa_documents: [],
+  // Етап 3а-1 (09.12.2026): ПОС отчети — вмъкване и корекция по id, без изтриване.
+  kasa_reports: [],
 };
 // deno-lint-ignore no-explicit-any
 function writeResult(err: any, count: number | null | undefined, fallback: number): WriteResult {
@@ -141,11 +143,14 @@ export function makeRepo(): Repo {
       const r = await db.from(table).insert(row, { count: "exact" });
       return writeResult(r.error, r.count, 1);
     },
-    async updateById(table, id, patch) {
+    async updateById(table, id, patch, onlyStatus) {
       guardWrite(table);
       // Корекция без конкретен id би била „поправи всичко“ — не тръгва.
       if (!UUID.test(String(id))) throw new Error("kasa-api: корекция без валиден id");
-      const r = await db.from(table).update(patch, { count: "exact" }).eq("id", id);
+      let q = db.from(table).update(patch, { count: "exact" }).eq("id", id);
+      // 3а-1: проверката на статуса и записът — една заявка (иначе 0 реда).
+      if (onlyStatus) q = q.in("status", onlyStatus);
+      const r = await q;
       return writeResult(r.error, r.count, 0);
     },
     async audit(e: AuditEntry) {

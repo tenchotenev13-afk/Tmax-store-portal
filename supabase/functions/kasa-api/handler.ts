@@ -40,6 +40,16 @@
 // ред в kasa_documents + audit_log, решение 4). Лимит 15 MB; JPG / PNG / PDF
 // (решение на Тенчо 03.12; същото в bucket-а — kasa-docs-limit-schema.sql).
 // stores.id в пътя: старите пътища (кирилицата → „_“) не казват чий е файлът.
+//
+// Етап 3а-1 (09.12.2026): ПОС отчетите (W1, W2, W7) — report_save (нов отчет /
+// редакция), report_confirm, report_unlock. Правилата — 1:1 от kasa.js
+// (submitKasaForm, confirmKasaReport, unlockKasaReport, бутоните в renderKasa).
+// Нов отчет — обектът на потребителя (users.store_name, като днес); редакция —
+// обектът на ЗАПИСАНИЯ ред, само чернова / върнат, статусът става draft.
+// Повторен ПОС за обект + дата (решение 1 от 02.12): върнат отчет → 409
+// returned_exists (забрана, както днес — force НЕ я заобикаля); същият касиер
+// → 409 same_cashier, с force: true се записва. audit_log — само потвърждаване
+// и разключване (решение 4).
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
@@ -82,7 +92,9 @@ export interface Repo {
   objectInfo(path: string): Promise<{ size: number; mime: string } | null>;
   // Един ред / един ред по id. "conflict" = UNIQUE (23505), "check" = CHECK (23514).
   insertRow(table: string, row: Row): Promise<WriteResult>;
-  updateById(table: string, id: string, patch: Row): Promise<WriteResult>;
+  // onlyStatus — 3а-1: редът се пипа САМО ако статусът му е в списъка (иначе 0) —
+  // проверката и записът в една заявка, без прозорец между тях.
+  updateById(table: string, id: string, patch: Row, onlyStatus?: string[]): Promise<WriteResult>;
   audit(e: AuditEntry): Promise<void>;
 }
 export type WriteResult = number | "conflict" | "check";
@@ -92,9 +104,11 @@ export class HttpError extends Error {
 }
 
 export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_save" | "storno_delete"
-  | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit" | "doc_upload_url" | "doc_register";
+  | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit" | "doc_upload_url" | "doc_register"
+  | "report_save" | "report_confirm" | "report_unlock";
 export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_save", "storno_delete",
-  "storno_return", "storno_resubmit", "oborot_save", "oborot_edit", "doc_upload_url", "doc_register"];
+  "storno_return", "storno_resubmit", "oborot_save", "oborot_edit", "doc_upload_url", "doc_register",
+  "report_save", "report_confirm", "report_unlock"];
 export type Scope = {
   role: string;
   email: string;                      // за audit_log при запис
@@ -161,6 +175,26 @@ const STORE_ROLES = ["kasa", "manager"];
 const DENOM_COLS = ["bills_500", "bills_200", "bills_100", "bills_50", "bills_20", "bills_10", "bills_5", "bills_2", "bills_1",
   "coins_50", "coins_20", "coins_10", "coins_5", "coins_2", "coins_1"];
 
+// ПОС отчети (3а-1). Пишат kasa / manager — своя обект; admin / accounting —
+// обект в обхвата (при редакция — обектът на реда). Потвърждават kasa, manager,
+// admin (canConfirm в renderKasa); разключват admin, accounting (canUnlock,
+// решение 3 от 02.12 — без стесняване).
+const REPORT_SAVE = ["report_save"] as Action[];
+const REPORT_CONFIRM = ["report_confirm"] as Action[];
+const REPORT_UNLOCK = ["report_unlock"] as Action[];
+// Белият списък — точно полетата, които submitKasaForm праща. status,
+// store_name, created_by, confirmed_*, ready_*, return_* — не се приемат.
+// Инкасото — седемте от INKASO_DENOM в kasa.js (500…5), не inkaso_2 / inkaso_1.
+export const REPORT_INKASO = ["inkaso_500", "inkaso_200", "inkaso_100", "inkaso_50", "inkaso_20", "inkaso_10", "inkaso_5"];
+// Целочислените колони (integer в базата) — дробно би дало 500 от PostgREST.
+export const REPORT_INT_FIELDS = ["pos_number", "kasa_number"].concat(DENOM_COLS, REPORT_INKASO);
+// Сумите — numeric; само „крайно число“ (решение 2 от 02.12: razlika и
+// производните — от браузъра, без преизчисляване).
+export const REPORT_NUM_FIELDS = ["total_turnover", "cash_turnover", "card_turnover", "storna_total", "counted_cash", "razlika"];
+export const REPORT_FIELDS = ["date", "cashier_name"].concat(REPORT_INT_FIELDS, REPORT_NUM_FIELDS);
+export const REPORT_EDITABLE = ["draft", "returned"];   // renderKasa / renderHistTable: canEdit
+export const CASHIER_MAX = 200;
+
 type KindDef = { table: string; dateCol: string; select: string; order: string[]; embedOrder?: Query["embedOrder"] };
 export const KINDS: Record<string, KindDef> = {
   reports:   { table: "kasa_reports",   dateCol: "date",        select: "*", order: ["date.desc", "pos_number.asc", "id.desc"] },
@@ -204,13 +238,15 @@ function resolveScopeBase(u: User): Scope {
   // 3) admin — всички обекти, винаги (assigned не го ограничава).
   if (u.role === "admin") {
     return { role: u.role, email, name: "", oborot: null, own, stores: "all", reportStores: "all",
-      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN, DOC_WRITE), stornoBanner: true };
+      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN, DOC_WRITE,
+        REPORT_SAVE, REPORT_CONFIRM, REPORT_UNLOCK), stornoBanner: true };
   }
   // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
     return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
-      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN, DOC_WRITE), stornoBanner: true };
+      actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN, DOC_WRITE,
+        REPORT_SAVE, REPORT_UNLOCK), stornoBanner: true };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
@@ -219,7 +255,8 @@ function resolveScopeBase(u: User): Scope {
   // Обектът — само своя.
   if (STORE_ROLES.indexOf(u.role) >= 0) {
     return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList,
-      actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE, DOC_WRITE), stornoBanner: false };
+      actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE, DOC_WRITE,
+        REPORT_SAVE, REPORT_CONFIRM), stornoBanner: false };
   }
   // 4) logistics и всички останали — само банерът за своя обект.
   return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList, actions: ["banner"], stornoBanner: false };
@@ -295,6 +332,40 @@ function oborotWriteFail(r: WriteResult): never {
   if (r === "check") throw new HttpError(400, "invalid_numbers", "Базата отказа числата — провери ги.");
   throw new HttpError(500, "internal", "Вътрешна грешка.");
 }
+
+// Полетата на ПОС отчета (W1). Всички задължителни (submitKasaForm ги праща
+// винаги); непознато поле → 400; дата ≤ днес по София (бъдеща дата — отказ и в
+// браузъра); касиерът — непразен (trim, както във формата).
+export function needReportFields(v: unknown, today: string): Row {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "bad_request", "Невалидни полета.");
+  const f = v as Record<string, unknown>;
+  const extra = Object.keys(f).filter((k) => REPORT_FIELDS.indexOf(k) < 0);
+  if (extra.length) throw new HttpError(400, "bad_request", "Непозволено поле: " + extra.join(", ") + ".");
+  const date = needDate(f.date, "date");
+  if (date > today) throw new HttpError(400, "future_date", "Датата е в бъдещето — ПОС отчет може да е най-късно за днес.");
+  const c = typeof f.cashier_name === "string" ? f.cashier_name.trim() : "";
+  if (!c) throw new HttpError(400, "bad_request", "Въведи името на касиера");
+  if (c.length > CASHIER_MAX) throw new HttpError(400, "bad_request", "Името на касиера е твърде дълго.");
+  const out: Row = { date, cashier_name: c };
+  for (const k of REPORT_INT_FIELDS) {
+    const x = f[k];
+    if (typeof x !== "number" || !Number.isInteger(x)) throw new HttpError(400, "bad_request", "Невалидно число (" + k + ").");
+    out[k] = x;
+  }
+  for (const k of REPORT_NUM_FIELDS) {
+    const x = f[k];
+    if (typeof x !== "number" || !Number.isFinite(x)) throw new HttpError(400, "bad_request", "Невалидно число (" + k + ").");
+    out[k] = x;
+  }
+  return out;
+}
+const normName = (x: unknown) => String(x ?? "").trim().toLowerCase();
+// Празен отчет — и трите нули (confirmKasaReport, Севлиево 05.08.2026).
+const num0 = (x: unknown) => !parseFloat(String(x ?? ""));
+function reportRow(repo: Repo, sc: Scope, id: string, select: string): Promise<Row[]> {
+  return fetchRows(repo, scopedQuery(sc.stores, { table: "kasa_reports", select, eq: { id }, order: ["id.asc"], cap: 1 }));
+}
+const REPORT_CHANGED = "Отчетът е променен междувременно — презареди и опитай пак.";
 
 // ── Заявка с обхват ───────────────────────────────────────────────────────
 // Единственият начин да се построи Query: обхватът е задължителен аргумент.
@@ -774,6 +845,74 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
       await auditSafe(repo, { event: "kasa_doc_upload", user_email: sc.email, user_role: sc.role, store_name: store,
         details: { path, file_name: fileName, size: info.size, mime: info.mime, date: m[2], report_type: m[3], doc_type: m[4] } });
       return { path, store, date: m[2], file_name: fileName, file_size: info.size };
+    }
+
+    // ПОС отчет — нов (W1 POST) или редакция (W1 PATCH). Без audit_log (решение 4).
+    case "report_save": {
+      const fields = needReportFields(b.fields, sofiaToday(now));
+      if (b.mode === "update") {
+        const id = needId(b.id, "id");
+        const cur = await reportRow(repo, sc, id, "id,store_name,status");
+        if (!cur.length) throw new HttpError(404, "not_found", "Няма такъв ПОС отчет във вашия обхват.");
+        if (REPORT_EDITABLE.indexOf(String(cur[0].status)) < 0) throw new HttpError(409, "locked", "Потвърденият отчет не може да се редактира");
+        // Редакцията минава направо — проверката за повторен ПОС е само за нов
+        // отчет (иначе поправката на върнат се спъва в самата себе си).
+        const r = await repo.updateById("kasa_reports", id, { ...fields, status: "draft" }, REPORT_EDITABLE);
+        if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+        if (!r) throw new HttpError(409, "changed", REPORT_CHANGED);
+        return { id, store: cur[0].store_name, date: fields.date, mode: "update", status: "draft" };
+      }
+      if (b.mode !== "insert") throw new HttpError(400, "bad_request", "Невалиден вид запис (mode).");
+      if (!sc.own) throw new HttpError(400, "bad_request", "Потребителят няма обект.");
+      if (!inScope(sc.stores, sc.own)) throw new HttpError(403, "forbidden_store", "Нямате достъп до касата на този обект.");
+      const store = sc.own;
+      const same = await fetchRows(repo, scopedQuery([store], { table: "kasa_reports", select: "id,store_name,status,cashier_name",
+        eq: { date: String(fields.date), pos_number: String(fields.pos_number) }, order: ["id.asc"], cap: 200 }));
+      // Върнатият отчет си има свой път — „✏️ Редактирай“ (Добрич 15.09.2026). Забрана.
+      if (same.some((x) => x.status === "returned")) {
+        throw new HttpError(409, "returned_exists", "Има върнат отчет за ПОС " + fields.pos_number + " — поправи него (✏️ Редактирай)");
+      }
+      // Същият касиер — ВЪПРОС в браузъра (две смени на един касиер са възможни).
+      if (b.force !== true && same.some((x) => normName(x.cashier_name) === normName(fields.cashier_name))) {
+        throw new HttpError(409, "same_cashier", "Вече има отчет на " + fields.cashier_name + " за ПОС " + fields.pos_number + " на тази дата.");
+      }
+      const r = await repo.insertRow("kasa_reports", { ...fields, store_name: store, status: "draft" });
+      if (typeof r !== "number" || !r) throw new HttpError(500, "internal", "Отчетът не се записа — опитай пак.");
+      return { store, date: fields.date, mode: "insert", status: "draft" };
+    }
+
+    // Потвърждаване (W2) — само чернова; празен отчет не (и трите нули).
+    case "report_confirm": {
+      const id = needId(b.id, "id");
+      const cur = await reportRow(repo, sc, id, "id,store_name,date,pos_number,status,total_turnover,cash_turnover,counted_cash");
+      if (!cur.length) throw new HttpError(404, "not_found", "Няма такъв ПОС отчет във вашия обхват.");
+      const c = cur[0];
+      if (c.status !== "draft") throw new HttpError(409, "not_draft", "Отчетът не е чернова — презареди.");
+      if (num0(c.total_turnover) && num0(c.counted_cash) && num0(c.cash_turnover)) {
+        throw new HttpError(400, "empty_report", "Празен отчет не може да се потвърди");
+      }
+      const at = new Date(now).toISOString(), by = sc.name || sc.email;
+      const r = await repo.updateById("kasa_reports", id, { status: "confirmed", confirmed_at: at, confirmed_by: by }, ["draft"]);
+      if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+      if (!r) throw new HttpError(409, "changed", REPORT_CHANGED);
+      await auditSafe(repo, { event: "kasa_report_confirm", user_email: sc.email, user_role: sc.role, store_name: String(c.store_name),
+        details: { report_id: id, date: c.date, pos_number: c.pos_number } });
+      return { id, store: c.store_name, date: c.date, status: "confirmed", confirmed_at: at, confirmed_by: by };
+    }
+
+    // Разключване (W7) — admin, accounting; само потвърден → чернова.
+    case "report_unlock": {
+      const id = needId(b.id, "id");
+      const cur = await reportRow(repo, sc, id, "id,store_name,date,pos_number,status,confirmed_by");
+      if (!cur.length) throw new HttpError(404, "not_found", "Няма такъв ПОС отчет във вашия обхват.");
+      const c = { ...cur[0] };   // копие — одитът пише предишния confirmed_by
+      if (c.status !== "confirmed") throw new HttpError(409, "not_confirmed", "Отчетът не е потвърден — презареди.");
+      const r = await repo.updateById("kasa_reports", id, { status: "draft", confirmed_at: null, confirmed_by: null }, ["confirmed"]);
+      if (typeof r !== "number") throw new HttpError(500, "internal", "Вътрешна грешка.");
+      if (!r) throw new HttpError(409, "changed", REPORT_CHANGED);
+      await auditSafe(repo, { event: "kasa_report_unlock", user_email: sc.email, user_role: sc.role, store_name: String(c.store_name),
+        details: { report_id: id, date: c.date, pos_number: c.pos_number, was_confirmed_by: c.confirmed_by ?? null } });
+      return { id, store: c.store_name, date: c.date, status: "draft" };
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

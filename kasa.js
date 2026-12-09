@@ -706,75 +706,55 @@ function submitKasaForm(){
     card_turnover:parseFloat((document.getElementById('kf-card_turnover')||{}).value)||0,
     storna_total:storna,
     counted_cash:counted,
-    razlika:razlika,
-    status:'draft'
+    razlika:razlika
+    /* status НЕ се праща (3а-1) — kasa-api слага draft и при нов, и при редакция. */
   };
   ALL_DENOM.forEach(function(v){ var key=DENOM_KEY[v]; var el=document.getElementById('kf-'+key); p[key]=el?parseInt(el.value)||0:0; });
   INKASO_DENOM.forEach(function(v){ var el=document.getElementById('kf-inkaso_'+v); p['inkaso_'+v]=el?parseInt(el.value)||0:0; });
 
-  /* store_name се праща САМО при нов запис. При PATCH колоната се пропуска и
-     PostgREST я оставя непроменена — иначе отваряне на чужд отчет от История
-     (ЦО отваря върнат отчет на Дупница) и натискане на „Запази" присвоява
-     записа на обекта на редактиращия. Случаят е възпроизведен и записът е
-     изтрит; поправката е тук, защото това е единственото място, което знае
-     дали е POST или PATCH. */
+  /* Запис САМО през kasa-api (етап 3а-1, 09.12.2026) — без резервен път през
+     /rest/v1. store_name не се праща изобщо: при нов отчет обектът е на
+     потребителя (users.store_name), при редакция — на ЗАПИСАНИЯ ред (иначе
+     отваряне на чужд отчет от История и „Запази" би го присвоило на обекта на
+     редактиращия — случаят с Дупница). Решава сървърът. */
   var LOCK='pos-save', BTN='k-btn-pos-save';
   /* Вторият клик пада ТУК и не стига до мрежата. Ключалката се взима СЛЕД
      валидацията на касиера — иначе празното поле би я заключило завинаги. */
   if(!kasaLock(LOCK,BTN))return;
   var stop=function(msg){ kasaUnlock(LOCK,BTN); if(msg)toast(msg,'#dc2626'); };
+  var editId=kasaEditId;
 
-  var send=function(){
-    var req;
-    if(kasaEditId){
-      req=sbPatch('kasa_reports','id=eq.'+kasaEditId,p);
-    }else{
-      p.store_name=currentUser.store_name;
-      req=sbPost('kasa_reports',p);
-    }
-    req.then(function(res){
+  /* Проверката за повторен ПОС е на сървъра (решение 1 от 02.12.2026) и само
+     за НОВ отчет — редакцията минава направо, иначе поправката на върнат би
+     се спъвала в самата себе си:
+       · има върнат отчет за ПОС-а → 409 returned_exists — ЗАБРАНА (върнатият
+         си има свой път, „✏️ Редактирай", Добрич 15.09.2026);
+       · същият касиер (име без значение от главни/малки и интервали) → 409
+         same_cashier — ВЪПРОС, не забрана: две смени на един касиер са
+         възможни; „Да" → същата заявка с force:true.
+     Грешка → червен toast, формата остава попълнена (data-dirty-track стои). */
+  var send=function(force){
+    var params={mode:editId?'update':'insert',fields:p};
+    if(editId) params.id=editId;
+    if(force) params.force=true;
+    kasaApi('report_save',params).then(function(){
       kasaUnlock(LOCK,BTN);
-      if(!res.ok){toast('Грешка при запис','#dc2626');return;}
       kasaSetDate(p.date); /* гарантира, че Главна каса/Равнение показват СЪЩАТА дата, за която е отчетът */
       toast('💾 Черновата е запазена!');
       kasaEditId=null;kasaView='pos';loadKasa();
+    },function(e){
+      var reason=e&&e.reason;
+      if(reason==='returned_exists'){ stop('Има върнат отчет за ПОС '+p.pos_number+' — поправи него (✏️ Редактирай)'); return; }
+      if(reason==='same_cashier'&&!force){
+        if(!confirm('Вече има отчет на '+p.cashier_name+' за ПОС '+p.pos_number+
+            ' на тази дата.\n\nНов отчет (втора смяна) или грешка?')){ stop(null); return; }
+        send(true);
+        return;
+      }
+      stop('ПОС отчетът НЕ е запазен: '+((e&&e.message)||'няма отговор'));
     });
   };
-
-  /* РЕДАКЦИЯТА минава направо. Проверките долу са само за НОВ запис — иначе
-     поправката на върнат отчет би се спъвала в самата себе си. */
-  if(kasaEditId){send();return;}
-
-  /* Проверката чете ОТ БАЗАТА, не от kasaReports: масивът изостава между
-     табовете (kasaTab('glavna') подменя само среза за активната дата) и точно
-     на него се крепеше илюзията, че такъв отчет няма.
-     Отказът да се запише заради мрежов проблем е по-лош от дубликат. */
-  /* kasa-api: денят идва цял — ПОС-ът се отсява тук. Провал на kasa-api →
-     toast и записът минава (проверката се пропуска, както досега). */
-  kasaDayGet('kasa_reports',currentUser.store_name,p.date,function(rs){
-    return rs.filter(function(x){return String(x.pos_number)===String(p.pos_number);});
-  }).catch(function(e){if(e&&e.kasaApi)return [];throw e;}).then(function(rows){
-    rows=Array.isArray(rows)?rows:[];
-    /* Върнатият отчет си има свой път — „✏️ Редактирай". Нов ред на негово
-       място оставя върнатия да виси в „Непоправени от по-рано" завинаги
-       (Добрич 15.09.2026). Това е ЕДИНСТВЕНАТА забрана тук. */
-    var ret=rows.filter(function(x){return x.status==='returned';});
-    if(ret.length){
-      stop('Има върнат отчет за ПОС '+p.pos_number+' — поправи него (✏️ Редактирай)');
-      return;
-    }
-    /* Същият касиер на същия ПОС за същия ден — ВЪПРОС, не забрана: две смени
-       на един касиер са възможни. Сравнението е нормализирано, защото името се
-       пише на ръка и „Мария Иванова" ≠ „мария иванова " само за машината. */
-    var norm=function(x){return String(x||'').trim().toLowerCase();};
-    var same=rows.filter(function(x){return norm(x.cashier_name)===norm(p.cashier_name);});
-    if(same.length&&!confirm('Вече има отчет на '+p.cashier_name+' за ПОС '+p.pos_number+
-        ' на тази дата.\n\nНов отчет (втора смяна) или грешка?')){
-      stop(null);
-      return;
-    }
-    send();
-  });
+  send(false);
 }
 
 function editKasaReport(id){
@@ -803,19 +783,22 @@ function confirmKasaReport(id){
   if(!confirm('Потвърди отчета? След потвърждението не може да се редактира.'))return;
   var LOCK='pos-confirm:'+id, BTN='k-btn-pos-confirm-'+id;
   if(!kasaLock(LOCK,BTN))return;
-  var by=currentUser.display_name||currentUser.email;
-  var at=new Date().toISOString();
-  sbPatch('kasa_reports','id=eq.'+id,{
-    status:'confirmed',
-    confirmed_at:at,
-    confirmed_by:by
-  }).then(function(res){
+  /* Само през kasa-api (3а-1): кой и кога — от сървъра; той проверява и
+     статуса (само чернова) и празния отчет. Затварянето на върнатия ден
+     (W3, kasaCloseReturnedDay) остава тук до 3а-2 — с обекта, датата и
+     подписа от отговора, тоест от реда в базата. */
+  kasaApi('report_confirm',{id:id}).then(function(d){
     kasaUnlock(LOCK,BTN);
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+    d=d||{};
     toast('✅ Отчетът е потвърден и заключен!');
-    kasaCloseReturnedDay(rep?rep.store_name:currentUser.store_name,
-                         rep?rep.date:kasaActiveDate(), by, at,
+    kasaCloseReturnedDay(d.store||(rep?rep.store_name:currentUser.store_name),
+                         d.date||(rep?rep.date:kasaActiveDate()),
+                         d.confirmed_by||currentUser.display_name||currentUser.email,
+                         d.confirmed_at||new Date().toISOString(),
                          function(){loadKasa();});
+  },function(e){
+    kasaUnlock(LOCK,BTN);
+    toast('Отчетът НЕ е потвърден: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
@@ -1493,10 +1476,17 @@ function _doPrintKasaReport(todayStr,reps,gl,g,docs){
 /* ─── РАЗКЛЮЧВАНЕ (admin / accounting) ─────────────────────── */
 function unlockKasaReport(id){
   if(!confirm('Разключи отчета за редакция? Статусът ще се върне на Чернова.'))return;
-  sbPatch('kasa_reports','id=eq.'+id,{status:'draft',confirmed_at:null,confirmed_by:null}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  /* Само през kasa-api (3а-1); ролите (admin, accounting) проверява сървърът.
+     Ключалката — двоен клик дава една заявка. */
+  var LOCK='pos-unlock:'+id;
+  if(!kasaLock(LOCK,null))return;
+  kasaApi('report_unlock',{id:id}).then(function(){
+    kasaUnlock(LOCK,null);
     toast('🔓 Отчетът е разключен — може да се редактира');
     loadKasa();
+  },function(e){
+    kasaUnlock(LOCK,null);
+    toast('Отчетът НЕ е разключен: '+((e&&e.message)||'няма отговор'),'#dc2626');
   });
 }
 
