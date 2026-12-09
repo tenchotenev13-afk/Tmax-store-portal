@@ -845,7 +845,7 @@ function grExportSummary(){
    „ЧЕРНОВА“ и жълт ред. Данните — grafik-api report_people (одитът е там). ЕГН — след т.5. */
 function grCanPeopleReport(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz'); }
 var GR_PEOPLE_ABS = [['Б', 'Б'], ['О', 'О'], ['Н', 'НО'], ['К', 'К'], ['М', 'Майч'], ['Д', 'Д'], ['А', 'А'], ['С', 'С']];
-var GR_PEOPLE_HEAD = ['№', 'Дружество', 'Обект', 'Три имена', 'ЕГН', 'Длъжност по договор', 'Часове по договор', 'Статус на месеца', 'Норма (ч.)', 'Отработени (ч.)', 'Вътрешни (ч.)', 'Разлика (норма минус отсъствията)']
+var GR_PEOPLE_HEAD = ['№', 'Дружество', 'Обект', 'Три имена', 'ЕГН', 'Длъжност по договор', 'Часове по договор', 'Статус на месеца', 'Норма (ч.)', 'Отработени (ч.)', 'Вътрешни (ч.)', 'Вътрешна цел (ч.)', 'Разлика (норма минус отсъствията)']
   .concat([].concat.apply([], GR_PEOPLE_ABS.map(function(a){ return [a[1] + ' дни', a[1] + ' ч.']; })))
   .concat(['К — в кой обект', 'Работа на празник (дни)', 'Работа на празник (ч.)', 'Бележка']);
 /* data — отговорът на report_people; връща { rows: [[...клетки]], draft: [булеви], counts }. Без DOM — тестваемо. */
@@ -864,7 +864,7 @@ function grPeopleModel(data, ym){
       snapRows = calc.rows.map(function(x){
         return { staff_id: x.staff.id, full_name: x.staff.full_name, short_name: x.staff.short_name, contract_title: x.staff.contract_title || '',
           hours_per_day: +x.staff.hours_per_day || 8, codes: x.codes, official: x.official, target: x.target, diff: x.diff, norm: x.norm, internal: x.internal,
-          official_store: x.staff.official_store || null };
+          int_hours: x.intHours, int_target: x.intTarget, official_store: x.staff.official_store || null };
       });
     }
     var pr = GrafikEngine.presence(setup, ym, snapRows, changes, 0), M = pr.month;
@@ -887,7 +887,10 @@ function grPeopleModel(data, ym){
       var note = empty ? 'няма ред в графика / празен ред' : (typeof sr.diff === 'number' && sr.diff !== 0 ? grOffHrs(sr.official, +sr.holiday_hours || 0) + ' вместо ' + grHrsTxt(sr.target) + ' ч. — извън нормата' : '');
       out.push({ sort: [company[off] || '', off, r.name], draft: draft,
         cells: [0, company[off] || '', off, r.name, (egnOf && egnOf[sr.staff_id]) || '', r.title, hpd, draft ? 'ЧЕРНОВА' + (st.status ? '' : ' (не е започнат)') : stTxt,
-          typeof sr.norm === 'number' ? sr.norm : '', grNum(r.hours), typeof sr.internal === 'number' ? grNum(sr.internal) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
+          typeof sr.norm === 'number' ? sr.norm : '', grNum(r.hours),
+          // „Вътрешни“ = колона „Часове“ в мрежата (intHours — с часовете от „Смени“), до нея вътрешната цел (09.12.2026).
+          // Подаден преди 09.12 — снимката е без int_hours / int_target → празно, не старото internal (то е по кодовете).
+          typeof sr.int_hours === 'number' ? grNum(sr.int_hours) : '', typeof sr.int_target === 'number' ? grNum(sr.int_target) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
           .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), r.holDays, grNum(r.holHours), note]) });   // т.3 В: работата на празник — от присъствената (отделно, над нормата)
     });
   });
@@ -1065,7 +1068,7 @@ function grExportPeople(){
           r.getCell(GR_PEOPLE_HEAD.indexOf('ЕГН') + 1).numFmt = '@';   // текст — водещата нула остава
         });
       });
-      var W = [5, 26, 16, 28, 12, 20, 8, 13, 8, 10, 9, 12].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 30]);
+      var W = [5, 26, 16, 28, 12, 20, 8, 13, 8, 10, 9, 9, 12].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 30]);
       W.forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
       ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 4 }];
       ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' };
@@ -2419,7 +2422,9 @@ function grSnapshot(){
         hours_per_day: +x.staff.hours_per_day || 8, codes: x.codes.slice(0, M.days), official: x.official, target: x.target, diff: x.diff, norm: x.norm,
         internal: x.internal, man_days: x.manDays, notes: x.notes, warnings: x.warnings.length,
         // т.3 В: официалните часове (official) — само обикновените дни; работата на празник — отделно; вътрешната цел.
-        holiday_hours: x.holidayHours, holiday_days: x.holidayDays, norm_internal: x.normInternal };
+        holiday_hours: x.holidayHours, holiday_days: x.holidayDays, norm_internal: x.normInternal,
+        // 09.12.2026: вътрешните часове на мрежата („Часове“) и вътрешната цел — за „📤 Месечен отчет по хора“.
+        int_hours: x.intHours, int_target: x.intTarget };
     }),
     totals: { man_days: grCalc.totals.manDays, man_hours: grCalc.totals.manHours, off_norm: grCalc.totals.offNorm, o: grCalc.totals.o, b: grCalc.totals.b, n: grCalc.totals.n },
     work_days: M.workDays, norm: M.norm, engine: 'grafik-engine.js 1г'

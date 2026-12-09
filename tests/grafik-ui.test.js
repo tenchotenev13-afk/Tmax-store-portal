@@ -2810,7 +2810,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       { store: 'Кърджали', company: 'Дружество А', status: 'approved', filed: true, setup,
         snapshot: { rows: [
           { staff_id: 'st-1', full_name: 'Иван Иванов Иванов', contract_title: 'продавач', hours_per_day: 8, codes: wkAll, norm: 160, official: 184, target: 160, diff: 24, internal: 184 },
-          { staff_id: 'st-2', full_name: 'Мария Петрова Стоянова', contract_title: 'касиер', hours_per_day: 8, codes: wkReg, norm: 160, official: 160, target: 160, diff: 0, internal: 160, official_store: 'Шумен' },
+          { staff_id: 'st-2', full_name: 'Мария Петрова Стоянова', contract_title: 'касиер', hours_per_day: 8, codes: wkReg, norm: 160, official: 160, target: 160, diff: 0, internal: 160, int_hours: 176.5, int_target: 184, official_store: 'Шумен' },
         ] },
         changes: [{ staff_id: 'st-1', day: 2, actual: 'Б', trip_store: null }, { staff_id: 'st-1', day: 3, actual: 'К', trip_store: 'Шумен' }] },
       { store: 'Шумен', company: 'Дружество Б', status: 'draft', filed: false, setup,
@@ -2852,11 +2852,17 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const iv = row('Иван Иванов Иванов');
     ok('Иван (одобрен): статус, норма 160, Б 1 ден / 8 ч., К 1 ден в „Шумен“', iv[H('Статус на месеца')] === 'Одобрен' && iv[H('Норма (ч.)')] === 160 && iv[H('Б дни')] === 1 && iv[H('Б ч.')] === 8 && iv[H('К дни')] === 1 && iv[H('К — в кой обект')] === 'Шумен', JSON.stringify(iv));
     ok('Иван: работа на празник — 3 дни (24, 25, 28.12), 24 ч.; бележка „извън нормата“', iv[H('Работа на празник (дни)')] === 3 && iv[H('Работа на празник (ч.)')] === 24 && /извън нормата/.test(iv[H('Бележка')]), JSON.stringify([iv[H('Работа на празник (дни)')], iv[H('Работа на празник (ч.)')], iv[H('Бележка')]]));
-    ok('Иван: вътрешни 184, отработени — от присъствената (график + „Промени“)', iv[H('Вътрешни (ч.)')] === 184 && typeof iv[H('Отработени (ч.)')] === 'number' && iv[H('Отработени (ч.)')] > 0, JSON.stringify([iv[H('Отработени (ч.)')], iv[H('Вътрешни (ч.)')]]));
+    ok('Иван (стара снимка без int_hours): „Вътрешни“ и „Вътрешна цел“ — празно, не internal 184; отработени — от присъствената', !iv[H('Вътрешни (ч.)')] && iv[H('Вътрешни (ч.)')] !== 0 && !iv[H('Вътрешна цел (ч.)')] && iv[H('Вътрешна цел (ч.)')] !== 0 && typeof iv[H('Отработени (ч.)')] === 'number' && iv[H('Отработени (ч.)')] > 0, JSON.stringify([iv[H('Отработени (ч.)')], iv[H('Вътрешни (ч.)')], iv[H('Вътрешна цел (ч.)')]]));
+    ok('„Вътрешна цел (ч.)“ — веднага след „Вътрешни (ч.)“', H('Вътрешна цел (ч.)') === H('Вътрешни (ч.)') + 1);
     const mr = row('Мария Петрова Стоянова');
+    ok('Мария (нова снимка): „Вътрешни“ = int_hours 176,5, цел = int_target 184 (не internal 160)', mr[H('Вътрешни (ч.)')] === 176.5 && mr[H('Вътрешна цел (ч.)')] === 184, JSON.stringify([mr[H('Вътрешни (ч.)')], mr[H('Вътрешна цел (ч.)')]]));
     ok('Мария (официално в Шумен): 160 отработени, без празник, без бележка', mr[H('Отработени (ч.)')] === 160 && mr[H('Работа на празник (дни)')] === 0 && !mr[H('Бележка')], JSON.stringify(mr));
     const gv = row('Георги Николов Илиев'), pv = row('Петя Георгиева Колева');
     ok('черновата: статус „ЧЕРНОВА“; Георги — от буквите (160 ч.)', gv[H('Статус на месеца')] === 'ЧЕРНОВА' && gv[H('Отработени (ч.)')] === 160, JSON.stringify(gv));
+    {
+      const st8 = DATA.stores[1].staff[1], calc = t.w.GrafikEngine.computeMonth(setup, '2026-12', [{ staff: st8, letters: DATA.stores[1].rows[0].letters, locked: {} }], null).rows[0];
+      ok('черновата: Георги „Вътрешни“ / „Вътрешна цел“ = intHours / intTarget на двигателя (колона „Часове“ в мрежата)', typeof calc.intHours === 'number' && gv[H('Вътрешни (ч.)')] === calc.intHours && gv[H('Вътрешна цел (ч.)')] === calc.intTarget,JSON.stringify([gv[H('Вътрешни (ч.)')], gv[H('Вътрешна цел (ч.)')], calc.intHours, calc.intTarget, calc.internal]));
+    }
     ok('черновата: Петя (майчинство целия месец) — Майч 31 дни, 0 отработени', pv[H('Майч дни')] === 31 && pv[H('Отработени (ч.)')] === 0, JSON.stringify(pv));
     const fillOf = name => { for (let i = 4; i <= ws.rowCount; i++) if (ws.getRow(i).getCell(H('Три имена') + 1).value === name) return (ws.getRow(i).getCell(1).fill || {}).fgColor; return null; };
     ok('черновата — жълт ред; подаденият — без запълване', (fillOf('Георги Николов Илиев') || {}).argb === 'FFFEF3C7' && !fillOf('Иван Иванов Иванов'), JSON.stringify([fillOf('Георги Николов Илиев'), fillOf('Иван Иванов Иванов')]));
