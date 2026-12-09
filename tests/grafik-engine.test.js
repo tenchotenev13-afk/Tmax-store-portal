@@ -415,7 +415,7 @@ var slL = E.computeRow(P11, M11, { hours_per_day: 8 }, sl, { 8: 'Д6/2' });
 check('заключен код на ЛД/неделя → кодът е заключеният, предупреждението остава (буквата е грешна)', slL.codes[7] === 'Д6/2' && slL.warnings.some(function (x) { return x.type === 'sunday_ld'; }));
 // Прагът за „Вътр.“: нормата без дните Б / НО (вътрешните часове ги броят 0, а О — по договора).
 var inN = E.computeRow(P11, M11, { hours_per_day: 8 }, L30({ 2: 'Б', 3: 'НО', 4: 'О', 7: 'Б' }), {});
-check('internalNorm = 168 − 8 × (Б + НО в периода на работа) = 168 − 24 = 144 (О не намалява)', inN.internalNorm === 144, inN.internalNorm);
+check('internalNorm = 168 − 8 × (Б + НО в делник от периода на работа) = 168 − 16 = 152 (О не намалява; Б в събота 7.11 — също не, 09.12.2026)', inN.internalNorm === 152, inN.internalNorm);
 check('internalNorm при назначен 16.11 — само дните на работа: 88 − 8 × 1 (Б на 17.11) = 80',
   E.computeRow(P11, M11, { hours_per_day: 8, hired_on: '2026-11-16' }, L30({ 10: 'Б', 17: 'Б' }), {}).internalNorm === 80);
 
@@ -932,6 +932,49 @@ check('В: без нито едно О в месеца — нищо (и без �
   // Само П в делниците (празниците празни) — без попълване, числата като досега.
   var rReg = E.computeRow(PA, Md, S8, wkd(Md, 'П'), {});
   check('12г: само П в делниците — без попълване (празниците остават работни, вътрешно 0 с изравняване)', Object.keys(rReg.intFill).length === 0 && rReg.intTarget === 184 && rReg.intDiff === 0, JSON.stringify([rReg.intFill, rReg.intTarget, rReg.intDiff]));
+})();
+/* ── 12д. Отсъствие в почивен ден (09.12.2026, решение на Тенчо): Б / НО / О в събота / неделя или в официален
+   празник НЕ намалява нормата; законовата — само в обикновен делник, вътрешната — в делник (вкл. делничен празник).
+   Майч е извън нормата изобщо; Д / А / С (само в присъствената) не я намаляват никъде. Преди: Б всеки ден → цел −56. */
+(function () {
+  var Md = E.monthInfo('2026-12', []), S8 = { hours_per_day: 8 };
+  var wkd = function (ltr) { var a = []; for (var i = 0; i < Md.days; i++) a.push(Md.dow[i] <= 5 && !Md.holiday[i] ? ltr : ''); return a; };
+  var all = new Array(31).fill('Б'), rA = E.computeRow(PA, Md, S8, all, {});
+  check('12д: Б всеки ден (вкл. събота / неделя и празниците) — цел 0, разлика 0; вътрешно 0; „Вътр.“ праг 0', rA.target === 0 && rA.diff === 0 && rA.intTarget === 0 && rA.intDiff === 0 && rA.internalNorm === 0,
+    JSON.stringify([rA.target, rA.diff, rA.intTarget, rA.intDiff, rA.internalNorm]));
+  var allN = new Array(31).fill('НО'), rAN = E.computeRow(PA, Md, S8, allN, {});
+  var allO = new Array(31).fill('О'), rAO = E.computeRow(PA, Md, S8, allO, {});
+  check('12д: НО / О всеки ден — също 0 / 0', rAN.target === 0 && rAN.diff === 0 && rAN.intDiff === 0 && rAO.target === 0 && rAO.diff === 0 && rAO.intDiff === 0,
+    JSON.stringify([rAN.target, rAN.diff, rAN.intDiff, rAO.target, rAO.diff, rAO.intDiff]));
+  // П във всички обикновени делници + О в събота 5.12 и в неделя 6.12 — целта остава 160 (не 144), разлика 0.
+  var Lsat = wkd('П'); Lsat[4] = 'О'; Lsat[5] = 'О';
+  var rS = E.computeRow(PA, Md, S8, Lsat, {}), rS0 = E.computeRow(PA, Md, S8, wkd('П'), {});
+  check('12д: О в събота и неделя — законовата цел 160 (не 144), разлика 0; вътрешната — като без тях', rS.target === 160 && rS.diff === 0 && rS.intTarget === rS0.intTarget && rS.intDiff === rS0.intDiff && rS.internalNorm === rS0.internalNorm,
+    JSON.stringify([rS.target, rS.diff, rS.intTarget, rS0.intTarget]));
+  // Б в събота 26.12 (празник в почивен ден) — нищо не намалява.
+  var L26 = wkd('П'); L26[25] = 'Б'; var r26 = E.computeRow(PA, Md, S8, L26, {});
+  check('12д: Б на 26.12 (празник в събота) — нито законовата, нито вътрешната цел не падат', r26.target === 160 && r26.intTarget === rS0.intTarget && r26.internalNorm === rS0.internalNorm, JSON.stringify([r26.target, r26.intTarget, r26.internalNorm]));
+  // Б в делничен празник 24.12 — законовата 160 (празникът не е в нея), вътрешната — −8, „Вътр.“ праг — −8.
+  var L24 = wkd('П'); L24[23] = 'Б'; var r24 = E.computeRow(PA, Md, S8, L24, {});
+  check('12д: Б на 24.12 (делничен празник) — законова 160, вътрешна 184 − 8 = 176, праг 176', r24.target === 160 && r24.intTarget === 176 && r24.internalNorm === 176, JSON.stringify([r24.target, r24.intTarget, r24.internalNorm]));
+  // Б в обикновен делник — както досега: и двете цели −8.
+  var L1 = wkd('П'); L1[0] = 'Б'; var r1 = E.computeRow(PA, Md, S8, L1, {});
+  check('12д: Б на 1.12 (обикновен делник) — законова 152, вътрешна 176 (както досега)', r1.target === 152 && r1.intTarget === 176 && r1.internalNorm === 176, JSON.stringify([r1.target, r1.intTarget, r1.internalNorm]));
+  // Присъствената: същото правило. Снимка — П в делниците (без празниците), О в събота 5.12.
+  var cP = rS0.codes.slice(), cO = cP.slice(); cO[4] = 'О';
+  var sr = function (codes) { return [{ staff_id: 'q', hours_per_day: 8, codes: codes, norm: 160, norm_internal: 184 }]; };
+  var p0 = E.presence(SA, '2026-12', sr(cP), []).rows[0], pS = E.presence(SA, '2026-12', sr(cO), []).rows[0];
+  check('12д: присъствената — О в събота не мести нито законовата, нито вътрешната разлика', pS.realDiff === p0.realDiff && pS.intDiff === p0.intDiff && pS['О'] === 1,
+    JSON.stringify([p0.realDiff, pS.realDiff, p0.intDiff, pS.intDiff]));
+  var pB = E.presence(SA, '2026-12', sr(cP), [{ staff_id: 'q', day: 6, actual: 'Б' }, { staff_id: 'q', day: 26, actual: 'Б' }]).rows[0];
+  check('12д: присъствената — Б по промяна в неделя 6.12 и на 26.12 (събота) — разликите не мърдат', pB.realDiff === p0.realDiff && pB.intDiff === p0.intDiff, JSON.stringify([pB.realDiff, pB.intDiff]));
+  var pW = E.presence(SA, '2026-12', sr(cP), [{ staff_id: 'q', day: 1, actual: 'Б' }]).rows[0];
+  var lost = p0.hours - pW.hours;
+  check('12д: присъствената — Б по промяна в делник 1.12: нормата −8 (и двете), часовете — минус смяната на деня', lost > 0 && pW.realDiff === p0.realDiff - lost + 8 && pW.intDiff === p0.intDiff - lost + 8, JSON.stringify([lost, pW.realDiff, pW.intDiff]));
+  var pH = E.presence(SA, '2026-12', sr(cP), [{ staff_id: 'q', day: 24, actual: 'О' }]).rows[0];
+  check('12д: присъствената — О на 24.12 (делничен празник): законово без промяна, вътрешно +8 (по-ниска цел)', pH.realDiff === p0.realDiff && pH.intDiff === p0.intDiff + 8, JSON.stringify([p0.realDiff, pH.realDiff, p0.intDiff, pH.intDiff]));
+  var pD = E.presence(SA, '2026-12', sr(cP), [{ staff_id: 'q', day: 5, actual: 'Д' }, { staff_id: 'q', day: 2, actual: 'А' }]).rows[0];
+  check('12д: присъствената — Д в събота / А в делник не намаляват нормата (А маха 8 ч. работа)', pD.realDiff === p0.realDiff - 8 && pD['Д'] === 1 && pD['А'] === 1, JSON.stringify([pD.realDiff, p0.realDiff]));
 })();
 console.log('\n' + ok + ' успешни, ' + fail + ' неуспешни');
 process.exit(fail ? 1 : 0);
