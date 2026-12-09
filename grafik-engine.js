@@ -250,9 +250,12 @@
 
   // Точна комбинация с най-малко сменени дни; при равенство — най-ранните дати.
   // Делтите са в половин часове (цели числа). Връща [[ден, нов код], …] или null.
-  E.balance = function (P, codes, dws, locked, need) {
+  // upTo (т.3 В2, 09.12.2026): обхват need … upTo — първата постижима сума, като се тръгне от need към upTo.
+  // Без upTo — точно need (както досега; еталонът v70).
+  E.balance = function (P, codes, dws, locked, need, upTo) {
     var unit = Math.round(need * 2);
     if (Math.abs(need * 2 - unit) > 1e-9) return null;
+    var uEnd = typeof upTo === 'number' ? Math.round(upTo * 2) : unit, uStep = uEnd >= unit ? 1 : -1;
     if (unit === 0) return [];
     var n = codes.length, opts = [];
     for (var i = 0; i < n; i++) {
@@ -260,7 +263,7 @@
     }
     var INF = 1e9, OFF = 0, maxAbs = 0;
     opts.forEach(function (o) { var m = 0; o.forEach(function (x) { m = Math.max(m, Math.abs(x[0])); }); maxAbs += m; });
-    if (Math.abs(unit) > maxAbs) return null;
+    if ((unit * uEnd <= 0 ? 0 : Math.min(Math.abs(unit), Math.abs(uEnd))) > maxAbs) return null;
     OFF = maxAbs;
     var W = 2 * maxAbs + 1;
     // best[i][s] — най-малко смени в дните i..n-1, за да се събере s.
@@ -277,7 +280,9 @@
         best[i][s] = v;
       }
     }
-    if (unit + OFF < 0 || unit + OFF >= W || best[0][unit + OFF] >= INF) return null;
+    var reach = function (u) { return u + OFF >= 0 && u + OFF < W && best[0][u + OFF] < INF; };
+    while (!reach(unit) && unit !== uEnd) unit += uStep;
+    if (!reach(unit)) return null;
     // Отпред назад: смени деня, щом това пази минимума — така сменените дни са възможно най-ранните.
     var out = [], rem = unit;
     for (i = 0; i < n; i++) {
@@ -364,24 +369,31 @@
     }
     // Законовата цел — обикновените работни дни (без празниците); отсъствието на празник не я намалява.
     var target = any ? wd * hpd - hpd * absIn : 0;
-    // Т.3 В: часовете на празник са „работа на празник“ — отделно, над нормата; изравняването ги не пипа
-    // (празничните дни са заключени за balance) и сравнението с нормата е само за обикновените дни.
+    // Т.3 В2 (решение на Тенчо 09.12.2026, временно до ТРЗ): законовата норма се покрива от ВСИЧКИ официални
+    // часове, вкл. на празник; обикновените дни — не над нормата. Тоест на нормата е, когато
+    // норма − празнични ч. ≤ обикновени ≤ норма. Часовете на празник се водят отделно („+N пр.“) за плащане;
+    // изравняването ги не пипа (празничните дни са заключени за balance). Изравняването цели пак нормата за
+    // обикновените дни (кодовете на всички, които я стигат, са както при В) и слиза към „норма − празнични“
+    // само ако нормата не се стига — първата постижима сума отгоре надолу. Месец без празници → лентата е точно
+    // нормата (еталонът v70 не мърда).
     var holLock = {}, k0;
     for (k0 in locked) if (Object.prototype.hasOwnProperty.call(locked, k0)) holLock[k0] = locked[k0];
     for (i = 0; i < M.days; i++) if (M.holiday[i]) holLock[i + 1] = codes[i] || '·';
+    var holHours = 0, holDays = 0;
+    for (i = 0; i < M.days; i++) if (M.holiday[i] && codes[i] && E.codeHours(P, codes[i]) > 0) { holHours += E.codeHours(P, codes[i]); holDays++; }
+    var lowT = target - holHours;
     var regH = function () { var t = 0; for (var j = 0; j < M.days; j++) if (!M.holiday[j]) t += E.codeHours(P, codes[j]); return t; };
+    var out2 = function (h) { return h > target + 1e-9 ? h - target : h < lowT - 1e-9 ? h - lowT : 0; };
     var off = regH();
     var before = codes.slice(), changed = [], reachable = true;
     if (Math.abs(off - target) > 1e-9 && hpd >= 8) {
-      var sol = E.balance(P, codes, M.dow, holLock, target - off);
+      var sol = E.balance(P, codes, M.dow, holLock, target - off, lowT - off);
       if (sol) {
         sol.forEach(function (x) { changed.push({ day: x[0], from: codes[x[0] - 1], to: x[1] }); codes[x[0] - 1] = x[1]; });
         off = regH();
       } else reachable = false;
-    } else if (Math.abs(off - target) > 1e-9) reachable = false;    // договор под 8 ч. — само проверка
-    var holHours = 0, holDays = 0;
-    for (i = 0; i < M.days; i++) if (M.holiday[i] && codes[i] && E.codeHours(P, codes[i]) > 0) { holHours += E.codeHours(P, codes[i]); holDays++; }
-    var diff = Math.round((off - target) * 2) / 2;
+    } else if (out2(off) !== 0) reachable = false;                   // договор под 8 ч. — само проверка
+    var diff = Math.round(out2(off) * 2) / 2;                      // над: обикновените − нормата; под: всички − нормата
     // Вътрешната цел (работният график): всички делници × договора; прагът за „Вътр.“ — без дните Б / НО.
     var internalNorm = wdAll * hpd - hpd * unpaidIn;
     // Вътрешно — работният график, сякаш празниците са обикновени дни: на празник кодът по договора (не А1 / А2 / А3),
@@ -456,13 +468,15 @@
   };
   E.normHint = function (P, M, staff, letters, locked, mate, mode) {
     var ik = mode === 'internal' ? 'intDiff' : 'diff';               // т.3 В: в работния изглед — вътрешната цел
+    // т.3 (09.12.2026): вътрешната цел е МИНИМУМ — на или над нея е наред; законовата — точно (лентата В2 е в diff)
+    var okD = function (r) { return ik === 'intDiff' ? r.intDiff >= 0 : r.diff === 0; };
     locked = locked || {};
     if (E.pairPart(staff) === 2) return null;                       // т.5: вторият следва първия — 💡 е там
     var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8;
     var base = [];
     for (var i = 0; i < M.days; i++) base.push((letters && letters[i]) || '');
     var pair = E.pairPart(staff) === 1 && mate ? mate : null;      // т.5: и вторият договор трябва да стигне нормата
-    var both = function (arr) { return E.computeRow(P, M, staff, arr, locked)[ik] === 0 && (!pair || E.computeRow(P, M, pair, E.pairLetters(arr), {})[ik] === 0); };
+    var both = function (arr) { return okD(E.computeRow(P, M, staff, arr, locked)) && (!pair || okD(E.computeRow(P, M, pair, E.pairLetters(arr), {}))); };
     if (both(base)) return null;
     locked = E.withMaternity(M, staff, locked);                     // т.3: дните на майчинство не са свободни
     var lo = staff && staff.hired_on && staff.hired_on > M.start ? staff.hired_on : M.start;
@@ -519,9 +533,9 @@
     var r = E.computeRow(P, M, staff, base, locked || {});
     var inner = mode === 'internal';                                // т.3 В: вътрешната цел, без изравняване
     var dif = inner ? r.intDiff : r.diff, tg = inner ? r.intTarget : r.target;
-    if (dif === 0) return null;
-    // законово — само обикновените дни (празничните са „работа на празник“, отделно); вътрешно — всички
-    var normDays = Math.round(tg / hpd), days = inner ? r.manDays : r.manDays - r.holidayDays, dir = null, need = 0;
+    if (dif === 0 || (inner && dif > 0)) return null;               // вътрешната цел е минимум (09.12.2026)
+    // законово (В2): над нормата — обикновените дни; под нея — всички, вкл. на празник; вътрешно — всички
+    var normDays = Math.round(tg / hpd), days = inner || dif < 0 ? r.manDays : r.manDays - r.holidayDays, dir = null, need = 0;
     if ((inner || !r.reachable) && dif > 0 && days > normDays) { dir = 'remove'; need = days - normDays; }
     else if ((inner || !r.reachable) && dif < 0 && days < normDays) { dir = 'add'; need = normDays - days; }
     var used = E.WORK_LETTERS.concat(Object.keys(P.extraWork || {}).sort()).filter(function (Y) { return base.indexOf(Y) >= 0; });
@@ -857,7 +871,9 @@
         if ((c.v === 'О' || c.v === 'Б' || c.v === 'Н') && M.dow[j] <= 5) { absWd++; if (!M.holiday[j]) absReg++; }
       });
       r.holHours = hh; r.holDays = hd;
-      r.realDiff = upTo ? null : r.days ? Math.round(((r.hours - hh) - (norm - hpd * absReg)) * 2) / 2 : 0;
+      // В2 (09.12.2026): нормата се покрива от всички часове, вкл. на празник; обикновените — не над нея.
+      var normR = norm - hpd * absReg, regR = r.hours - hh;
+      r.realDiff = upTo ? null : r.days ? Math.round((regR > normR ? regR - normR : r.hours < normR ? r.hours - normR : 0) * 2) / 2 : 0;
       // Вътрешно (сигналите в „Днес“ / „Промени“): всички часове срещу вътрешната цел; стара снимка без нея — законовата.
       var normI = typeof sr.norm_internal === 'number' ? sr.norm_internal : null;
       r.intDiff = upTo ? null : !r.days ? 0 : normI === null ? r.realDiff : Math.round((r.hours - (normI - hpd * absWd)) * 2) / 2;
