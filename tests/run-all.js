@@ -660,7 +660,8 @@ const TESTS = [
   'admin-notify-groups-keep.test.js',
   'portal-version-refresh.test.js',
   'portal-version-dirty-forms.test.js',
-  'spravochnici-s1.test.js'
+  'spravochnici-s1.test.js',
+  'spravochnici-s2.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

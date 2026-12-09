@@ -1,4 +1,5 @@
 Отворено: 09.12 · Кой чака: Тенчо · Сесия: spravochnici-s1
+Затворено: 09.12 · Как: сесия spravochnici-s2 — решение А: submitRefEntry праща question_1..10, празните като null; ref_entry_save пази null; tests/spravochnici-s2.test.js §5 (от 5 на 3 → question_4..10 = null) и handler.test.ts
 
 Намерено при С1, НЕ е поправено (правилата са пренесени 1:1):
 редакцията на гаранционен запис (`submitRefEntry`, reference.js) праща

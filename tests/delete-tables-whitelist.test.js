@@ -52,9 +52,11 @@ const DELETE_ALLOWED = [
   // order_restrictions, warranty_brands, warranty_entries, warranty_subcategories —
   // махнати 09.12.2026 (справочници, С1): триенето минава през spravochnici-api;
   // правата в базата се отнемат в етап 3д (след 2 работни дни без anon запис).
+  // product_catalog — махнат 09.12.2026 (справочници, С2): триенето минава през
+  // spravochnici-api (catalog_item_delete); правата — в етап 3д.
   'loading_list_products', 'loading_lists', 'picking_batches',
   'picking_pallet_items', 'picking_pallets', 'picking_shipments',
-  'product_catalog', 'recurring_task_periods', 'recurring_task_skips',
+  'recurring_task_periods', 'recurring_task_skips',
   'recurring_task_versions', 'recurring_tasks',
   // revaluation_units — от 23.11.2026 (Преоценка етап 2): намалено qty трие
   // най-големите номера на реда (rvUnitsSyncNow); grant delete в
@@ -143,8 +145,9 @@ ok('DELETE_ALLOWED без повторения', new Set(DELETE_ALLOWED).size ==
    − notification_matrix, notification_overrides, notification_schedules,
      report_recipients (27.11.2026, notify-tables-lock-schema.sql)
    − order_restrictions, warranty_brands, warranty_entries, warranty_subcategories
-     (09.12.2026, spravochnici-api; revoke — в етап 3д). */
-ok('37 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“ − 4 справочника)', DELETE_ALLOWED.length === 37, 'реално: ' + DELETE_ALLOWED.length);
+     (09.12.2026, spravochnici-api; revoke — в етап 3д)
+   − product_catalog (09.12.2026, С2, spravochnici-api; revoke — в етап 3д). */
+ok('36 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“ − 5 справочника)', DELETE_ALLOWED.length === 36, 'реално: ' + DELETE_ALLOWED.length);
 
 /* Таблици, отнети по-късно с ОТДЕЛНА миграция — revoke delete трябва да е там. */
 const REVOKED_LATER = { kasa_storno: 'kasa-etap2-schema.sql', kasa_storno_items: 'kasa-etap2-schema.sql' };

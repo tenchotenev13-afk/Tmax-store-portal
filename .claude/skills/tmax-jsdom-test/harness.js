@@ -335,6 +335,27 @@ function boot(opts) {
       return reply(st, custom.body === undefined ? { ok: st < 400 } : custom.body);
     }
     const a = String((b && b.action) || '');
+    /* Каталогът (С2, 09.12.2026): product_catalog по sap_code — като някогашния
+       upsert / DELETE; цените — calls.post с table 'rpc/catalog_set_sale_prices'.
+       Отговорите носят числата, които admin.js чете (written / updated). */
+    if (/^catalog_/.test(a)) {
+      const rows = a === 'catalog_item_save' ? [b.fields || {}] : (b.rows || []);
+      if (a === 'catalog_item_delete') {
+        const du = (w.SB_URL || '') + '/rest/v1/product_catalog?via=spravochnici-api&sap_code=eq.' + encodeURIComponent(String(b.sap_code));
+        const df = failureFor('DELETE', du);
+        calls.del.push(du);
+        if (df) { calls.notOk.push({ method: 'DELETE', url: du, status: df.status }); return reply(df.status, Object.assign({ ok: false }, df.body || { message: 'boom' })); }
+        return reply(200, { ok: true, count: 1 });
+      }
+      const ctable = a === 'catalog_prices_batch' ? 'rpc/catalog_set_sale_prices' : 'product_catalog';
+      const cu = (w.SB_URL || '') + '/rest/v1/' + ctable + '?via=spravochnici-api';
+      const cf = failureFor('POST', cu);
+      calls.post.push({ url: cu, table: ctable, body: rows, via: 'spravochnici-api', action: a });
+      if (cf) { calls.notOk.push({ method: 'POST', url: cu, status: cf.status }); return reply(cf.status, Object.assign({ ok: false }, cf.body || { message: 'boom' })); }
+      if (a === 'catalog_prices_batch') return reply(200, { ok: true, updated: rows.length, unknown: [] });
+      if (a === 'catalog_upsert_batch') return reply(200, { ok: true, written: rows.length, failed: 0, split: false });
+      return reply(200, { ok: true, count: 1 });
+    }
     const pre = a.replace(/_(save|toggle|delete|deactivate|extend)$/, '');
     const table = pre === 'ref_name' ? (b.kind === 'brand' ? 'warranty_brands' : 'warranty_subcategories') : (SPR_TABLE[pre] || pre);
     const hasId = b && b.id !== undefined && b.id !== null && b.id !== '';

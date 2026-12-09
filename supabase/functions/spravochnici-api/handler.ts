@@ -2,6 +2,10 @@
 // Справочниците (етап С1, сесия spravochnici-s1, 09.12.2026) — единственият
 // път за ЗАПИС в 7 таблици: order_restrictions, bulletin_promotions и петте
 // warranty_* (templates, brands, subcategories, entries, service_locations).
+// Етап С2 (сесия spravochnici-s2, 09.12.2026) — и в product_catalog: артикул
+// (catalog_item_save / _delete), импорт на порции (catalog_upsert_batch) и
+// цените VKP2 (catalog_prices_batch → rpc catalog_set_sale_prices със
+// service ключа; EXECUTE за anon се отнема в отделна миграция).
 // Проектът: claude/spravochnici-razliki-dizajn.md (т.4, решения 1–11 от 09.12).
 // Четенето остава с публичния ключ (решение 2) — тук няма list.
 //
@@ -14,9 +18,23 @@
 //   restriction_*           — admin (admin.js: картата е само за notifIsAdmin)
 //   promo_*                 — admin, accounting (bulletin.js canEdit)
 //   ref_*                   — admin, accounting (reference.js canEditRef)
-// audit_log — само при триене (решение 6): restriction_delete,
+//   catalog_*               — admin (картата „Каталог“ е само за admin;
+//                             цените — vkpCanUpload, също admin)
+// audit_log — при триене и импорт (решение 6): restriction_delete,
 // promo_deactivate („✕ Изтрий“ на промоцията — меко триене), ref_name_delete,
-// ref_entry_delete.
+// ref_entry_delete, catalog_item_delete; импортът (артикули и цени) — ЕДИН
+// ред на импорт, записан при ПЪРВАТА порция (part = 1) с import_id и обявения
+// брой редове / порции. Избрано „в началото“, не „в края“: краят зависи от
+// това браузърът да стигне до последната порция (затворен таб, изтекла сесия
+// → импорт без одит), а началото се записва винаги, щом нещо е пипнато.
+// Резултатът по порции е в отговорите и в конзолата на браузъра, не в одита.
+//
+// Импорт на порции (catalog_upsert_batch): до CAT_BATCH реда, upsert по
+// sap_code (merge-duplicates — само подадените колони). Statement timeout
+// (57014; service_role минава през authenticator → 8 s) → порцията се праща
+// още веднъж на две половини — както браузърът до С2; падне ли и половинка,
+// нейните редове са „failed“. Отговор: written / failed; failed > 0 → 500
+// partial (никога мълчалив успех). Друга грешка от базата → цялата порция 400.
 //
 // Правила, пренесени 1:1 от браузъра (там остават и като първа проверка):
 //   • забрана: поне един обект; начало и край задължителни; край ≥ начало;
@@ -51,10 +69,16 @@ export interface Repo {
   update(table: string, id: string | number, patch: Row): Promise<number | WriteFail>;
   remove(table: string, id: string | number): Promise<number | WriteFail>;
   audit(e: AuditEntry): Promise<void>;
+  // product_catalog (ключ sap_code, не id).
+  catalogGet(sap: string): Promise<Row | null>;
+  catalogDelete(sap: string): Promise<number | WriteFail>;
+  // Една INSERT … ON CONFLICT (sap_code) DO UPDATE за всички редове.
+  catalogUpsert(rows: Row[]): Promise<true | "timeout" | WriteFail>;
+  catalogPrices(rows: Row[], uploadedAt: string): Promise<{ updated: number; unknown: string[] } | "timeout" | WriteFail>;
 }
 
 export class HttpError extends Error {
-  constructor(public status: number, public reason: string, message: string) { super(message); }
+  constructor(public status: number, public reason: string, message: string, public extra?: Row) { super(message); }
 }
 
 // ── Константи ─────────────────────────────────────────────────────────────
@@ -68,6 +92,8 @@ export const ACTION_ROLES: Record<string, string[]> = {
   ref_name_save: ["admin", "accounting"], ref_name_delete: ["admin", "accounting"],
   ref_entry_save: ["admin", "accounting"], ref_entry_delete: ["admin", "accounting"],
   ref_locations_save: ["admin", "accounting"], ref_template_save: ["admin", "accounting"],
+  catalog_item_save: ["admin"], catalog_item_delete: ["admin"],
+  catalog_upsert_batch: ["admin"], catalog_prices_batch: ["admin"],
 };
 export const ACTIONS = Object.keys(ACTION_ROLES);
 // Ключовете на тялото за всяко действие (освен action и session) — бял списък.
@@ -77,6 +103,9 @@ export const BODY_KEYS: Record<string, string[]> = {
   ref_name_save: ["kind", "id", "name"], ref_name_delete: ["kind", "id"],
   ref_entry_save: ["id", "brand_id", "subcategory_ids", "fields"], ref_entry_delete: ["id"],
   ref_locations_save: ["brand_id", "rows"], ref_template_save: ["id", "fields"],
+  catalog_item_save: ["fields"], catalog_item_delete: ["sap_code"],
+  catalog_upsert_batch: ["rows", "import_id", "part", "parts", "total"],
+  catalog_prices_batch: ["rows", "uploaded_at", "import_id", "part", "parts", "total"],
 };
 export const RESTR_FIELDS = ["restricted_stores", "start_date", "end_date", "note"];
 export const PROMO_FIELDS = ["title", "description", "department", "start_date", "end_date"];
@@ -91,6 +120,12 @@ export const ENTRY_FIELDS = [
 ];
 export const LOC_FIELDS = ["store_name", "service_name", "phone", "email", "contact_person"];
 export const TPL_FIELDS = ["label", "sectors"];
+export const CAT_ITEM_FIELDS = ["sap_code", "product_name", "default_unit"];
+export const CAT_IMPORT_FIELDS = ["sap_code", "product_name", "default_unit", "category", "ean_code"];
+export const CAT_PRICE_FIELDS = ["sap_code", "price", "unit", "valid_from"];
+export const CAT_BATCH = 500;             // = BATCH / VKP_BATCH в admin.js
+export const MAX_CODE = 64;               // sap_code / ean_code / мярка
+export const MAX_PARTS = 1000;            // 108 хил. реда / 500 = 216
 // Копие от reference.js (REF_STORES, REF_SECTORS) — синхрон в tests/spravochnici-s1.test.js.
 export const REF_STORES = ["Враца", "Габрово", "Гоце Делчев", "Добрич", "Дупница", "Карлово", "Козлодуй",
   "Кърджали", "Монтана", "Петрич", "Пирдоп", "Раднево", "Севлиево", "Силистра", "Сливен",
@@ -283,7 +318,9 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const brand = needBigId(b.brand_id, "brand_id");
       const f = pick(b.fields, ENTRY_FIELDS);
       const data: Row = {};
-      for (const k of Object.keys(f)) data[k] = text(f[k], k);
+      // null остава null (браузърът праща празните question_K като null, за да
+      // се изчистят махнатите въпроси при редакция — С2, 09.12.2026).
+      for (const k of Object.keys(f)) data[k] = f[k] === null ? null : text(f[k], k);
       const ids = b.subcategory_ids;
       if (!Array.isArray(ids) || !ids.length || ids.length > MAX_SUBCATS) throw bad("Избери марка и поне 1 под-категория");
       const subs = ids.map((x) => needBigId(x, "subcategory_ids"));
@@ -376,8 +413,115 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       if (!r) notFound();
       return { count: r };
     }
+
+    // ── Каталог (S4–S7, етап С2) ──
+    case "catalog_item_save": {
+      const f = pick(b.fields, CAT_ITEM_FIELDS);
+      const sap = code(f.sap_code, "sap_code");
+      const nm = text(f.product_name, "product_name").trim();
+      if (!sap || !nm) throw bad("Попълни SAP код и наименование");
+      const row: Row = { sap_code: sap, product_name: nm, default_unit: short(f.default_unit, "default_unit") || null,
+        updated_at: new Date(nowMs).toISOString() };
+      const r = await repo.catalogUpsert([row]);
+      if (r === "timeout") throw new HttpError(503, "timeout", "Базата не отговори навреме — опитай пак.");
+      if (r !== true) failOf(r, "");
+      return { count: 1 };
+    }
+    case "catalog_item_delete": {
+      const sap = code(b.sap_code, "sap_code");
+      if (!sap) throw bad("Невалиден SAP код.");
+      const cur = await repo.catalogGet(sap);
+      if (!cur) notFound();
+      const r = await repo.catalogDelete(sap);
+      if (typeof r !== "number") failOf(r, "");
+      if (!r) notFound();
+      await audit("spr_catalog_delete", { sap_code: sap, product_name: cur.product_name });
+      return { count: r };
+    }
+    case "catalog_upsert_batch": {
+      const meta = importMeta(b);
+      const at = new Date(nowMs).toISOString();
+      const rows = batchRows(b.rows, CAT_IMPORT_FIELDS).map((x) => {
+        const sap = code(x.sap_code, "sap_code");
+        const nm = text(x.product_name, "product_name").trim();
+        if (!sap || !nm) throw bad("Ред без SAP код или наименование.");
+        return { sap_code: sap, product_name: nm, default_unit: short(x.default_unit, "default_unit") || null,
+          category: text(x.category, "category").trim() || null, ean_code: short(x.ean_code, "ean_code") || null, updated_at: at };
+      });
+      noDupCodes(rows);
+      if (meta.part === 1) await audit("spr_catalog_import", { import_id: meta.import_id, total: meta.total, parts: meta.parts });
+      const res = await upsertSplit(repo, rows);
+      if (res.failed) {
+        throw new HttpError(500, "partial", "Незаписани " + res.failed + " от " + rows.length + " реда в порцията (statement timeout и при двете половини).",
+          { written: res.written, failed: res.failed, split: res.split });
+      }
+      return { written: res.written, failed: 0, split: res.split };
+    }
+    case "catalog_prices_batch": {
+      const meta = importMeta(b);
+      if (typeof b.uploaded_at !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(b.uploaded_at) || isNaN(Date.parse(b.uploaded_at))) throw bad("Невалидно поле: uploaded_at.");
+      const rows = batchRows(b.rows, CAT_PRICE_FIELDS).map((x) => {
+        const sap = code(x.sap_code, "sap_code");
+        if (!sap) throw bad("Ред без SAP код.");
+        if (typeof x.price !== "number" || !isFinite(x.price)) throw bad("Невалидна цена: " + sap + ".");
+        return { sap_code: sap, price: x.price, unit: short(x.unit, "unit") || null,
+          valid_from: x.valid_from === null || x.valid_from === undefined ? null : needDate(x.valid_from, "Невалидна дата: " + sap + ".") };
+      });
+      if (meta.part === 1) await audit("spr_catalog_prices_import", { import_id: meta.import_id, total: meta.total, parts: meta.parts, uploaded_at: b.uploaded_at });
+      const r = await repo.catalogPrices(rows, b.uploaded_at);
+      if (r === "timeout") throw new HttpError(503, "timeout", "Базата не отговори навреме (statement timeout) — порцията не е записана.");
+      if (typeof r === "string") failOf(r, "");
+      return { updated: r.updated, unknown: r.unknown };
+    }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");
+}
+
+// ── Каталог: помощни ──────────────────────────────────────────────────────
+function code(v: unknown, name: string): string {
+  if (typeof v === "number" && Number.isSafeInteger(v)) v = String(v);
+  return short(v, name);
+}
+function short(v: unknown, name: string): string {
+  const s = text(v, name).trim();
+  if (s.length > MAX_CODE) throw bad("Твърде дълго поле: " + name + ".");
+  return s;
+}
+function batchRows(v: unknown, allowed: string[]): Row[] {
+  if (!Array.isArray(v) || !v.length) throw bad("Порцията е празна.");
+  if (v.length > CAT_BATCH) throw bad("Порцията е над " + CAT_BATCH + " реда.");
+  return v.map((x) => pick(x, allowed));
+}
+function noDupCodes(rows: Row[]) {
+  // Postgres: „ON CONFLICT DO UPDATE command cannot affect row a second time“ —
+  // браузърът ги чисти (пази последното срещане); тук само отказ.
+  const s = new Set(rows.map((r) => r.sap_code));
+  if (s.size !== rows.length) throw bad("SAP код се повтаря в порцията.");
+}
+function importMeta(b: Row): { import_id: string; part: number; parts: number; total: number } {
+  const import_id = needUuid(b.import_id);
+  const part = needBigId(b.part, "part");
+  const parts = needBigId(b.parts, "parts");
+  const total = needBigId(b.total, "total");
+  if (part > parts || parts > MAX_PARTS) throw bad("Невалиден номер на порция.");
+  return { import_id, part, parts, total };
+}
+// 57014 → две половини, всяка веднъж (както batchUpsertCatalog до С2).
+export async function upsertSplit(repo: Repo, rows: Row[]): Promise<{ written: number; failed: number; split: boolean }> {
+  const r = await repo.catalogUpsert(rows);
+  if (r === true) return { written: rows.length, failed: 0, split: false };
+  if (r !== "timeout") failOf(r, "SAP код се повтаря в порцията.");
+  console.warn("spravochnici-api catalog_upsert_batch: 57014 при " + rows.length + " реда — две половини");
+  const half = Math.ceil(rows.length / 2);
+  let written = 0, failed = 0;
+  for (const part of [rows.slice(0, half), rows.slice(half)]) {
+    if (!part.length) continue;
+    const p = await repo.catalogUpsert(part);
+    // Половинката е след запис на първата — всяка грешка тук е „failed“, не
+    // изключение, за да не се загуби броят на вече записаните.
+    if (p === true) written += part.length; else failed += part.length;
+  }
+  return { written, failed, split: true };
 }
 
 function kindTable(k: unknown): string {
@@ -421,7 +565,7 @@ export async function handleSpravochnici(req: Request, getRepo: () => Repo, nowM
     console.log(JSON.stringify({ spravochnici_api: String(body.action), role: u.role }));
     return json(Object.assign({ ok: true }, data), 200);
   } catch (e) {
-    if (e instanceof HttpError) return json({ ok: false, reason: e.reason, message: e.message }, e.status);
+    if (e instanceof HttpError) return json(Object.assign({ ok: false, reason: e.reason, message: e.message }, e.extra || {}), e.status);
     console.error("spravochnici-api error:", e);
     return json({ ok: false, reason: "internal", message: "Вътрешна грешка." }, 500);
   }

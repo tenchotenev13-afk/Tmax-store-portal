@@ -806,12 +806,11 @@ function submitCatalogItem(){
   var name=document.getElementById('ci-name').value.trim();
   var unit=document.getElementById('ci-unit').value;
   if(!sap||!name){toast('Попълни SAP код и наименование','#dc2626');return;}
-  fetch(API+'/product_catalog',{
-    method:'POST',
-    headers:Object.assign({},H,{'Prefer':'resolution=merge-duplicates,return=minimal'}),
-    body:JSON.stringify([{sap_code:sap,product_name:name,default_unit:unit,updated_at:new Date().toISOString()}])
-  }).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+  /* С2 (09.12.2026): през spravochnici-api — upsert по sap_code, updated_at от
+     сървъра; двоен клик → втората заявка не тръгва (spravochniciApi). */
+  spravochniciApi('catalog_item_save',{fields:{sap_code:sap,product_name:name,default_unit:unit}}).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка при запис',res),'#dc2626');return;}
     toast('✅ Запазено!');
     var ov=document.getElementById('catalog-item-ov'); if(ov)ov.remove();
     loadCatalogAdmin();
@@ -819,8 +818,9 @@ function submitCatalogItem(){
 }
 function deleteCatalogItem(sap){
   if(!confirm('Изтрий артикул '+sap+' от каталога?'))return;
-  sbDelete('product_catalog','sap_code=eq.'+encodeURIComponent(sap)).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  spravochniciApi('catalog_item_delete',{sap_code:sap}).then(function(res){   /* С2: + audit_log на сървъра */
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка',res),'#dc2626');return;}
     toast('✅ Изтрито!');
     searchCatalog();
     loadCatalogAdmin();
@@ -903,10 +903,13 @@ function openCatalogImportModal(){
     '</div></div>';
   document.body.insertAdjacentHTML('beforeend',html);
 }
+var catalogImportBusy=false;   /* двоен клик на „Започни импорт“ → един импорт */
 function startCatalogImport(){
+  if(catalogImportBusy)return;
   var fileInp=document.getElementById('catalog-file-inp');
   var file=fileInp.files[0];
   if(!file){toast('Избери файл','#dc2626');return;}
+  catalogImportBusy=true;
   var progEl=document.getElementById('catalog-import-progress');
   progEl.textContent='⏳ Четене на файла...';
   var reader=new FileReader();
@@ -918,8 +921,7 @@ function startCatalogImport(){
         product_name:(r[CATALOG_COL_MAP.name]||'').trim(),
         default_unit:normalizeCatalogUnit(r[CATALOG_COL_MAP.unit]),
         category:(r[CATALOG_COL_MAP.category]||'').trim()||null,
-        ean_code:(r[CATALOG_COL_MAP.ean]||'').trim()||null,
-        updated_at:new Date().toISOString()
+        ean_code:(r[CATALOG_COL_MAP.ean]||'').trim()||null
       };
     }).filter(function(x){return x.sap_code && x.product_name;});
     /* Де-дупликация по SAP код - ако файлът съдържа един и същ SAP код повече
@@ -942,54 +944,61 @@ function startCatalogImport(){
     if(!mapped.length){
       var foundHeaders=rows._detectedHeaders?rows._detectedHeaders.join(' | '):'(няма редове)';
       progEl.innerHTML='<span style="color:#dc2626;">Не бяха разпознати редове. Очаквани колони: "Материал"/"Описание на Материал".<br>Намерени в твоя файл: <b>'+esc(foundHeaders)+'</b></span>';
+      catalogImportBusy=false;
       return;
     }
     if(dupCount>0) progEl.textContent='ℹ️ Открити '+dupCount+' дублирани SAP кода (пазено последното срещане). ';
     progEl.textContent+='⏳ Качване на 0 / '+mapped.length+'...';
     batchUpsertCatalog(mapped,function(done,total,errCount){
       progEl.textContent='⏳ Качване на '+done+' / '+total+(errCount?' ('+errCount+' партиди с грешка)':'')+'...';
-    },function(errorCount,firstError,failedRows){
+    },function(errorCount,firstError,failedRows,failedParts){
+      catalogImportBusy=false;
       if(errorCount>0){
-        progEl.innerHTML='<span style="color:#dc2626;">⚠️ '+failedRows+' от '+mapped.length+' реда не са записани — пусни импорта пак; повторното пускане само обновява. Провери конзолата (F12) за детайли.<br>Първа грешка: '+esc(String(firstError).slice(0,200))+'</span>';
+        progEl.innerHTML='<span id="catalog-import-error" style="color:#dc2626;">⚠️ '+failedRows+' от '+mapped.length+' реда не са записани (порция '+esc((failedParts||[]).join(', '))+') — пусни импорта пак; повторното пускане само обновява. Провери конзолата (F12) за детайли.<br>Първа грешка: '+esc(String(firstError).slice(0,200))+'</span>';
         toast('⚠️ Импортът приключи с грешки - виж детайли','#dc2626');
       } else {
-        progEl.innerHTML='<span style="color:#16a34a;">✅ Готово! Обработени '+mapped.length+' артикула.</span>';
+        progEl.innerHTML='<span id="catalog-import-done" style="color:#16a34a;">✅ Готово! Обработени '+mapped.length+' артикула.</span>';
         toast('✅ Каталогът е обновен!');
       }
       loadCatalogAdmin();
     });
   };
+  reader.onerror=function(){catalogImportBusy=false;progEl.textContent='';toast('Файлът не може да се прочете','#dc2626');};
   reader.readAsText(file,'UTF-8');
 }
-/* Порция, паднала със statement timeout (57014 — anon е с 3s) или мрежова
-   грешка, се праща още веднъж на две половини; едва ако и половинка падне,
-   се брои грешка (23.11.2026, сесия catalog-import-retry). Друга HTTP грешка
-   (напр. 409) — без повторен опит. onDone(errorCount, firstError, failedRows):
-   failedRows = брой реално НЕзаписани редове. */
+/* С2 (09.12.2026, сесия spravochnici-s2): порциите по 500 минават през
+   spravochnici-api (catalog_upsert_batch) — сървърът проверява admin, белия
+   списък на колоните и сам дели порцията на две половини при statement
+   timeout (57014; service_role е с 8 s, anon беше с 3 s). Отговорът казва
+   колко са минали: 500 partial → written / failed от сървъра; друг отказ
+   (400 / 403 / 401) → цялата порция е незаписана. Мрежов срив или 502–504 /
+   546 (едж функцията не отговори) → същата порция още ВЕДНЪЖ (upsert-ът е
+   повторяем), после — грешка. import_id е един за целия импорт; одитът е на
+   сървъра при порция 1. onDone(errorCount, firstError, failedRows,
+   failedParts): failedRows = брой реално НЕзаписани редове, failedParts —
+   номерата на порциите с грешка (от 1). */
+var CATALOG_BATCH=500;
 function batchUpsertCatalog(rows,onProgress,onDone){
-  var BATCH=500;
+  var BATCH=CATALOG_BATCH;
   var i=0;
   var errorCount=0;
   var failedRows=0;
   var firstError=null;
-  function send(batch,cb){
-    fetch(API+'/product_catalog',{
-      method:'POST',
-      headers:Object.assign({},H,{'Prefer':'resolution=merge-duplicates,return=minimal'}),
-      body:JSON.stringify(batch)
-    }).then(function(res){
-      if(res.ok){cb(null,false);return;}
-      return res.text().then(function(errText){
-        var code='';
-        try{code=String((JSON.parse(errText)||{}).code||'');}catch(e){}
-        cb(errText||('HTTP '+res.status),code==='57014');
-      });
-    }).catch(function(err){cb(String(err),true);});
-  }
-  function fail(from,count,err){
-    console.error('Каталог upsert ГРЕШКА (редове '+from+'-'+(from+count)+'):',err);
-    if(!firstError)firstError=err;
-    failedRows+=count;
+  var failedParts=[];
+  var importId=uuid4();
+  var parts=Math.ceil(rows.length/BATCH);
+  function send(batch,part,cb,tryNo){
+    spravochniciApi('catalog_upsert_batch',{rows:batch,import_id:importId,part:part,parts:parts,total:rows.length}).then(function(res){
+      if(res.ok){cb(null,0);return;}
+      var d=res.data||{};
+      var gw=!res.status||res.status===502||res.status===503||res.status===504||res.status===546;
+      if(gw&&d.reason!=='partial'&&(tryNo||1)<2){
+        console.warn('Каталог: порция '+part+' — '+(res.status||'мрежов срив')+', нов опит');
+        send(batch,part,cb,2);return;
+      }
+      var failed=d.reason==='partial'&&typeof d.failed==='number'?d.failed:batch.length;
+      cb((res.status||'мрежа')+': '+(d.message||'грешка'),failed);
+    });
   }
   function advance(){
     i+=BATCH;
@@ -997,24 +1006,16 @@ function batchUpsertCatalog(rows,onProgress,onDone){
     next();
   }
   function next(){
-    if(i>=rows.length){onDone(errorCount,firstError,failedRows);return;}
-    var start=i;
+    if(i>=rows.length){onDone(errorCount,firstError,failedRows,failedParts);return;}
+    var start=i, part=Math.floor(start/BATCH)+1;
     var batch=rows.slice(start,start+BATCH);
-    send(batch,function(err,retry){
-      if(!err){advance();return;}
-      if(!retry){errorCount++;fail(start,batch.length,err);advance();return;}
-      console.warn('Каталог upsert: порцията (редове '+start+'-'+(start+batch.length)+') падна, нов опит на две половини:',err);
-      var half=Math.ceil(batch.length/2);
-      var a=batch.slice(0,half), b=batch.slice(half);
-      send(a,function(errA){
-        if(errA)fail(start,a.length,errA);
-        if(!b.length){if(errA)errorCount++;advance();return;}
-        send(b,function(errB){
-          if(errB)fail(start+half,b.length,errB);
-          if(errA||errB)errorCount++;
-          advance();
-        });
-      });
+    send(batch,part,function(err,failed){
+      if(err){
+        errorCount++; failedRows+=failed; failedParts.push(part);
+        if(!firstError)firstError='порция '+part+' — '+err;
+        console.error('Каталог: порция '+part+' (редове '+start+'-'+(start+batch.length)+'), незаписани '+failed+':',err);
+      }
+      advance();
     });
   }
   next();
@@ -1033,6 +1034,8 @@ function batchUpsertCatalog(rows,onProgress,onDone){
    · цена = Сума / Ценова единица;
    · запис през rpc/catalog_set_sale_prices — САМО UPDATE на ценовите колони
      на съществуващ sap_code; непознат материал НЕ се създава, брои се;
+     от С2 (09.12.2026) функцията се вика САМО от spravochnici-api
+     (catalog_prices_batch, admin, service ключ) — не от браузъра;
    · порции по VKP_BATCH, последователно, с прогрес; паднала порция се праща
      пак — до VKP_TRIES опита общо, с пауза VKP_RETRY_MS (04.12.2026, сесия
      vkp2-porcii-timeout: statement timeout 3s на anon); едва тогава → червено
@@ -1143,17 +1146,17 @@ function vkpFail(msg){
   if(prog) prog.innerHTML = '<span id="vkp-error" style="color:#dc2626;font-weight:600;">⚠ ' + esc(msg) + ' — нищо не е записано.</span>';
   toast(msg + ' — нищо не е записано', '#dc2626');
 }
-/* Една порция → { ok, updated, unknown[] } | { ok:false, error } */
-function vkpPostBatch(rows, at){
-  var url = API + '/rpc/catalog_set_sale_prices';
-  return fetch(url, { method: 'POST', headers: Object.assign({}, H, { 'Prefer': 'return=representation' }),
-    body: JSON.stringify({ p_rows: rows, p_uploaded_at: at }) }).then(function(r){
-    return r.text().then(function(t){
-      var d = null; try { d = t ? JSON.parse(t) : null; } catch(e){}
-      if(!r.ok || !d || typeof d.updated !== 'number') return { ok: false, error: (d && (d.message || d.hint)) || ('HTTP ' + r.status) };
-      return { ok: true, updated: d.updated, unknown: Array.isArray(d.unknown) ? d.unknown : [] };
-    });
-  }).catch(function(e){ return { ok: false, error: String((e && e.message) || e) }; });
+/* Една порция → { ok, updated, unknown[] } | { ok:false, error }.
+   meta = { import_id, part, parts, total } — за одита (сървърът го пише при part 1). */
+function vkpPostBatch(rows, at, meta){
+  meta = meta || {};
+  return spravochniciApi('catalog_prices_batch', { rows: rows, uploaded_at: at, import_id: meta.import_id,
+    part: meta.part, parts: meta.parts, total: meta.total }).then(function(res){
+    var d = res.data || {};
+    if(res.busy) return { ok: false, error: 'заявката вече тече' };
+    if(!res.ok || typeof d.updated !== 'number') return { ok: false, error: (res.status || 'мрежа') + ': ' + (d.message || 'грешка') };
+    return { ok: true, updated: d.updated, unknown: Array.isArray(d.unknown) ? d.unknown : [] };
+  });
 }
 function vkpImportAoa(aoa, fileName, parseMs){
   if(!vkpCanUpload()){ toast('Цените качва само admin', '#dc2626'); return Promise.resolve(null); }
@@ -1166,6 +1169,7 @@ function vkpImportAoa(aoa, fileName, parseMs){
     parseMs: (parseMs || 0) + (Date.now() - t0), writeMs: 0 };
   var prog = document.getElementById('vkp-progress');
   var at = new Date().toISOString(), i = 0, tw = Date.now();
+  var meta = { import_id: uuid4(), parts: Math.ceil(p.rows.length / VKP_BATCH), total: p.rows.length };
   vkpBusy = true;
   var btn = document.getElementById('vkp-btn'); if(btn) btn.disabled = true;
   function paint(tryNo){
@@ -1175,7 +1179,7 @@ function vkpImportAoa(aoa, fileName, parseMs){
   }
   function attempt(batch, tryNo){
     paint(tryNo);
-    return vkpPostBatch(batch, at).then(function(res){
+    return vkpPostBatch(batch, at, { import_id: meta.import_id, part: Math.floor(i / VKP_BATCH) + 1, parts: meta.parts, total: meta.total }).then(function(res){
       if(res.ok || tryNo >= VKP_TRIES) return res;
       console.warn('VKP2: порция ' + i + '–' + (i + batch.length) + ', опит ' + tryNo + ' падна: ' + res.error);
       return new Promise(function(ok){ setTimeout(ok, VKP_RETRY_MS); }).then(function(){ return attempt(batch, tryNo + 1); });
@@ -1192,7 +1196,7 @@ function vkpImportAoa(aoa, fileName, parseMs){
         res.unknown.forEach(function(c){ if(rep.unknownSample.length < 10) rep.unknownSample.push(c); });
       } else {
         rep.failedBatches++; rep.failedRows += batch.length;
-        if(!rep.firstError) rep.firstError = res.error;
+        if(!rep.firstError) rep.firstError = 'порция ' + (Math.floor(i / VKP_BATCH) + 1) + ' — ' + res.error;
         console.error('VKP2: порция ' + i + '–' + (i + batch.length) + ' не е записана: ' + res.error);
       }
       i += VKP_BATCH;

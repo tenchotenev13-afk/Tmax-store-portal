@@ -30,3 +30,11 @@
   махане на `portal_insert/update/delete`) — след 2 работни дни с 0 anon
   записа към тях в `edge_logs` (Mozilla) от push-а на С1 (`42b81aea`,
   09.12 18:20 UTC). Следва С2 (каталог).
+- **С2 — направено (09.12, сесия spravochnici-s2):** `product_catalog`
+  (S4–S7) само през `spravochnici-api` (`catalog_item_save` / `_delete`,
+  `catalog_upsert_batch`, `catalog_prices_batch`); миграцията за EXECUTE на
+  `catalog_set_sale_prices` — `catalog-prices-execute-schema.sql`, прилага се
+  след push-а и `portal_version` (лог `claude/log/2026-12-09-spravochnici-s2.md`,
+  на живо — `claude/open/09-12-spravochnici-s2-live.md`). **3д за
+  product_catalog** — след 2 работни дни с 0 anon записа към него в
+  `edge_logs` от push-а на С2. Следва Р1 (Разлики).

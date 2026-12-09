@@ -8,7 +8,9 @@
         (от / до) — да; бъдещ / изтекъл → не (брои се „без валидна цена днес“);
      3. цена = Сума / Ценова единица (≠ 1); дати като Excel дати, вкл. 31.12.9999,
         и като текст;
-     4. запис само през rpc/catalog_set_sale_prices, по порции; непознат
+     4. запис само през spravochnici-api (catalog_prices_batch; от С2,
+        09.12.2026 — функцията вика rpc/catalog_set_sale_prices със service
+        ключа), по порции; пряко rpc от браузъра → 0; непознат
         материал → пропуснат и броен (НЕ се създава); нито един POST/PATCH към
         product_catalog;
      5. липсваща колона → грешка, нула заявки;
@@ -39,6 +41,12 @@
      M3 паднала порция (след 3 опита) се брои за записана  → пада
      M4 VKP_BATCH остава 2000                               → пада
      M5 без „повторен опит N/3“ в прогреса                  → пада
+
+   09.12.2026, сесия spravochnici-s2 — записът е през spravochnici-api
+   (catalog_prices_batch: rows, uploaded_at, import_id, part/parts/total);
+   пряко rpc/catalog_set_sale_prices от браузъра се брои (db.direct) и трябва
+   да е 0. Съзнателно сменено очакване в т.3: текстът на грешката в отчета
+   вече започва с „порция N — <статус>: “.
    Не се хваща: самата пауза от 1500 мс (в теста е 0; проверява се само
    стойността на VKP_RETRY_MS) — дали setTimeout наистина чака, не е заковано.
    Пускане:  node tests/sap-prices-vkp2.test.js .
@@ -104,16 +112,17 @@ function install(h, db) {
       return Promise.resolve({ ok: status < 300, status, headers: { get: k => (hdr || {})[String(k).toLowerCase()] || null },
         json: () => t ? Promise.resolve(JSON.parse(t)) : Promise.reject(new SyntaxError('empty')), text: () => Promise.resolve(t) });
     };
-    if (/\/rpc\/catalog_set_sale_prices/.test(u)) {
+    if (/\/rpc\/catalog_set_sale_prices/.test(u)) { db.direct++; return resp(401, { message: 'permission denied for function catalog_set_sale_prices' }); }
+    if (/\/functions\/v1\/spravochnici-api/.test(u) && body && body.action === 'catalog_prices_batch') {
       db.rpc++;
       const pe = h.doc.getElementById('vkp-progress');
       db.progAt.push(pe ? pe.textContent : '');
-      const rows = body.p_rows || [];
+      const rows = body.rows || [];
       db.sizes.push(rows.length);
       if (db.failCalls.indexOf(db.rpc) >= 0) return resp(500, { message: 'порция падна (заявка ' + db.rpc + ')' });
       const known = rows.filter(r => CATALOG.indexOf(r.sap_code) >= 0);
       known.forEach(r => { db.prices[r.sap_code] = r; db.writes[r.sap_code] = (db.writes[r.sap_code] || 0) + 1; });
-      return resp(200, { updated: known.length, unknown: rows.filter(r => CATALOG.indexOf(r.sap_code) < 0).map(r => r.sap_code) });
+      return resp(200, { ok: true, updated: known.length, unknown: rows.filter(r => CATALOG.indexOf(r.sap_code) < 0).map(r => r.sap_code) });
     }
     if (/\/product_catalog/.test(u)) {
       if (m === 'HEAD') return resp(200, null, { 'content-range': /sale_price_uploaded_at=eq/.test(q) ? '0-0/' + Object.keys(db.prices).length : '0-0/107213' });
@@ -129,7 +138,7 @@ function env(user, o) {
   const h = boot({ modules: ['admin.js'], user, data: {} });
   h.w.eval(XLSX_SRC);
   h.w.today = () => TODAY;
-  const db = { log: [], rpc: 0, prices: {}, writes: {}, sizes: [], progAt: [], failCalls: o.failCalls || [], statAt: o.statAt || null };
+  const db = { log: [], rpc: 0, direct: 0, prices: {}, writes: {}, sizes: [], progAt: [], failCalls: o.failCalls || [], statAt: o.statAt || null };
   install(h, db);
   if (o.batch) h.w.VKP_BATCH = o.batch;
   h.w.VKP_RETRY_MS = 0;   /* паузата между опитите — без чакане в теста */
@@ -148,6 +157,7 @@ async function upload(h, buf, name) {
   await settle(h);
 }
 const txt = (h, id) => { const e = h.doc.getElementById(id); return e ? e.textContent : null; };
+const isPrice = x => /\/functions\/v1\/spravochnici-api/.test(x.u) && x.body && x.body.action === 'catalog_prices_batch';
 const catWrites = db => db.log.filter(x => /\/product_catalog/.test(x.u) && x.m !== 'GET' && x.m !== 'HEAD');
 
 (async function run() {
@@ -168,10 +178,12 @@ const catWrites = db => db.log.filter(x => /\/product_catalog/.test(x.u) && x.m 
     ok('„Валиден от“ = днес → да', !!p['10008']);
     ok('„Валидна до“ = днес → да', !!p['10009']);
     ok('31.12.9999 като Excel дата се чете (10001 е валиден)', !!p['10001']);
-    const sent = db.log.filter(x => /rpc\/catalog_set_sale_prices/.test(x.u));
-    ok('запис само през rpc, по порции (7 реда по 3 → 3 заявки)', sent.length === 3 && sent.every(x => x.m === 'POST'), sent.length);
-    ok('всяка порция носи едно и също p_uploaded_at', new Set(sent.map(x => x.body.p_uploaded_at)).size === 1);
-    ok('редът към rpc: sap_code, price, unit, valid_from', sent[0] && Object.keys(sent[0].body.p_rows[0]).sort().join(',') === 'price,sap_code,unit,valid_from');
+    const sent = db.log.filter(isPrice);
+    ok('запис само през spravochnici-api, по порции (7 реда по 3 → 3 заявки); пряко rpc — 0', sent.length === 3 && sent.every(x => x.m === 'POST') && db.direct === 0, sent.length + ' / пряко ' + db.direct);
+    ok('всяка порция носи едно и също uploaded_at', new Set(sent.map(x => x.body.uploaded_at)).size === 1);
+    ok('редът: sap_code, price, unit, valid_from', sent[0] && Object.keys(sent[0].body.rows[0]).sort().join(',') === 'price,sap_code,unit,valid_from');
+    ok('един import_id, part 1..3, parts 3, total 7', new Set(sent.map(x => x.body.import_id)).size === 1 && sent.map(x => x.body.part).join(',') === '1,2,3' && sent.every(x => x.body.parts === 3 && x.body.total === 7),
+      JSON.stringify(sent.map(x => [x.body.part, x.body.parts, x.body.total])));
     ok('нито един POST / PATCH към product_catalog', catWrites(db).length === 0, JSON.stringify(catWrites(db).map(x => x.m)));
     ok('прочетени редове 14', txt(h, 'vkp-r-read') === 'Прочетени редове: 14', txt(h, 'vkp-r-read'));
     ok('VKP0 — 12', txt(h, 'vkp-r-vkp0') === 'VKP0: 12', txt(h, 'vkp-r-vkp0'));
@@ -211,7 +223,7 @@ const catWrites = db => db.log.filter(x => /\/product_catalog/.test(x.u) && x.m 
     ok('в отчета — грешката от последния опит (заявка 4)', /порция падна \(заявка 4\)/.test(txt(h, 'vkp-r-errors') || ''), txt(h, 'vkp-r-errors'));
     ok('червено „Незаписани 3 цени (1 порции с грешка)“', (txt(h, 'vkp-error') || '').indexOf('Незаписани 3 цени (1 порции с грешка)') >= 0, txt(h, 'vkp-error'));
     ok('НЕ „Готово“', !h.doc.getElementById('vkp-done'));
-    ok('в отчета грешките са червени и с текста', /3 незаписани \(порция падна/.test(txt(h, 'vkp-r-errors') || '') && /dc2626/.test(h.doc.getElementById('vkp-r-errors').getAttribute('style') || ''), txt(h, 'vkp-r-errors'));
+    ok('в отчета грешките са червени и с текста', /3 незаписани \(порция 2 — 500: порция падна/.test(txt(h, 'vkp-r-errors') || '') && /dc2626/.test(h.doc.getElementById('vkp-r-errors').getAttribute('style') || ''), txt(h, 'vkp-r-errors'));
     ok('обновени — само от минаналите порции (4 от познатите)', txt(h, 'vkp-r-updated') === 'Обновени цени: 4', txt(h, 'vkp-r-updated'));
     ok('червен тоаст', h.calls.toast.some(t => /частично/.test(t)));
     h.close();
@@ -227,7 +239,7 @@ const catWrites = db => db.log.filter(x => /\/product_catalog/.test(x.u) && x.m 
     ok('„✅ Готово — обновени 6 цени.“, без червено', txt(h, 'vkp-done') === '✅ Готово — обновени 6 цени.' && !h.doc.getElementById('vkp-error'), txt(h, 'vkp-done'));
     ok('0 незаписани — „Грешки: 0“', txt(h, 'vkp-r-errors') === 'Грешки: 0', txt(h, 'vkp-r-errors'));
     ok('всяка цена е записана точно веднъж', Object.keys(db.writes).length === 6 && Object.values(db.writes).every(n => n === 1), JSON.stringify(db.writes));
-    ok('опитите носят едно и също p_uploaded_at', new Set(db.log.filter(x => /rpc\/catalog_set_sale_prices/.test(x.u)).map(x => x.body.p_uploaded_at)).size === 1);
+    ok('опитите носят едно и също uploaded_at', new Set(db.log.filter(isPrice).map(x => x.body.uploaded_at)).size === 1);
     ok('без червен тоаст', !h.calls.toast.some(t => /частично/.test(t)));
     h.close();
   }

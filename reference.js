@@ -847,7 +847,9 @@ function submitRefEntry() {
     notification_method: v('re-notify'), claim_handling: v('re-claimhandling'), service_location: v('re-svcloc'),
     internal_notes: v('re-notes')
   };
-  qLines.forEach(function(q, i){ baseData['question_'+(i+1)] = q; });
+  /* Всичките 10 — празните като null, за да се изчистят махнатите въпроси при
+     редакция (от 5 на 3 → question_4/5 = null). Решение А, 09.12.2026 (С2). */
+  for (var qi = 1; qi <= 10; qi++) baseData['question_'+qi] = qLines[qi-1] || null;
 
   /* Една заявка към spravochnici-api (С1, 09.12.2026): няколко подкатегории —
      всичко или нищо (заета комбинация → нито един ред); updated_at — от сървъра. */
