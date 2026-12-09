@@ -1,0 +1,30 @@
+-- audit_log — излишните права на публичния ключ (09.12.2026, сесия audit-log-prava)
+-- Точката: claude/open/27-11-audit-log-anon.md.
+--
+-- anon и authenticated губят всичко върху audit_log освен INSERT. Браузърът
+-- само ПИШЕ (shared.js logAudit — вход / изход; stock-differences.js —
+-- diff_report_moved) със sbPost и Prefer: return=minimal, т.е. без SELECT.
+-- Едж функциите (kasa-api, grafik-api, revaluation-action, set-history-pin)
+-- пишат / четат със SUPABASE_SERVICE_ROLE_KEY; огледалото — с mirror_reader.
+--
+-- Сверено преди миграцията (09.12.2026):
+--   * RLS включен; политики anon_insert_audit_log (INSERT, to anon,
+--     with check true) и mirror_reader_select (SELECT, to mirror_reader);
+--     като anon SELECT вижда 0 реда (няма SELECT политика за anon);
+--   * relacl: anon=arwDxtm, authenticated=arwDxtm, mirror_reader=r,
+--     service_role=arwdDxtm, postgres=arwdDxtm; колонни права — няма;
+--   * edge_logs 24 ч: браузъри — само POST 201 (+ OPTIONS); Deno — POST;
+--     GET — само TemaxMirrorSync; 0 GET/PATCH от браузър;
+--   * pg_proc — 0 функции с audit_log в текста; 0 изгледа; 0 тригера;
+--   * auth-login не пише в audit_log (входа го пише браузърът след отговора).
+--
+-- Права ПРЕДИ (точно това връща rollback-ът): anon / authenticated =
+--   a r w D x t m (INSERT, SELECT, UPDATE, TRUNCATE, REFERENCES, TRIGGER,
+--   MAINTAIN). DELETE го няма от 02.11 (anon-revoke-delete-schema.sql) —
+--   в revoke-а е за пълнота, не променя нищо.
+-- Не се пипат: INSERT (браузърът пише), политиките, секвенцията
+-- audit_log_id_seq (USAGE за anon трябва на INSERT-а), postgres,
+-- service_role, mirror_reader.
+-- Ред за Живко няма: само права, без нова таблица / колона / статус.
+
+revoke select, update, delete, truncate, references, trigger, maintain on public.audit_log from anon, authenticated;
