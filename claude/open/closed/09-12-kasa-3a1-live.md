@@ -1,4 +1,5 @@
 Отворено: 09.12 · Кой чака: Тенчо · Сесия: kasa-etap3a1
+Затворено: 09.12 · Как: проверка на живо от Тенчо като Троян (нов отчет → report_save insert, потвърждаване → report_confirm, редакция → report_save update; 0 записа към /rest/v1/kasa_reports; при грешка формата остава); код b90fb5b4, kasa-api брояч 9. Разключването и accounting — само в тестовете.
 
 **Каса 3а-1 — проверка на живо (ПОС отчети през kasa-api).** След деплоя на kasa-api и push-а (лог `claude/log/2026-12-09-kasa-etap3a1.md`), в DevTools → Network — нито една заявка POST / PATCH към `/rest/v1/kasa_reports`, само `functions/v1/kasa-api` с `report_save` / `report_confirm` / `report_unlock`:
 

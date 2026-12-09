@@ -1464,8 +1464,9 @@ anon/authenticated нямат никакви права върху `daily_turnov
 `report_unlock` (admin / accounting); кой / кога — от сървъра, audit_log при
 потвърждаване и разключване. Без миграция. W19 / W20 (kasa-docs.js) и W3
 остават за 3а-2 / 3а-3; 3д за `kasa_reports` — т.10 в
-`claude/open/26-11-kasa-etap3-zapisi.md`. Проверка на живо —
-`claude/open/09-12-kasa-3a1-live.md`. Лог — `claude/log/2026-12-09-kasa-etap3a1.md`.
+`claude/open/26-11-kasa-etap3-zapisi.md`. В main от `b90fb5b4` (09.12),
+kasa-api брояч 9; проверена на живо 09.12 (Троян) —
+`claude/open/closed/09-12-kasa-3a1-live.md`. Лог — `claude/log/2026-12-09-kasa-etap3a1.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
 бъговете от одита (`claude/ui-audit-2026-10-01.md`), после общ layout
