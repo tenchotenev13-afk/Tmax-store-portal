@@ -704,6 +704,39 @@ Deno.test("overview 08.12: ТРЗ — „Служители“ и „Актив�
   assert(sh.staff > 0 && typeof sh.active === "number" && sh.active > 0, "черновата: числата не са 0 / null");
 });
 
+Deno.test("report_people 09.12: admin и ТРЗ — всички обекти; подаден → снимка + промени, чернова → букви + персонал; одит", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  await chg(r, U.mgrK, { staff_id: ids[0], day: 5, actual: "Б", reason: "болничен" });
+  await filled(r, "Шумен", U.regSh);
+  r.staff.filter((x) => x.store_name === "Шумен").forEach((x) => { (x as Record<string, unknown>).note = "лична бележка"; });
+  const a = await call(r, U.admin, { action: "report_people", month: "2026-11" });
+  eq(a.status, 200, "admin: " + JSON.stringify(a.body).slice(0, 200));
+  const by = (b: { stores: { store: string }[] }, n: string) => b.stores.filter((x) => x.store === n)[0] as Record<string, unknown>;
+  const k = by(a.body, "Кърджали"), sh = by(a.body, "Шумен");
+  eq([k.status, k.filed, Array.isArray((k.snapshot as { rows: unknown[] }).rows), (k.changes as unknown[]).length], ["submitted", true, true, 1], "Кърджали: подаден, снимката, 1 промяна");
+  eq((k.changes as { actual: string; day: number }[])[0].actual, "Б", "промяната е вътре");
+  eq("staff" in k, false, "подаденият — без персонала (от снимката)");
+  eq([sh.status, sh.filed, Array.isArray(sh.staff), Array.isArray(sh.rows)], ["draft", false, true, true], "Шумен: чернова — буквите и персоналът");
+  assert((sh.rows as { letters: string[] }[]).length > 0, "черновата има редове с букви");
+  const st0 = (sh.staff as Record<string, unknown>[])[0];
+  eq(["note" in st0, "full_name" in st0, "id" in st0], [false, true, true], "персоналът — само нужните полета");
+  assert(a.body.stores.every((x: { setup: unknown; company: string }) => !!x.setup && !!x.company), "настройката и дружеството — за всеки обект");
+  eq(a.body.stores.map((x: { store: string }) => x.store).indexOf("Добрич"), -1, "Добрич (без дружество за ноември) — извън отчета");
+  const t = await call(r, U.trz, { action: "report_people", month: "2026-11" });
+  eq([t.status, by(t.body, "Шумен").filed, by(t.body, "Кърджали").filed], [200, false, true], "ТРЗ — и черновата (отбелязана)");
+  for (const u of [U.mgrK, U.regSh, U.sklK]) eq((await call(r, u, { action: "report_people", month: "2026-11" })).status, 403, "само admin и ТРЗ: " + u.email);
+  eq((await call(r, U.admin, { action: "report_people", month: "2026-13" })).status, 400, "невалиден месец");
+  const au = r.gaudits.filter((e) => e.event === "grafik_report_people");
+  eq(au.length, 2, "одит — всяко теглене (admin + ТРЗ), без dedup");
+  eq([au[0].month, au[0].store_name, au[0].dedup_key], ["2026-11", null, null], "одит: месецът, без обект");
+  // ТРЗ при върнат месец — последното подаване.
+  await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "моля" });
+  const t2 = by((await call(r, U.trz, { action: "report_people", month: "2026-11" })).body, "Кърджали");
+  const a2 = by((await call(r, U.admin, { action: "report_people", month: "2026-11" })).body, "Кърджали");
+  eq([t2.filed, t2.status, a2.filed, a2.status], [true, "submitted", false, "draft"], "върнат: ТРЗ — последното подаване; admin — черновата");
+});
+
 Deno.test("snapshotOffNorm: празно, стара снимка без norm, норма 0", () => {
   eq(snapshotOffNorm(null), [], "няма снимка");
   eq(snapshotOffNorm({ rows: [{ full_name: "А", codes: ["", ""], diff: 0 }] }), ["А: няма нито един ден"], "стара снимка без norm");

@@ -650,6 +650,7 @@ function grOverviewHtml(){
     /* Пакет 1, т.1–2: ZIP с одобрените (ТРЗ, admin, преглед) и обобщението (всеки, който вижда обзора). */
     (grCanZip() && cnt.approved ? '<button class="btn-sm" id="gr-ov-zip" onclick="grZipApproved()" title="Excel за ТРЗ + присъствената на всеки одобрен обект — един ZIP">📦 Свали всички одобрени (' + cnt.approved + ')</button>' : '') +
     (list.length ? '<button class="btn-sm" id="gr-ov-summary" onclick="grExportSummary()" title="Всички обекти за месеца — Excel">📊 Обобщение (Excel)</button>' : '') +
+    (list.length && grCanPeopleReport() ? '<button class="btn-sm" id="gr-ov-people" onclick="grExportPeople()" title="Ред на човек (по договор), всички обекти — Excel за ТРЗ">📤 Месечен отчет по хора (Excel)</button>' : '') +
     (canBulk ? '<button class="btn btn-green" id="gr-ov-approve-sel" onclick="grApproveSelected()">✔ Одобри избраните (<span id="gr-ov-sel-n">0</span>)</button>' : '') + '</div>' +
     '<div id="gr-ov-progress" style="display:none;font-size:12px;color:#475569;margin-bottom:6px;"></div>';
   if(!list.length){
@@ -810,6 +811,97 @@ function grExportSummary(){
       toast('📥 ' + name);
     });
   }).catch(function(e){ toast('Обобщението не се направи: ' + (e && e.message ? e.message : e), '#dc2626'); });
+}
+
+/* ─── „📤 Месечен отчет по хора (Excel)“ (Теодор, 07.12.2026; план одобрен 09.12) ─────────────────────
+   Един файл за всички обекти за месеца — admin и ТРЗ. Ред = човек (при 2 договора — ред на договор);
+   „официално на обект“ — към официалния обект. Подаден / одобрен: снимката + „Промени“ (присъствената —
+   GrafikEngine.presence); чернова: буквите → GrafikEngine.computeMonth → същото, без „Промени“, със статус
+   „ЧЕРНОВА“ и жълт ред. Данните — grafik-api report_people (одитът е там). ЕГН — след т.5. */
+function grCanPeopleReport(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz'); }
+var GR_PEOPLE_ABS = [['Б', 'Б'], ['О', 'О'], ['Н', 'НО'], ['К', 'К'], ['М', 'Майч'], ['Д', 'Д'], ['А', 'А'], ['С', 'С']];
+var GR_PEOPLE_HEAD = ['№', 'Дружество', 'Обект', 'Три имена', 'Длъжност по договор', 'Часове по договор', 'Статус на месеца', 'Норма (ч.)', 'Отработени (ч.)', 'Вътрешни (ч.)', 'Разлика спрямо нормата (ч.)']
+  .concat([].concat.apply([], GR_PEOPLE_ABS.map(function(a){ return [a[1] + ' дни', a[1] + ' ч.']; })))
+  .concat(['К — в кой обект', 'Работа на празник (дни)', 'Работа на празник (ч.)', 'Бележка']);
+/* data — отговорът на report_people; връща { rows: [[...клетки]], draft: [булеви], counts }. Без DOM — тестваемо. */
+function grPeopleModel(data, ym){
+  var stores = (data && data.stores) || [], company = {}, out = [];
+  stores.forEach(function(st){ company[st.store] = st.company || ''; });
+  stores.forEach(function(st){
+    var setup = st.setup || {}, P = GrafikEngine.prepare(setup), snapRows, changes = [], draft = !st.filed;
+    if(st.filed){
+      snapRows = (st.snapshot && st.snapshot.rows) || [];
+      changes = st.changes || [];
+    } else {
+      var staff = (st.staff || []).slice().sort(function(a, b){ return (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name || '').localeCompare(String(b.short_name || ''), 'bg'); });
+      var lr = {}; (st.rows || []).forEach(function(r){ lr[r.staff_id] = r; });
+      var calc = GrafikEngine.computeMonth(setup, ym, staff.map(function(x){ var r = lr[x.id] || {}; return { staff: x, letters: r.letters || [], locked: r.locked || {} }; }), null);
+      snapRows = calc.rows.map(function(x){
+        return { staff_id: x.staff.id, full_name: x.staff.full_name, short_name: x.staff.short_name, contract_title: x.staff.contract_title || '',
+          hours_per_day: +x.staff.hours_per_day || 8, codes: x.codes, official: x.official, target: x.target, diff: x.diff, norm: x.norm, internal: x.internal,
+          official_store: x.staff.official_store || null };
+      });
+    }
+    var pr = GrafikEngine.presence(setup, ym, snapRows, changes, 0), M = pr.month;
+    var trips = {};
+    changes.forEach(function(c){ if(c.trip_store) (trips[c.staff_id] = trips[c.staff_id] || {})[c.trip_store] = 1; });
+    var stTxt = st.status ? (GR_ST_TXT[st.status] || st.status) : 'Не е започнат';
+    pr.rows.forEach(function(r, i){
+      var sr = snapRows[i] || {}, hpd = r.hpd, cnt = { 'К': 0 }, kh = 0, hd = 0, hh = 0;
+      r.cells.forEach(function(c, d){
+        var k = c.code && P.codes[c.code];
+        if(typeof c.v === 'number' && k && k.kind === 'trip'){ cnt['К']++; kh += c.v; }
+        if(typeof c.v === 'number' && M.holiday[d]){ hd++; hh += c.v; }
+      });
+      var off = sr.official_store && sr.official_store !== st.store ? sr.official_store : st.store;
+      var absCells = [];
+      GR_PEOPLE_ABS.forEach(function(a){
+        var n = a[0] === 'К' ? cnt['К'] : (r[a[0]] || 0);
+        absCells.push(n, a[0] === 'К' ? grNum(kh) : grNum(n * hpd));
+      });
+      var empty = !r.days && !(r['О'] || r['Б'] || r['Н'] || r['М']) && (+sr.norm || 0) > 0;
+      var note = empty ? 'няма ред в графика / празен ред' : (typeof sr.diff === 'number' && sr.diff !== 0 ? grHrsTxt(sr.official) + ' ч. вместо ' + grHrsTxt(sr.target) + ' ч. — извън нормата' : '');
+      out.push({ sort: [company[off] || '', off, r.name], draft: draft,
+        cells: [0, company[off] || '', off, r.name, r.title, hpd, draft ? 'ЧЕРНОВА' + (st.status ? '' : ' (не е започнат)') : stTxt,
+          typeof sr.norm === 'number' ? sr.norm : '', grNum(r.hours), typeof sr.internal === 'number' ? grNum(sr.internal) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
+          .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), hd, grNum(hh), note]) });
+    });
+  });
+  out.sort(function(a, b){ for(var i = 0; i < 3; i++){ var c = String(a.sort[i]).localeCompare(String(b.sort[i]), 'bg'); if(c) return c; } return 0; });
+  out.forEach(function(x, i){ x.cells[0] = i + 1; });
+  return { rows: out.map(function(x){ return x.cells; }), draft: out.map(function(x){ return x.draft; }),
+    counts: { stores: stores.length, filed: stores.filter(function(x){ return x.filed; }).length, people: out.length } };
+}
+function grExportPeople(){
+  if(!grCanPeopleReport()) return;
+  var ym = grMonth;
+  toast('⏳ Отчетът по хора се събира…');
+  return grApi('report_people', { month: ym }).then(function(res){
+    if(!res.ok){ toast('Отчетът не се направи: ' + ((res.data && res.data.message) || 'грешка'), '#dc2626'); return; }
+    var m = grPeopleModel(res.data, ym);
+    return grWithExcelJS().then(function(X){
+      var wb = new X.Workbook(), ws = wb.addWorksheet('Отчет по хора');
+      var put = function(n, vals, style){ var row = ws.getRow(n); vals.forEach(function(v, i){ row.getCell(i + 1).value = v; }); if(style) style(row); row.commit(); };
+      put(1, ['Месечен отчет по хора — ' + grMonthLabel(ym)], function(r){ r.font = { bold: true, size: 13 }; });
+      put(2, ['Подадени и одобрени — снимката + „Промени“; ЧЕРНОВА (жълто) — изчислено от буквите, без „Промени“. Обекти: ' + m.counts.stores + ', подадени: ' + m.counts.filed + ', редове: ' + m.counts.people + '.'], function(r){ r.font = { italic: true, size: 9 }; });
+      put(3, GR_PEOPLE_HEAD, function(r){ r.font = { bold: true, size: 9 }; r.alignment = { wrapText: true, vertical: 'middle', horizontal: 'center' }; });
+      m.rows.forEach(function(v, i){
+        put(4 + i, v, function(r){
+          r.font = { size: 9 }; r.alignment = { vertical: 'top', wrapText: true };
+          if(m.draft[i]) r.eachCell({ includeEmpty: true }, function(c){ c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }; });
+        });
+      });
+      var W = [5, 26, 16, 28, 20, 8, 13, 8, 10, 9, 10].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 30]);
+      W.forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
+      ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 4 }];
+      ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' };
+      return wb.xlsx.writeBuffer().then(function(buf){
+        var name = 'Отчет_по_хора_' + ym + '.xlsx';
+        grDownload(buf, name);
+        toast('📥 ' + name);
+      });
+    });
+  }).catch(function(e){ toast('Отчетът не се направи: ' + (e && e.message ? e.message : e), '#dc2626'); });
 }
 
 /* Предходният месец — само ако първата седмица (пон–нед) почва в него и месецът го има в
@@ -4202,7 +4294,7 @@ var GR_AUDIT_LABEL = {
   grafik_code_create: '🕐 нов код', grafik_code_update: '🕐 смени код',
   // 03.12.2026 — всички събития на grafik-api с етикет (tests/grafik-audit-labels.test.js сверява списъка)
   grafik_view_daily_range: '👁 лист за подпис', grafik_print_daily: '🖨 лист за подпис', grafik_print_presence_today: '🖨 присъствена към днес',
-  grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение',
+  grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение', grafik_report_people: '📤 отчет по хора',
   grafik_submit: '📤 подаде графика', grafik_approve: '✔ одобри графика', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане',
   grafik_change_create: '✎ нова промяна', grafik_change_update: '✎ смени промяна', grafik_change_delete: '✎ махна промяна',
   grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',

@@ -2694,6 +2694,75 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('т.8: без грешка на екрана', !x.doc.getElementById('gr-error'));
   }
 
+  section('28в. „📤 Месечен отчет по хора (Excel)“ (Теодор, 09.12.2026): admin и ТРЗ, ред на човек, чернови, печат');
+  {
+    const ExcelJS = require(path.join(ROOT, 'node_modules', 'exceljs'));
+    const E0 = env(MGR).w.GrafikEngine, M12 = E0.monthInfo('2026-12', []);
+    const wkAll = M12.dow.map(w => (w <= 5 ? 'Д1/З' : ''));                       // всички делници, и 24, 25, 28.12
+    const wkReg = M12.dow.map((w, d) => (w <= 5 && !M12.holiday[d] ? 'Д1/З' : ''));   // без празниците
+    const setup = Object.assign({}, SETUP11, { extra_days: [] });
+    const DATA = { month: '2026-12-01', stores: [
+      { store: 'Кърджали', company: 'Дружество А', status: 'approved', filed: true, setup,
+        snapshot: { rows: [
+          { staff_id: 'st-1', full_name: 'Иван Иванов Иванов', contract_title: 'продавач', hours_per_day: 8, codes: wkAll, norm: 160, official: 184, target: 160, diff: 24, internal: 184 },
+          { staff_id: 'st-2', full_name: 'Мария Петрова Стоянова', contract_title: 'касиер', hours_per_day: 8, codes: wkReg, norm: 160, official: 160, target: 160, diff: 0, internal: 160, official_store: 'Шумен' },
+        ] },
+        changes: [{ staff_id: 'st-1', day: 2, actual: 'Б', trip_store: null }, { staff_id: 'st-1', day: 3, actual: 'К', trip_store: 'Шумен' }] },
+      { store: 'Шумен', company: 'Дружество Б', status: 'draft', filed: false, setup,
+        staff: [
+          { id: 'st-9', short_name: 'ПЕТЯ', full_name: 'Петя Георгиева Колева', contract_title: 'касиер', hours_per_day: 8, maternity_from: '2026-01-01', maternity_to: null },
+          { id: 'st-8', short_name: 'ГЕОРГИ', full_name: 'Георги Николов Илиев', contract_title: 'склад', hours_per_day: 8 },
+        ],
+        rows: [{ staff_id: 'st-8', letters: M12.dow.map((w, d) => (w <= 5 && !M12.holiday[d] ? 'П' : '')), locked: {} }] },
+    ] };
+    const mkS = () => {
+      const S = makeServer(); S.stageB = true;
+      const h0 = S.handle;
+      S.handle = (u, b) => {
+        if (b.action === 'report_people') S.calls.push(b);
+        if (b.action === 'report_people') return (u.email === ADM.email || u.email === TRZ.email) ? { status: 200, body: Object.assign({ ok: true }, JSON.parse(JSON.stringify(DATA))) } : { status: 403, body: { ok: false, reason: 'forbidden', message: 'Отчетът по хора е за admin и ТРЗ.' } };
+        return h0(u, b);
+      };
+      return S;
+    };
+    const open = async (user) => { const S = mkS(); const x = env(user, { server: S, beta: BETA_ALL }); x.w.grMonth = '2026-12'; await load(x); if (user !== TRZ) { realClick(x.w, btn(mod(x), 'Обекти')); await ticks(8); } return x; };
+    const a = await open(ADM), t = await open(TRZ), g = await open(REG);
+    ok('бутонът „📤 Месечен отчет по хора (Excel)“ — admin и ТРЗ да, регионален не', !!a.doc.getElementById('gr-ov-people') && !!t.doc.getElementById('gr-ov-people') && !g.doc.getElementById('gr-ov-people') && !!g.doc.getElementById('gr-ov-summary'));
+    ok('до „📊 Обобщение (Excel)“', a.doc.getElementById('gr-ov-summary').nextElementSibling === a.doc.getElementById('gr-ov-people'));
+    const got = []; t.w.grWithExcelJS = () => Promise.resolve(ExcelJS); t.w.grDownload = (buf, name) => got.push({ buf, name });
+    const n0 = t.S.calls.length;
+    realClick(t.w, t.doc.getElementById('gr-ov-people')); await ticks(10); await new Promise(r => setTimeout(r, 300)); await ticks(4);
+    ok('клик (ТРЗ) → една заявка report_people за декември → „Отчет_по_хора_2026-12.xlsx“', t.S.calls.slice(n0).filter(c => c.action === 'report_people' && c.month === '2026-12').length === 1 && got.length === 1 && got[0].name === 'Отчет_по_хора_2026-12.xlsx', JSON.stringify(got.map(x => x.name)));
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(got[0].buf);
+    const ws = wb.getWorksheet('Отчет по хора');
+    const head = ws.getRow(3).values.slice(1);
+    ok('колоните — по плана (ЕГН още няма)', head.join('|') === t.w.GR_PEOPLE_HEAD.join('|') && head.indexOf('ЕГН') < 0 && head[3] === 'Три имена' && head[head.length - 1] === 'Бележка', head.join('|'));
+    const rows = []; for (let i = 4; i <= ws.rowCount; i++) { const v = ws.getRow(i).values.slice(1); if (v[0]) rows.push(v); }
+    const H = n => head.indexOf(n), row = name => rows.filter(r => r[H('Три имена')] === name)[0];
+    ok('4 реда: по дружество, обект, име; „официално на обект“ — към Шумен', rows.length === 4 && rows.map(r => r[H('Обект')] + ':' + r[H('Три имена')].split(' ')[0]).join(',') === 'Кърджали:Иван,Шумен:Георги,Шумен:Мария,Шумен:Петя' && row('Мария Петрова Стоянова')[H('Дружество')] === 'Дружество Б', rows.map(r => r[H('Обект')] + ':' + r[H('Три имена')]).join(','));
+    const iv = row('Иван Иванов Иванов');
+    ok('Иван (одобрен): статус, норма 160, Б 1 ден / 8 ч., К 1 ден в „Шумен“', iv[H('Статус на месеца')] === 'Одобрен' && iv[H('Норма (ч.)')] === 160 && iv[H('Б дни')] === 1 && iv[H('Б ч.')] === 8 && iv[H('К дни')] === 1 && iv[H('К — в кой обект')] === 'Шумен', JSON.stringify(iv));
+    ok('Иван: работа на празник — 3 дни (24, 25, 28.12), 24 ч.; бележка „извън нормата“', iv[H('Работа на празник (дни)')] === 3 && iv[H('Работа на празник (ч.)')] === 24 && /извън нормата/.test(iv[H('Бележка')]), JSON.stringify([iv[H('Работа на празник (дни)')], iv[H('Работа на празник (ч.)')], iv[H('Бележка')]]));
+    ok('Иван: вътрешни 184, отработени — от присъствената (график + „Промени“)', iv[H('Вътрешни (ч.)')] === 184 && typeof iv[H('Отработени (ч.)')] === 'number' && iv[H('Отработени (ч.)')] > 0, JSON.stringify([iv[H('Отработени (ч.)')], iv[H('Вътрешни (ч.)')]]));
+    const mr = row('Мария Петрова Стоянова');
+    ok('Мария (официално в Шумен): 160 отработени, без празник, без бележка', mr[H('Отработени (ч.)')] === 160 && mr[H('Работа на празник (дни)')] === 0 && !mr[H('Бележка')], JSON.stringify(mr));
+    const gv = row('Георги Николов Илиев'), pv = row('Петя Георгиева Колева');
+    ok('черновата: статус „ЧЕРНОВА“; Георги — от буквите (160 ч.)', gv[H('Статус на месеца')] === 'ЧЕРНОВА' && gv[H('Отработени (ч.)')] === 160, JSON.stringify(gv));
+    ok('черновата: Петя (майчинство целия месец) — Майч 31 дни, 0 отработени', pv[H('Майч дни')] === 31 && pv[H('Отработени (ч.)')] === 0, JSON.stringify(pv));
+    const fillOf = name => { for (let i = 4; i <= ws.rowCount; i++) if (ws.getRow(i).getCell(H('Три имена') + 1).value === name) return (ws.getRow(i).getCell(1).fill || {}).fgColor; return null; };
+    ok('черновата — жълт ред; подаденият — без запълване', (fillOf('Георги Николов Илиев') || {}).argb === 'FFFEF3C7' && !fillOf('Иван Иванов Иванов'), JSON.stringify([fillOf('Георги Николов Илиев'), fillOf('Иван Иванов Иванов')]));
+    const ps = ws.pageSetup || {};
+    ok('печат: A4 хоризонтално, 1 по ширина, ред 3 повтарящ се', ps.paperSize === 9 && ps.orientation === 'landscape' && ps.fitToPage === true && ps.fitToWidth === 1 && ps.fitToHeight === 0 && ps.printTitlesRow === '3:3', JSON.stringify(ps));
+    // Регионалният: функцията не тегли нищо (и сървърът би отказал).
+    const g0 = g.S.calls.length; await guard('grExportPeople (регионален)', () => g.w.grExportPeople()); await ticks(4);
+    ok('регионален: grExportPeople() — без заявка', !g.S.calls.slice(g0).some(c => c.action === 'report_people'));
+    // Отказ от сървъра → съобщение, без файл.
+    const a2 = await open(ADM); const got2 = []; a2.w.grWithExcelJS = () => Promise.resolve(ExcelJS); a2.w.grDownload = (b, n) => got2.push(n);
+    const h1 = a2.S.handle; a2.S.handle = (u, b) => b.action === 'report_people' ? { status: 500, body: { ok: false, reason: 'error', message: 'грешка в данните' } } : h1(u, b);
+    realClick(a2.w, a2.doc.getElementById('gr-ov-people')); await ticks(10); await new Promise(r => setTimeout(r, 200));
+    ok('сървърна грешка → „Отчетът не се направи: грешка в данните“, без файл', !got2.length && a2.calls.toast.some(x => x === 'Отчетът не се направи: грешка в данните'), a2.calls.toast.slice(-2).join(' | '));
+  }
+
   section('29. т.7 (03.12.2026): общ списък със сектори — 🔗 в „👥 Персонал“, скриване за обекта, падащото „Сектор“, картата в Администрация');
   {
     const inl = (w2, el, type) => { const code = el.getAttribute('on' + type); if (code) w2.eval('(function(event){' + code + '})').call(el, { type, target: el, currentTarget: el, preventDefault(){} }); };

@@ -2390,6 +2390,43 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       return { month: m.start, stores: list, no_company: acc.kind === "admin" ? sc.noCompany : [] };
     }
 
+    // „📤 Месечен отчет по хора“ (Теодор, 07.12.2026; план одобрен 09.12): admin и ТРЗ, всички обекти с дружество
+    // и ВТР за месеца (като обзора). Подаден / одобрен → снимката + „Промени“; чернова → буквите + персоналът
+    // (браузърът смята с grafik-engine.js и бележи реда „чернова“). ТРЗ при върнат месец — последното подаване
+    // (както load_month). Всяко теглене — ред в одита (без dedup), без съдържанието.
+    case "report_people": {
+      if (acc.kind !== "admin" && acc.kind !== "trz") throw new HttpError(403, "forbidden", "Отчетът по хора е за admin и ТРЗ.");
+      const m = needMonth(b.month);
+      const names = await repo.storeNames();
+      const sc = await scopeStores(repo, names, m.start);
+      const visible = (acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0)).filter((n) => !!sc.company[n]);
+      const months = await repo.listMonths(m.start, visible);
+      const byStore: Record<string, MonthRow> = {};
+      months.forEach((r) => { byStore[r.store_name] = r; });
+      const SF = ["id", "short_name", "full_name", "contract_title", "hours_per_day", "hired_on", "left_on", "maternity_from", "maternity_to",
+        "pair_id", "pair_part", "official_store", "sort_order", "not_in_store_hours"];
+      const slim = (x: Staff) => { const o: Record<string, unknown> = {}; SF.forEach((k) => { if (k in x) o[k] = (x as Record<string, unknown>)[k]; }); return o; };
+      const stores = await Promise.all(visible.map(async (n) => {
+        const mo = byStore[n] || null;
+        const view = acc.kind === "trz" && mo ? lastSubmittedView(mo) : null;
+        const filed = isFiled(mo) || !!view;
+        const snapRow = view ? view.month_row : mo;
+        const raw = await repo.setupRaw(n);
+        const setup = resolveSetup(raw, m.start, m.end);
+        if (filed) {
+          const snap = snapRow && isObj(snapRow.snapshot) ? snapRow.snapshot as Record<string, unknown> : {};
+          const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null }));
+          return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
+            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null }, changes };
+        }
+        const [staff, rows] = await Promise.all([repo.listStaff(n), mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[])]);
+        return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,
+          staff: staff.filter((x) => staffInMonth(x, m.start, m.end)).map(slim), rows: rows.map((r) => ({ staff_id: r.staff_id, letters: r.letters, locked: r.locked })) };
+      }));
+      await repo.gAudit(gEntry(acc, "grafik_report_people", null, m.start.slice(0, 7), true, { stores: stores.length, filed: stores.filter((x) => x.filed).length }, null)).catch(() => {});
+      return { month: m.start, stores };
+    }
+
     case "admin_get": {
       if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
       const t: AdminTable[] = ["companies", "grafik_company_terms", "grafik_store_company", "grafik_extra_days", "grafik_letter_map"];
