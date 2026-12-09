@@ -507,6 +507,10 @@ var onlySun = new Array(30).fill(''); [1, 8, 15, 22, 29].forEach(function (d) { 
 var hs = E.normHint(P11, M11, HS, onlySun, {});
 check('подсказка с „добави“ никога не слага ЛД в неделя', !hs || hs.kind !== 'add' || hs.letter !== 'ЛД' || hs.days.every(function (d) { return M11.dow[d - 1] !== 7; }));
 
+/* ── 12а-В. Т.3 вариант В: месец без празници (еталонът) — вътрешната цел е точно законовата. */
+var eqAll = ET.cases.every(function (c) { var P0 = E.prepare(ET.setups[c.ym]), M0 = E.monthInfo(c.ym, []); return rowsOf(c).every(function (r) { var x = E.computeRow(P0, M0, r.staff, r.letters, r.locked); return x.intDiff === x.diff && x.intTarget === x.target && x.intHours === x.official && x.holidayHours === 0 && x.normInternal === x.norm; }); });
+check('12а В: еталонът (без празници) — вътрешна разлика = законовата, за всеки ред и месец', eqAll);
+
 /* ── 12б. Обяснение „дни срещу нормата“ (01.12.2026) — декември, Кърджали (реалните редове към 30.11.2026,
    без имена): само П (20 дни, П на 25.12) и П + 4 ЛД. Нормата: 20 делника × 8 = 160 ч. (24, 25, 28.12 почивни).
    Сезонът на декември е З1 — като ноември, затова настройката е P11. */
@@ -516,16 +520,50 @@ var KA = ',П,П,П,ЛД,,,П,П,П,П,ЛД,,,,П,П,П,ЛД,,,П,П,П,,ЛД,,�
 var with1 = function (a, d, L) { a = a.slice(); a[d - 1] = L; return a; };
 check('12б: декември — 20 работни дни, норма 160 ч.', M12.workDays === 20 && M12.norm === 160);
 check('12б: двата реални реда са на нормата → без обяснение', E.normExplain(P11, M12, HS, KL, {}) === null && E.normExplain(P11, M12, HS, KA, {}) === null);
-var xl = E.normExplain(P11, M12, HS, with1(KL, 1, 'П'), {});
-check('12б: само П + 1 ден → „махни“ 1, 21 дни срещу 20, без „ЛД под 8“, почивни 24/25/28, П на 25.12',
+/* Т.3, вариант В (09.12.2026, временно до ТРЗ): законовата норма (160) — само обикновените дни; смените на
+   24, 25, 28.12 са „работа на празник“ — отделно, извън сравнението и извън изравняването. Вътрешната цел
+   (работният график) — всички делници: 23 × 8 = 184. */
+var allP = M12.dow.map(function (w) { return w <= 5 ? 'П' : ''; });
+var rP = E.computeRow(P11, M12, HS, allP, {});
+check('12б В: само П всеки делник (и 24, 25, 28.12) → официално 160/160, празник 24 ч. (3 дни), вътрешно 184/184, без изравняване',
+  rP.official === 160 && rP.target === 160 && rP.diff === 0 && rP.holidayHours === 24 && rP.holidayDays === 3 && rP.officialAll === 184 &&
+  rP.internal === 184 && rP.internalNorm === 184 && rP.intDiff === 0 && rP.normInternal === 184 && rP.changed.length === 0, JSON.stringify(rP).slice(0, 300));
+check('12б В: двата реални реда — на нормата и законово, и вътрешно (изравняването стига и до 184) → без обяснение',
+  E.normExplain(P11, M12, HS, KL, {}, 'internal') === null && E.normExplain(P11, M12, HS, KA, {}, 'internal') === null &&
+  E.computeRow(P11, M12, HS, KL, {}).intDiff === 0 && E.computeRow(P11, M12, HS, KA, {}).intDiff === 0 && E.computeRow(P11, M12, HS, KL, {}).intTarget === 184);
+var K17 = with1(with1(with1(KL, 29, ''), 30, ''), 31, ''), r17 = E.computeRow(P11, M12, HS, K17, {}), x17 = E.normExplain(P11, M12, HS, K17, {}, 'internal');
+check('12б В: 17 дни (16 обикновени) — законово 160 стига (16 × 10), вътрешно 184 не стига (над 10,5 ч.) → „добави“, 💡 една П на 01.12; норма 23 дни, без празниците в обяснението',
+  r17.diff === 0 && r17.intDiff === -48 && E.normExplain(P11, M12, HS, K17, {}) === null && x17 && x17.dir === 'add' && x17.normDays === 23 && x17.target === 184 && x17.holidays.length === 0 &&
+  JSON.stringify(E.normHint(P11, M12, HS, K17, {}, null, 'internal')) === JSON.stringify({ kind: 'add', count: 1, letter: 'П', days: [1], range: [8, 10.5] }) && E.normHint(P11, M12, HS, K17, {}) === null,
+  JSON.stringify([r17.diff, r17.intDiff, x17]));
+var xl = E.normExplain(P11, M12, HS, with1(allP, 5, 'П'), {});
+check('12б В: само П + събота 5.12 → законово „махни“ 1, 21 обикновени дни срещу 20 (празничните — не), почивни 24/25/28, смените на празник',
   xl && xl.dir === 'remove' && xl.need === 1 && xl.days === 21 && xl.normDays === 20 && xl.target === 160 && xl.letters.join() === 'П' &&
-  xl.flexFloor.length === 0 && xl.holidays.join() === '24,25,28' && JSON.stringify(xl.onHoliday) === '[{"day":25,"letter":"П"}]', JSON.stringify(xl));
-var xa = E.normExplain(P11, M12, HS, with1(KA, 1, 'П'), {});
-check('12б: П + ЛД + 1 ден → „ЛД не може под 8“ (ЛД вече са на 8 ч.), махни 1; смени на 24, 26 (събота), 28.12',
-  E.computeRow(P11, M12, HS, with1(KA, 1, 'П'), {}).reachable === false && xa && xa.dir === 'remove' && xa.need === 1 && xa.flexFloor.join() === 'ЛД' &&
-  xa.onHoliday.map(function (o) { return o.letter + o.day; }).join() === 'П24,ЛД26,П28', JSON.stringify(xa));
-var x2 = E.normExplain(P11, M12, HS, with1(with1(KA, 1, 'П'), 29, 'П'), {});
-check('12б: + 2 дни → махни 2', x2 && x2.dir === 'remove' && x2.need === 2 && x2.days === 22, JSON.stringify(x2));
+  xl.flexFloor.length === 0 && xl.holidays.join() === '24,25,28' && xl.onHoliday.map(function (o) { return o.letter + o.day; }).join() === 'П24,П25,П28', JSON.stringify(xl));
+var xa = E.normExplain(P11, M12, HS, with1(allP, 5, 'ЛД'), {});
+check('12б В: + ЛД в събота → „ЛД не може под 8“, махни 1; празничните часове не влизат (24 ч. отделно)',
+  E.computeRow(P11, M12, HS, with1(allP, 5, 'ЛД'), {}).reachable === false && E.computeRow(P11, M12, HS, with1(allP, 5, 'ЛД'), {}).holidayHours === 24 &&
+  xa && xa.dir === 'remove' && xa.need === 1 && xa.flexFloor.join() === 'ЛД', JSON.stringify(xa));
+var x2 = E.normExplain(P11, M12, HS, with1(with1(allP, 5, 'П'), 12, 'П'), {});
+check('12б В: + 2 съботи → махни 2', x2 && x2.dir === 'remove' && x2.need === 2 && x2.days === 22, JSON.stringify(x2));
+var oh = with1(allP, 24, 'О');
+var rO = E.computeRow(P11, M12, HS, oh, {});
+check('12б В: отпуск на 24.12 (празник) — законовата цел остава 160; вътрешната — 184 − 8 = 176', rO.target === 160 && rO.diff === 0 && rO.holidayHours === 16 && rO.intDiff === 0 && rO.intTarget === 176 && rO.internalNorm === 184, JSON.stringify([rO.target, rO.diff, rO.holidayHours, rO.internal, rO.internalNorm]));
+var h15 = { hours_per_day: 8, hired_on: '2026-12-15' }, rH = E.computeRow(P11, M12, h15, allP, {});
+check('12б В: назначен на 15.12 — 10 обикновени дни (80); на празник 24, 25 и 28.12; вътрешно 13 делника × 8 = 104',
+  rH.target === 80 && rH.normInternal === 104 && rH.holidayDays === 3 && rH.diff !== null, JSON.stringify([rH.target, rH.normInternal, rH.holidayDays, rH.diff]));
+var allPm1 = with1(allP, 1, ''), rM1 = E.computeRow(P11, M12, HS, allPm1, {});
+check('12б В: без 01.12 — изравняването разтяга само обикновените дни (19 → 160); 24, 25, 28.12 остават Д1/З, не се местят', rM1.diff === 0 && rM1.changed.length > 0 &&
+  [24, 25, 28].every(function (d) { return rM1.codes[d - 1] === 'Д1/З' && !rM1.changed.some(function (c) { return c.day === d; }); }), JSON.stringify(rM1.changed));
+var lk17 = {}; [2, 3, 4, 7, 8, 9, 10, 11, 14, 15, 16, 17, 18, 21, 22, 23, 29].forEach(function (d) { lk17[d] = 'Д1/З'; });
+var rLk = E.computeRow(P11, M12, HS, allPm1, lk17);
+check('12б В: 17 обикновени дни 🔒, свободни само 30 и 31.12 — −8 не се стига; празничните (24, 25, 28) не се разтягат вместо тях', rLk.reachable === false && rLk.diff === -8 && rLk.changed.length === 0 && [24, 25, 28].every(function (d) { return rLk.codes[d - 1] === 'Д1/З'; }), JSON.stringify([rLk.reachable, rLk.diff, rLk.changed]));
+var h22 = { hours_per_day: 8, hired_on: '2026-12-22' }, L22 = new Array(31).fill(''); [22, 23, 29, 30, 31].forEach(function (d) { L22[d - 1] = 'П'; });
+var r22 = E.computeRow(P11, M12, h22, L22, {}), n22 = E.normHint(P11, M12, h22, L22, {}, null, 'internal');
+check('12б В: назначен на 22.12, П на 22, 23, 29–31 — законово 40/40; вътрешно 8 делника = 64 не стига (5 × 10,5); 💡 добави две П на празниците 24 и 25.12 — другите делници са заети',
+  r22.diff === 0 && r22.intTarget === 64 && r22.intDiff < 0 && n22 && n22.kind === 'add' && n22.count === 2 && n22.days.join() === '24,25' && E.normHint(P11, M12, h22, L22, {}) === null, JSON.stringify([r22.diff, r22.intTarget, r22.intDiff, n22]));
+var r4 = E.computeRow(P11, M12, { hours_per_day: 4 }, allP, {});
+check('12б В: договор 4 ч. — 20 × 4 = 80 официално, празник 12 ч., вътрешна цел 23 × 4 = 92 (вътрешните часове на П при 4 ч. — по настройката, както досега)', r4.target === 80 && r4.official === 80 && r4.holidayHours === 12 && r4.normInternal === 92 && r4.internalNorm === 92, JSON.stringify([r4.target, r4.official, r4.holidayHours, r4.internal, r4.internalNorm]));
 check('12б: 1 ден по-малко → изравняването стига (П / ЛД нагоре до 10,5 ч.) → без обяснение',
   E.normExplain(P11, M12, HS, with1(KL, 31, ''), {}) === null && E.normExplain(P11, M12, HS, with1(KA, 31, ''), {}) === null);
 var k4 = wkLetters(M12, 1, 31); k4[30] = '';
@@ -548,9 +586,13 @@ check('12в: превод — ЛД / ЗД / П / В / М на 24.12 → А1; К,
 check('12в: договор 4 ч. на 24.12 — своят код, не А1', E.translate(PA, 'П', 4, 4, '2026-12-24') === E.translate(PA, 'П', 4, 4));
 check('12в: без day_codes в setup — нищо не се сменя (P11)', E.translate(P11, 'П', 4, 8, '2026-12-24') === 'Д1/З');
 var rL = E.computeRow(PA, M12, HS, KL, {}), rA = E.computeRow(PA, M12, HS, KA, {});
-check('12в: Лилков (реалният ред) — 25.12 А2, 31.12 А3, −3 ч. (само П не компенсира 1–3 ч.)', rL.codes[24] === 'А2' && rL.codes[30] === 'А3' && rL.diff === -3 && !rL.reachable, rL.codes.join(' ') + ' ' + rL.diff);
-check('12в: Стоянова — 24.12 А1, 31.12 А3, +7 ч. (ЛД не свалят точно 7)', rA.codes[23] === 'А1' && rA.codes[30] === 'А3' && rA.diff === 7, rA.diff);
-check('12в: вътрешните часове на празничния ден = часовете на кода (П 8 → А2 7, А3 6): Лилков 160 − 3', rL.internal === 157, rL.internal);
+check('12в В: ред 1 (само П) — 25.12 А2 (празник, 7 ч. отделно), 31.12 А3; обикновените дни — изравнени до 160', rL.codes[24] === 'А2' && rL.codes[30] === 'А3' && rL.diff === 0 && rL.official === 160 && rL.holidayHours === 7, rL.codes.join(' ') + ' ' + rL.diff);
+check('12в В: ред 2 (П + ЛД) — 24.12 А1, 31.12 А3; празник 3 дни (24, 26, 28), обикновените — на нормата', rA.codes[23] === 'А1' && rA.codes[30] === 'А3' && rA.diff === 0 && rA.holidayDays === 3, JSON.stringify([rA.diff, rA.holidayDays, rA.holidayHours]));
+check('12в: вътрешните часове на празничния ден = часовете на кода (П 8 → А2 7, А3 6): ред 1 — 160 − 3', rL.internal === 157, rL.internal);
+var rL17 = E.computeRow(PA, M12, HS, with1(with1(with1(KL, 29, ''), 30, ''), 31, ''), {});
+check('12в В: вътрешно, без изход (17 дни) — 25.12 се брои по договора (П 8), не А2 (7): 17 × 8 = 136 → −48', rL17.intHours === 136 && rL17.intDiff === -48 && rL17.codes[24] === 'А2', JSON.stringify([rL17.intHours, rL17.intDiff]));
+check('12в В: работният график — празниците като обикновени дни (П на 25.12 по договора, не А2), изравнено до 23 × 8 = 184 → 0', rL.intHours === 184 && rL.intTarget === 184 && rL.intDiff === 0, JSON.stringify([rL.intHours, rL.intTarget, rL.intDiff]));
+check('12б В: договор 4 ч., само П — работният график по кода на договора: 23 × 4 = 92 срещу 92 → 0', r4.intHours === 92 && r4.intTarget === 92 && r4.intDiff === 0, JSON.stringify([r4.intHours, r4.intTarget, r4.intDiff]));
 check('12в: без „смяна на празник“ на 25.12 (А2), с — на 26.12 при ЛД (Стоянова)', !rL.warnings.some(function (w) { return w.type === 'holiday'; }) &&
   rA.warnings.some(function (w) { return w.type === 'holiday' && w.day === 26; }) && !rA.warnings.some(function (w) { return w.type === 'holiday' && w.day === 24; }), JSON.stringify(rA.warnings));
 var ldOn24 = with1(KL, 24, 'ЛД');
@@ -565,6 +607,21 @@ var pr = E.presence(SA, '2026-12', [{ staff_id: 'q', hours_per_day: 8, codes: rL
 check('12в: присъствената — промяна „П“ на 30.12 → Д1/З 8 ч.; „П“ по график на 31.12 → А3 6 ч.', pr.cells[29].v === 8 && pr.cells[30].v === 6 && pr.cells[30].code === 'А3', pr.cells[29].v + ' ' + pr.cells[30].v);
 var pr2 = E.presence(SA, '2026-12', [{ staff_id: 'q', hours_per_day: 8, codes: rL.codes, norm: 160 }], [{ staff_id: 'q', day: 24, actual: 'ЛД' }]).rows[0];
 check('12в: присъствената — промяна „ЛД“ на 24.12 → А1 (7 ч.), не Д5/З', pr2.cells[23].code === 'А1' && pr2.cells[23].v === 7, pr2.cells[23].code);
+/* Т.3 В — присъствената и сигналите: работата на празник е отделно; законовата разлика (отчетът по хора) — без нея;
+   вътрешната (сигналите в „Днес“ / „Промени“) — срещу norm_internal от снимката; стара снимка без него — законовата. */
+var cP = rP.codes, srP = { staff_id: 'q', hours_per_day: 8, codes: cP, norm: 160, norm_internal: 184 };
+var pP = E.presence(S11, '2026-12', [srP], []).rows[0];
+check('12в В: присъствената, само П — 184 ч., от тях 24 ч. на празник (3 дни); законово 0, вътрешно 0', pP.hours === 184 && pP.holHours === 24 && pP.holDays === 3 && pP.realDiff === 0 && pP.intDiff === 0,
+  JSON.stringify([pP.hours, pP.holHours, pP.holDays, pP.realDiff, pP.intDiff]));
+var pO = E.presence(S11, '2026-12', [srP], [{ staff_id: 'q', day: 24, actual: 'О' }]).rows[0];
+check('12в В: отпуск на 24.12 по промяна — законово 0 (празникът не е в нормата), вътрешно 0 (184 − 8)', pO.hours === 176 && pO.holHours === 16 && pO.realDiff === 0 && pO.intDiff === 0, JSON.stringify([pO.hours, pO.holHours, pO.realDiff, pO.intDiff]));
+var pX = E.presence(S11, '2026-12', [srP], [{ staff_id: 'q', day: 24, actual: '' }]).rows[0];
+var sX = E.changeSignals(S11, '2026-12', [srP], [{ staff_id: 'q', day: 24, actual: '' }]);
+check('12в В: не е дошъл на 24.12 (без отсъствие) — законово 0, вътрешно −8; сигналът — вътрешният (−8)', pX.realDiff === 0 && pX.intDiff === -8 && sX.q.diff === -8, JSON.stringify([pX.realDiff, pX.intDiff, sX.q.diff]));
+var pOld = E.presence(S11, '2026-12', [{ staff_id: 'q', hours_per_day: 8, codes: cP, norm: 160 }], [{ staff_id: 'q', day: 24, actual: '' }]).rows[0];
+check('12в В: стара снимка без norm_internal — вътрешната = законовата', pOld.intDiff === pOld.realDiff && pOld.realDiff === 0, JSON.stringify([pOld.realDiff, pOld.intDiff]));
+var pN = E.presence(S11, '2026-11', [{ staff_id: 'q', hours_per_day: 8, codes: E.computeRow(P11, M11, HS, M11.dow.map(function (w) { return w <= 5 ? 'П' : ''; }), {}).codes, norm: 168, norm_internal: 168 }], [{ staff_id: 'q', day: 3, actual: '' }]).rows[0];
+check('12в В: ноември (без празници) — вътрешна = законова, празник 0', pN.holHours === 0 && pN.intDiff === pN.realDiff && pN.realDiff === -8, JSON.stringify([pN.holHours, pN.realDiff, pN.intDiff]));
 // Подсказка: „добави“ на 31.12 → обхват 6 ч. (А3), не 8–10,5.
 check('12в: обхват на П на 31.12 — 6 ч. (А3)', JSON.stringify(E.letterRange(PA, 'П', 4, 8, '2026-12-31')) === '[6,6]', JSON.stringify(E.letterRange(PA, 'П', 4, 8, '2026-12-31')));
 // Назначен на 30.12, П на 30.12 → норма 16, по график 8. Единственият свободен ден е 31.12: „добави П“ там →

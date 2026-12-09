@@ -447,6 +447,11 @@ function grTailCols(){ return grOfficialOn() ? 4 : 2; }          // Часове
    но по решение на Тенчо (04.11.2026) това е ИЗВЪН нормата: 0 ч. вместо нормата на човека
    (x.norm — работните дни от назначаването до напускането × договора). Норма 0 (назначен
    след последния работен ден) → нищо не се иска. Връща текста на бележката или ''. */
+/* Т.3, вариант В (решение на Тенчо 09.12.2026, временно до ТРЗ): работният изглед — вътрешната цел (всички
+   делници × договора; декември 2026: 184), „👁 Официален график“ — законовата (обикновените дни; 160), а
+   часовете на празник — отделно („работа на празник“, над нормата). „Подай“ — по законовата (x.diff). */
+function grDiffOf(x){ return grOfficialOn() ? x.diff : x.intDiff; }
+function grNormOf(x){ return grOfficialOn() ? x.norm : x.normInternal; }
 function grEmptyRow(x){
   if(!x || !grCalc) return '';
   if(grPairFollower(x)) return '';                     // т.5: вторият договор следва първия — празният ред е там
@@ -847,11 +852,10 @@ function grPeopleModel(data, ym){
     changes.forEach(function(c){ if(c.trip_store) (trips[c.staff_id] = trips[c.staff_id] || {})[c.trip_store] = 1; });
     var stTxt = st.status ? (GR_ST_TXT[st.status] || st.status) : 'Не е започнат';
     pr.rows.forEach(function(r, i){
-      var sr = snapRows[i] || {}, hpd = r.hpd, cnt = { 'К': 0 }, kh = 0, hd = 0, hh = 0;
+      var sr = snapRows[i] || {}, hpd = r.hpd, cnt = { 'К': 0 }, kh = 0;
       r.cells.forEach(function(c, d){
         var k = c.code && P.codes[c.code];
         if(typeof c.v === 'number' && k && k.kind === 'trip'){ cnt['К']++; kh += c.v; }
-        if(typeof c.v === 'number' && M.holiday[d]){ hd++; hh += c.v; }
       });
       var off = sr.official_store && sr.official_store !== st.store ? sr.official_store : st.store;
       var absCells = [];
@@ -864,7 +868,7 @@ function grPeopleModel(data, ym){
       out.push({ sort: [company[off] || '', off, r.name], draft: draft,
         cells: [0, company[off] || '', off, r.name, (egnOf && egnOf[sr.staff_id]) || '', r.title, hpd, draft ? 'ЧЕРНОВА' + (st.status ? '' : ' (не е започнат)') : stTxt,
           typeof sr.norm === 'number' ? sr.norm : '', grNum(r.hours), typeof sr.internal === 'number' ? grNum(sr.internal) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
-          .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), hd, grNum(hh), note]) });
+          .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), r.holDays, grNum(r.holHours), note]) });   // т.3 В: работата на празник — от присъствената (отделно, над нормата)
     });
   });
   out.sort(function(a, b){ for(var i = 0; i < 3; i++){ var c = String(a.sort[i]).localeCompare(String(b.sort[i]), 'bg'); if(c) return c; } return 0; });
@@ -1423,7 +1427,7 @@ function grMobPersonHtml(P, M){
   if(!grMob.staff || !list.some(function(x){ return x.staff.id === grMob.staff; })) grMob.staff = list[0].staff.id;
   var x = list.filter(function(r){ return r.staff.id === grMob.staff; })[0], L = (grRows[x.staff.id] || {}).letters || [];
   var opts = list.map(function(r){ return '<option value="' + escAttrVal(r.staff.id) + '"' + (r.staff.id === grMob.staff ? ' selected' : '') + '>' + escVal((r.staff.short_name || r.staff.full_name) + ' · ' + grSector(r.staff)) + '</option>'; }).join('');
-  var er = grEmptyRow(x), df = er ? -(x.norm || 0) : x.diff;
+  var er = grEmptyRow(x), df = er ? -(grNormOf(x) || 0) : grDiffOf(x);
   var h = '<div class="card"><select id="gr-mob-staff" onchange="grMobPickStaff(this.value)" style="width:100%;font-size:15px;">' + opts + '</select>' +
     '<div style="display:flex;gap:16px;margin-top:8px;font-size:14px;"><span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(x.internal)) + '</b></span>' +
     '<span>До нормата: <b id="gr-mob-diff" style="color:' + (df === 0 ? '#16a34a' : '#dc2626') + ';">' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
@@ -1648,7 +1652,7 @@ function grDayGaps(){
 function grTailHead(){
   return '<th title="Вътрешни часове (буквите + свободните часове)">Часове</th>' +
     (grOfficialOn() ? '<th title="Официални часове по кодовете">Офиц.</th><th title="Целта по официалните кодове">Цел</th>' : '') +
-    '<th title="+/− спрямо целта: 0 = на нормата">До нормата</th>';
+    '<th title="' + (grOfficialOn() ? '+/− спрямо законовата норма (обикновените дни; работата на празник — отделно)' : '+/− спрямо вътрешната цел (всички делници × договора)') + ': 0 = на нормата">До нормата</th>';
 }
 function grGridHtml(){
   var M = grCalc.month;
@@ -1728,16 +1732,20 @@ function grRowHtml(ci, r, ctx){
       (corner ? '<span class="gr-fill" onmousedown="grFillStart(event)" title="Дръпни надясно — повтаря избраното по дните" style="position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;background:#2563eb;border:1px solid #fff;cursor:crosshair;z-index:0;"></span>' : '') +
       (sel && grDrop && edit ? grDropHtml(r) : '') + '</td>';
   }
-  var er = grEmptyRow(x), tg = er ? x.norm : x.target, df = er ? -tg : x.diff;
-  var dc = df === 0 && !(x2 && x2.diff !== 0) ? '#16a34a' : '#dc2626';
+  var er = grEmptyRow(x), tg = er ? grNormOf(x) : x.target, df = er ? -tg : grDiffOf(x);
+  var dc = df === 0 && !(x2 && grDiffOf(x2) !== 0) ? '#16a34a' : '#dc2626';
   /* т.5: двойка — часовете са сборът на двата договора, „До нормата“ — по договор („−4 · 0“). */
   var pairTip = x2 ? grPairNormTxt(x) + ' · ' + grPairNormTxt(x2) : '';
-  var diffTxt = (df > 0 ? '+' : '') + df + (x2 && !er ? ' · ' + (x2.diff > 0 ? '+' : '') + x2.diff : '');
+  var df2 = x2 ? grDiffOf(x2) : 0;
+  var diffTxt = (df > 0 ? '+' : '') + df + (x2 && !er ? ' · ' + (df2 > 0 ? '+' : '') + df2 : '');
+  var holTxt = off && x.holidayHours ? ' <span class="gr-holh" style="color:#7c3aed;font-size:10px;" title="Работа на празник — отделно, над нормата (не влиза в Офиц. и в сравнението с целта)">+' + grHrsTxt(x.holidayHours) + ' пр.</span>' : '';
+  var diffTip = off ? x.message + (x.holidayHours ? ' · работа на празник ' + grHrsTxt(x.holidayHours) + ' ч. (' + x.holidayDays + (x.holidayDays === 1 ? ' ден' : ' дни') + ') — отделно, над нормата' : '')
+    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (по кодовете на договора, без изравняване) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора, минус отсъствията)';
   /* „Вътр.“ като колона BE на бланката: под нормата — червено, над нормата + 3 ч. — оранжево.
      Прагът е нормата на човека без дните Б / НО (internalNorm, grafik-engine.js). */
   var inC = x.internal < x.internalNorm ? GR_GRID_FILL.under : x.internal > x.internalNorm + 3 ? GR_GRID_FILL.over : '';
-  out += '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · праг ' + grHrsTxt(x.internalNorm) + ' ч. (норма без Б / НО)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '')) + '">' + x.internal + '</td>' + (off ? '<td class="gr-off">' + x.official + '</td><td class="gr-tg">' + tg + '</td>' : '') +
-    '<td class="gr-diff" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (pairTip ? pairTip + ' · ' : '') + x.message) + '">' + diffTxt +
+  out += '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · праг ' + grHrsTxt(x.internalNorm) + ' ч. (норма без Б / НО)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '')) + '">' + x.internal + '</td>' + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
+    '<td class="gr-diff" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
     (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" style="cursor:help;">💡</span>' : ''; })() + '</td></tr>';
   return out;
 }
@@ -1863,19 +1871,21 @@ function grDaily(){
 /* Подсказка как да се стигне нормата (11.11.2026): само при разлика, само предложение — не се
    записва. Кешира се по буквите и заключените на човека (сметката пробва десетки варианта). */
 var grHintCache = {};
-function grNormHint(x){
+function grNormHint(x, legal){   // legal — винаги законовата (предупрежденията, които спират „Подай“)
   if(grPairFollower(x)) x = grCalcById(grPairMate(x.staff).id);   // т.5: 💡 на втория договор е тази на първия
   var x2 = grPairSecond(x), m2 = x2 ? x2.staff : null;
-  if(!x || (x.diff === 0 && !(x2 && x2.diff !== 0))) return null;   // празният ред е с разлика 0 в двигателя
+  var mode = legal || grOfficialOn() ? '' : 'internal';               // т.3 В: в работния изглед — вътрешната цел
+  var dOf = function(r){ return mode ? r.intDiff : r.diff; };
+  if(!x || (dOf(x) === 0 && !(x2 && dOf(x2) !== 0))) return null;   // празният ред е с разлика 0 в двигателя
   var r = grRows[x.staff.id] || { letters: [], locked: {} };
-  var key = grMonth + '|' + x.staff.id, sig = JSON.stringify([r.letters, r.locked, x.staff.hours_per_day, x.staff.hired_on, x.staff.left_on, x.staff.maternity_from, x.staff.maternity_to,
+  var key = grMonth + '|' + x.staff.id + '|' + mode, sig = JSON.stringify([r.letters, r.locked, x.staff.hours_per_day, x.staff.hired_on, x.staff.left_on, x.staff.maternity_from, x.staff.maternity_to,
     m2 ? [m2.id, m2.hours_per_day, m2.hired_on, m2.left_on, m2.maternity_from, m2.maternity_to] : null]);
   var c = grHintCache[key];
   if(c && c.sig === sig) return c.hint;
   var setup = grData.setup || {}, E = GrafikEngine;
   var P = E.prepare(setup), M = E.monthInfo(grMonth, setup.extra_days);
-  var h = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2) || { kind: 'many', diff: x.diff || x2.diff };
-  h.why = x.diff ? E.normExplain(P, M, x.staff, r.letters || [], r.locked || {}) : null;   // дни срещу нормата, празници (01.12.2026)
+  var h = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2, mode) || { kind: 'many', diff: dOf(x) || dOf(x2) };
+  h.why = dOf(x) ? E.normExplain(P, M, x.staff, r.letters || [], r.locked || {}, mode) : null;   // дни срещу нормата, празници (01.12.2026)
   if(x2) h.pair = grPairNormTxt(x) + ' · ' + grPairNormTxt(x2);  // т.5: „Склад: 76/80 ч. · Каса: 80/80 ч.“
   grHintCache[key] = { sig: sig, hint: h };
   return h;
@@ -1937,7 +1947,7 @@ function grWarnItems(){
     var er = fol ? '' : grEmptyRow(x);                           // вторият следва първия — празният ред е там
     if(er) list.push({ cat: 'missing', t: 'norow', name: name, day: '—', what: er, todo: 'попълни реда; ако човекът не работи този месец — „Назначен на“ / „Напуснал на“ в 👥 Персонал', block: true });
     if(x.diff !== 0){
-      var ht = er ? '' : grHintText(grNormHint(x));
+      var ht = er ? '' : grHintText(grNormHint(x, true));
       list.push({ cat: x.diff > 0 ? 'over' : 'under', t: 'norm', name: name, day: 'месеца',
         what: grHrsTxt(x.official) + ' ч. по график, целта е ' + grHrsTxt(x.target) + ' ч. (' + (x.diff > 0 ? '+' : '') + grHrsTxt(x.diff) + ')',
         todo: (ht ? '💡 ' + ht : x.diff > 0 ? 'махни смени' : 'добави смени') + (x.reachable ? '' : ' (изравняването не намира точна комбинация — смени буквите ръчно)'), block: true });
@@ -2386,7 +2396,9 @@ function grSnapshot(){
     rows: grCalc.rows.map(function(x){
       return { staff_id: x.staff.id, short_name: x.staff.short_name, full_name: x.staff.full_name, contract_title: x.staff.contract_title || '',
         hours_per_day: +x.staff.hours_per_day || 8, codes: x.codes.slice(0, M.days), official: x.official, target: x.target, diff: x.diff, norm: x.norm,
-        internal: x.internal, man_days: x.manDays, notes: x.notes, warnings: x.warnings.length };
+        internal: x.internal, man_days: x.manDays, notes: x.notes, warnings: x.warnings.length,
+        // т.3 В: официалните часове (official) — само обикновените дни; работата на празник — отделно; вътрешната цел.
+        holiday_hours: x.holidayHours, holiday_days: x.holidayDays, norm_internal: x.normInternal };
     }),
     totals: { man_days: grCalc.totals.manDays, man_hours: grCalc.totals.manHours, off_norm: grCalc.totals.offNorm, o: grCalc.totals.o, b: grCalc.totals.b, n: grCalc.totals.n },
     work_days: M.workDays, norm: M.norm, engine: 'grafik-engine.js 1г'
@@ -3830,14 +3842,14 @@ function grExportModel(){
   var fromSnap = function(r){
     var hd = (r.notes || []).filter(function(n){ return n.type === 'hours'; }).map(function(n){ return { day: n.day, hours: parseFloat(n.text) || 0 }; });
     return { name: r.full_name || r.short_name || '', title: r.contract_title || '', hpd: +r.hours_per_day || 8, codes: (r.codes || []).slice(0, M.days),
-      official: +r.official || 0, target: +r.target || 0, diff: +r.diff || 0, hoursDays: hd,
+      official: +r.official || 0, hol: +r.holiday_hours || 0, target: +r.target || 0, diff: +r.diff || 0, hoursDays: hd,   // т.3 В: hol — работа на празник (старите снимки — 0)
       empty: grSnapEmpty(r, hd, M), snap: true };
   };
   var src = (snap ? grOffRows(snap.rows || [], function(r){ return r.staff_id; }).map(fromSnap) : grOffRows(grCalc.rows, function(x){ return x.staff.id; }).map(function(x){
     var L = (grRows[x.staff.id] || { letters: [] }).letters || [], hd = [];
     for(var d = 0; d < M.days; d++) if(GrafikEngine.isHours(L[d] || '')) hd.push({ day: d + 1, hours: +L[d] });
     return { name: x.staff.full_name || x.staff.short_name || '', title: x.staff.contract_title || '', hpd: +x.staff.hours_per_day || 8,
-      codes: x.codes.slice(0, M.days), official: x.official, target: x.target, diff: x.diff, hoursDays: hd, empty: grEmptyRow(x), snap: false };
+      codes: x.codes.slice(0, M.days), official: x.official, hol: x.holidayHours || 0, target: x.target, diff: x.diff, hoursDays: hd, empty: grEmptyRow(x), snap: false };
   })).concat(grOffGuestRows().map(fromSnap));
   grOffMissing().forEach(function(t){ blocking.push(t); });
   var rows = src.map(function(r){
@@ -3858,8 +3870,8 @@ function grExportModel(){
     var off = r.diff !== 0;
     if(r.empty && r.snap) blocking.push(r.name + ': ' + r.empty + '.');
     if(off && r.snap) blocking.push(r.name + ': ' + grHrsTxt(r.official) + ' ч. вместо ' + grHrsTxt(r.target) + ' ч. — извън нормата.');
-    return { name: r.name, title: r.title, hpd: r.hpd, codes: r.codes, cell: cell, days: days, hours: r.official, o: o, b: b, n: n,
-      total: r.official + (o + b + n) * r.hpd, off: r.empty ? r.empty : off ? (grHrsTxt(r.official) + ' ч. вместо ' + grHrsTxt(r.target) + ' ч. — извън нормата') : '' };
+    return { name: r.name, title: r.title, hpd: r.hpd, codes: r.codes, cell: cell, days: days, hours: r.official + r.hol, o: o, b: b, n: n,   // часовете във файла — всички, вкл. на празник (както преди т.3)
+      total: r.official + r.hol + (o + b + n) * r.hpd, off: r.empty ? r.empty : off ? (grHrsTxt(r.official) + ' ч. вместо ' + grHrsTxt(r.target) + ' ч. — извън нормата') : '' };
   });
   var season = setup.season || (h.season || ''), sl = (setup.season_label || season);
   /* Легендата — за ДВАТА сезона, както под графика в бланката (решение 05.11.2026): лятото и
