@@ -877,5 +877,61 @@ check('В: без нито едно О в месеца — нищо (и без �
   check('т.5 💡 без ограничение от втория същият ред би получил „добави 1 П“', JSON.stringify(E.normHint(P11, M11, A, Lk, { 3: 'Д5/1' })).indexOf('"count":1') >= 0);
   check('т.5 💡 без mate (стар извикващ) — както преди, по реда', !!E.normHint(P11, M11, A, Lh, {}) && E.normHint(P11, M11, A, Lh, {}).letter === 'П');
 })();
+/* ── 12г. Празен празник сред отсъствие (09.12.2026, решение на Тенчо): в работния изглед празен официален
+   празник (делник), чиито най-близки дни с код от двете страни са едно и също отсъствие — или краят / началото
+   на месеца от едната — се брои като това отсъствие за вътрешната цел. Законовото — без промяна.
+   Като редовете на Кърджали, декември 2026 (Б и НО целия месец, събота / неделя празни): преди — −24 💡. */
+(function () {
+  var Md = E.monthInfo('2026-12', []), S8 = { hours_per_day: 8 };
+  var wkd = function (M, ltr, from, to) { var a = []; for (var i = 0; i < M.days; i++) a.push(M.dow[i] <= 5 && !M.holiday[i] && i + 1 >= (from || 1) && i + 1 <= (to || 31) ? ltr : ''); return a; };
+  var after = function (base, from, ltr) { return base.map(function (v, j) { return j + 1 >= from && Md.dow[j] <= 5 && !Md.holiday[j] ? ltr : v; }); };
+  var rB = E.computeRow(PA, Md, S8, wkd(Md, 'Б'), {});
+  check('12г: Б целия месец (Кърджали) — вътрешно 0 (беше −24), 24 / 25 / 28.12 като Б', rB.intDiff === 0 && rB.intTarget === 0 && JSON.stringify(rB.intFill) === JSON.stringify({ 24: 'Б', 25: 'Б', 28: 'Б' }), JSON.stringify([rB.intDiff, rB.intTarget, rB.intFill]));
+  check('12г: Б целия месец — законовото не мърда (цел 0, разлика 0, кодовете на празниците празни)', rB.target === 0 && rB.diff === 0 && rB.official === 0 && rB.codes[23] === '' && rB.codes[24] === '' && rB.codes[27] === '' && rB.holidayHours === 0 && rB.normInternal === 184, JSON.stringify([rB.target, rB.diff, rB.codes.slice(22, 29)]));
+  var rN = E.computeRow(PA, Md, S8, wkd(Md, 'НО'), {});
+  check('12г: НО целия месец — вътрешно 0', rN.intDiff === 0 && Object.keys(rN.intFill).join() === '24,25,28', JSON.stringify([rN.intDiff, rN.intFill]));
+  var rO = E.computeRow(PA, Md, S8, wkd(Md, 'О'), {});
+  check('12г: О целия месец — вътрешно 0, законово 0', rO.intDiff === 0 && rO.diff === 0 && Object.keys(rO.intFill).length === 3, JSON.stringify([rO.intDiff, rO.diff, rO.intFill]));
+  // Разни отсъствия от двете страни (Б до 23-ти, О от 29-ти) — не се попълва; вътрешно −24.
+  var rMix = E.computeRow(PA, Md, S8, after(wkd(Md, 'Б', 1, 23), 29, 'О'), {});
+  check('12г: Б преди, О след празниците — не се попълва (−24)', Object.keys(rMix.intFill).length === 0 && rMix.intDiff === -24, JSON.stringify([rMix.intFill, rMix.intDiff]));
+  // Работа от едната страна (П от 29-ти) — не се попълва.
+  var rP2 = E.computeRow(PA, Md, S8, after(wkd(Md, 'Б', 1, 23), 29, 'П'), {});
+  check('12г: Б преди, П след — не се попълва', Object.keys(rP2.intFill).length === 0, JSON.stringify(rP2.intFill));
+  // Празен обикновен делник прекъсва (29–31 без буква) — краят на месеца не се стига.
+  var rE = E.computeRow(PA, Md, S8, wkd(Md, 'Б', 1, 23), {});
+  check('12г: празен обикновен делник след празниците прекъсва — не се попълва', Object.keys(rE.intFill).length === 0, JSON.stringify(rE.intFill));
+  // Буква на празника — той не се пипа, а е код между съседите: 25 (П | Б) — не; 28 (П през 26–27 | Б) — не.
+  var Lh = wkd(Md, 'Б'); Lh[23] = 'П'; var rH2 = E.computeRow(PA, Md, S8, Lh, {});
+  check('12г: П на 24.12 — нищо не се попълва (съседът е работа)', Object.keys(rH2.intFill).length === 0, JSON.stringify(rH2.intFill));
+  // Заключен код на празника — също код: 24 (Б | О) и 28 (О | Б) не се попълват.
+  var rK = E.computeRow(PA, Md, S8, wkd(Md, 'Б'), { 25: 'О' });
+  check('12г: заключен О на 25.12 — 24 и 28 не се попълват', Object.keys(rK.intFill).length === 0, JSON.stringify(rK.intFill));
+  // Началото на месеца: 1.1.2027 (петък) — празник, след него събота / неделя празни, от 4-ти Б.
+  var Mj = E.monthInfo('2027-01', []), rJ = E.computeRow(P11, Mj, S8, wkd(Mj, 'Б'), {});
+  check('12г: началото на месеца — 1.1.2027 до Б → като Б, вътрешно 0', rJ.intFill[1] === 'Б' && rJ.intDiff === 0 && rJ.diff === 0, JSON.stringify([rJ.intFill, rJ.intDiff]));
+  var rJ2 = E.computeRow(P11, Mj, S8, wkd(Mj, 'П'), {});
+  check('12г: началото на месеца, П след — не се попълва', Object.keys(rJ2.intFill).length === 0, JSON.stringify(rJ2.intFill));
+  // Извън периода на работа — не се попълва (назначен от 29.12 с Б).
+  var rHi = E.computeRow(PA, Md, { hours_per_day: 8, hired_on: '2026-12-29' }, wkd(Md, 'Б', 29, 31), {});
+  check('12г: празниците преди назначаването — не се попълват', Object.keys(rHi.intFill).length === 0 && rHi.intDiff === 0, JSON.stringify([rHi.intFill, rHi.intDiff]));
+  var rHj = E.computeRow(P11, Mj, { hours_per_day: 8, hired_on: '2027-01-04' }, wkd(Mj, 'Б'), {});
+  check('12г: 1.1.2027 преди назначаването (от 4-ти, Б) — не се попълва, вътрешно 0', Object.keys(rHj.intFill).length === 0 && rHj.intDiff === 0, JSON.stringify([rHj.intFill, rHj.intDiff]));
+  // Майчинство целия месец — и преди беше 0; остава 0.
+  var rMat = E.computeRow(PA, Md, { hours_per_day: 8, maternity_from: '2026-10-01' }, [], {});
+  check('12г: майчинство целия месец — 0', rMat.intDiff === 0 && rMat.diff === 0, JSON.stringify([rMat.intDiff, rMat.diff]));
+  // Майчинство до 23.12, Б 29–31 → съседите са различни (Майч | Б): не се попълва.
+  var rM2 = E.computeRow(PA, Md, { hours_per_day: 8, maternity_from: '2026-10-01', maternity_to: '2026-12-23' }, wkd(Md, 'Б', 29, 31), {});
+  check('12г: Майч преди, Б след — не се попълва', Object.keys(rM2.intFill).length === 0, JSON.stringify([rM2.intDiff, rM2.intFill]));
+  // Майчинство до 23.12 и „Майч“ заключено 29–31 + Б в един ден (за да има ред) → празниците като Майч, вътрешно 0.
+  var Lm = new Array(31).fill(''); Lm[0] = 'Б';
+  var rM3 = E.computeRow(PA, Md, { hours_per_day: 8, maternity_from: '2026-12-02', maternity_to: '2026-12-23' }, Lm, { 29: 'Майч', 30: 'Майч', 31: 'Майч' });
+  check('12г: Майч от двете страни — празниците като Майч, вътрешно 0', rM3.intDiff === 0 && JSON.stringify(rM3.intFill) === JSON.stringify({ 24: 'Майч', 25: 'Майч', 28: 'Майч' }), JSON.stringify([rM3.intDiff, rM3.intFill, rM3.intTarget]));
+  // 💡 и обяснението в работния изглед — без предложение.
+  check('12г: 💡 (вътрешно) за Б целия месец — няма', E.normHint(PA, Md, S8, wkd(Md, 'Б'), {}, null, 'internal') === null && E.normExplain(PA, Md, S8, wkd(Md, 'Б'), {}, 'internal') === null);
+  // Само П в делниците (празниците празни) — без попълване, числата като досега.
+  var rReg = E.computeRow(PA, Md, S8, wkd(Md, 'П'), {});
+  check('12г: само П в делниците — без попълване (празниците остават работни, вътрешно 0 с изравняване)', Object.keys(rReg.intFill).length === 0 && rReg.intTarget === 184 && rReg.intDiff === 0, JSON.stringify([rReg.intFill, rReg.intTarget, rReg.intDiff]));
+})();
 console.log('\n' + ok + ' успешни, ' + fail + ' неуспешни');
 process.exit(fail ? 1 : 0);

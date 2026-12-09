@@ -790,7 +790,11 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     // Същото на екрана: предупреждение, брояч, мрежа.
     const nw = x.doc.querySelector('#gr-warnings .gr-warn-norow');
     ok('екранът: „ПЕТЯ: няма ред в графика за месеца (0 ч. вместо 84 ч.)“', !!nw && wtxt(nw) === 'ПЕТЯ: няма ред в графика за месеца (0 ч. вместо 84 ч.)', nw && nw.textContent);
-    ok('екранът: броячът „2 извън нормата“ (Иван + Петя)', /^2 извън нормата$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
+    ok('екранът: броячът „2 извън нормата (офиц.)“ (Иван + Петя) — в работния изглед с „(офиц.)“ (броят е по законовата норма)', /^2 извън нормата \(офиц\.\)$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
+    realClick(x.w, x.doc.getElementById('gr-official-btn')); await ticks(1);
+    ok('екранът: в „👁 Официален график“ броячът е без „(офиц.)“ — „2 извън нормата“', /^2 извън нормата$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
+    realClick(x.w, x.doc.getElementById('gr-official-btn')); await ticks(1);
+    ok('екранът: обратно към буквите — пак „(офиц.)“', / \(офиц\.\)$/.test(x.doc.getElementById('gr-offnorm').textContent), x.doc.getElementById('gr-offnorm').textContent);
     const pd = x.doc.querySelectorAll('#gr-grid .gr-diff')[2];
     ok('мрежата: разликата на Петя е −84 (червено), не 0', pd && pd.textContent === '-84' && /dc2626/.test(pd.getAttribute('style')), pd && pd.textContent);
     // Записан, но празен ред — същото, с друга дума.

@@ -462,6 +462,9 @@ function grEmptyRow(x){
   return (r && grSaved[x.staff.id] ? 'редът в графика е празен' : 'няма ред в графика за месеца') + ' (0 ч. вместо ' + grHrsTxt(norm) + ' ч.)';
 }
 function grOffCount(){ return grCalc.rows.filter(function(x){ return x.diff !== 0 || !!grEmptyRow(x); }).length; }
+/* Броячът е по законовата норма (тя спира „Подай“), а „До нормата“ в работния изглед — по вътрешната цел (т.3 В);
+   затова там пише „(офиц.)“, за да не се бъркат (09.12.2026). В „👁 Официален график“ — без бележката. */
+function grOffText(off){ return (off ? off + ' извън нормата' : 'всички на нормата') + (grOfficialOn() ? '' : ' (офиц.)'); }
 /* Секторът е от списъка на магазина (grafik_sectors → setup.sectors) по sector_id.
    Старият текст от бланката (staff.sector) НЕ се ползва — от него се разпадаше покритието. */
 var GR_NO_SECTOR = 'Без сектор';
@@ -1346,7 +1349,7 @@ function grUpdate(){
       if(now && open !== null) now.open = open;
     }
     var off = grOffCount(), oe = document.getElementById('gr-offnorm');
-    if(oe){ oe.textContent = off ? off + ' извън нормата' : 'всички на нормата'; oe.style.color = off ? '#dc2626' : '#16a34a'; }
+    if(oe){ oe.textContent = grOffText(off); oe.style.color = off ? '#dc2626' : '#16a34a'; }
   }
   var ds = grDrop ? document.getElementById('gr-drop-sel') : null;
   if(ds){ try { ds.focus({ preventScroll: true }); } catch(e){ ds.focus(); } } else grFocusGrid();
@@ -1514,7 +1517,7 @@ function grGridPageHtml(){
   var off = grOffCount();
   h += '<div class="card" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">' + grStatusBadge() +
     '<span>Работни дни: <b>' + M.workDays + '</b> · норма <b>' + M.norm + ' ч.</b> · <b id="gr-season">' + escVal(grSeasonLabel(setup)) + '</b></span>' +
-    '<span id="gr-offnorm" style="color:' + (off ? '#dc2626' : '#16a34a') + ';font-weight:600;">' + (off ? off + ' извън нормата' : 'всички на нормата') + '</span>' +
+    '<span id="gr-offnorm" style="color:' + (off ? '#dc2626' : '#16a34a') + ';font-weight:600;">' + escVal(grOffText(off)) + '</span>' +
     '<span id="gr-save" style="color:#64748b;font-size:12px;">' + escVal(grSaveState) + '</span><span style="flex:1"></span>';
   if(grCellEdit()){
     h += '<button class="btn-sm" onclick="grCopyRhythm()" title="Попълва празните клетки по дните от седмицата на предходния месец">📋 Ритъмът от предходния месец</button>';
