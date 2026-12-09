@@ -1760,7 +1760,7 @@ function grRowHtml(ci, r, ctx){
   var diffTxt = (df > 0 ? '+' : '') + df + (x2 && !er ? ' · ' + (df2 > 0 ? '+' : '') + df2 : '');
   var holTxt = off && x.holidayHours ? ' <span class="gr-holh" style="color:#7c3aed;font-size:10px;" title="Работа на празник — покрива нормата заедно с Офиц., плаща се отделно (В2)">+' + grHrsTxt(x.holidayHours) + ' пр.</span>' : '';
   var diffTip = off ? x.message + (x.holidayHours ? ' · работа на празник ' + grHrsTxt(x.holidayHours) + ' ч. (' + x.holidayDays + (x.holidayDays === 1 ? ' ден' : ' дни') + ') — влиза в нормата, плаща се отделно' : '')
-    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (по кодовете на договора) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора, минус отсъствията) — минимум: на или над нея е наред';
+    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (по кодовете на договора; буква с часове в „Смени“ — по тях) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора, минус отсъствията) — минимум: на или над нея е наред';
   /* „Вътр.“ като колона BE на бланката: под нормата — червено, над нормата + 3 ч. — оранжево.
      Прагът е нормата на човека без дните Б / НО (internalNorm, grafik-engine.js). */
   var inC = x.internal < x.internalNorm ? GR_GRID_FILL.under : x.internal > x.internalNorm + 3 ? GR_GRID_FILL.over : '';

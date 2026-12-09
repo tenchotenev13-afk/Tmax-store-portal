@@ -1019,5 +1019,57 @@ check('В: без нито едно О в месеца — нищо (и без �
     E.balance(P11, bc, bw, {}, 3) === null && (function () { var x = E.balance(P11, bc, bw, {}, 3, 0); var h = x.reduce(function (t, m) { return t + E.codeHours(P11, m[1]) - 8; }, 0); return h === 2.5 && x.length === 1; })(),
     JSON.stringify(E.balance(P11, bc, bw, {}, 3, 0)));
 })();
+/* ── 12ж. Вътрешните часове от „Смени“ (решение на Тенчо 09.12.2026: ЛД = 11 ч., 08:00–20:00, за всички обекти):
+   ден с буква, чиято internal_hours се различава от часовете на кода, влиза във вътрешните с нея и изравняването
+   не го мести; официалното — без промяна. Стойност = часовете на кода (Монтана: ЛД 11 = Д4/Л) — както досега.
+   Буквите — реален ред от Кърджали за 12.2026 (15 ЛД, ЗД в неделите 13 и 20, П на 31.12 = А3), без имена. */
+(function () {
+  var KL = ['', 'ЛД', 'ЛД', 'ЛД', '', '', 'ЛД', 'ЛД', 'ЛД', '', '', 'ЛД', 'ЗД', '', '', 'ЛД', 'ЛД', '', '', 'ЗД', 'ЛД', '', '', 'ЛД', 'ЛД', 'ЛД', '', '', 'ЛД', 'ЛД', 'П'];
+  var st = { hours_per_day: 8 }, Md = E.monthInfo('2026-12', []);
+  var withIh = function (S, rows) { var x = clone(S); rows.forEach(function (o) {
+    x.letter_map = x.letter_map.filter(function (l) { return !(l.letter === o.letter && l.day_kind === o.day_kind && l.hours_per_day == null); }); x.letter_map.push(o); }); return x; };
+  var SK = withIh(SA, [{ letter: 'ЛД', day_kind: 'З1', code: 'Д5/З', hours_per_day: null, internal_hours: 11 }]);
+  var r0 = E.computeRow(PA, Md, st, KL, {}), r1 = E.computeRow(E.prepare(SK), Md, st, KL, {});
+  check('12ж: Кърджали 12.2026 без internal_hours — вътрешно 181,5 (както досега)', r0.intHours === 181.5 && r0.intTarget === 184, JSON.stringify([r0.intHours, r0.intTarget]));
+  check('12ж: Кърджали ЛД|З1 = 11 → вътрешно 189 (15 × 11 + 2 × 9 + А3 6), цел 184, +5',
+    r1.intHours === 189 && r1.intTarget === 184 && r1.intDiff === 5, JSON.stringify([r1.intHours, r1.intTarget, r1.intDiff]));
+  check('12ж: официалното не мърда — кодове, разлика 0 (на нормата), +пр., целта',
+    JSON.stringify(r1.codes) === JSON.stringify(r0.codes) && r1.diff === 0 && r0.diff === 0 && r1.official === r0.official &&
+    r1.holidayHours === r0.holidayHours && r1.target === r0.target && r1.codes[1] === 'Д5/З' && r1.codes[30] === 'А3',
+    JSON.stringify([r1.diff, r1.official, r1.holidayHours]));
+  // Монтана: ЛД → Д4/Л с internal 11 (= часовете на кода) — точно както без стойността.
+  var SM = withIh(SA, [{ letter: 'ЛД', day_kind: 'З1', code: 'Д4/Л', hours_per_day: null }]);
+  var SM11 = withIh(SA, [{ letter: 'ЛД', day_kind: 'З1', code: 'Д4/Л', hours_per_day: null, internal_hours: 11 }]);
+  var m0 = E.computeRow(E.prepare(SM), Md, st, KL, {}), m1 = E.computeRow(E.prepare(SM11), Md, st, KL, {});
+  check('12ж: Монтана (ЛД → Д4/Л, internal 11) — същият резултат като без стойността',
+    m1.intHours === m0.intHours && m1.intDiff === m0.intDiff && m1.diff === m0.diff && JSON.stringify(m1.codes) === JSON.stringify(m0.codes) && m1.intDiff === 0,
+    JSON.stringify([m0.intHours, m1.intHours, m1.intDiff]));
+  // А3 на 31.12 (празнична смяна) — без промяна: ЛД там остава 6, не 11.
+  var L31 = new Array(31).fill(''); L31[30] = 'ЛД';
+  var a3 = E.computeRow(E.prepare(SK), Md, st, L31, {});
+  check('12ж: ЛД на 31.12 (А3) — вътрешно 6, не 11', a3.intHours === 6 && a3.codes[30] === 'А3', JSON.stringify([a3.intHours, a3.codes[30]]));
+  // Празник: ЛД на 24.12 — вътрешно е обикновен ден (кодът по договора Д5/З 10,5) → 11; официално А1.
+  var L24 = new Array(31).fill(''); L24[23] = 'ЛД';
+  var h24 = E.computeRow(E.prepare(SK), Md, st, L24, {}), h24o = E.computeRow(PA, Md, st, L24, {});
+  check('12ж: ЛД на 24.12 — вътрешно 11 (беше 10,5); официално А1 и +пр. — същите', h24.intHours === 11 && h24o.intHours === 10.5 &&
+    h24.codes[23] === 'А1' && h24.holidayHours === h24o.holidayHours, JSON.stringify([h24o.intHours, h24.intHours, h24.codes[23]]));
+  // Месец без празници (ноември): вътрешното следва стойността, официалното — изравнено както досега.
+  var SKn = withIh(S11, [{ letter: 'ЛД', day_kind: 'З1', code: 'Д5/З', hours_per_day: null, internal_hours: 11 }]);
+  var Ln = new Array(30).fill(''); for (var d = 0; d < 30; d++) if (M11.dow[d] <= 4) Ln[d] = 'ЛД';
+  var nL = Ln.filter(Boolean).length, n0 = E.computeRow(P11, M11, st, Ln, {}), n1 = E.computeRow(E.prepare(SKn), M11, st, Ln, {});
+  check('12ж: ноември (без празници), ' + nL + ' ЛД → вътрешно ' + (nL * 11) + ', официално — както досега',
+    n1.intHours === nL * 11 && n1.official === n0.official && n1.diff === n0.diff && JSON.stringify(n1.codes) === JSON.stringify(n0.codes),
+    JSON.stringify([n0.intHours, n1.intHours, n1.official, n1.diff]));
+  // ЗД в неделя с internal 9 (= Д6/1 9) — без промяна.
+  var Sz = withIh(SA, [{ letter: 'ЗД', day_kind: 'Н', code: 'Д6/1', hours_per_day: null, internal_hours: 9 }]);
+  var z1 = E.computeRow(E.prepare(Sz), Md, st, KL, {});
+  check('12ж: ЗД|Н internal 9 (= Д6/1) — без промяна (181,5)', z1.intHours === r0.intHours && z1.intDiff === r0.intDiff, z1.intHours);
+  // Договор 4 ч.: стойността на общите (8 ч.) редове не важи за него.
+  var f4 = E.computeRow(E.prepare(SK), Md, { hours_per_day: 4 }, KL, {}), f40 = E.computeRow(PA, Md, { hours_per_day: 4 }, KL, {});
+  check('12ж: договор 4 ч. — без промяна (стойността е за 8 ч.)', f4.intHours === f40.intHours, JSON.stringify([f40.intHours, f4.intHours]));
+  // „Вътр.“ (колоната BE) — без промяна в правилото: 13 ЛД × 11 + А1 / А2 на 24 / 25.12 (7 + 7) + 2 ЗД в неделя
+  // по константата (10, fixture-ът няма ЗД|Н) + А3 6 на 31.12 = 183.
+  check('12ж: „Вътр.“ (internal) — правилото както досега (183)', r1.internal === 13 * 11 + 7 + 7 + 2 * 10 + 6, r1.internal);
+})();
 console.log('\n' + ok + ' успешни, ' + fail + ' неуспешни');
 process.exit(fail ? 1 : 0);
