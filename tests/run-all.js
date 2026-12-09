@@ -129,6 +129,7 @@ const TESTS = [
   'minusi-svrahstorno-gore.test.js',
   'minusi-storno-7-dni.test.js',
   'minusi-zaklyuchvane.test.js',
+  'minusi-weekly-samo-sedmicata.test.js',
   'minusi-ime-zametnat.test.js',
   'pilot-tabs.test.js',
   'picking.test.js',

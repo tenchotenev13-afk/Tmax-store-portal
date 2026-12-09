@@ -1,6 +1,17 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v81 (09.12.2026) — ЕДНО нещо (копие от report.js, сесия
+      minusi-admin-i-sedmichen; писмо на Миглена 07.12, решение на Тенчо
+      09.12): „Минуси — повтарящи се артикули“ (minus_multi) — артикул влиза
+      само ако има поне един 955 в седмицата на отчета [ref − 6; ref] (пн–нд)
+      И C+ реда 955 за D дни (както досега). Броят, „Дати“ и становището — за
+      целия прозорец. Подзаглавието и редът при нула казват новото правило
+      („… с минус през седмицата дд.мм–дд.мм и 3 …“). Таблицата „Минуси за
+      седмицата“ и „Общи проблеми“ — без промяна. Същото правило и за
+      „Повтарящи се по клиентски поръчки“ (reportMinusMultiCoGroup).
+      Тест: tests/minusi-weekly-samo-sedmicata.test.js.
+
    v80 (03.12.2026) — копие от report.js, сесия weekly-ll-no-doc (Теодор,
       писма 02.12 и 03.12): нова секция в седмичния отчет „📦 Товарни листи —
       стока без документ (N)“ до застоялите трансфери — редове в
@@ -5275,10 +5286,14 @@ function reportCoOverdueRecipients(rows){
    app_settings.minus_stores. Артикул влиза, ако за обект + материал има C
    или повече реда 955 с posting_date в [ref − (D − 1); ref] — правилото
    „многократен минус" от minusi.js (minus_multi_count / minus_multi_days,
-   липсва / невалидно → 3 и 30). По обект → артикул: код, описание, брой,
+   липсва / невалидно → 3 и 30) — И поне един от тях е в седмицата на
+   отчета [ref − 6; ref] (пн–нд; от 09.12.2026, решение на Тенчо по писмото
+   на Миглена от 07.12: артикул, по който обектът вече е взел мерки, не
+   излиза седмици наред). Броят и датите — за целия прозорец от D дни;
+   жокерът „×N за 30 дни" в minusi.js — без промяна. По обект → артикул: код, описание, брой,
    датите, становището (последното непразно action в прозореца) или червено
-   „няма становище". Нула артикули → един ред „Няма артикул с C+ минуса за
-   D дни" — писмото тръгва, за да се вижда, че е минало. Непълни движения →
+   „няма становище". Нула артикули → един ред „Няма артикул с минус през
+   седмицата дд.мм–дд.мм и C+ минуса за D дни" — писмото тръгва, за да се вижда, че е минало. Непълни движения →
    cb(null): по-добре без писмо, отколкото с грешен списък. Без суми.
    Функциите от REPORT_MINUS_MULTI_COUNT до reportMinusMultiShouldSend са
    еднакви в report.js и send-scheduled-report (tests/report-edge-sync.test.js). */
@@ -5317,10 +5332,13 @@ function reportMinusMultiIsCo(m, coIds){
 /* „Повтарящи се по клиентски поръчки" — отделна секция: само минусите с клиентска
    поръчка, C+ за D дни по обект + материал (същият прозорец и праг); вместо
    становище — бележките им (номер / дата), без „без становище". Артикул с двата
-   вида минуси може да е и тук, и в основната секция, всяка със свой брой. */
+   вида минуси може да е и тук, и в основната секция, всяка със свой брой.
+   От 09.12.2026 — същото правило като основната: поне един клиентски 955 в
+   седмицата на отчета [ref − 6; ref]; броят и датите — за целия прозорец. */
 function reportMinusMultiCoGroup(rows, stores, count, days, refISO, reasons){
   var coIds = reportMinusMultiCoIds(reasons);
   var fromISO = reportMinusMultiAddDays(refISO, -(days - 1));
+  var weekISO = reportMinusMultiAddDays(refISO, -6);
   var groups = {}, order = [];
   (Array.isArray(rows) ? rows : []).slice().sort(function(a, b){
     return String(a.posting_date).localeCompare(String(b.posting_date)) ||
@@ -5340,7 +5358,7 @@ function reportMinusMultiCoGroup(rows, stores, count, days, refISO, reasons){
   });
   var out = { stores: [], total: 0 };
   stores.forEach(function(s){
-    var items = order.map(function(k){ return groups[k]; }).filter(function(g){ return g.store === s && g.dates.length >= count; });
+    var items = order.map(function(k){ return groups[k]; }).filter(function(g){ return g.store === s && g.dates.length >= count && g.dates.some(function(dt){ return dt >= weekISO; }); });
     if (!items.length) return;
     items.sort(function(a, b){ return b.dates.length - a.dates.length || a.material.localeCompare(b.material, undefined, { numeric: true }); });
     out.stores.push({ store: s, items: items });
@@ -5373,6 +5391,8 @@ function reportMinusMultiCoHtml(c){
 function reportMinusMultiGroup(rows, stores, count, days, refISO, reasons){
   var coIds = reportMinusMultiCoIds(reasons);
   var fromISO = reportMinusMultiAddDays(refISO, -(days - 1));
+  /* Седмицата на отчета пн–нд (09.12.2026): артикулът влиза само с 955 в нея. */
+  var weekISO = reportMinusMultiAddDays(refISO, -6);
   var cmp = function(a, b){
     return String(a.posting_date).localeCompare(String(b.posting_date)) ||
       String(a.mat_doc).localeCompare(String(b.mat_doc), undefined, { numeric: true }) ||
@@ -5390,10 +5410,10 @@ function reportMinusMultiGroup(rows, stores, count, days, refISO, reasons){
     g.dates.push(dt);
     if (String(m.action || '').trim()) g.action = String(m.action).trim();
   });
-  var out = { from: fromISO, ref: refISO, count: count, days: days, allStores: stores.slice(), stores: [], total: 0, noStatement: 0 };
+  var out = { from: fromISO, weekFrom: weekISO, ref: refISO, count: count, days: days, allStores: stores.slice(), stores: [], total: 0, noStatement: 0 };
   stores.forEach(function(s){
     var items = order.map(function(k){ return groups[k]; }).filter(function(g){
-      return g.store === s && g.dates.length >= count;
+      return g.store === s && g.dates.length >= count && g.dates.some(function(dt){ return dt >= weekISO; });
     });
     if (!items.length) return;
     items.sort(function(a, b){ return b.dates.length - a.dates.length || a.material.localeCompare(b.material, undefined, { numeric: true }); });
@@ -6024,10 +6044,13 @@ function reportMinusMultiHtml(data){
   var th = function(t){ return '<th style="padding:6px;font-size:11px;font-weight:700;color:#475569;text-align:left;border-bottom:2px solid #e2e8f0;">' + t + '</th>'; };
   var td = function(h, extra){ return '<td style="padding:6px;font-size:12px;color:#1e293b;vertical-align:top;border-bottom:1px solid #eef1f6;overflow-wrap:anywhere;word-break:break-word;' + (extra || '') + '">' + h + '</td>'; };
   var body = '';
+  /* Правилото от 09.12.2026 — минус през седмицата на отчета И C+ за D дни. */
+  var wf = d.weekFrom || (d.ref ? reportMinusMultiAddDays(d.ref, -6) : '');
+  var wk = wf && d.ref ? ' минус през седмицата ' + reportMinusMultiDM(wf) + '–' + reportMinusMultiDM(d.ref) + ' и' : '';
   if (!d.total) {
-    body = '<div class="mm-empty" style="font-size:13px;color:#64748b;">Няма артикул с ' + d.count + '+ минуса за ' + d.days + ' дни</div>';
+    body = '<div class="mm-empty" style="font-size:13px;color:#64748b;">Няма артикул с' + wk + ' ' + d.count + '+ минуса за ' + d.days + ' дни</div>';
   } else {
-    body += '<div style="font-size:12px;color:#475569;margin-bottom:10px;">Артикули с ' + d.count + ' или повече минуса (955) за ' + d.days + ' дни: <b>' + d.total + '</b>' +
+    body += '<div style="font-size:12px;color:#475569;margin-bottom:10px;">Артикули с' + wk + ' ' + d.count + ' или повече минуса (955) за ' + d.days + ' дни: <b>' + d.total + '</b>' +
       (d.noStatement ? ' · без становище: <b style="color:#dc2626;">' + d.noStatement + '</b>' : '') + '</div>';
     d.stores.forEach(function(s){
       body += '<div class="mm-store" style="font-size:13px;font-weight:700;color:#1E2761;margin:14px 0 4px;">' + esc(s.store) + ' (' + s.items.length + ')</div>';
@@ -6042,7 +6065,7 @@ function reportMinusMultiHtml(data){
     });
   }
   body = reportMinusMultiWeekHtml(d.week) + body + reportMinusOdHtml(d.od) + reportMinusPriceHtml(d.pr) + reportMinusMultiCoHtml(d.co) + reportMinusMultiCommonHtml(d.common);
-  var sub = d.from && d.ref ? 'Последните ' + d.days + ' дни: ' + reportMinusMultiDM(d.from) + ' – ' + reportMinusMultiDM(d.ref) + '.' + String(d.ref).slice(0, 4) : '';
+  var sub = d.from && d.ref ? 'Артикули с' + wk + ' ' + d.count + ' или повече минуса за ' + d.days + ' дни · последните ' + d.days + ' дни: ' + reportMinusMultiDM(d.from) + ' – ' + reportMinusMultiDM(d.ref) + '.' + String(d.ref).slice(0, 4) : '';
   return reportEmailShell('➖ Минуси — повтарящи се артикули', sub, body, 'Автоматичен репорт · ТеМАХ Портал');
 }
 /* Само РЪЧНИЯТ списък: активните редове с minus_multi=true, по един път на имейл.

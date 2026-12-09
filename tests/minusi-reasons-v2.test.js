@@ -160,12 +160,25 @@ async function save(h, id) { await realClick(h.w, saveBtn(h, id), 'Запази 
   }
 
   section('5. Контролингът вижда етикета на неактивната причина');
+  /* От 09.12.2026 (сесия minusi-admin-i-sedmichen, А1) admin коригира попълнен
+     ред и в конкретен обект → вижда менюто с неактивната причина избрана;
+     контролингът без admin — както преди, текст без меню. */
   {
     const db = fakeDb(); const h = env(ADMIN, db); await open(h);
     if (typeof h.w.mnSetStore === 'function') { h.w.mnSetStore('Гоце Делчев'); await ticks(8); }
     const r2 = row(h, 'mv-2');
     ok('редът е видим', !!r2);
-    ok('в него — „заметнати със съседните“ (без меню)', !!r2 && r2.textContent.indexOf('заметнати със съседните') >= 0 && !h.doc.getElementById('mn-reason-mv-2'));
+    const sel = h.doc.getElementById('mn-reason-mv-2');
+    ok('admin — менюто с избрана „заметнати със съседните“ (неактивната остава като текуща)', !!sel && sel.selectedIndex >= 0 && sel.options[sel.selectedIndex].textContent.indexOf('заметнати със съседните') >= 0, sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].textContent : 'няма меню');
+    h.close();
+  }
+  {
+    const CTRL = { email: 'controlling@temax.bg', display_name: 'Контролинг', role: 'controlling', store_name: 'Централен офис' };
+    const db = fakeDb(); const h = env(CTRL, db); await open(h);
+    if (typeof h.w.mnSetStore === 'function') { h.w.mnSetStore('Гоце Делчев'); await ticks(8); }
+    const r2 = row(h, 'mv-2');
+    ok('controlling — редът е видим', !!r2);
+    ok('controlling — „заметнати със съседните“ (без меню)', !!r2 && r2.textContent.indexOf('заметнати със съседните') >= 0 && !h.doc.getElementById('mn-reason-mv-2'));
     h.close();
   }
 

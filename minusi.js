@@ -198,8 +198,12 @@ function mnCanFill(){ return mnIsStoreUser() && !!mnStore && mnStore === current
      обекти"), по всяко време, празен или попълнен; обектът — само за четене;
    · незакрит (вкл. „под прага") — само обектът (mnCanFill); празен
      (filled_at null) — винаги; попълнен — до края на деня на filled_at по
-     Europe/Sofia, после само за четене за всички.
-   Връща { ok, why: '' | 'closed' | 'filled' | 'role', on: 'дд.мм' }. */
+     Europe/Sofia, после само за четене за обекта;
+   · admin (09.12.2026, решение на Тенчо — случаят Шумен 102558 → 101558):
+     всеки ПОПЪЛНЕН незакрит ред (filled_at не е null), по всяко време, при
+     избран конкретен обект; празен незакрит — пак само обектът. Записът от
+     admin не пипа filled_by / filled_at (why 'admin' / 'closed' в mnSave).
+   Връща { ok, why: '' | 'closed' | 'admin' | 'filled' | 'role', on: 'дд.мм' }. */
 function mnSofiaDay(d){
   var x = d instanceof Date ? d : new Date(d);
   if(isNaN(x.getTime())) return '';
@@ -214,13 +218,13 @@ function mnSofiaDay(d){
 function mnIsAdmin(){ return !!currentUser && currentUser.role === 'admin'; }
 function mnRowEditable(r){
   if(!r) return { ok: false, why: 'role', on: '' };
-  if(r._state === 'closed') return { ok: mnIsAdmin() && !!mnStore && mnStore !== MN_ALL, why: 'closed', on: '' };
-  if(!mnCanFill()) return { ok: false, why: 'role', on: '' };
-  if(r.filled_at){
-    var fd = mnSofiaDay(r.filled_at);
-    if(fd !== mnSofiaDay(new Date())) return { ok: false, why: 'filled', on: fd ? fd.slice(8, 10) + '.' + fd.slice(5, 7) : '' };
-  }
-  return { ok: true, why: '', on: '' };
+  var adminHere = mnIsAdmin() && !!mnStore && mnStore !== MN_ALL;
+  if(r._state === 'closed') return { ok: adminHere, why: 'closed', on: '' };
+  var own = mnCanFill(), fd = r.filled_at ? mnSofiaDay(r.filled_at) : '';
+  if(own && (!r.filled_at || fd === mnSofiaDay(new Date()))) return { ok: true, why: '', on: '' };
+  if(r.filled_at && adminHere) return { ok: true, why: 'admin', on: '' };
+  if(!own) return { ok: false, why: 'role', on: '' };
+  return { ok: false, why: 'filled', on: fd ? fd.slice(8, 10) + '.' + fd.slice(5, 7) : '' };
 }
 function mnLockHtml(ed){
   if(ed.why === 'filled') return '<span class="mn-lock" style="font-size:11px;color:#64748b;white-space:nowrap;">🔒 попълнено на ' + esc(ed.on) + '</span>';
@@ -1149,7 +1153,8 @@ function mnDailyHtml(rows){
     h += '<td class="mn-qty" style="text-align:right;white-space:nowrap;">' + esc(mnFmtQty(Number(r.qty))) + (r.uom ? ' ' + esc(r.uom) : '') + '</td>';
     h += '<td class="mn-state"' + (r._early ? ' style="color:#b91c1c;font-weight:600;"' : '') + '>' + esc(mnStateText(r)) + '</td>';
     /* Заключване (08.12.2026): обектът вижда заключения ред с disabled полета,
-       без „Запази" и със сив надпис; admin пише по закрит ред (mnRowEditable). */
+       без „Запази" и със сив надпис; admin пише по закрит и по попълнен
+       незакрит ред (mnRowEditable, 09.12.2026). */
     var ed = mnRowEditable(r), dis = ed.ok ? '' : ' disabled';
     if(ed.ok || fill){
       /* Името на заметнатия код (09.12.2026) — под полето, при писане (пауза
@@ -1887,8 +1892,9 @@ function mnSave(id){
     toast(ed.why === 'closed' ? 'Закрит ред — коригира само admin' : ed.why === 'filled' ? 'Попълнено на ' + ed.on + ' — вече само за четене' : 'Попълва само обектът', '#dc2626');
     return Promise.resolve(false);
   }
-  /* admin по закрит ред: filled_by / filled_at остават на обекта. */
-  var byAdmin = ed.why === 'closed';
+  /* admin по закрит или попълнен незакрит ред: filled_by / filled_at остават
+     на обекта (09.12.2026) — заключването на обекта по дата не се мести. */
+  var byAdmin = ed.why === 'closed' || ed.why === 'admin';
   var g = function(p){ var e = document.getElementById(p + id); return e ? String(e.value || '').trim() : ''; };
   var reason = g('mn-reason-'), emp = g('mn-emp-');
   if(!reason){ toast('Избери причина от списъка', '#dc2626'); return Promise.resolve(false); }

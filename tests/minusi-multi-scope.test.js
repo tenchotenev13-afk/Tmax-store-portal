@@ -34,7 +34,7 @@ function mv(store, material, date, o) {
 }
 /* Гоце Делчев: 52215 ×3 без становище; Монтана: 66741 ×4 със становище. */
 const ROWS = [
-  mv(GD, '52215', '2026-10-11'), mv(GD, '52215', '2026-10-13'), mv(GD, '52215', '2026-10-13'),
+  mv(GD, '52215', '2026-10-11'), mv(GD, '52215', '2026-10-13'), mv(GD, '52215', '2026-10-21'), /* 3-тият в седмицата 19–25.10 (от 09.12.2026; беше 13.10) */
   mv(MO, '66741', '2026-10-20'), mv(MO, '66741', '2026-10-23'), mv(MO, '66741', '2026-10-24'), mv(MO, '66741', '2026-10-24', { action: 'грешен етикет' })
 ];
 const RC = [
@@ -92,7 +92,7 @@ const ADMIN = { id: 'u-1', email: 'ten.tenev@temax.bg', display_name: 'Тен', 
   const pT = w.reportMinusMultiPlan(RC, none.allStores).filter(p => p.email === 't.tenev@temax.bg')[0];
   const subT = w.reportMinusMultiForStores(none, pT.stores);
   ok('без обхват и 0 артикула → писмото пак тръгва (както в v61)', w.reportMinusMultiShouldSend(pT, subT) === true);
-  ok('… с реда „Няма артикул с 3+ минуса за 30 дни"', w.reportMinusMultiHtml(subT).indexOf('Няма артикул с 3+ минуса за 30 дни') >= 0);
+  ok('… с реда „Няма артикул с минус през седмицата 19.10–25.10 и 3+ минуса за 30 дни"', w.reportMinusMultiHtml(subT).indexOf('Няма артикул с минус през седмицата 19.10–25.10 и 3+ минуса за 30 дни') >= 0);
 
   section('4. Писмото на получателя — само неговите обекти');
   const hk = w.reportMinusMultiHtml(k.sub), hs = w.reportMinusMultiHtml(s.sub), ht = w.reportMinusMultiHtml(t.sub);

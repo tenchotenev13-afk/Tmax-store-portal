@@ -8,6 +8,9 @@
        на filled_at по Europe/Sofia; после — само за четене за всички;
      · закрит — за обекта винаги само за четене; коригира само admin при
        избран конкретен обект, без да пипа filled_by / filled_at;
+     · попълнен незакрит — admin го коригира по всяко време при избран
+       конкретен обект, без filled_by / filled_at (09.12.2026, сесия
+       minusi-admin-i-sedmichen); празен незакрит — пак само обектът;
      · важи и за „Действие" / „Становище" (action);
      · „само непопълнени (N)" на офиса не брои закритите (решение А).
 
@@ -28,6 +31,11 @@
      M3 закритият не се заключва за обекта                    → падат (г)
      M4 accounting пуснат на закрит (mnIsCO вместо mnIsAdmin)  → падат (е)
      M5 „само непопълнени" на офиса брои закрития празен      → падат (N)
+   Мутационна проверка (09.12.2026, admin по попълнен незакрит):
+     M6 admin пуснат и на празен незакрит (без r.filled_at)   → падат (д: A)
+     M7 admin пуснат и във „Всички обекти" (без mnStore≠ALL)  → падат (д: Всички C, D)
+     M8 записът от admin пише filled_by / filled_at            → падат (д: C)
+     M9 старият ред (admin не по незакрит)                     → падат (д: C, G)
    Пускане: node tests/minusi-zaklyuchvane.test.js . */
 'use strict';
 
@@ -186,7 +194,7 @@ function lockedFields(h, id, label) {
     await refused(h, db, 'E', 'E');
   }
 
-  section('д) admin: закрит ред → коригира се; незакрит, попълнен вчера → заключен');
+  section('д) admin: закрит ред и незакрит попълнен вчера → коригира се; празен незакрит → не');
   {
     const { h, db } = await env(AD, 'Шумен');
     ok('избран е обект Шумен', h.w.mnStore === 'Шумен');
@@ -200,22 +208,44 @@ function lockedFields(h, id, label) {
     ok('PATCH тръгна за D', p.length === 1, J(db.patches));
     ok('с причината и служителя', p[0] && p[0].body.reason_id === 2 && p[0].body.employee_name === 'Петър', J(p[0]));
     ok('БЕЗ filled_by / filled_at', p[0] && !('filled_by' in p[0].body) && !('filled_at' in p[0].body), J(p[0]));
-    ok('C (незакрит, вчера) — без полета и без „Запази"', !inp(h, 'mn-code-', 'C') && !saveBtn(h, 'C'));
     ok('A (незакрит, празен) — admin не попълва вместо обекта', !inp(h, 'mn-code-', 'A') && !saveBtn(h, 'A'));
-    await refused(h, db, 'C', 'admin C');
     await refused(h, db, 'A', 'admin A');
+    /* Незакрит, попълнен вчера (случаят Шумен 102558 → 101558, 07.12). */
+    ok('C (незакрит, вчера) — полета активни и „Запази"', !!saveBtn(h, 'C') && !inp(h, 'mn-code-', 'C').disabled && !inp(h, 'mn-reason-', 'C').disabled);
+    ok('C — без надпис „🔒 попълнено"', lockTxt(h, 'C') === '', lockTxt(h, 'C'));
+    ok('G (незакрит, 23:30 вчера) — също „Запази"', !!saveBtn(h, 'G'));
+    inp(h, 'mn-code-', 'C').value = '101558';
+    realClick(h.w, saveBtn(h, 'C'), 'Запази C (admin)');
+    await ticks(6);
+    const pc = db.patches.filter(x => x.q.indexOf('id=eq.C') >= 0);
+    ok('PATCH тръгна за C с код 101558', pc.length === 1 && pc[0].body.real_code === '101558', J(db.patches));
+    ok('C — причината и служителят остават', pc[0] && pc[0].body.reason_id === 2 && pc[0].body.employee_name === 'Иван', J(pc[0]));
+    ok('C — БЕЗ filled_by / filled_at', pc[0] && !('filled_by' in pc[0].body) && !('filled_at' in pc[0].body), J(pc[0]));
+    ok('C — в паметта filled_at остава 07.12 на обекта', (() => { const m = h.w.mnMovs.filter(x => x.id === 'C')[0]; return m && m.filled_at === '2026-12-07T09:00:00Z' && m.filled_by === 'Управител Шумен'; })());
+    ok('C — след записа пак „Запази" за admin', !!saveBtn(h, 'C'));
   }
   {
     const { h, db } = await env(AD, '__all__');
     ok('„Всички обекти" — D без „Запази"', h.w.mnIsAll() && !!row(h, 'D') && !saveBtn(h, 'D'));
+    ok('„Всички обекти" — C (незакрит попълнен) без „Запази"', !!row(h, 'C') && !saveBtn(h, 'C'));
     await refused(h, db, 'D', 'admin „Всички обекти" D');
+    await refused(h, db, 'C', 'admin „Всички обекти" C');
+  }
+  {
+    /* Обектът след корекцията на admin — пак заключен по старата дата. */
+    const { h, db } = await env(SU);
+    lockedFields(h, 'C', 'обект C след admin');
+    ok('обект C — надписът „🔒 попълнено на 07.12" остава', lockTxt(h, 'C') === '🔒 попълнено на 07.12', lockTxt(h, 'C'));
   }
 
-  section('е) accounting и controlling (без admin): закрит → заключен');
+  section('е) accounting и controlling (без admin): закрит и незакрит попълнен → заключен');
   for (const u of [AC, CT]) {
     const { h, db } = await env(u, 'Шумен');
     ok(u.role + ' — D без полета и без „Запази"', !inp(h, 'mn-code-', 'D') && !saveBtn(h, 'D'));
     await refused(h, db, 'D', u.role + ' D');
+    ok(u.role + ' — C (незакрит попълнен) без полета и без „Запази"', !inp(h, 'mn-code-', 'C') && !saveBtn(h, 'C'));
+    ok(u.role + ' — C без надпис „🔒 попълнено" (надписът е за обекта)', lockTxt(h, 'C') === '', lockTxt(h, 'C'));
+    await refused(h, db, 'C', u.role + ' C');
   }
 
   section('ж) граница на деня по София');

@@ -272,7 +272,9 @@ async function typeCode(h, id, v) {
     ok('admin: без „💬 Офис“ надпис', !doc(h).querySelector('.mn-cocmt-ro'));
     const f = inp(h, 'mn-cocmt-', 'E');
     ok('admin: полето за коментар на E с текста', f && f.value === 'Провери прием 05.12', f && f.value);
-    ok('E е само за четене за admin (незакрит: без поле за кода, без „Запази“)', !inp(h, 'mn-code-', 'E') && !saveBtn(h, 'E'));
+    /* От 09.12.2026 (сесия minusi-admin-i-sedmichen, А1) admin коригира попълнен
+       незакрит ред в конкретен обект — E е с поле за кода и „Запази“. */
+    ok('E — admin коригира (незакрит попълнен: поле за кода и „Запази“)', !!inp(h, 'mn-code-', 'E') && !inp(h, 'mn-code-', 'E').disabled && !!saveBtn(h, 'E'));
     const btn = row(h, 'E').querySelector('.mn-cocmt-save');
     ok('💾 е там', !!btn);
     f.value = 'нов коментар';
