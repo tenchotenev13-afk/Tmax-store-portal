@@ -155,6 +155,7 @@ function boot(opts) {
     notifyAdmin: [], /* телата към notify-admin (петте таблици „кой какво получава“) */
     kasaApi: [],     /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
     onlineOborot: [], /* телата към online-oborot-api (03.12.2026) */
+    spravochnici: [], /* телата към spravochnici-api (справочниците, С1 09.12.2026) */
     storagePut: []   /* PUT към подписан адрес за качване (kasa-docs, етап 3б-2) */
   };
 
@@ -305,6 +306,51 @@ function boot(opts) {
     }
     if (method === 'POST') return reply(200, { ok: true, rows: [Object.assign({ id: 'na-new-1' }, b.fields || {})] });
     return reply(200, { ok: true, count: 1 });
+  }
+
+  /* Едж функцията spravochnici-api (С1, 09.12.2026): записите в
+     order_restrictions, bulletin_promotions и петте warranty_* минават оттук.
+     Емулира се като някогашния запис, за да виждат тестовете същото:
+       · ново (без id) → calls.post, с id → calls.patch, *_delete → calls.del;
+         promo_deactivate / promo_extend / restriction_toggle → calls.patch;
+       · URL — <SB_URL>/rest/v1/<таблица>?via=spravochnici-api&id=eq.<id>;
+       · тяло — полетата (fields / name / active / end_date / rows …);
+       · opts.fail по метода важи за URL-а → {ok:false, message} със статуса.
+     Суровите тела — в calls.spravochnici. opts.spravochnici(body) →
+     {status, body} подменя отговора изцяло. */
+  const SPR_TABLE = {
+    restriction: 'order_restrictions', promo: 'bulletin_promotions', ref_template: 'warranty_templates',
+    ref_entry: 'warranty_entries', ref_locations: 'warranty_service_locations'
+  };
+  function spravochniciReply(b) {
+    const reply = (st, body) => ({
+      ok: st < 400, status: st,
+      json: () => Promise.resolve(body),
+      text: () => Promise.resolve(JSON.stringify(body))
+    });
+    const custom = typeof opts.spravochnici === 'function' ? opts.spravochnici(b) : null;
+    if (custom) {
+      const st = custom.status || 200;
+      if (st >= 400) calls.notOk.push({ method: 'POST', url: 'functions/v1/spravochnici-api', status: st });
+      return reply(st, custom.body === undefined ? { ok: st < 400 } : custom.body);
+    }
+    const a = String((b && b.action) || '');
+    const pre = a.replace(/_(save|toggle|delete|deactivate|extend)$/, '');
+    const table = pre === 'ref_name' ? (b.kind === 'brand' ? 'warranty_brands' : 'warranty_subcategories') : (SPR_TABLE[pre] || pre);
+    const hasId = b && b.id !== undefined && b.id !== null && b.id !== '';
+    const method = /_delete$/.test(a) ? 'DELETE' : (hasId ? 'PATCH' : 'POST');
+    const url = (w.SB_URL || '') + '/rest/v1/' + table + '?via=spravochnici-api' + (hasId ? '&id=eq.' + encodeURIComponent(String(b.id)) : '');
+    const body = b.fields || (a === 'ref_name_save' ? { name: b.name } :
+      a === 'restriction_toggle' ? { active: b.active } : a === 'promo_extend' ? { end_date: b.end_date } :
+      a === 'promo_deactivate' ? { active: false } : a === 'ref_locations_save' ? { brand_id: b.brand_id, rows: b.rows } : null);
+    const f = failureFor(method, url);
+    if (method === 'DELETE') calls.del.push(url);
+    else (method === 'POST' ? calls.post : calls.patch).push({ url, table, body, via: 'spravochnici-api', action: a });
+    if (f) {
+      calls.notOk.push({ method, url, status: f.status });
+      return reply(f.status, Object.assign({ ok: false }, f.body || { message: 'boom' }));
+    }
+    return reply(200, { ok: true });
   }
 
   /* Едж функцията kasa-api (етап 3г, 02.12.2026): касовите таблици вече не се
@@ -718,6 +764,13 @@ function boot(opts) {
       try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
       calls.notifyAdmin.push(parsed);
       return Promise.resolve(notifyAdminReply(parsed));
+    }
+
+    if (String(url).indexOf('/functions/v1/spravochnici-api') >= 0) {
+      let parsed = null;
+      try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
+      calls.spravochnici.push(parsed);
+      return Promise.resolve(spravochniciReply(parsed));
     }
 
     if (String(url).indexOf('/functions/v1/kasa-api') >= 0) {

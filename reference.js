@@ -18,6 +18,11 @@ var REF_STORES = ['Враца','Габрово','Гоце Делчев','Доб�
 function canEditRef() {
   return currentUser && ['admin','accounting'].indexOf(currentUser.role) >= 0;
 }
+/* Записите в справочника минават само през spravochnici-api (С1, 09.12.2026);
+   таблицата на марка / подкатегория се праща като вид. */
+function refKind(table) {
+  return table === 'warranty_brands' ? 'brand' : 'subcategory';
+}
 
 /* ── Болднат текст в свободните полета: **текст** -> <b>текст</b> (само след esc(), безопасно) ── */
 function mdBold(text) {
@@ -337,11 +342,13 @@ function refTemplateToggleSector(id, idx, cb) {
     return s === name ? on : cur.indexOf(s) >= 0;
   });
   var val = next.length ? next : null;
-  sbPatch('warranty_templates','id=eq.'+id,{sectors:val}).then(function(res){
-    if (!res || !res.ok) {
+  /* Запис само през spravochnici-api (С1, 09.12.2026). Докато предишната
+     отметка на същата бланка се записва — новата се връща (busy). */
+  spravochniciApi('ref_template_save',{id:id,fields:{sectors:val}}).then(function(res){
+    if (res.busy || !res.ok) {
       cb.checked = !on;
       refTplNoSectorSync(id);
-      toast('Грешка при запис на сектора: ' + sbErrMsg(res), '#dc2626');
+      if (!res.busy) toast('Грешка при запис на сектора: ' + ((res.data && res.data.message) || ('HTTP ' + (res.status || '—'))), '#dc2626');
       return;
     }
     item.sectors = val;
@@ -572,8 +579,9 @@ function refTemplateRenamePrompt(id) {
 function submitRefTemplateRename() {
   var newLabel = (document.getElementById('reftpl-label').value||'').trim();
   if (!newLabel) { toast('Въведи име','#dc2626'); return; }
-  sbPatch('warranty_templates','id=eq.'+refTplRenameId,{label:newLabel}).then(function(res){
-    if (!res.ok) { toast('Грешка при запис','#dc2626'); return; }
+  spravochniciApi('ref_template_save',{id:refTplRenameId,fields:{label:newLabel}}).then(function(res){
+    if (res.busy) return;
+    if (!res.ok) { toast(sprErrText('Грешка при запис',res),'#dc2626'); return; }
     var item = warrantyTemplates.find(function(x){return String(x.id)===String(refTplRenameId);});
     if (item) item.label = newLabel;
     var el = document.getElementById('reftpl-ov'); if (el) el.remove();
@@ -616,8 +624,9 @@ function submitRefRename(table) {
   var el = document.getElementById('refrn-name');
   var name = el ? el.value.trim() : '';
   if (!name || !id) { toast('Въведи име','#dc2626'); return; }
-  sbPatch(table, 'id=eq.'+id, {name:name}).then(function(res){
-    if (!res.ok) { toast('Грешка при запис (възможно е името вече да съществува)','#dc2626'); return; }
+  spravochniciApi('ref_name_save',{kind:refKind(table),id:id,name:name}).then(function(res){
+    if (res.busy) return;
+    if (!res.ok) { toast(sprErrText('Грешка при запис (възможно е името вече да съществува)',res),'#dc2626'); return; }
     toast('✅ Преименувано!');
     if (ov) ov.remove();
     loadReference();
@@ -643,8 +652,13 @@ function refDeletePrompt(table, id) {
       return;
     }
     if (!confirm('Сигурен ли си, че искаш да изтриеш "'+item.name+'"? Действието е необратимо.')) return;
-    sbDelete(table, 'id=eq.'+id).then(function(res){
-      if (!res.ok) { toast('Грешка при изтриване','#dc2626'); return; }
+    /* Сървърът брои пак (записи + сервизни точки) и отказва с 409 и същия текст. */
+    spravochniciApi('ref_name_delete',{kind:refKind(table),id:id}).then(function(res){
+      if (res.busy) return;
+      if (!res.ok) {
+        toast(res.data && res.data.reason === 'in_use' ? res.data.message : sprErrText('Грешка при изтриване',res),'#dc2626');
+        return;
+      }
       toast('✅ Изтрито!');
       loadReference();
       var adminOv = document.getElementById('ref-admin-ov'); if (adminOv) adminOv.remove();
@@ -684,8 +698,9 @@ function submitRefQuickAdd(table) {
   var el = document.getElementById('refqa-name');
   var name = el ? el.value.trim() : '';
   if (!name) { toast('Въведи име','#dc2626'); return; }
-  sbPost(table, {name: name}).then(function(res){
-    if (!res.ok) { toast('Грешка (възможно е да съществува вече)','#dc2626'); return; }
+  spravochniciApi('ref_name_save',{kind:refKind(table),name:name}).then(function(res){
+    if (res.busy) return;
+    if (!res.ok) { toast(sprErrText('Грешка (възможно е да съществува вече)',res),'#dc2626'); return; }
     toast('✅ Добавено!');
     var ov = document.getElementById('refqa-ov'); if (ov) ov.remove();
     loadReference();
@@ -782,8 +797,9 @@ function refEntryModalHtml() {
 function refDeleteEntryPrompt() {
   if (!refEditId) return;
   if (!confirm('Сигурен ли си, че искаш да изтриеш този гаранционен запис? Действието е необратимо.')) return;
-  sbDelete('warranty_entries','id=eq.'+refEditId).then(function(res){
-    if (!res.ok) { toast('Грешка при изтриване','#dc2626'); return; }
+  spravochniciApi('ref_entry_delete',{id:refEditId}).then(function(res){
+    if (res.busy) return;
+    if (!res.ok) { toast(sprErrText('Грешка при изтриване',res),'#dc2626'); return; }
     toast('✅ Записът е изтрит!');
     closeRefEntryModal();
     refSelBrand = ''; refSelSubcat = ''; refEntry = null; refBrandSubcatChoices = [];
@@ -820,7 +836,6 @@ function submitRefEntry() {
 
   var qLines = (document.getElementById('re-questions').value||'').split('\n').map(function(s){return s.trim();}).filter(Boolean).slice(0,10);
   var baseData = {
-    brand_id: brand,
     warranty_period: v('re-period'), covers: v('re-covers'), exclusions: v('re-excl'), claim_deadline: v('re-deadline'),
     service_type: v('re-svctype'), service_scope_foreign: v('re-svcscope'),
     service_name: v('re-svcname'), service_address: v('re-svcaddr'), service_phone: v('re-svcphone'),
@@ -830,32 +845,21 @@ function submitRefEntry() {
     replacement_product: v('re-replace'), replacement_note: v('re-replacenote'),
     handover_method: v('re-handovermethod'), required_documents: v('re-docs'),
     notification_method: v('re-notify'), claim_handling: v('re-claimhandling'), service_location: v('re-svcloc'),
-    internal_notes: v('re-notes'),
-    updated_at: new Date().toISOString()
+    internal_notes: v('re-notes')
   };
   qLines.forEach(function(q, i){ baseData['question_'+(i+1)] = q; });
 
-  var requests;
-  if (isEdit) {
-    var editData = Object.assign({subcategory_id: subcatList[0]}, baseData);
-    requests = [sbPatch('warranty_entries','id=eq.'+refEditId,editData)];
-  } else {
-    requests = subcatList.map(function(scId){
-      var rowData = Object.assign({subcategory_id: scId}, baseData);
-      return sbPost('warranty_entries', rowData);
-    });
-  }
-
-  Promise.all(requests).then(function(results){
-    var failed = results.filter(function(r){return !r.ok;}).length;
-    if (failed) {
-      toast(failed===results.length
-        ? 'Грешка при запис (възможно е комбинациите вече да съществуват)'
-        : '⚠️ Записани '+(results.length-failed)+' от '+results.length+' (останалите вероятно вече съществуват)', '#dc2626');
-      if (failed===results.length) return;
-    } else {
-      toast(isEdit ? '✅ Записано!' : '✅ Добавени '+results.length+' записа!');
+  /* Една заявка към spravochnici-api (С1, 09.12.2026): няколко подкатегории —
+     всичко или нищо (заета комбинация → нито един ред); updated_at — от сървъра. */
+  var params = {brand_id: brand, subcategory_ids: subcatList, fields: baseData};
+  if (isEdit) params.id = refEditId;
+  spravochniciApi('ref_entry_save', params).then(function(res){
+    if (res.busy) return;
+    if (!res.ok) {
+      toast(sprErrText('Грешка при запис (възможно е комбинациите вече да съществуват)',res), '#dc2626');
+      return;
     }
+    toast(isEdit ? '✅ Записано!' : '✅ Добавени '+subcatList.length+' записа!');
     closeRefEntryModal();
     refSelBrand = brand;
     renderReference(); /* презарежда селектора на марки, за да отрази нов брой/имена + показва избраната марка в полето */
@@ -911,22 +915,15 @@ function submitRefLocations() {
     var email  = tr.querySelector('.rl-email').value.trim();
     var person = tr.querySelector('.rl-person').value.trim();
     if (!name && !phone && !email && !person) return; /* празен ред — пропускаме */
-    var existing = refLocations.find(function(x){return x.store_name===storeName;});
-    updates.push({
-      existing_id: existing ? existing.id : null,
-      data: { brand_id: refSelBrand, store_name: storeName, service_name: name, phone: phone, email: email, contact_person: person }
-    });
+    updates.push({ store_name: storeName, service_name: name, phone: phone, email: email, contact_person: person });
   });
 
-  var promises = updates.map(function(u){
-    return u.existing_id
-      ? sbPatch('warranty_service_locations','id=eq.'+u.existing_id,u.data)
-      : sbPost('warranty_service_locations',u.data);
-  });
-
-  Promise.all(promises).then(function(results){
-    if (results.some(function(r){return !r.ok;})) { toast('Част от записите не бяха запазени','#dc2626'); }
-    else toast('✅ Сервизните точки са записани!');
+  /* Една заявка към spravochnici-api (С1, 09.12.2026): сървърът намира
+     съществуващия ред по марка + обект. При грешка формата остава. */
+  spravochniciApi('ref_locations_save', {brand_id: refSelBrand, rows: updates}).then(function(res){
+    if (res.busy) return;
+    if (!res.ok) { toast(sprErrText('Част от записите не бяха запазени',res),'#dc2626'); return; }
+    toast('✅ Сервизните точки са записани!');
     closeRefLocationsModal();
     refLoadEntry(refSelBrand, refSelSubcat);
   });

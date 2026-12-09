@@ -21,3 +21,11 @@
   раздел „Решения“. Точката остава отворена като план за С1 → С2 → Р1–Р4 →
   3д (чака Code — следващата сесия по етапите); „М“ — сесия maintain-revoke
   (`maintain-revoke-schema.sql`, точка `28-11-anon-maintain-grant.md`).
+- **С1 — направено (09.12, сесия spravochnici-s1):** `spravochnici-api` —
+  записите в 7-те таблици (order_restrictions, bulletin_promotions, петте
+  warranty_*) само през функцията; admin.js / bulletin.js / reference.js без
+  `/rest/v1` запис към тях (лог `claude/log/2026-12-09-spravochnici-s1.md`,
+  проверка на живо — `claude/open/09-12-spravochnici-s1-live.md`).
+  **3д за 7-те** (revoke INSERT / UPDATE / DELETE от anon и authenticated,
+  махане на `portal_insert/update/delete`) — след 2 работни дни с 0 anon
+  записа към тях в `edge_logs` (Mozilla) от push-а на С1. Следва С2 (каталог).

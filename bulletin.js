@@ -1101,11 +1101,12 @@ function submitPromo(id){
     department:document.getElementById('pm-dept').value,
     start_date:start, end_date:end
   };
-  var p=id
-    ? sbPatch('bulletin_promotions','id=eq.'+id,data)
-    : sbPost('bulletin_promotions',Object.assign({active:true,created_by:currentUser.display_name||currentUser.email},data));
-  p.then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+  /* Запис само през spravochnici-api (С1, 09.12.2026); при нова — active и created_by от сървъра. */
+  var params={fields:data};
+  if(id)params.id=id;
+  spravochniciApi('promo_save',params).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка при запис',res),'#dc2626');return;}
     var el=document.getElementById('promo-modal-ov'); if(el)el.remove();
     toast(id?'✅ Записано!':'✅ Промоцията е добавена!');
     reloadPromotions();
@@ -1113,8 +1114,9 @@ function submitPromo(id){
 }
 function deletePromo(id){
   if(!confirm('Изтрий промоцията?'))return;
-  sbPatch('bulletin_promotions','id=eq.'+id,{active:false}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  spravochniciApi('promo_deactivate',{id:id}).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка',res),'#dc2626');return;}
     bulPromotions=bulPromotions.filter(function(p){return String(p.id)!==String(id);});
     renderBulletin(); toast('✓ Изтрита');
   });
@@ -1140,8 +1142,9 @@ function submitExtendPromo(id){
   if(!newEnd){toast('Въведи дата','#dc2626');return;}
   var p=bulPromotions.find(function(x){return String(x.id)===String(id);});
   if(p && newEnd<String(p.start_date).slice(0,10)){toast('Датата трябва да е след началото на промоцията','#dc2626');return;}
-  sbPatch('bulletin_promotions','id=eq.'+id,{end_date:newEnd}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  spravochniciApi('promo_extend',{id:id,end_date:newEnd}).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка',res),'#dc2626');return;}
     if(p)p.end_date=newEnd;
     var el=document.getElementById('promo-ext-ov'); if(el)el.remove();
     renderBulletin(); toast('✅ Промоцията е удължена!');

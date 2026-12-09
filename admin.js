@@ -700,30 +700,32 @@ function submitRestriction(){
   if(!stores.length){toast('Избери поне един склад/ЦО','#dc2626');return;}
   if(!start||!end){toast('Задай начална и крайна дата','#dc2626');return;}
   if(end<start){toast('Крайната дата трябва да е след началната','#dc2626');return;}
-  sbPost('order_restrictions',{
+  /* Запис само през spravochnici-api (С1, 09.12.2026); active и created_by — от сървъра. */
+  spravochniciApi('restriction_save',{fields:{
     restricted_stores:stores,
     start_date:start,
     end_date:end,
-    note:document.getElementById('restr-note').value.trim(),
-    active:true,
-    created_by:currentUser.display_name||currentUser.email
-  }).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+    note:document.getElementById('restr-note').value.trim()
+  }}).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка при запис',res),'#dc2626');return;}
     toast('✅ Забраната е зададена!');
     closeRestrictionModal();
     loadRestrictionsAdmin();
   });
 }
 function toggleRestrictionActive(id,active){
-  sbPatch('order_restrictions','id=eq.'+id,{active:active}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  spravochniciApi('restriction_toggle',{id:id,active:active}).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка',res),'#dc2626');return;}
     loadRestrictionsAdmin();
   });
 }
 function deleteRestriction(id){
   if(!confirm('Изтрий тази забрана?'))return;
-  sbDelete('order_restrictions','id=eq.'+id).then(function(res){
-    if(!res.ok){toast('Грешка при изтриване','#dc2626');return;}
+  spravochniciApi('restriction_delete',{id:id}).then(function(res){
+    if(res.busy)return;
+    if(!res.ok){toast(sprErrText('Грешка при изтриване',res),'#dc2626');return;}
     toast('✅ Изтрито!');
     loadRestrictionsAdmin();
   });

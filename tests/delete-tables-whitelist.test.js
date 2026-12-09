@@ -49,7 +49,10 @@ const DELETE_ALLOWED = [
   // notification_matrix, notification_overrides, notification_schedules,
   // report_recipients — махнати 27.11.2026 (notify-tables-lock): триенето
   // минава през notify-admin, правата се отнемат в notify-tables-lock-schema.sql.
-  'loading_list_products', 'loading_lists', 'order_restrictions', 'picking_batches',
+  // order_restrictions, warranty_brands, warranty_entries, warranty_subcategories —
+  // махнати 09.12.2026 (справочници, С1): триенето минава през spravochnici-api;
+  // правата в базата се отнемат в етап 3д (след 2 работни дни без anon запис).
+  'loading_list_products', 'loading_lists', 'picking_batches',
   'picking_pallet_items', 'picking_pallets', 'picking_shipments',
   'product_catalog', 'recurring_task_periods', 'recurring_task_skips',
   'recurring_task_versions', 'recurring_tasks',
@@ -60,18 +63,12 @@ const DELETE_ALLOWED = [
   'stock_diff_swaps', 'stock_differences', 'stock_returns', 'storno_notes',
   'stores', 'subtask_completions', 'supply_no_need', 'task_completions',
   'task_subtasks', 'transfer_cargo', 'transfers', 'transport_orders',
-  'warranty_brands', 'warranty_entries', 'warranty_subcategories',
 ];
 
-// sbDelete(<променлива>) — файл|функция → проследени стойности + как се сверяват
-const VARIABLE_SITES = {
-  'reference.js|refDeletePrompt': {
-    values: ['warranty_brands', 'warranty_subcategories'],
-    // refDeletePrompt(table, …) се вика само от бутона в refAdminListHtml(items, table)
-    trace: src => (src.match(/refAdminListHtml\([^,()]+,\s*'([a-z_0-9]+)'\)/g) || [])
-      .map(s => s.match(/'([a-z_0-9]+)'\)$/)[1]),
-  },
-};
+// sbDelete(<променлива>) — файл|функция → проследени стойности + как се сверяват.
+// Единственото място (reference.js|refDeletePrompt) мина през spravochnici-api
+// на 09.12.2026 — затова е празно; нов sbDelete(<променлива>) пак пада.
+const VARIABLE_SITES = {};
 
 function fnAt(src, idx) {
   const re = /function\s+([A-Za-z0-9_$]+)\s*\(/g;
@@ -144,8 +141,10 @@ ok('DELETE_ALLOWED без повторения', new Set(DELETE_ALLOWED).size ==
 /* 45 от anon-revoke-delete-schema.sql + loading_lists (18.11.2026) + revaluation_units (23.11.2026, нова таблица)
    − kasa_storno, kasa_storno_items (26.11.2026, kasa-etap2-schema.sql)
    − notification_matrix, notification_overrides, notification_schedules,
-     report_recipients (27.11.2026, notify-tables-lock-schema.sql). */
-ok('41 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“)', DELETE_ALLOWED.length === 41, 'реално: ' + DELETE_ALLOWED.length);
+     report_recipients (27.11.2026, notify-tables-lock-schema.sql)
+   − order_restrictions, warranty_brands, warranty_entries, warranty_subcategories
+     (09.12.2026, spravochnici-api; revoke — в етап 3д). */
+ok('37 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“ − 4 справочника)', DELETE_ALLOWED.length === 37, 'реално: ' + DELETE_ALLOWED.length);
 
 /* Таблици, отнети по-късно с ОТДЕЛНА миграция — revoke delete трябва да е там. */
 const REVOKED_LATER = { kasa_storno: 'kasa-etap2-schema.sql', kasa_storno_items: 'kasa-etap2-schema.sql' };

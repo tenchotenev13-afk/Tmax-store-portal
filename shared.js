@@ -928,6 +928,55 @@ function naDelete(table,match){
     return res.ok?{ok:true,status:res.status,count:res.data.count}:notifyAdminFail('naDelete',body,res);
   });
 }
+/* ─── spravochnici-api: записите в справочниците (етап С1, 09.12.2026) ──────
+   order_restrictions, bulletin_promotions и петте warranty_* се ПИШАТ само
+   през едж функцията spravochnici-api с пропуска (currentSession); ролята
+   се проверява там. Четенето остава с публичния ключ (sbGet). Не добавяй
+   sbPost/sbPatch/sbDelete към тези 7 таблици — заковано в
+   tests/spravochnici-s1.test.js.
+   Връща {ok, status, data}. 401 session_expired → модалът за повторен вход
+   (kasaReauth) и една повторна заявка. Двоен клик: докато заявка със същия
+   ключ (действие + id) тече, второто извикване връща {busy:true} без заявка. */
+var sprApiPending={};
+function spravochniciApi(action,params){
+  params=params||{};
+  var key=action+'|'+(params.id!=null?params.id:(params.kind||''))+'|'+(params.brand_id!=null?params.brand_id:'');
+  if(sprApiPending[key]) return Promise.resolve({ok:false,busy:true,status:0,data:{}});
+  sprApiPending[key]=true;
+  var send=function(){
+    var b={action:action,session:currentSession};
+    for(var k in params) if(Object.prototype.hasOwnProperty.call(params,k)) b[k]=params[k];
+    return fetch(SB_URL+'/functions/v1/spravochnici-api',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},
+      body:JSON.stringify(b)
+    }).then(function(r){
+      return r.json().catch(function(){return null;}).then(function(d){
+        return {ok:r.ok&&!!d&&d.ok===true,status:r.status,data:d||{}};
+      });
+    }).catch(function(){
+      return {ok:false,status:0,data:{reason:'network',message:'Няма връзка със сървъра.'}};
+    });
+  };
+  return send().then(function(res){
+    if(res.status===401&&res.data&&res.data.reason==='session_expired'&&typeof kasaReauth==='function'){
+      return kasaReauth().then(send,function(e){
+        return {ok:false,status:401,data:{reason:'reauth_cancelled',message:(e&&e.message)||'Сесията е изтекла.'}};
+      });
+    }
+    return res;
+  }).then(function(res){
+    delete sprApiPending[key];
+    if(!res.ok){ try{console.error('spravochnici-api '+action+' → '+(res.status||'мрежов срив')+': '+((res.data&&res.data.message)||''));}catch(e){} }
+    return res;
+  });
+}
+/* Текстът към човека при провал: досегашният текст на екрана + причината от
+   сървъра (отказ на права, изтекла сесия, мрежа), ако я има и е различна. */
+function sprErrText(base,res){
+  var m=res&&res.data&&res.data.message;
+  return m&&m!==base?base+': '+m:base;
+}
 function kasaApiError(status,reason,message){
   var e=new Error(message||('Грешка '+(status||'')));
   e.kasaApi=true; e.status=status||0; e.reason=reason||'';

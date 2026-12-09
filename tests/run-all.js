@@ -657,7 +657,8 @@ const TESTS = [
   'oborot-online-mail.test.js',
   'admin-notify-groups-keep.test.js',
   'portal-version-refresh.test.js',
-  'portal-version-dirty-forms.test.js'
+  'portal-version-dirty-forms.test.js',
+  'spravochnici-s1.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват
