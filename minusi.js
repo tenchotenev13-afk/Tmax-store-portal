@@ -1088,8 +1088,16 @@ function mnBodyHtml(calc){
   if(mnView === 'daily' && mnCoErr) h = '<div id="mn-co-err" style="color:#94a3b8;font-size:12px;margin:0 0 6px 4px;">Клиентските заявки не се заредиха</div>' + h;
   /* Свръхсторното е грешка на магазина — вижда го и обектът (Миглена, 21.10.2026).
      Над таблицата, под сивите редове — отдолу обектите го пропускаха (Тенчо, 07.12.2026). */
-  if(calc.over.length || calc.early.length) h += mnOverHtml(calc.over, calc.early);
+  var early = mnIsCO() ? calc.early : mnEarlyRecent(calc.early);
+  if(calc.over.length || early.length) h += mnOverHtml(calc.over, early);
   return h + tbl;
+}
+/* Обектът вижда в карето само сторната преди минуса, чийто 955 е от последните
+   7 дни (днес − 6 нататък, местна дата); по-старите остават като червения
+   надпис на реда. Офисът — целия списък. calc.early не се реже (Тенчо, 09.12.2026). */
+function mnEarlyRecent(early){
+  var from = mnAddDays(today(), -6);
+  return (early || []).filter(function(e){ return String(e.row.posting_date).slice(0, 10) >= from; });
 }
 function mnRenderBody(){
   var b = document.getElementById('mn-body');

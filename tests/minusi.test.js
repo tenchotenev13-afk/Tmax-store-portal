@@ -853,8 +853,13 @@ function noAmountInDom(name, h) {
       ok(usr.role + ': 17279 → „закрит 20.10 ⚠ сторно преди минуса“, червено', stCell && stCell.textContent === 'закрит 20.10 ⚠ сторно преди минуса' && /185, 28, 28/.test(stCell.style.color), stCell && stCell.textContent);
       ok(usr.role + ': 17280 (956 и 955 в един ден) → „закрит 21.10“, без ⚠', rowOf(he, 's955') && rowOf(he, 's955').querySelector('.mn-state').textContent === 'закрит 21.10');
       const er = Array.from(he.doc.querySelectorAll('#mn-early tbody tr')).map(cellTxt);
+      /* От 09.12.2026 (minusi-storno-7-dni) обектът вижда в картата само 955 от
+         последните 7 дни — 21.10 е по-старо, остава само ⚠ на реда (горе). */
+      if (usr === GD) ok('manager: 17279 (955 на 21.10, по-старо от 7 дни) — няма карта (#mn-over)', !he.doc.getElementById('mn-over') && er.length === 0, JSON.stringify(er));
+      else {
       ok(usr.role + ': картата — „⚠ Сторно преди минуса“, 1 ред: 17279 · 21.10.2026 · 20.10.2026 · 4903360010', er.length === 1 && er[0].join('|') === '17279|ПЯНА WHITETEQ МОНТАЖНА РЪЧНА 750МЛ/12|21.10.2026|20.10.2026|4903360010', JSON.stringify(er));
       ok(usr.role + ': без свръхсторно — няма таблицата „956 над 955“, картата е само за сторното', !!he.doc.getElementById('mn-over') && he.doc.getElementById('mn-over').textContent.indexOf('956 над 955') < 0);
+      }
       /* Закрит ред (08.12.2026, minusi-zaklyuchvane): обектът — полета disabled;
          admin при избран обект — активни. */
       const k = he.doc.getElementById('mn-reason-k955');

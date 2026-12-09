@@ -39,10 +39,13 @@ const mv = (id, material, desc, type, qty, date) =>
   Object.assign({ id, material, material_desc: desc, mvt_type: type, qty, mat_doc: 'D' + id, doc_item: '1', posting_date: date,
     real_code: null, reason_id: null, employee_name: null, note: null, filled_by: null, filled_at: null }, B);
 /* Незакрит минус (таблицата има ред и в двата изгледа) + свръхсторно (99002:
-   956 −3 над 955 +1) + сторно преди минуса (17279: 956 на 20.10, 955 на 21.10). */
+   956 −3 над 955 +1) + сторно преди минуса (17279: 956 преди 2 дни, 955 вчера —
+   от 09.12.2026 обектът вижда в карето само 955 от последните 7 дни, виж
+   minusi-storno-7-dni.test.js; дотогава датите бяха 20.10 / 21.10). */
 const NORMAL = [mv('n1', '17273', 'СИЛИКОН', '955', 1, '2026-10-14')];
 const OVER = [mv('o1', '99002', 'СВРЪХ', '955', 1, '2026-10-10'), mv('o2', '99002', 'СВРЪХ', '956', -3, '2026-10-11')];
-const EARLY = [mv('e1', '17279', 'ПЯНА', '956', -1, '2026-10-20'), mv('e2', '17279', 'ПЯНА', '955', 1, '2026-10-21')];
+const dAgo = n => { const x = new Date(); x.setDate(x.getDate() - n); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
+const EARLY = [mv('e1', '17279', 'ПЯНА', '956', -1, dAgo(2)), mv('e2', '17279', 'ПЯНА', '955', 1, dAgo(1))];
 
 const MODS_CLEAN = ['client-orders.js', 'stock-returns.js', 'stock-differences.js', 'revaluation.js', 'revisions.js', 'notifications.js', 'minusi.js'];
 const MODS_ERR = ['revaluation.js', 'revisions.js', 'minusi.js'];
