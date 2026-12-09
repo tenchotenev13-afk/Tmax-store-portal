@@ -888,7 +888,7 @@ function grPeopleModel(data, ym){
       out.push({ sort: [company[off] || '', off, r.name], draft: draft,
         cells: [0, company[off] || '', off, r.name, (egnOf && egnOf[sr.staff_id]) || '', r.title, hpd, draft ? 'ЧЕРНОВА' + (st.status ? '' : ' (не е започнат)') : stTxt,
           typeof sr.norm === 'number' ? sr.norm : '', grNum(r.hours),
-          // „Вътрешни“ = колона „Часове“ в мрежата (intHours — с часовете от „Смени“), до нея вътрешната цел (09.12.2026).
+          // „Вътрешни“ = колона „Часове“ в мрежата (intHours = internal, по буквите), до нея вътрешната цел (09.12.2026).
           // Подаден преди 09.12 — снимката е без int_hours / int_target → празно, не старото internal (то е по кодовете).
           typeof sr.int_hours === 'number' ? grNum(sr.int_hours) : '', typeof sr.int_target === 'number' ? grNum(sr.int_target) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
           .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), r.holDays, grNum(r.holHours), note]) });   // т.3 В: работата на празник — от присъствената (отделно, над нормата)
@@ -1453,7 +1453,7 @@ function grMobPersonHtml(P, M){
   var er = grEmptyRow(x), df = er ? -(grNormOf(x) || 0) : grDiffOf(x);
   var h = '<div class="card"><select id="gr-mob-staff" onchange="grMobPickStaff(this.value)" style="width:100%;font-size:15px;">' + opts + '</select>' +
     '<div style="display:flex;gap:16px;margin-top:8px;font-size:14px;"><span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(x.internal)) + '</b></span>' +
-    '<span>До нормата: <b id="gr-mob-diff" style="color:' + (df === 0 ? '#16a34a' : '#dc2626') + ';">' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
+    '<span>До нормата: <b id="gr-mob-diff" style="color:' + (!er && grDiffOk(x) ? '#16a34a' : '#dc2626') + ';">' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
   h += '<div class="card" id="gr-mob-days" style="padding:4px 10px;">';
   for(var d = 0; d < M.days; d++){
     var l = L[d] || '', w = M.dow[d], hol = M.holiday[d];
@@ -1673,7 +1673,7 @@ function grDayGaps(){
 }
 /* Колоните след дните: в двата изгледа „Часове“ (вътрешните) и „До нормата“; в официалния — и Офиц. / Цел. */
 function grTailHead(){
-  return '<th title="Вътрешни часове (буквите + свободните часове)">Часове</th>' +
+  return '<th title="Вътрешни часове по буквите: ЛД / ЗД / П / В / М — часовете от „Смени“ (иначе ЛД 11 · ЗД 10, в неделя 9 · П / В / М 8); К 11 · О4 4 · число — толкова часа; на празник — пак по буквата. Отсъствията — 0 (намаляват целта)">Часове</th>' +
     (grOfficialOn() ? '<th title="Официални часове по кодовете">Офиц.</th><th title="Целта по официалните кодове">Цел</th>' : '') +
     '<th title="' + (grOfficialOn() ? '+/− спрямо законовата норма (обикновените дни; работата на празник — отделно)' : '+/− спрямо вътрешната цел (всички делници × договора)') + ': 0 = на нормата">До нормата</th>';
 }
@@ -1763,11 +1763,11 @@ function grRowHtml(ci, r, ctx){
   var diffTxt = (df > 0 ? '+' : '') + df + (x2 && !er ? ' · ' + (df2 > 0 ? '+' : '') + df2 : '');
   var holTxt = off && x.holidayHours ? ' <span class="gr-holh" style="color:#7c3aed;font-size:10px;" title="Работа на празник — покрива нормата заедно с Офиц., плаща се отделно (В2)">+' + grHrsTxt(x.holidayHours) + ' пр.</span>' : '';
   var diffTip = off ? x.message + (x.holidayHours ? ' · работа на празник ' + grHrsTxt(x.holidayHours) + ' ч. (' + x.holidayDays + (x.holidayDays === 1 ? ' ден' : ' дни') + ') — влиза в нормата, плаща се отделно' : '')
-    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (по кодовете на договора; буква с часове в „Смени“ — по тях) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора, минус отсъствията) — минимум: на или над нея е наред';
-  /* „Вътр.“ като колона BE на бланката: под нормата — червено, над нормата + 3 ч. — оранжево.
-     Прагът е нормата на човека без дните Б / НО (internalNorm, grafik-engine.js). */
-  var inC = x.internal < x.internalNorm ? GR_GRID_FILL.under : x.internal > x.internalNorm + 3 ? GR_GRID_FILL.over : '';
-  out += '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · праг ' + grHrsTxt(x.internalNorm) + ' ч. (норма без Б / НО)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '')) + '">' + x.internal + '</td>' + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
+    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (= „Часове“, по буквите; на празник — пак по буквата) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора, минус отсъствията) — минимум: на или над нея е наред';
+  /* „Часове“ (09.12.2026) — същото число като „До нормата“ (intHours = internal, по буквите), спрямо вътрешната
+     цел (intTarget — делниците × договора, минус отсъствията): под нея — червено, над нея + 3 ч. — оранжево. */
+  var inC = x.internal < x.intTarget ? GR_GRID_FILL.under : x.internal > x.intTarget + 3 ? GR_GRID_FILL.over : '';
+  out += '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · цел ' + grHrsTxt(x.intTarget) + ' ч. (делниците × договора, минус отсъствията)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '')) + '">' + x.internal + '</td>' + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
     '<td class="gr-diff" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
     (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" style="cursor:help;">💡</span>' : ''; })() + '</td></tr>';
   return out;
@@ -4176,7 +4176,7 @@ function grShCodeText(c){
 }
 /* Подразбирането от grafik-engine.js (когато редът е без стойност) — за да се вижда какво важи. */
 function grShDefHours(r){
-  var x = GrafikEngine.internalHours({ season: r.day_kind === 'Н' ? 'З2' : r.day_kind }, r.letter, r.hours_per_day ? +r.hours_per_day : 8);
+  var x = GrafikEngine.internalHours({ season: r.day_kind === 'Н' ? 'З2' : r.day_kind }, r.letter, r.hours_per_day ? +r.hours_per_day : 8, r.day_kind === 'Н' ? 7 : 1);
   return x || x === 0 ? x : null;
 }
 /* Кодът е за друг сезон от вида ден (неделя — без сезон) — както offSeason в grafik-api. Такъв ред има само

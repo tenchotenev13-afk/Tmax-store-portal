@@ -199,10 +199,11 @@
   };
   E.isAbsence = function (P, code) { var c = P.codes[code]; return !!(c && c.kind === 'absence'); };
 
-  // Вътрешните часове по буква (Настройки!L2:L12) + „свободни часове“.
-  // О — по договора на служителя (8 или 4); О4 — 4.
-  // Т.4: стойността от екрана (grafik_letter_map.internal_hours за буквата, вида ден и договора) бие
-  // константите отдолу; w (ден от седмицата) — за вида ден. Без стойност — както досега.
+  // Вътрешните часове по буква — работният график (решение на Тенчо 09.12.2026, „като бланката на обектите“):
+  // ЛД / ЗД / ЗД/1 / П / В / М — стойността от „Смени“ (grafik_letter_map.internal_hours за буквата, вида ден
+  // и договора), иначе константите: ЛД 11 · ЗД / ЗД/1 10 (в неделя 9) · П / В / М — договорът (8 ч. → 8).
+  // К — 11; О4 — 4; число 1–12 — толкова часа. Отсъствията (О, Б, НО) — 0: те намаляват целта (intTarget).
+  // w (ден от седмицата) — за вида ден. На празник — пак по буквата (не по А1 / А2 / А3).
   // Само стойността от екрана „Смени“ (без константите) — или undefined.
   E.internalSet = function (P, letter, hpd, w) {
     var hk = !hpd || +hpd === 8 ? '8' : String(+hpd), t = P && P.ih && P.ih[hk];
@@ -211,14 +212,14 @@
   E.internalHours = function (P, letter, hpd, w) {
     if (!letter) return 0;
     if (E.isHours(letter)) return +letter;
+    if (letter === 'К') return 11;
+    if (letter === 'О4') return 4;
     var v0 = E.internalSet(P, letter, hpd, w);
     if (v0 !== undefined) return v0;
     switch (letter) {
-      case 'ЛД': case 'К': return P.season === 'Л' ? 11 : P.season === 'З1' ? 10.5 : 10;
-      case 'ЗД': return 10;
-      case 'П': case 'В': case 'М': return 8;
-      case 'О': return hpd;
-      case 'О4': return 4;
+      case 'ЛД': return 11;
+      case 'ЗД': case 'ЗД/1': return w === 7 ? 9 : 10;
+      case 'П': case 'В': case 'М': return hpd ? +hpd : 8;
       default: return 0;
     }
   };
@@ -333,7 +334,7 @@
     var wd = 0, absIn = 0, unpaidIn = 0;
     // Т.3, вариант В (решение на Тенчо 09.12.2026, временно до ТРЗ): делниците в периода на работа,
     // ВКЛ. празниците (декември 2026: 23) — за вътрешната цел; отсъствията на празник (за законовата цел).
-    var wdAll = 0, absHolWd = 0, hasHol = false, holCode = {};
+    var wdAll = 0, absHolWd = 0, hasHol = false;
     for (var i = 0; i < M.days; i++) {
       var L = (letters && letters[i]) || '';
       var mat = locked[i + 1] === E.MATERNITY;
@@ -347,11 +348,11 @@
       // превежда тихо към Д6/1: кодът остава празен, докато не се смени буквата (05.11.2026).
       var sunLd = L === 'ЛД' && M.dow[i] === 7;
       var dc = sunLd ? '' : E.dayCode(P, L, M.dates[i], hpd);           // празнична смяна (А1 / А2 / А3)
-      internal += dc ? E.codeHours(P, dc) : E.internalHours(P, L, hpd, M.dow[i]);   // вътрешните = часовете на празничната
+      // Вътрешните (работният график, 09.12.2026) — по буквата, вкл. на празник; заключен код без буква — по кода.
+      internal += L ? E.internalHours(P, L, hpd, M.dow[i]) : locked[i + 1] ? E.codeHours(P, locked[i + 1]) : 0;
       var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.translate(P, L, M.dow[i], hpd, M.dates[i]);
       codes.push(c);
-      // т.3 В: работният график — на празник часовете по кода на договора, без празничната смяна (П на 24.12 = 8 ч., не А1 7)
-      if (M.holiday[i]) { hasHol = true; holCode[i] = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.translate(P, L, M.dow[i], hpd); }
+      if (M.holiday[i]) hasHol = true;
       var emp = M.dates[i] >= lo && M.dates[i] <= hi;
       if (emp && M.dow[i] <= 5 && !M.holiday[i]) wd++;
       if (emp && M.dow[i] <= 5) wdAll++;
@@ -424,33 +425,9 @@
       intFill[i + 1] = fc; nFill++;
     }
     var holWd = any ? (wdAll - wd) - absHolWd - nFill : 0;
-    var intTarget = any ? target + hpd * holWd : 0, intHours = off;
-    var ci = before.map(function (c0, j) { return intFill[j + 1] || (M.holiday[j] ? holCode[j] : c0); });
-    // Часовете на буквата от „Смени“ (grafik_letter_map.internal_hours; решение на Тенчо 09.12.2026: ЛД = 11 ч.
-    // навсякъде): ден с работна буква, за която екранът има стойност, РАЗЛИЧНА от часовете на кода, влиза във
-    // вътрешните с нея и изравняването не го мести. Вкл. празник (вътрешно той е обикновен ден с кода по
-    // договора). Стойност = часовете на кода (Монтана: ЛД 11 = Д4/Л, В 8 = Д2/Л; ЗД в неделя 9 = Д6/1) — както
-    // досега, денят се изравнява. Ден с празнична смяна (А1 / А2 / А3 в ci), отсъствие, майчинство, ЛД в
-    // неделя (без код) — без промяна. Официалните кодове не се пипат.
-    var ihDay = {}, nIh = 0;
-    for (i = 0; i < M.days && any; i++) {
-      var Li = (letters && letters[i]) || '', cI = ci[i];
-      if (!E.isWork(P, Li) || !cI || cI === E.MATERNITY || E.isAbsence(P, cI) || (P.dayCodes && P.dayCodes[M.dates[i]] === cI)) continue;
-      var vi = E.internalSet(P, Li, hpd, M.dow[i]);
-      if (vi !== undefined && Math.abs(vi - E.codeHours(P, cI)) > 1e-9) { ihDay[i + 1] = vi; nIh++; }
-    }
-    if (hasHol || nIh) {
-      var sumI = function () { return ci.reduce(function (t, c1, j) { return t + (ihDay[j + 1] !== undefined ? ihDay[j + 1] : E.codeHours(P, c1)); }, 0); };
-      var lockI = {}, k1;
-      for (k1 in locked) if (Object.prototype.hasOwnProperty.call(locked, k1)) lockI[k1] = locked[k1];
-      for (k1 in intFill) lockI[k1] = intFill[k1];
-      for (k1 in ihDay) lockI[k1] = ci[k1 - 1] || '·';
-      intHours = sumI();
-      if (any && Math.abs(intHours - intTarget) > 1e-9 && hpd >= 8) {
-        var solI = E.balance(P, ci, M.dow, lockI, intTarget - intHours);
-        if (solI) { solI.forEach(function (x) { ci[x[0] - 1] = x[1]; }); intHours = sumI(); }
-      }
-    }
+    // Вътрешните часове = сумата по буквите (internal), без изравняване (решение на Тенчо 09.12.2026): колона
+    // „Часове“ и „До нормата“ са едно и също число. Целта — всички делници × договора, минус отсъствията.
+    var intTarget = any ? target + hpd * holWd : 0, intHours = internal;
     var intDiff = any ? Math.round((intHours - intTarget) * 2) / 2 : 0;
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
@@ -527,7 +504,9 @@
         var X = HL[a], ok = free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd, M.dates[d]) && !(X === 'ЛД' && M.dow[d] === 7); });
         for (var s = 0; s + n <= ok.length && s < 8; s++) {
           var days = ok.slice(s, s + n);
-          if (solves(days.map(function (d) { return { i: d, to: X }; }))) return { kind: 'add', count: n, letter: X, days: days.map(function (d) { return d + 1; }), range: E.letterRange(P, X, M.dow[days[0]], hpd, M.dates[days[0]]) };
+          if (solves(days.map(function (d) { return { i: d, to: X }; }))) return { kind: 'add', count: n, letter: X, days: days.map(function (d) { return d + 1; }),
+            // работният изглед (09.12.2026): часовете на буквата (без изравняване); законовият — обхватът на изравняването
+            range: ik === 'intDiff' ? [E.internalHours(P, X, hpd, M.dow[days[0]]), E.internalHours(P, X, hpd, M.dow[days[0]])] : E.letterRange(P, X, M.dow[days[0]], hpd, M.dates[days[0]]) };
         }
       }
       // махни n еднакви (последните)

@@ -94,7 +94,7 @@ async function openShifts(h, pre) {
     ok('изгледът е „shifts“, таблиците са на екрана', h.w.grView === 'shifts' && !!h.doc.getElementById('gr-sh-letters') && !!h.doc.getElementById('gr-sh-codes'));
     ok('без ◀ ▶ (месецът няма значение тук)', !btn(mod(h), '◀') && !h.doc.getElementById('gr-month-label'));
     ok('общо: 4 общи реда, магазинният не се вижда', rows(h).length === 4 && !row(h, 'ЗД', 'З1', true), rows(h).length);
-    ok('сивото е подразбирането: ЛД в З1 — 10,5 от двигателя', row(h, 'ЛД', 'З1').querySelector('.gr-sh-ih').textContent === '10,5');
+    ok('сивото е подразбирането: ЛД в З1 — 11 от двигателя (константата от 09.12.2026)', row(h, 'ЛД', 'З1').querySelector('.gr-sh-ih').textContent === '11');
     ok('Б — „по договора“', /по договора/.test(row(h, 'Б', 'З1').querySelector('.gr-sh-ih').textContent));
     ok('кодът с часовете и от–до', /Д5\/З.*10,5 ч\. · 08:00–19:30/.test(row(h, 'ЛД', 'З1').textContent));
     ok('бутони: ➕ Буква (общо), ✏️, ➕ Код; ✕ — няма (общ ред не се трие)', !!h.doc.getElementById('gr-sh-add') && /общо/.test(h.doc.getElementById('gr-sh-add').textContent) &&
