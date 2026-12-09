@@ -59,6 +59,15 @@
 // renderGlavna / renderZoborot). Записът без id е upsert по обект + дата (като
 // kasaUpsert — уникалният индекс (store_name, date) го има и в двете таблици):
 // има ред → редакция, няма → нов; 23505 при надпревара → редакция.
+//
+// Етап 3а-3 (09.12.2026): денят — day_mark_ready (W19, markReady) и day_return
+// (W20, returnKasaForRevision). Правилата — 1:1 от kasa-docs.js (бутоните:
+// „📤 Изпрати за проверка“ — kasa / manager / admin; „↩ Върни за корекция“ —
+// admin / accounting). day_mark_ready — обектът на потребителя (users.store_name),
+// ready_at / ready_by от сървъра само на потвърдените ПОС отчети, всеки
+// поотделно (кой не е минал — в failed). day_return — ВСИЧКИ ПОС отчети + Главна
+// каса + Равнение за обекта и датата в ЕДНА транзакция (RPC kasa_day_return):
+// или всичко, или нищо; audit_log — да (решение 4: връщане).
 import { verifySession } from "../_shared/session.ts";
 // @ts-ignore — обикновен JS модул (копие от kasa.js), без типове.
 import { stornoIndicator } from "./storno-rule.js";
@@ -92,6 +101,9 @@ export interface Repo {
   signUrl(path: string, seconds: number): Promise<string | null>;
   deleteEq(table: string, col: string, val: string): Promise<number>;
   insertRows(table: string, rows: Row[]): Promise<number>;   // само за остарялата storno_items_save
+  // RPC kasa_day_return (3а-3): броя върнати редове; "missing" = няма ПОС
+  // отчети за обекта и датата (P0002). Грешка → нищо не е променено (транзакция).
+  dayReturn(p: Row): Promise<{ reports: number; glavna: number; zoborot: number } | "missing">;
   // RPC kasa_storno_save: id на бележката; "missing" = редакция на ред, който
   // го няма в този обект (P0002); "conflict" = повторен insert със същото id.
   stornoSave(p: Row): Promise<string | "missing" | "conflict">;
@@ -115,11 +127,13 @@ export class HttpError extends Error {
 export type Action = "day" | "range" | "storno_items" | "banner" | "report_rows" | "doc_url" | "storno_items_save" | "storno_save" | "storno_delete"
   | "storno_return" | "storno_resubmit" | "oborot_save" | "oborot_edit" | "doc_upload_url" | "doc_register"
   | "report_save" | "report_confirm" | "report_unlock"
-  | "glavna_save" | "glavna_confirm" | "glavna_unlock" | "zoborot_save" | "zoborot_confirm" | "zoborot_unlock";
+  | "glavna_save" | "glavna_confirm" | "glavna_unlock" | "zoborot_save" | "zoborot_confirm" | "zoborot_unlock"
+  | "day_mark_ready" | "day_return";
 export const ACTIONS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url", "storno_items_save", "storno_save", "storno_delete",
   "storno_return", "storno_resubmit", "oborot_save", "oborot_edit", "doc_upload_url", "doc_register",
   "report_save", "report_confirm", "report_unlock",
-  "glavna_save", "glavna_confirm", "glavna_unlock", "zoborot_save", "zoborot_confirm", "zoborot_unlock"];
+  "glavna_save", "glavna_confirm", "glavna_unlock", "zoborot_save", "zoborot_confirm", "zoborot_unlock",
+  "day_mark_ready", "day_return"];
 export type Scope = {
   role: string;
   email: string;                      // за audit_log при запис
@@ -238,6 +252,16 @@ export const DAYDOCS: Record<"glavna" | "zoborot", DayDoc> = {
     notFound: "Няма такова равнение във вашия обхват." },
 };
 
+// Денят (3а-3). „📤 Изпрати за проверка“ — kasa / manager / admin (бутонът в
+// initKasaDocsView); „↩ Върни за корекция“ — admin / accounting (canReturn в
+// openKasaDetail). Причината — задължителна, до RETURN_REASON_MAX знака.
+const DAY_READY = ["day_mark_ready"] as Action[];
+const DAY_RETURN = ["day_return"] as Action[];
+export const RETURN_REASON_MAX = 2000;
+export const RETURN_FAILED = "Нищо не е променено — опитай пак.";
+// ПОС отчет за списъците в отговора на day_mark_ready („ПОС 2 (Иванка)“ в браузъра).
+const posRow = (r: Row) => ({ id: r.id, pos_number: r.pos_number ?? null, cashier_name: r.cashier_name ?? null, status: r.status });
+
 type KindDef = { table: string; dateCol: string; select: string; order: string[]; embedOrder?: Query["embedOrder"] };
 export const KINDS: Record<string, KindDef> = {
   reports:   { table: "kasa_reports",   dateCol: "date",        select: "*", order: ["date.desc", "pos_number.asc", "id.desc"] },
@@ -282,14 +306,14 @@ function resolveScopeBase(u: User): Scope {
   if (u.role === "admin") {
     return { role: u.role, email, name: "", oborot: null, own, stores: "all", reportStores: "all",
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN, DOC_WRITE,
-        REPORT_SAVE, REPORT_CONFIRM, REPORT_UNLOCK, GLAVNA_SAVE, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK), stornoBanner: true };
+        REPORT_SAVE, REPORT_CONFIRM, REPORT_UNLOCK, GLAVNA_SAVE, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK, DAY_READY, DAY_RETURN), stornoBanner: true };
   }
   // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
     return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN, DOC_WRITE,
-        REPORT_SAVE, REPORT_UNLOCK, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK), stornoBanner: true };
+        REPORT_SAVE, REPORT_UNLOCK, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK, DAY_RETURN), stornoBanner: true };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
@@ -299,7 +323,7 @@ function resolveScopeBase(u: User): Scope {
   if (STORE_ROLES.indexOf(u.role) >= 0) {
     return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList,
       actions: (["day", "range", "storno_items", "banner", "doc_url"] as Action[]).concat(STORNO_WRITE, DOC_WRITE,
-        REPORT_SAVE, REPORT_CONFIRM, GLAVNA_SAVE, ZOBOROT_SAVE), stornoBanner: false };
+        REPORT_SAVE, REPORT_CONFIRM, GLAVNA_SAVE, ZOBOROT_SAVE, DAY_READY), stornoBanner: false };
   }
   // 4) logistics и всички останали — само банерът за своя обект.
   return { role: u.role, email, name: "", oborot: null, own, stores: ownList, reportStores: ownList, actions: ["banner"], stornoBanner: false };
@@ -665,11 +689,12 @@ function needStornoReason(f: Record<string, unknown>): Row {
   }
   return out;
 }
-// Задължителен текст (причина за връщане, пояснение) — trim, до STORNO_TEXT_MAX.
-function needText(v: unknown, what: string): string {
+// Задължителен текст (причина за връщане, пояснение) — trim, до max знака
+// (по подразбиране STORNO_TEXT_MAX; 3а-3 — RETURN_REASON_MAX).
+function needText(v: unknown, what: string, max = STORNO_TEXT_MAX): string {
   const t = typeof v === "string" ? v.trim() : "";
   if (!t) throw new HttpError(400, "bad_request", "Липсва " + what + ".");
-  if (t.length > STORNO_TEXT_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + what + ").");
+  if (t.length > max) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + what + ").");
   return t;
 }
 // Името на файла за показване (kasa_documents.file_name) — без управляващи
@@ -1101,6 +1126,65 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
     case "zoborot_confirm": return dayDocConfirm(repo, sc, DAYDOCS.zoborot, b, now);
     case "glavna_unlock": return dayDocUnlock(repo, sc, DAYDOCS.glavna, b);
     case "zoborot_unlock": return dayDocUnlock(repo, sc, DAYDOCS.zoborot, b);
+
+    // „📤 Изпрати за проверка“ (W19, markReady) — обектът на потребителя
+    // (users.store_name — бутонът е на собствения обект). Само потвърдените ПОС
+    // отчети за датата, всеки поотделно — статусът и в самия UPDATE (разключен
+    // междувременно → в failed). Без audit_log (не е смяна на статус — решение 4).
+    case "day_mark_ready": {
+      const date = needDate(b.date, "date");
+      if (!sc.own) throw new HttpError(400, "bad_request", "Потребителят няма обект.");
+      if (!inScope(sc.stores, sc.own)) throw new HttpError(403, "forbidden_store", "Нямате достъп до касата на този обект.");
+      const store = sc.own;
+      const reps = await fetchRows(repo, scopedQuery([store], { table: "kasa_reports", select: "id,store_name,pos_number,cashier_name,status",
+        eq: { date }, order: ["pos_number.asc", "id.asc"], cap: 500 }));
+      if (!reps.length) throw new HttpError(404, "no_reports", "Няма касови отчети за " + date.slice(8, 10) + "." + date.slice(5, 7));
+      const conf = reps.filter((r) => r.status === "confirmed");
+      // Върнатият върви с черновите: не се изпраща, но се изброява (markReady).
+      const pending = reps.filter((r) => r.status === "draft" || r.status === "returned").map(posRow);
+      if (!conf.length) throw new HttpError(409, "none_confirmed", "Няма потвърдени отчети за изпращане. Потвърди ги първо!");
+      const at = new Date(now).toISOString(), by = sc.name || sc.email;
+      const sent: string[] = [];
+      const failed: Record<string, unknown>[] = [];
+      for (const r of conf) {
+        const id = String(r.id);
+        try {
+          const n = await repo.updateById("kasa_reports", id, { ready_at: at, ready_by: by }, ["confirmed"]);
+          if (n === 1) sent.push(id);
+          else failed.push({ ...posRow(r), message: n === 0 ? "отчетът е променен междувременно — презареди" : String(n) });
+        } catch (e) {
+          console.error("kasa-api day_mark_ready:", e);
+          failed.push({ ...posRow(r), message: e instanceof Error ? e.message : String(e) });
+        }
+      }
+      return { store, date, ready_at: at, ready_by: by, sent, failed, pending };
+    }
+
+    // „↩ Върни за корекция“ (W20, returnKasaForRevision) — admin, accounting;
+    // обектът — в обхвата. ВСИЧКИ ПОС отчети + Главна каса + Равнение за
+    // обекта и датата — една транзакция (RPC kasa_day_return). Кой / кога — от
+    // сървъра. audit_log — да (решение 4).
+    case "day_return": {
+      if (typeof b.store !== "string" || !b.store) throw new HttpError(400, "bad_request", "Липсва обект.");
+      const store = (needStore(sc.stores, b.store) as string[])[0];
+      const date = needDate(b.date, "date");
+      const reason = needText(b.reason, "причина за връщане", RETURN_REASON_MAX);
+      const reps = await fetchRows(repo, scopedQuery([store], { table: "kasa_reports", select: "id,store_name,status",
+        eq: { date }, order: ["id.asc"], cap: 500 }));
+      if (!reps.length) throw new HttpError(404, "no_reports", "Няма отчети за тази дата");
+      const at = new Date(now).toISOString(), by = sc.name || sc.email;
+      let r: { reports: number; glavna: number; zoborot: number } | "missing";
+      try {
+        r = await repo.dayReturn({ store_name: store, date, reason, actor: by, at });
+      } catch (e) {
+        console.error("kasa-api day_return:", e);
+        throw new HttpError(500, "return_failed", RETURN_FAILED);
+      }
+      if (r === "missing") throw new HttpError(404, "no_reports", "Няма отчети за тази дата");
+      await auditSafe(repo, { event: "kasa_day_return", user_email: sc.email, user_role: sc.role, store_name: store,
+        details: { date, reason, returned: r, was_status: reps.map((x) => x.status) } });
+      return { store, date, status: "returned", returned_at: at, returned_by: by, returned: r };
+    }
 
     // Разключване (W7) — admin, accounting; само потвърден → чернова.
     case "report_unlock": {

@@ -261,7 +261,11 @@ function kasaReadySentAt() {
 
 function markReady() {
   var todayStr = (typeof kasaActiveDate==='function') ? kasaActiveDate() : today();
-  var reps = kasaReports.filter(function(r) { return r.date === todayStr; });
+  /* 3а-3: сървърът изпраща САМО отчетите на обекта на потребителя
+     (users.store_name) — затова и проверката тук гледа само тях (admin
+     вижда в kasaReports всички обекти). */
+  var own = currentUser && currentUser.store_name;
+  var reps = kasaReports.filter(function(r) { return r.date === todayStr && (!r.store_name || !own || r.store_name === own); });
   if (!reps.length) { toast('Няма касови отчети за ' + todayStr.slice(8,10) + '.' + todayStr.slice(5,7),'#dc2626'); return; }
 
   /* Върнатият за корекция върви с черновите: не е потвърден, значи НЕ се
@@ -284,28 +288,35 @@ function markReady() {
     return;
   }
 
-  var by = currentUser.display_name||currentUser.email;
-  var now = new Date().toISOString();
-  /* Всеки PATCH се проверява поотделно (същият образец като връщането по-долу).
-     Паднал ли е един — червено с кой ПОС, без зелено: иначе обектът мисли, че
-     е изпратил, а счетоводството не вижда нищо. */
-  Promise.all(confirmedReps.map(function(r) {
-    return sbPatch('kasa_reports','id=eq.'+r.id,{ready_at:now,ready_by:by});
-  })).then(function(res) {
-    var bad = [];
-    res.forEach(function(x, i) { if (!x || !x.ok) bad.push(posLabel(confirmedReps[i]) + ' (' + sbErrMsg(x) + ')'); });
-    if (bad.length) {
-      toast('❌ НЕ е изпратено за проверка: ' + bad.join('; ') + '. Опитай пак.','#dc2626');
+  /* Само през kasa-api (3а-3, day_mark_ready): обектът е на потребителя,
+     ready_at / ready_by — от сървъра, само на потвърдените. Сървърът пише
+     всеки ПОС поотделно и връща кой не е минал (failed) — червено с кой ПОС,
+     без зелено: иначе обектът мисли, че е изпратил, а счетоводството не вижда
+     нищо. Списъкът на непотвърдените — от отговора (сървърът е видял базата).
+     Ключалката — двоен клик дава една заявка. */
+  var LOCK = 'day-ready', BTN = 'k-btn-mark-ready';
+  if (!kasaLock(LOCK, BTN)) return;
+  kasaApi('day_mark_ready', {date: todayStr}).then(function(d) {
+    kasaUnlock(LOCK, BTN);
+    d = d || {};
+    var failed = Array.isArray(d.failed) ? d.failed : [];
+    var pend = Array.isArray(d.pending) ? d.pending : pendingReps;
+    var sent = Array.isArray(d.sent) ? d.sent.length : confirmedReps.length;
+    if (failed.length) {
+      toast('❌ НЕ е изпратено за проверка: ' + failed.map(function(x) { return posLabel(x) + ' (' + (x.message || 'грешка') + ')'; }).join('; ') + '. Опитай пак.','#dc2626');
       loadKasa();
       return;
     }
-    if (pendingReps.length) {
-      var posLabels = pendingReps.map(posLabel).join(', ');
-      toast('📤 Изпратени '+confirmedReps.length+' потвърдени! Останаха непотвърдени: '+posLabels+' — изпрати ги отделно, след като ги потвърдиш.','#d97706');
+    if (pend.length) {
+      var posLabels = pend.map(posLabel).join(', ');
+      toast('📤 Изпратени '+sent+' потвърдени! Останаха непотвърдени: '+posLabels+' — изпрати ги отделно, след като ги потвърдиш.','#d97706');
     } else {
       toast('📤 Изпратено за проверка!');
     }
     loadKasa();
+  }, function(e) {
+    kasaUnlock(LOCK, BTN);
+    toast('❌ НЕ е изпратено за проверка: ' + ((e && e.message) || 'няма отговор'),'#dc2626');
   });
 }
 
@@ -697,7 +708,7 @@ function openKasaDetail(storeName, date) {
     kasaDocOpenerFn('openKasaDocFromDetail') +
     'function returnForRevision(store, date){' +
       'var reason=prompt("Причина за връщане за корекция:");' +
-      'if(!reason)return;' +
+      'if(!reason||!String(reason).trim())return;' +
       'window.opener&&window.opener.returnKasaForRevision(store,date,reason);' +
       'window.close();' +
     '}' +
@@ -710,59 +721,26 @@ function openKasaDetail(storeName, date) {
 }
 
 /* ─── ВЪРНИ ЗА КОРЕКЦИЯ ─────────────────────────────────────── */
+/* Само през kasa-api (3а-3, day_return): ролите (admin, accounting), обхватът
+   и причината проверява сървърът; кой / кога — също. ВСИЧКИ ПОС отчети за
+   обекта и датата (status=returned, ready_at / ready_by = null — иначе
+   магазинът виси в „изпратили" на дневния преглед), Главна каса и Равнение
+   (СЪЩИЯТ статус 'returned', не 'draft' — иначе върнатият ден е неразличим от
+   недовършен; потвърждението отпада; kasa_zoborot — без confirmed_at) — в ЕДНА
+   транзакция (RPC kasa_day_return): или всичко, или нищо. Провал → червено,
+   нищо не е върнато; зелено само при успех. Ключалката — по обект + ден. */
 function returnKasaForRevision(storeName, date, reason) {
-  var by = currentUser.display_name || currentUser.email;
-  var now = new Date().toISOString();
-  var enc = encodeURIComponent(storeName);
-  /* Вземи всички отчети за тази дата+магазин */
-  kasaDayGet('kasa_reports', storeName, date).then(function(reps) {
-    if (!Array.isArray(reps) || !reps.length) { toast('Няма отчети за тази дата', '#dc2626'); return; }
-    /* ready_at/ready_by се нулират заедно със статуса. Иначе остават от
-       първото подаване и магазинът виси в графата „изпратили" на дневния
-       преглед през цялото време, докато отчетът е върнат. */
-    var jobs = reps.map(function(r) {
-      return { what: 'ПОС отчет', p: sbPatch('kasa_reports', 'id=eq.' + r.id, {
-        status: 'returned',
-        return_reason: reason,
-        returned_by: by,
-        returned_at: now,
-        ready_at: null,
-        ready_by: null
-      }) };
-    });
-    /* Главна каса и Равнение получават СЪЩИЯ статус 'returned', а не 'draft' —
-       иначе върнатият ден е неразличим от недовършен. Потвърждението отпада,
-       защото документът се пренаписва. */
-    jobs.push({ what: 'Главна каса', p: sbPatch('kasa_glavna', 'store_name=eq.'+enc+'&date=eq.'+date, {
-      status: 'returned',
-      return_reason: reason,
-      returned_by: by,
-      returned_at: now,
-      confirmed_at: null,
-      confirmed_by: null
-    }) });
-    /* ВНИМАНИЕ: kasa_zoborot има confirmed_by, но НЯМА confirmed_at.
-       Подаването ѝ би върнало 400 от PostgREST и цялото връщане пада. */
-    jobs.push({ what: 'Равнение', p: sbPatch('kasa_zoborot', 'store_name=eq.'+enc+'&date=eq.'+date, {
-      status: 'returned',
-      return_reason: reason,
-      returned_by: by,
-      returned_at: now,
-      confirmed_by: null
-    }) });
-    /* Резултатите се проверяват поотделно. Провали ли се един PATCH, трите
-       документа остават в разнобой — зелен toast върху такова състояние е
-       по-лош от липсата на съобщение. */
-    Promise.all(jobs.map(function(j) { return j.p; })).then(function(res) {
-      var bad = [];
-      res.forEach(function(r, i) {
-        if (!r || !r.ok) bad.push(jobs[i].what + ' (' + sbErrMsg(r) + ')');
-      });
-      if (bad.length) toast('⚠️ Връщането НЕ мина докрай: ' + bad.join('; '), '#dc2626');
-      else toast('↩ Отчетът е върнат за корекция на ' + storeName, '#d97706');
-      if(typeof kasaSetDate==='function') kasaSetDate(date);
-      if(typeof loadHistory==='function') loadHistory();
-      if(typeof loadKasa==='function') loadKasa();
-    });
-  }).catch(kasaApiCatch); /* kasa-api: toast-ът е показан, нищо не се връща */
+  var LOCK = 'day-return:' + storeName + ':' + date;
+  if (!kasaLock(LOCK, null)) return;
+  kasaApi('day_return', {store: storeName, date: date, reason: reason}).then(function(d) {
+    kasaUnlock(LOCK, null);
+    d = d || {};
+    toast('↩ Отчетът е върнат за корекция на ' + (d.store || storeName), '#d97706');
+    if(typeof kasaSetDate==='function') kasaSetDate(d.date || date);
+    if(typeof loadHistory==='function') loadHistory();
+    if(typeof loadKasa==='function') loadKasa();
+  }, function(e) {
+    kasaUnlock(LOCK, null);
+    toast('⚠️ Връщането НЕ мина: ' + ((e && e.message) || 'няма отговор'), '#dc2626');
+  });
 }

@@ -141,6 +141,17 @@ export function makeRepo(): Repo {
       }
       return String(r.data);
     },
+    // 3а-3: „↩ Върни за корекция“ — ПОС отчети + Главна каса + Равнение в ЕДНА
+    // транзакция (kasa-day-return-schema.sql). Грешка → нищо не е променено.
+    async dayReturn(p) {
+      const r = await db.rpc("kasa_day_return", { p });
+      if (r.error) {
+        if (r.error.code === "P0002") return "missing";
+        throw new Error(r.error.message);
+      }
+      const d = r.data || {};
+      return { reports: Number(d.reports) || 0, glavna: Number(d.glavna) || 0, zoborot: Number(d.zoborot) || 0 };
+    },
     async insertRow(table, row) {
       guardWrite(table);
       const r = await db.from(table).insert(row, { count: "exact" });

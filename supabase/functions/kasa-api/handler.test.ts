@@ -130,6 +130,37 @@ class MemRepo implements Repo {
       .concat((p.items as Row[]).map((i) => ({ id: nid(), storno_id: p.id, ...i })));
     return String(p.id);
   }
+  // RPC kasa_day_return (3а-3) — като функцията в базата: ВСИЧКИ ПОС отчети за
+  // обект + дата, после Главна каса и Равнение; една транзакция. failDayReturn —
+  // таблицата, на която функцията пада: всичко вече пипнато се връща (rollback).
+  failDayReturn: string | null = null;
+  async dayReturn(p: Row): Promise<{ reports: number; glavna: number; zoborot: number } | "missing"> {
+    this.calls++; this.rpcs.push(p); this.writes.push("RPC kasa_day_return " + p.store_name + " " + p.date);
+    const snap = JSON.stringify({ r: this.t.kasa_reports, g: this.t.kasa_glavna, z: this.t.kasa_zoborot });
+    const rollback = () => {
+      const o = JSON.parse(snap);
+      // На място — тестовете държат препратки към редовете.
+      for (const [t, rows] of [["kasa_reports", o.r], ["kasa_glavna", o.g], ["kasa_zoborot", o.z]] as [string, Row[]][]) {
+        this.t[t].forEach((x, i) => { for (const k of Object.keys(x)) delete x[k]; Object.assign(x, rows[i]); });
+      }
+    };
+    const hit = (t: string) => this.t[t].filter((x) => x.store_name === p.store_name && x.date === p.date);
+    const base = { status: "returned", return_reason: p.reason, returned_by: p.actor, returned_at: p.at };
+    const out = { reports: 0, glavna: 0, zoborot: 0 };
+    const jobs: [string, "reports" | "glavna" | "zoborot", Row][] = [
+      ["kasa_reports", "reports", { ...base, ready_at: null, ready_by: null }],
+      ["kasa_glavna", "glavna", { ...base, confirmed_at: null, confirmed_by: null }],
+      ["kasa_zoborot", "zoborot", { ...base, confirmed_by: null }],
+    ];
+    for (const [t, k, patch] of jobs) {
+      if (this.failDayReturn === t) { rollback(); throw new Error("column does not exist (" + t + ")"); }
+      const rows = hit(t);
+      rows.forEach((x) => Object.assign(x, patch));
+      out[k] = rows.length;
+      if (t === "kasa_reports" && !rows.length) { rollback(); return "missing"; }
+    }
+    return out;
+  }
   async audit(e: AuditEntry) { this.calls++; this.audits.push(e); }
   // 3б-2: kasa-docs в паметта — път → метаданни; signUpload връща адрес по пътя.
   objects: Record<string, { size: number; mime: string }> = {};
@@ -1511,4 +1542,173 @@ Deno.test("W3: провален UPDATE → отчетът си остава по
   eq(dc.failed.length, 1, "един провал");
   assert(/Равнение/.test(dc.failed[0]) && /column does not exist/.test(dc.failed[0]), "кой и защо: " + dc.failed[0]);
   eq([g.status, z.status], ["confirmed", "returned"], "състоянието");
+});
+
+// ── Денят (етап 3а-3, 09.12.2026): day_mark_ready / day_return ────────────
+// NOW = 19.11.2026 10:00 UTC. Ден 2026-11-19 на Кърджали: два потвърдени, една
+// чернова, един върнат; Главна каса (потвърдена) и Равнение (потвърдено).
+function readyDay(repo: MemRepo, store = K) {
+  const c1 = addRep(repo, { store_name: store, pos_number: 1, cashier_name: "Мария", status: "confirmed", ready_at: null, ready_by: null });
+  const c2 = addRep(repo, { store_name: store, pos_number: 2, cashier_name: "Петя", status: "confirmed", ready_at: "2026-11-18T09:00:00Z", ready_by: "Старо" });
+  const d3 = addRep(repo, { store_name: store, pos_number: 3, cashier_name: "Иван", status: "draft" });
+  const r4 = addRep(repo, { store_name: store, pos_number: 4, cashier_name: "Иванка", status: "returned", returned_at: "2026-11-19T07:00:00Z" });
+  const g = addDoc(repo, "kasa_glavna", { store_name: store, status: "confirmed", confirmed_by: "Каса", confirmed_at: "2026-11-19T08:00:00Z" });
+  const z = addDoc(repo, "kasa_zoborot", { store_name: store, status: "confirmed", confirmed_by: "Каса" });
+  return { c1, c2, d3, r4, g, z };
+}
+const AT = new Date(NOW * 1000).toISOString();
+
+Deno.test("day_mark_ready: само потвърдените получават ready_at / ready_by от сървъра; черновата и върнатият — в pending", async () => {
+  const repo = new MemRepo();
+  const { c1, c2, d3, r4 } = readyDay(repo);
+  const other = readyDay(repo, R);
+  const r = await call(repo, U.mgrK, { action: "day_mark_ready", date: "2026-11-19", store: R, ready_by: "Лъжа", ready_at: "2020-01-01T00:00:00Z" });
+  eq(r.status, 200, "минава");
+  eq([c1.ready_at, c1.ready_by, c2.ready_at, c2.ready_by], [AT, "Управител К", AT, "Управител К"], "двата потвърдени — кой / кога от сървъра");
+  eq([d3.ready_at, r4.ready_at], [undefined, undefined], "черновата и върнатият не са пипнати");
+  eq([r.data.store, r.data.date, r.data.sent], [K, "2026-11-19", [c1.id, c2.id]], "обектът — своя (store от тялото не се чете)");
+  eq(r.data.failed, [], "без провали");
+  eq((r.data.pending as Row[]).map((x) => [x.pos_number, x.cashier_name, x.status]), [[3, "Иван", "draft"], [4, "Иванка", "returned"]], "pending — поименно");
+  eq([other.c1.ready_at, other.c2.ready_by], [null, "Старо"], "Раднево не е пипнат");
+  eq(repo.audits, [], "без audit_log (не е смяна на статус)");
+  eq([c1.status, c2.status], ["confirmed", "confirmed"], "статусът не се мени");
+});
+
+Deno.test("day_mark_ready: няма потвърден → 409 none_confirmed; няма отчети → 404 с датата (дд.мм); нищо не се пише", async () => {
+  const repo = new MemRepo();
+  addRep(repo, { pos_number: 1, status: "draft" });
+  addRep(repo, { pos_number: 2, status: "returned" });
+  const r = await call(repo, U.mgrK, { action: "day_mark_ready", date: "2026-11-19" });
+  eq([r.status, r.data.reason], [409, "none_confirmed"], "само чернова и върнат");
+  const e = await call(repo, U.mgrK, { action: "day_mark_ready", date: "2026-11-17" });
+  eq([e.status, e.data.reason, e.data.message], [404, "no_reports", "Няма касови отчети за 17.11"], "празен ден");
+  eq((await call(repo, U.mgrK, { action: "day_mark_ready", date: "19.11.2026" })).status, 400, "невалидна дата");
+  eq(repo.writes, [], "нито един запис");
+});
+
+Deno.test("day_mark_ready: роли — kasa / manager / admin; accounting, контролинг, склад, логистика → 403", async () => {
+  const repo = new MemRepo();
+  readyDay(repo, R);
+  for (const who of [U.accAll, U.ctrl, U.sklK, U.logi]) {
+    eq((await call(repo, who, { action: "day_mark_ready", date: "2026-11-19" })).status, 403, who.email);
+  }
+  eq(repo.writes, [], "отказите не пишат");
+  const k = await call(repo, U.kasaR, { action: "day_mark_ready", date: "2026-11-19", store: K });
+  eq([k.status, k.data.store, k.data.sent.length], [200, R, 2], "kasa Раднево — своя обект, store от тялото не се чете");
+  // admin в ЦО: своя обект е ЦО — отчетите на Раднево не се изпращат от негово име.
+  const a = await call(repo, U.admin, { action: "day_mark_ready", date: "2026-11-19" });
+  eq([a.status, a.data.reason], [404, "no_reports"], "admin — обектът му (ЦО) няма отчети");
+});
+
+Deno.test("day_mark_ready: един ПОС пада / е разключен междувременно → failed с кой и защо, другите минават", async () => {
+  const repo = new MemRepo();
+  const { c1, c2 } = readyDay(repo);
+  const orig = repo.updateById.bind(repo);
+  repo.updateById = async (t: string, id: string, patch: Row, only?: string[]) => {
+    if (id === c2.id) throw new Error("boom");
+    return orig(t, id, patch, only);
+  };
+  const r = await call(repo, U.mgrK, { action: "day_mark_ready", date: "2026-11-19" });
+  eq([r.status, r.data.sent], [200, [c1.id]], "ПОС 1 мина");
+  eq((r.data.failed as Row[]).map((x) => [x.pos_number, x.cashier_name, x.message]), [[2, "Петя", "boom"]], "ПОС 2 — кой и защо");
+  eq(c2.ready_by, "Старо", "паднал — непокътнат");
+
+  const repo2 = new MemRepo();
+  const day2 = readyDay(repo2);
+  const orig2 = repo2.rows.bind(repo2);
+  repo2.rows = async (q: Query) => {
+    const out = (await orig2(q)).map((x) => ({ ...x }));
+    if (q.table === "kasa_reports" && q.eq && q.eq.date === "2026-11-19") day2.c1.status = "draft";   // разключен след четенето
+    return out;
+  };
+  const r2 = await call(repo2, U.mgrK, { action: "day_mark_ready", date: "2026-11-19" });
+  eq([r2.status, r2.data.sent], [200, [day2.c2.id]], "само още потвърденият");
+  eq((r2.data.failed as Row[]).map((x) => x.pos_number), [1], "разключеният — в failed");
+  eq(day2.c1.ready_at, null, "разключеният не получава ready_at (статусът е в самия UPDATE)");
+});
+
+Deno.test("day_return: ВСИЧКИ ПОС отчети + Главна каса + Равнение → returned; кой / кога от сървъра; audit_log", async () => {
+  const repo = new MemRepo();
+  const { c1, c2, d3, r4, g, z } = readyDay(repo);
+  const other = readyDay(repo, R);
+  const r = await call(repo, U.accAll, { action: "day_return", store: K, date: "2026-11-19", reason: "  Липсва бележка  ", returned_by: "Лъжа" });
+  eq(r.status, 200, "минава");
+  for (const x of [c1, c2, d3, r4]) {
+    eq([x.status, x.return_reason, x.returned_by, x.returned_at, x.ready_at, x.ready_by],
+      ["returned", "Липсва бележка", "Счетоводство", AT, null, null], "ПОС " + x.pos_number);
+  }
+  eq([g.status, g.return_reason, g.returned_by, g.returned_at, g.confirmed_at, g.confirmed_by],
+    ["returned", "Липсва бележка", "Счетоводство", AT, null, null], "Главна каса");
+  eq([z.status, z.return_reason, z.returned_by, z.returned_at, z.confirmed_by], ["returned", "Липсва бележка", "Счетоводство", AT, null], "Равнение");
+  assert(!("confirmed_at" in z), "kasa_zoborot — без confirmed_at");
+  eq(r.data.returned, { reports: 4, glavna: 1, zoborot: 1 }, "броевете в отговора");
+  eq([other.c1.status, other.g.status, other.z.status], ["confirmed", "confirmed", "confirmed"], "Раднево не е пипнат");
+  eq(repo.audits.map((a) => [a.event, a.store_name, (a.details as Row).reason]), [["kasa_day_return", K, "Липсва бележка"]], "audit_log");
+  eq(repo.rpcs.length, 1, "една RPC — една транзакция");
+});
+
+Deno.test("day_return: роли — admin / accounting; обектът, kasa, контролинг, склад → 403; accounting извън обхвата → 403", async () => {
+  const repo = new MemRepo();
+  const day = readyDay(repo);
+  for (const who of [U.mgrK, U.kasaR, U.ctrl, U.sklK, U.logi]) {
+    const r = await call(repo, who, { action: "day_return", store: K, date: "2026-11-19", reason: "р" });
+    eq([r.status, r.data.reason], [403, "forbidden"], who.email);
+  }
+  const asg = await call(repo, U.accAsg, { action: "day_return", store: K, date: "2026-11-19", reason: "р" });
+  eq([asg.status, asg.data.reason], [403, "forbidden_store"], "accounting [Шумен] → Кърджали");
+  eq(repo.rpcs.length, 0, "отказите не стигат до RPC");
+  eq(day.c1.status, "confirmed", "непокътнат");
+  eq((await call(repo, U.admin, { action: "day_return", store: K, date: "2026-11-19", reason: "р" })).status, 200, "admin — всеки обект");
+});
+
+Deno.test("day_return: празна / само интервали / твърде дълга причина, липсващ обект, невалидна дата → 400 без запис", async () => {
+  const repo = new MemRepo();
+  const day = readyDay(repo);
+  const cases: [string, Record<string, unknown>][] = [
+    ["без причина", { store: K, date: "2026-11-19" }],
+    ["празна", { store: K, date: "2026-11-19", reason: "" }],
+    ["интервали", { store: K, date: "2026-11-19", reason: "   " }],
+    ["не е текст", { store: K, date: "2026-11-19", reason: 5 }],
+    ["2001 знака", { store: K, date: "2026-11-19", reason: "x".repeat(2001) }],
+    ["без обект", { date: "2026-11-19", reason: "р" }],
+    ["невалидна дата", { store: K, date: "2026-13-40", reason: "р" }],
+  ];
+  for (const [name, body] of cases) {
+    const r = await call(repo, U.accAll, { action: "day_return", ...body });
+    eq(r.status, 400, name);
+  }
+  eq([repo.rpcs.length, day.c1.status], [0, "confirmed"], "нищо не е пипнато");
+  const edge = await call(repo, U.accAll, { action: "day_return", store: K, date: "2026-11-19", reason: "x".repeat(2000) });
+  eq(edge.status, 200, "точно 2000 знака минава");
+});
+
+Deno.test("day_return: няма ПОС отчети за деня → 404 no_reports, без RPC и без audit", async () => {
+  const repo = new MemRepo();
+  const g = addDoc(repo, "kasa_glavna", { status: "confirmed" });
+  const r = await call(repo, U.accAll, { action: "day_return", store: K, date: "2026-11-19", reason: "р" });
+  eq([r.status, r.data.reason, r.data.message], [404, "no_reports", "Няма отчети за тази дата"], "празен ден");
+  eq([repo.rpcs.length, repo.audits.length, g.status], [0, 0, "confirmed"], "нищо");
+});
+
+Deno.test("day_return: функцията пада по средата → 500 return_failed, НИЩО не е променено, без audit", async () => {
+  for (const t of ["kasa_glavna", "kasa_zoborot"]) {
+    const repo = new MemRepo();
+    const day = readyDay(repo);
+    const before = JSON.stringify([repo.t.kasa_reports, repo.t.kasa_glavna, repo.t.kasa_zoborot]);
+    repo.failDayReturn = t;
+    const r = await call(repo, U.accAll, { action: "day_return", store: K, date: "2026-11-19", reason: "р" });
+    eq([r.status, r.data.reason], [500, "return_failed"], t);
+    assert(/Нищо не е променено/.test(String(r.data.message)), "съобщението: " + r.data.message);
+    eq(JSON.stringify([repo.t.kasa_reports, repo.t.kasa_glavna, repo.t.kasa_zoborot]), before, t + ": трите таблици — както преди");
+    eq([day.c1.status, day.c1.ready_by, day.g.status], ["confirmed", null, "confirmed"], t + ": препратките");
+    eq(repo.audits, [], t + ": без audit_log");
+  }
+});
+
+Deno.test("day_*: изтекъл пропуск → 401 при 0 обръщения към repo", async () => {
+  const repo = new MemRepo();
+  for (const body of [{ action: "day_mark_ready", date: "2026-11-19" }, { action: "day_return", store: K, date: "2026-11-19", reason: "р" }]) {
+    eq((await call(repo, U.admin, body, { now: NOW + 13 * 3600 })).status, 401, String(body.action));
+  }
+  eq(repo.calls, 0, "repo не се пипа");
 });

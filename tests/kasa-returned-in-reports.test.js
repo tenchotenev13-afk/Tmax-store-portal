@@ -32,11 +32,14 @@ const ADMIN = {
   role: 'admin', store_name: 'Централен офис'
 };
 
-function env(user, mods) {
+/* reps — отчетите в „базата“: от 3а-3 (09.12.2026) markReady минава през
+   kasa-api (day_mark_ready), а сървърът чете отчетите от базата, не от
+   kasaReports на браузъра. Секции 4–6 подават един и същ масив на двете места. */
+function env(user, mods, reps) {
   return boot({
     modules: mods || ['kasa.js', 'kasa-docs.js', 'history.js'],
     user: user || KASA_USER,
-    data: { kasa_reports: [], kasa_glavna: [], kasa_zoborot: [], stores: [] }
+    data: { kasa_reports: reps || [], kasa_glavna: [], kasa_zoborot: [], stores: [] }
   });
 }
 
@@ -210,15 +213,17 @@ function env(user, mods) {
   /* ── C. kasa-docs.js — markReady ────────────────────────────────────────── */
   section('4. markReady изпраща само потвърдените, но изброява върнатия');
   {
-    const h = env();
-    const { w, calls } = h;
-    const D = w.kasaActiveDate();
-    w.kasaReports = [
-      { id: 'r-ok', store_name: 'Кърджали', date: D, pos_number: 1,
+    const R = [
+      { id: 'r-ok', store_name: 'Кърджали', date: null, pos_number: 1,
         cashier_name: 'Мария', status: 'confirmed' },
-      { id: 'r-ret', store_name: 'Кърджали', date: D, pos_number: 2,
+      { id: 'r-ret', store_name: 'Кърджали', date: null, pos_number: 2,
         cashier_name: 'Иванка', status: 'returned' }
     ];
+    const h = env(null, null, R);
+    const { w, calls } = h;
+    const D = w.kasaActiveDate();
+    R.forEach(function (r) { r.date = D; });   /* денят на касата — след boot */
+    w.kasaReports = R;
 
     if (guard('markReady() не хвърля', () => w.markReady())) {
       await ticks();
@@ -246,13 +251,15 @@ function env(user, mods) {
 
   section('5. markReady: само върнат, без потвърден → нищо не се изпраща');
   {
-    const h = env();
-    const { w, calls } = h;
-    const D = w.kasaActiveDate();
-    w.kasaReports = [
-      { id: 'r-ret', store_name: 'Кърджали', date: D, pos_number: 3,
+    const R = [
+      { id: 'r-ret', store_name: 'Кърджали', date: null, pos_number: 3,
         cashier_name: 'Петя', status: 'returned' }
     ];
+    const h = env(null, null, R);
+    const { w, calls } = h;
+    const D = w.kasaActiveDate();
+    R.forEach(function (r) { r.date = D; });   /* денят на касата — след boot */
+    w.kasaReports = R;
 
     if (guard('markReady() не хвърля', () => w.markReady())) {
       await ticks();
@@ -268,13 +275,15 @@ function env(user, mods) {
 
   section('6. markReady: само потвърдени → чистото съобщение остава');
   {
-    const h = env();
+    const R = [
+      { id: 'a', store_name: 'Кърджали', date: null, pos_number: 1, status: 'confirmed' },
+      { id: 'b', store_name: 'Кърджали', date: null, pos_number: 2, status: 'confirmed' }
+    ];
+    const h = env(null, null, R);
     const { w, calls } = h;
     const D = w.kasaActiveDate();
-    w.kasaReports = [
-      { id: 'a', store_name: 'Кърджали', date: D, pos_number: 1, status: 'confirmed' },
-      { id: 'b', store_name: 'Кърджали', date: D, pos_number: 2, status: 'confirmed' }
-    ];
+    R.forEach(function (r) { r.date = D; });   /* денят на касата — след boot */
+    w.kasaReports = R;
     if (guard('markReady() не хвърля', () => w.markReady())) {
       await ticks();
       ok('изпратени са и двата',

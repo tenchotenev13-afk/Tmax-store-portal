@@ -501,6 +501,11 @@ service_role, тяло jsonb), `storno_return`, `storno_resubmit`,
   (днес се викаше само след потвърден ПОС отчет); провалът се връща в
   `day_close.failed`, отчетът остава потвърден. Остават W19–W20 (3а-3).
   Лог `claude/log/2026-12-09-kasa-etap3a2.md`.
+  **3а-3 — код готов 09.12.2026** (сесия kasa-etap3a3): W19 → `day_mark_ready`
+  (обектът на потребителя, само потвърдените, всеки поотделно), W20 →
+  `day_return` (RPC `kasa_day_return` — ПОС отчети + Главна каса + Равнение в
+  една транзакция; миграция `kasa-day-return-schema.sql`). Записите W1–W23 са
+  на kasa-api; остава 3д. Лог `claude/log/2026-12-09-kasa-etap3a3.md`.
 - **3д** — миграциите (revoke на INSERT/UPDATE и колонния SELECT за
   anon/authenticated, `kasa_docs_upload`, MAINTAIN) — по таблица, веднага
   след своята част.

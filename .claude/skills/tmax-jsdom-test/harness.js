@@ -545,6 +545,61 @@ function boot(opts) {
         else out = { id: b.id, store, date: cur.date || null, status: 'draft' };
         break;
       }
+      /* Денят (етап 3а-3, 09.12.2026). Отчетите — от opts.data.kasa_reports
+         (масив или fn(url); URL …store_name=eq.<обект>&date=eq.<дата>&via=kasa-api).
+         day_mark_ready: обектът на потребителя; всеки ПОТВЪРДЕН → calls.patch с
+         URL …/kasa_reports?id=eq.<id>&via=kasa-api и тяло {ready_at, ready_by};
+         opts.fail.PATCH за него → в failed (+ calls.notOk), другите минават.
+         day_return: обектът от тялото; ВСИЧКИ отчети по id + Главна каса и
+         Равнение по …store_name=eq.<обект>&date=eq.<дата>&via=kasa-api — една
+         транзакция: падне ли един URL (opts.fail.PATCH), НИЩО не влиза в
+         calls.patch и отговорът е 500 return_failed. */
+      case 'day_mark_ready':
+      case 'day_return': {
+        const ready = b.action === 'day_mark_ready';
+        const st = ready ? user.store_name : b.store;
+        const dt = b.date;
+        const reps = read('kasa_reports', 'store_name=eq.' + enc(st) + '&date=eq.' + dt)
+          .filter(r => (r.store_name === undefined || r.store_name === st) && (r.date === undefined || String(r.date) === String(dt)));
+        if (failed) break;
+        const at = new Date().toISOString();
+        const who = user.display_name || user.email || null;
+        const no = (st0, reason, message) => {
+          calls.notOk.push({ method: 'POST', url: 'functions/v1/kasa-api', status: st0 });
+          return reply(st0, { ok: false, reason, message });
+        };
+        if (!reps.length) return no(404, 'no_reports', ready ? 'Няма касови отчети за ' + String(dt).slice(8, 10) + '.' + String(dt).slice(5, 7) : 'Няма отчети за тази дата');
+        const lab = r => ({ id: r.id, pos_number: r.pos_number == null ? null : r.pos_number, cashier_name: r.cashier_name == null ? null : r.cashier_name, status: r.status });
+        if (ready) {
+          const conf = reps.filter(r => r.status === 'confirmed');
+          if (!conf.length) return no(409, 'none_confirmed', 'Няма потвърдени отчети за изпращане. Потвърди ги първо!');
+          const sent = [], fl = [];
+          conf.forEach(r => {
+            const url = SB + '/rest/v1/kasa_reports?id=eq.' + enc(r.id) + '&via=kasa-api';
+            const f = failureFor('PATCH', url);
+            calls.patch.push({ url, table: 'kasa_reports', body: { ready_at: at, ready_by: who }, via: 'kasa-api', action: b.action });
+            if (f) {
+              calls.notOk.push({ method: 'PATCH', url, status: f.status });
+              fl.push(Object.assign(lab(r), { message: (f.body && f.body.message) || ('HTTP ' + f.status) }));
+            } else sent.push(r.id);
+          });
+          out = { store: st, date: dt, ready_at: at, ready_by: who, sent, failed: fl,
+            pending: reps.filter(r => r.status === 'draft' || r.status === 'returned').map(lab) };
+          break;
+        }
+        const base = { status: 'returned', return_reason: String(b.reason == null ? '' : b.reason).trim(), returned_by: who, returned_at: at };
+        const jobs = reps.map(r => ({ url: SB + '/rest/v1/kasa_reports?id=eq.' + enc(r.id) + '&via=kasa-api', table: 'kasa_reports',
+          body: Object.assign({}, base, { ready_at: null, ready_by: null }) }));
+        const q = '?store_name=eq.' + enc(st) + '&date=eq.' + dt + '&via=kasa-api';
+        jobs.push({ url: SB + '/rest/v1/kasa_glavna' + q, table: 'kasa_glavna', body: Object.assign({}, base, { confirmed_at: null, confirmed_by: null }) });
+        jobs.push({ url: SB + '/rest/v1/kasa_zoborot' + q, table: 'kasa_zoborot', body: Object.assign({}, base, { confirmed_by: null }) });
+        const bad = jobs.find(j => failureFor('PATCH', j.url));
+        if (bad) return no(500, 'return_failed', 'Нищо не е променено — опитай пак.');
+        jobs.forEach(j => calls.patch.push({ url: j.url, table: j.table, body: j.body, via: 'kasa-api', action: b.action }));
+        out = { store: st, date: dt, status: 'returned', returned_at: at, returned_by: who,
+          returned: { reports: reps.length, glavna: 1, zoborot: 1 } };
+        break;
+      }
       /* Главна каса и Равнение (етап 3а-2, 09.12.2026): glavna_* / zoborot_*
          се отразяват в calls.post / calls.patch с таблица kasa_glavna /
          kasa_zoborot и синтетичен URL …&via=kasa-api — тялото е каквото

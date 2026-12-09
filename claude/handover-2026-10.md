@@ -1481,6 +1481,17 @@ audit_log при потвърждаване и разключване. W3 (за�
 (Троян; запис — потвърждаване / разключване и W3 само в тестовете) —
 `claude/open/closed/09-12-kasa-3a2-live.md`. Лог —
 `claude/log/2026-12-09-kasa-etap3a2.md`.
+**Каса, етап 3а-3 (09.12.2026, сесия kasa-etap3a3):** „📤 Изпрати за проверка“
+и „↩ Върни за корекция“ — само през kasa-api: `day_mark_ready` (kasa / manager /
+admin; обектът на потребителя; `ready_at` / `ready_by` от сървъра само на
+потвърдените, всеки поотделно — кой не е минал, в `failed`) и `day_return`
+(admin / accounting, обект в обхвата, причина до 2000 знака; всички ПОС отчети +
+Главна каса + Равнение в ЕДНА транзакция — RPC `kasa_day_return`,
+`kasa-day-return-schema.sql`; audit_log `kasa_day_return`). С това в Каса няма
+запис от браузъра с публичния ключ; 3д за `kasa_reports` / `kasa_glavna` /
+`kasa_zoborot` — т.10 в `claude/open/26-11-kasa-etap3-zapisi.md`. Проверка на
+живо — `claude/open/09-12-kasa-3a3-live.md`. Лог —
+`claude/log/2026-12-09-kasa-etap3a3.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо
 бъговете от одита (`claude/ui-audit-2026-10-01.md`), после общ layout

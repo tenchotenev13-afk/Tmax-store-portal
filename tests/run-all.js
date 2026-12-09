@@ -384,6 +384,7 @@ const TESTS = [
   'kasa-etap3b1b-storno-reason.test.js',
   'kasa-etap3a1-reports.test.js',
   'kasa-etap3a2-glavna-zoborot.test.js',
+  'kasa-etap3a3-day.test.js',
   'kasa-etap2-schema.test.js',
   'kasa-etap3g-no-anon.test.js',
   'kasa-etap3v-oborot-writes.test.js',

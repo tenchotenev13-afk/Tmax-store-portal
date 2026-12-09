@@ -210,28 +210,37 @@ const addUse = (t, c, where) => { (used[t] = used[t] || new Set()).add(c); };
    — 3а-3; затова таблицата още НЕ е във VIA_API.
    3а-2 (09.12.2026): W3 (kasaCloseReturnedDay), W4–W6 (Главна каса) и W8–W10
    (Равнение) — на kasa-api, от 14 на 4. Остават само W19 (markReady) и W20
-   (returnKasaForRevision ×3) в kasa-docs.js — 3а-3. */
-ok('намерени са записите с филтър (само W19 и W20 в kasa-docs.js: поне 4 места)', sites.length >= 4, sites.length + ': ' + sites.join(' ; '));
-ok('3а-2: нито едно от тях не е в kasa.js (W1–W10 са през kasa-api)', !sites.some(s => /^kasa\.js /.test(s)), sites.join(' ; '));
+   (returnKasaForRevision ×3) в kasa-docs.js — 3а-3.
+   3а-3 (09.12.2026): W19 (markReady → day_mark_ready) и W20
+   (returnKasaForRevision → day_return, RPC kasa_day_return) — на kasa-api.
+   Записи с филтър с публичния ключ — НИТО ЕДНО място. */
+ok('3а-3: записи с филтър с публичния ключ към седемте таблици — нито едно място', sites.length === 0, sites.length + ': ' + sites.join(' ; '));
+/* Широката мрежа: всеки запис (sbPost / sbPostReturn / sbPatch / sbDelete /
+   kasaUpsert) или URL /rest/v1/<таблица> в браузърния код — и за таблиците без
+   филтър (POST). Остава само кодът в коментар — затова се търси в кода без
+   коментарите. */
+const stripComments = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\\])\/\/[^\n]*/g, '$1');
+const writeSites = [];
+fs.readdirSync(ROOT).filter(f => /\.js$/.test(f)).forEach(f => {
+  const src = stripComments(fs.readFileSync(path.join(ROOT, f), 'utf8'));
+  TABLES.forEach(t => {
+    if (new RegExp("\\b(sbPost|sbPostReturn|sbPatch|sbDelete|kasaUpsert)\\(\\s*'" + t + "'").test(src)) writeSites.push(f + ': запис ' + t);
+    if (new RegExp('/rest/v1/' + t + '\\b').test(src)) writeSites.push(f + ': URL /rest/v1/' + t);
+  });
+});
+ok('3а-3: браузърният код не пише в седемте таблици с публичния ключ — нито едно място', writeSites.length === 0, writeSites.join(' ; '));
 /* Таблици, чиито записи вече са само през kasa-api (етап 3): браузърът не
    филтрира по тях с публичния ключ, а колонният SELECT остава до 3д за
    таблицата (revoke след 2 работни дни без anon записи — решение 6 от 02.12). */
 const VIA_API = { daily_turnover: '3в, 02.12.2026 — 3д: claude/open/02-12-kasa-3d-daily-turnover.md',
-  kasa_storno: '3б-1а, 03.12.2026 — 3д: след 2 работни дни без anon записи' };
+  kasa_storno: '3б-1а, 03.12.2026 — 3д: след 2 работни дни без anon записи',
+  kasa_reports: '3а-1 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10',
+  kasa_glavna: '3а-2 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10',
+  kasa_zoborot: '3а-2 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10' };
 TABLES.forEach(t => {
   const u = Array.from(used[t] || []).sort().join(',');
   if (VIA_API[t]) {
     ok(t + ': записите са през kasa-api (' + VIA_API[t] + ') — нула филтри с публичния ключ', u === '', 'филтри: ' + u);
-    return;
-  }
-  /* 3а-2 (09.12.2026): Главна каса и Равнение пишат през kasa-api; с
-     публичния ключ остава само W20 (returnKasaForRevision — store_name +
-     date) до 3а-3. id и status в колонния SELECT вече не трябват на браузъра —
-     махат се с 3д за двете таблици (след 3а-3). Тук: филтрите са ТОЧНО
-     store_name + date и са подмножество на grant-а. */
-  if (t === 'kasa_glavna' || t === 'kasa_zoborot') {
-    ok(t + ': филтрите с публичния ключ — само W20 (date,store_name) — подмножество на колонния SELECT',
-      u === 'date,store_name' && u.split(',').every(c => WANT_COLS[t].indexOf(c) >= 0), 'филтри: ' + u + ' · grant: ' + WANT_COLS[t].join(','));
     return;
   }
   ok(t + ': колоните във филтрите (' + (u || 'нищо') + ') = колонният SELECT', u === WANT_COLS[t].join(','), 'филтри: ' + u + ' · grant: ' + WANT_COLS[t].join(','));

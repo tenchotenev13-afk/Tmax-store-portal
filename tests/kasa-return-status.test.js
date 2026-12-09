@@ -141,8 +141,11 @@ function rowFor(doc, name) {
     h.close();
   }
 
-  /* ── 3. Провалил се PATCH → червено, не зелено ──────────────────────────── */
-  section('2. Провален PATCH не се маскира с успешен toast');
+  /* ── 3. Провал → червено, не зелено; нищо не е върнато ──────────────────── */
+  /* От 3а-3 (09.12.2026) връщането е ЕДНА транзакция в kasa-api (RPC
+     kasa_day_return): провал по която и да е от трите таблици → нищо не е
+     върнато, затова „кое не е минало“ вече няма — има „нищо не е променено“. */
+  section('2. Провал по Равнението → червено, нищо не е върнато, без успешен toast');
   {
     const h = env({
       data: { kasa_reports: reps() },
@@ -154,14 +157,15 @@ function rowFor(doc, name) {
       w.returnKasaForRevision('Троян', D, 'Причина'))) {
       await ticks();
       const msg = calls.toast.join(' | ');
-      ok('има съобщение за провал', msg.indexOf('НЕ мина докрай') >= 0, msg);
-      ok('казва КОЕ не е минало', msg.indexOf('Равнение') >= 0, msg);
+      ok('има съобщение за провал', msg.indexOf('Връщането НЕ мина') >= 0, msg);
+      ok('казва, че нищо не е променено', msg.indexOf('Нищо не е променено') >= 0, msg);
       ok('НЯМА успешен toast', msg.indexOf('↩ Отчетът е върнат за корекция') < 0, msg);
+      ok('нито един от трите документа не е върнат (транзакция)', calls.patch.length === 0, JSON.stringify(calls.patch.map(p => p.table)));
     }
     h.close();
   }
 
-  section('3. Провален PATCH точно по ПОС отчетите се вижда също');
+  section('3. Провал по ПОС отчетите → същото');
   {
     const h = env({
       data: { kasa_reports: reps() },
@@ -171,8 +175,9 @@ function rowFor(doc, name) {
     if (guard('не хвърля', () => w.returnKasaForRevision('Троян', D, 'Причина'))) {
       await ticks();
       const msg = calls.toast.join(' | ');
-      ok('съобщението сочи ПОС отчет', msg.indexOf('ПОС отчет') >= 0, msg);
+      ok('червено „НЕ мина“', msg.indexOf('Връщането НЕ мина') >= 0, msg);
       ok('НЯМА успешен toast', msg.indexOf('↩ Отчетът е върнат за корекция') < 0, msg);
+      ok('Главна каса и Равнение не са върнати', calls.patch.length === 0);
     }
     h.close();
   }
