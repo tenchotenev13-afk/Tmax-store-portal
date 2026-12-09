@@ -13,6 +13,9 @@
 отбелязва.
 
 ## Чака изпращане
+(pallet-pickup-test-cleanup-data.sql — миграция pallet_pickup_test_cleanup, версия 20261209163517, приложена 09.12.2026; данни, без схема)
+- 09.12 · pallet_pickups — изтрит ред id 795a9722-af50-4369-93a6-7c449d9647ca (тестово теглене „проверка 09.12“); pallet_pickup_lines — изтрит ред id 4d355215-ae6f-4416-9349-d0730c688d86 (неговият ред, Кърджали). Ако огледалото не маха изтритите редове само — да се махнат на ръка.
+
 (pallet-pickups-schema.sql — миграция pallet_pickups, версия 20261209135154, приложена 09.12.2026, „Теглене на палети“ етап 1; огледалото чете с mirror_reader — grant select + политика в същата миграция, редове в mirror-tables.txt)
 - 09.12 · нова таблица pallet_pickups — id uuid NOT NULL default gen_random_uuid(), kind text NOT NULL, destination text NOT NULL, pickup_date date NOT NULL, transport_note text NULL, status text NOT NULL default 'reserved', note text NULL, notify_error text NULL, notified_at timestamptz NULL, created_by text NULL, created_at timestamptz NOT NULL default now(), updated_by text NULL, updated_at timestamptz NOT NULL default now()
 - 09.12 · pallet_pickups.kind — стойности 'supplier', 'warehouse'; pallet_pickups.status — стойности 'reserved', 'done', 'cancelled'

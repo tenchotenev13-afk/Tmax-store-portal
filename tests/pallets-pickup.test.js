@@ -29,6 +29,7 @@
    М4. ppkCancel чрез sbDelete вместо PATCH status            — СЪБОРЕН (секция 4)
    М5. ppkNotify игнорира провала на имейла (errs без имейл) — СЪБОРЕН (секция 5)
    М6. филтърът по обект без опции при празен списък         — СЪБОРЕН (секция 6)
+   М7. opt() пак с escAttr (value="—" за „Всички“)           — СЪБОРЕН (секция 7)
 
    Пускане:  node tests/pallets-pickup.test.js .
 */
@@ -294,6 +295,39 @@ function checkCreated(h, kind, dest, who) {
     ok('редакция: POST на нов ред Габрово', h.calls.post.some(p => p.table === 'pallet_pickup_lines' && p.body.store_name === 'Габрово'));
     ok('редакция: известие „промяна“ до двата обекта', h.mails.length === 2 && h.mails.every(m => /промяна/.test(m.subject)));
     ok('нула DELETE', h.calls.del.length === 0);
+  }
+
+  section('7. филтрите „Всички“ — реален change на <select> (бъг на живо 09.12)');
+  {
+    const PK2 = Object.assign({}, PK1, { id: 'pk-2', destination: 'Логистичен склад Добрич', kind: 'warehouse', status: 'done' });
+    const PK3 = Object.assign({}, PK1, { id: 'pk-3', destination: 'Доставчик Гама', status: 'cancelled' });
+    const h = env(ADMIN, { pickups: [Object.assign({}, PK1), PK2, PK3],
+      lines: [line('l-1', 'pk-1', 'Враца', 10), line('l-2', 'pk-2', 'Шумен', 4, true), line('l-3', 'pk-3', 'Габрово', 1)] });
+    h.w.loadPallets(); await settle();
+    const DESTS = ['Доставчик Алфа', 'Логистичен склад Добрич', 'Доставчик Гама'];
+    const ALL = 'Доставчик Алфа|Доставчик Гама|Логистичен склад Добрич';
+    const shown = () => Array.from(h.doc.querySelectorAll('#ppk-wrap .ppk-card'))
+      .map(c => DESTS.filter(d => c.textContent.indexOf(d) >= 0)[0]).sort().join('|');
+    const allOpt = id => Array.from($(h, id).options).filter(o => /всички/i.test(o.textContent))[0];
+    /* Реален избор: стойността идва ОТ опцията в DOM-а, после change. */
+    const pick = (id, val) => { const s = $(h, id); s.value = val; fire(h.w, s, 'change'); };
+    ok('по подразбиране — само резервираното', shown() === 'Доставчик Алфа', shown());
+    ['ppk-f-status', 'ppk-f-store', 'ppk-f-dest'].forEach(id => {
+      const o = allOpt(id);
+      ok(id + ': опцията „Всички“ е с празна стойност (не „—“)', !!o && o.value === '', o && JSON.stringify(o.value));
+    });
+    pick('ppk-f-status', allOpt('ppk-f-status').value);
+    ok('статус „Всички“ → резервирано, приключено и отменено', shown() === ALL, shown());
+    ok('без „Няма тегления“', !$(h, 'ppk-empty'));
+    ok('„Всички“ остава избрано след прерисуване', /^Всички/.test($(h, 'ppk-f-status').selectedOptions[0].textContent));
+    pick('ppk-f-store', 'Шумен');
+    ok('обект Шумен → само тегленето с ред Шумен', shown() === 'Логистичен склад Добрич', shown());
+    pick('ppk-f-store', allOpt('ppk-f-store').value);
+    ok('„Всички обекти“ → пак трите', shown() === ALL, shown());
+    pick('ppk-f-dest', 'Доставчик Гама');
+    ok('накъде Гама → само Гама', shown() === 'Доставчик Гама', shown());
+    pick('ppk-f-dest', allOpt('ppk-f-dest').value);
+    ok('„Накъде — всички“ → пак трите', shown() === ALL, shown());
   }
 
   report();

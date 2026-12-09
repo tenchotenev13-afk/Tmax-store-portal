@@ -471,7 +471,9 @@ function ppkRenderAdmin(){
   });
   stores.sort(function(a,b){ return a.localeCompare(b,'bg'); });
   dests.sort(function(a,b){ return String(a).localeCompare(String(b),'bg'); });
-  var opt=function(v,lbl,cur){ return '<option value="'+escAttr(v)+'"'+(v===cur?' selected':'')+'>'+esc(lbl)+'</option>'; };
+  /* escAttrVal, не escAttr: escAttr('') дава „—“ и „Всички“ пращаше value="—"
+     във ppkSetFilter → празен списък (проверка на живо 09.12.2026). */
+  var opt=function(v,lbl,cur){ return '<option value="'+escAttrVal(v)+'"'+(v===cur?' selected':'')+'>'+esc(lbl)+'</option>'; };
   var rows=ppkFiltered();
   wrap.innerHTML='<div class="card">'+
     '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">'+
