@@ -1477,7 +1477,9 @@ audit_log при потвърждаване и разключване. W3 (за�
 част от `report_confirm` — `kasaCloseReturnedDay` в браузъра я няма. Без
 миграция. С публичния ключ остават W19 / W20 (kasa-docs.js) — 3а-3; 3д за
 `kasa_glavna` / `kasa_zoborot` — т.10 в `claude/open/26-11-kasa-etap3-zapisi.md`.
-Проверка на живо — `claude/open/09-12-kasa-3a2-live.md`. Лог —
+В main от `15ea2ade` (09.12), kasa-api брояч 10; проверена на живо 09.12
+(Троян; запис — потвърждаване / разключване и W3 само в тестовете) —
+`claude/open/closed/09-12-kasa-3a2-live.md`. Лог —
 `claude/log/2026-12-09-kasa-etap3a2.md`.
 
 **UI редизайн (от 01.10)** — обектите се оплакват от скрол; решения: първо

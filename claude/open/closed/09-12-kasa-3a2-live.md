@@ -1,4 +1,5 @@
 Отворено: 09.12 · Кой чака: Тенчо · Сесия: kasa-etap3a2
+Затворено: 09.12 · Как: проверка на живо от Тенчо като Троян (Главна каса → glavna_save, Равнение → zoborot_save; 0 записа към /rest/v1/kasa_*; при грешка формата остава); код 15ea2ade, kasa-api брояч 10. Потвърждаване / разключване и W3 — само в тестовете (на Троян няма чернова); accounting — също само в тестовете.
 
 **Каса 3а-2 — проверка на живо (Главна каса и Равнение през kasa-api, W3 на сървъра).** След деплоя на kasa-api и push-а (лог `claude/log/2026-12-09-kasa-etap3a2.md`), в DevTools → Network — нито една заявка POST / PATCH към `/rest/v1/kasa_glavna`, `/rest/v1/kasa_zoborot` или `/rest/v1/kasa_reports`, само `functions/v1/kasa-api` с `glavna_*` / `zoborot_*` / `report_confirm`:
 
