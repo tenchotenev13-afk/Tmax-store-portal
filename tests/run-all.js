@@ -620,6 +620,7 @@ const TESTS = [
   'co-compact-row.test.js',
   'co-warehouse-fulfiller-buttons.test.js',
   'nav-tabs-css.test.js',
+  'nav-bez-zastapvane.test.js',
   'table-scroll.test.js',
   'recurring-store-hints.test.js',
   'banner-split.test.js',
