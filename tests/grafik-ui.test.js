@@ -2311,6 +2311,21 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('А2: легенда ЛД — делник „Д5/З 08:00–19:30 · 10,5 ч.“, неделя „Д6/1 08:30–18:30 · 9 ч.“', lg('ЛД', 'З1') === 'Д5/З 08:00–19:30 · 10,5 ч.' && lg('ЛД', 'Н') === 'Д6/1 08:30–18:30 · 9 ч.', lg('ЛД', 'З1') + ' / ' + lg('ЛД', 'Н'));
     ok('А2: П — „Д1/З 08:00–17:00 · 8 ч.“; О — отсъствие с обяснението от ВТР', lg('П', 'З1') === 'Д1/З 08:00–17:00 · 8 ч.' && /^О /.test(lg('О', 'З1') || ''), lg('П', 'З1') + ' / ' + lg('О', 'З1'));
     ok('А2: редът „Делник“ носи името на сезона на месеца', /Делник · /.test(d.getElementById('gr-legend').textContent));
+    ok('А2 (10.12.2026): без вътрешни часове в „Смени“ — без „работен:“', !d.querySelector('#gr-legend .gr-lg-work'));
+    {
+      const lmRow = (l, k) => W.grData.setup.letter_map.filter(r => r.letter === l && r.day_kind === k && (r.hours_per_day === null || r.hours_per_day === undefined))[0];
+      const saved = JSON.stringify(W.grData.setup.letter_map);
+      Object.assign(lmRow('ЛД', 'З1'), { internal_hours: 11, internal_start: '08:00', internal_end: '20:00' });
+      Object.assign(lmRow('П', 'З1'), { internal_hours: 8, internal_start: '08:00', internal_end: '17:00' });     // същите като кода — нищо
+      Object.assign(lmRow('ЛД', 'Н'), { internal_hours: 10 });                                                  // без от–до
+      W.grRender();
+      ok('А2: ЛД делник с вътрешни 11 ч. 08:00–20:00 → „Д5/З 08:00–19:30 · 10,5 ч. · работен: 08:00–20:00 · 11 ч.“', lg('ЛД', 'З1') === 'Д5/З 08:00–19:30 · 10,5 ч. · работен: 08:00–20:00 · 11 ч.', lg('ЛД', 'З1'));
+      ok('А2: ЛД неделя, вътрешни 10 ч. без от–до → „… · 9 ч. · работен: 10 ч.“', lg('ЛД', 'Н') === 'Д6/1 08:30–18:30 · 9 ч. · работен: 10 ч.', lg('ЛД', 'Н'));
+      ok('А2: П с вътрешни = часовете на кода (8) → както досега', lg('П', 'З1') === 'Д1/З 08:00–17:00 · 8 ч.', lg('П', 'З1'));
+      ok('А2: О (отсъствие) — без „работен:“', !/работен/.test(lg('О', 'З1') || ''), lg('О', 'З1'));
+      W.grData.setup.letter_map = JSON.parse(saved); W.grRender();
+      ok('А2: върнато — пак без „работен:“', lg('ЛД', 'З1') === 'Д5/З 08:00–19:30 · 10,5 ч.', lg('ЛД', 'З1'));
+    }
     const ho = d.getElementById('gr-howto');
     ok('А2: клавишите — в сгънато „ⓘ Как се работи“ (по подразбиране затворено), не в реда над мрежата', !!ho && !ho.open && /Ctrl\+L/.test(ho.textContent) && /ⓘ Как се работи/.test(ho.querySelector('summary').textContent) &&
       !/Ctrl\+L/.test(d.getElementById('gr-hint').textContent.replace(ho.textContent, '')));
@@ -2338,8 +2353,16 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const ob = d.getElementById('gr-official-btn');
     ok('А4: бутон „👁 Официален график“', !!ob && ob.textContent === '👁 Официален график');
     realClick(W, ob); await ticks(1);
-    ok('А4: официален — Часове, Офиц., Цел, До нормата; ред 3 + 30 + 4', heads().slice(-4).join() === 'Часове,Офиц.,Цел,До нормата' && d.getElementById('gr-row-st-2').children.length === 37 &&
-      d.getElementById('gr-foot-onshift').lastElementChild.getAttribute('colspan') === '4', heads().slice(-4).join());
+    // 10.12.2026: в официалния изглед „Часове“ (работният график) го няма — Офиц., Цел, До нормата; всичко, което брои колоните — 3.
+    ok('А4: официален — Офиц., Цел, До нормата, без „Часове“; ред 3 + 30 + 3', heads().slice(-3).join() === 'Офиц.,Цел,До нормата' && heads().indexOf('Часове') < 0 &&
+      d.getElementById('gr-row-st-2').children.length === 36 && !d.querySelector('#gr-grid .gr-int') &&
+      d.getElementById('gr-foot-onshift').lastElementChild.getAttribute('colspan') === '3', heads().slice(-4).join());
+    const grpTail = Array.from(d.querySelectorAll('#gr-grid tr.gr-grp')).map(tr => tr.lastElementChild.getAttribute('colspan'));
+    const moreTail = d.getElementById('gr-foot-more').lastElementChild.getAttribute('colspan');
+    ok('А4: официален — заглавията на групите (colspan 3) и „▸ още“ (30 + 3) съвпадат с колоните', grpTail.length > 0 && grpTail.every(c => c === '3') && moreTail === '33', grpTail.join() + ' / ' + moreTail);
+    const thCount = d.querySelectorAll('#gr-grid thead th').length;
+    ok('А4: официален — всеки ред на тялото има толкова клетки (по colspan), колкото заглавието', Array.from(d.querySelectorAll('#gr-grid tbody tr, #gr-grid tfoot tr')).every(tr => Array.from(tr.children).reduce((a, c) => a + (+c.getAttribute('colspan') || 1), 0) === thCount), thCount);
+    ok('А4: официален — кодът в клетката не се пренася (white-space:nowrap във всяка клетка на деня)', Array.from(d.querySelectorAll('#gr-grid td.gr-c')).every(c => /white-space:nowrap/.test(c.getAttribute('style'))));
     const iv = W.grCalc.rows.filter(z => z.staff.id === 'st-2')[0];
     ok('А4: официален — в клетката е кодът (Д1/З), не буквата', mCell(1).textContent.trim() === iv.codes[1] && iv.codes[1] === 'Д1/З', mCell(1).textContent);
     ok('А4: официален — денят със свободни часове без код остава с числото', d.getElementById('gr-row-st-3').querySelectorAll('td.gr-c')[4].textContent.trim() === '6');
@@ -2350,6 +2373,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('А4: изборът се помни в браузъра; бутонът става „✎ Буквите“', W.localStorage.getItem('gr-official') === '1' && d.getElementById('gr-official-btn').textContent === '✎ Буквите');
     realClick(W, d.getElementById('gr-official-btn')); await ticks(1);
     ok('А4: обратно — буквите, 2 колони, писането работи', heads().slice(-2).join() === 'Часове,До нормата' && W.localStorage.getItem('gr-official') === '0');
+    ok('А4: работният изглед — „Часове“ в реда, 3 + 30 + 2, клетките без nowrap (както преди)', d.getElementById('gr-row-st-2').children.length === 35 && !!d.querySelector('#gr-row-st-2 .gr-int') &&
+      d.getElementById('gr-foot-onshift').lastElementChild.getAttribute('colspan') === '2' && !Array.from(d.querySelectorAll('#gr-grid td.gr-c')).some(c => /white-space:nowrap/.test(c.getAttribute('style'))));
     W.localStorage.removeItem('gr-official'); W.grOfficial = null;
     const me0 = W.grMe;
     W.grMe = Object.assign({}, me0, { kind: 'trz' });
@@ -2642,6 +2667,10 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const iv = MW.grCalc.rows.filter(z => z.staff.id === 'st-1')[0];
     ok('А6: „До нормата“ = „Часове“ − вътрешната цел (работният изглед, 09.12.2026)', md.getElementById('gr-mob-diff').textContent === (iv.intDiff > 0 ? '+' : '') + MW.grHrsTxt(iv.intDiff) &&
       md.getElementById('gr-mob-int').textContent === MW.grHrsTxt(iv.internal) && iv.intDiff === iv.internal - iv.intTarget, md.getElementById('gr-mob-int').textContent + ' / ' + md.getElementById('gr-mob-diff').textContent);
+    MW.grOfficial = true; MW.grRender(); await ticks(1);
+    ok('А6 (10.12.2026): официалният изглед — „Офиц.“ вместо „Часове“, „До нормата“ по законовата', !md.getElementById('gr-mob-int') && md.getElementById('gr-mob-off').textContent === MW.grHrsTxt(iv.official) &&
+      md.getElementById('gr-mob-diff').textContent === (iv.diff > 0 ? '+' : '') + MW.grHrsTxt(iv.diff), md.getElementById('gr-mob-diff').parentNode.parentNode.textContent);
+    MW.grOfficial = false; MW.grRender(); await ticks(1);
     // Завъртане / разширяване над 768px → мрежата (същото и обратно).
     narrow = false; MW.dispatchEvent(new MW.Event('resize')); await wait(250); await ticks(2);
     ok('А6: над 768px (resize) → мрежата', !!md.getElementById('gr-grid') && !md.getElementById('gr-mob'));

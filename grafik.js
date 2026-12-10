@@ -446,7 +446,7 @@ function grToggleOfficial(){
   grRender();
 }
 function grCellEdit(){ return grCanEdit() && !grOfficialOn(); }   // клетките — не и в официалния изглед
-function grTailCols(){ return grOfficialOn() ? 4 : 2; }          // Часове, [Офиц., Цел,] До нормата
+function grTailCols(){ return grOfficialOn() ? 3 : 2; }          // работен: Часове, До нормата; официален: Офиц., Цел, До нормата (10.12.2026)
 /* Служител в графика за месеца без нито един ден — няма ред в grafik_rows или редът е
    празен (без букви и без заключени кодове). Изчисленията му дават цел 0 (както бланката),
    но по решение на Тенчо (04.11.2026) това е ИЗВЪН нормата: 0 ч. вместо нормата на човека
@@ -1458,7 +1458,9 @@ function grMobPersonHtml(P, M){
   var opts = list.map(function(r){ return '<option value="' + escAttrVal(r.staff.id) + '"' + (r.staff.id === grMob.staff ? ' selected' : '') + '>' + escVal((r.staff.short_name || r.staff.full_name) + ' · ' + grSector(r.staff)) + '</option>'; }).join('');
   var er = grEmptyRow(x), df = er ? -(grNormOf(x) || 0) : grDiffOf(x);
   var h = '<div class="card"><select id="gr-mob-staff" onchange="grMobPickStaff(this.value)" style="width:100%;font-size:15px;">' + opts + '</select>' +
-    '<div style="display:flex;gap:16px;margin-top:8px;font-size:14px;"><span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(x.internal)) + '</b></span>' +
+    '<div style="display:flex;gap:16px;margin-top:8px;font-size:14px;">' + (grOfficialOn() ?   // 10.12.2026: в официалния — „Офиц.“, не работните часове
+      '<span>Офиц.: <b id="gr-mob-off">' + escVal(grHrsTxt(x.official)) + '</b>' + (x.holidayHours ? ' <span style="color:#7c3aed;font-size:12px;">+' + escVal(grHrsTxt(x.holidayHours)) + ' пр.</span>' : '') + '</span>' :
+      '<span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(x.internal)) + '</b></span>') +
     '<span>До нормата: <b id="gr-mob-diff" style="color:' + (!er && grIntExempt(x) && !grOfficialOn() ? '#64748b' : !er && grDiffOk(x) ? '#16a34a' : '#dc2626') + ';"' + (!er && grIntExempt(x) && !grOfficialOn() ? ' title="' + GR_OUT_TXT + '"' : '') + '>' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
   h += '<div class="card" id="gr-mob-days" style="padding:4px 10px;">';
   for(var d = 0; d < M.days; d++){
@@ -1587,18 +1589,32 @@ function grLegendCode(P, code){
   var hrs = GrafikEngine.codeHours(P, code);
   return '<b>' + escVal(code) + '</b>' + (t ? ' ' + t : '') + (hrs ? ' · ' + grHrsTxt(hrs) + ' ч.' : '');
 }
+/* 10.12.2026: буквата с вътрешни часове от „Смени“, различни от часовете на кода — легендата показва и
+   работните („Д5/З 08:00–19:30 · 10,5 ч. · работен: 08:00–20:00 · 11 ч.“). Без вътрешни / същите — нищо.
+   lm — редът от setup.letter_map (общият, договор 8 ч.) за буквата и вида ден. */
+function grLegendWork(P, code, lm){
+  if(!code || !lm || lm.internal_hours === null || lm.internal_hours === undefined || lm.internal_hours === '') return '';
+  var c = P.codes[code];
+  if(!c || c.kind === 'absence') return '';
+  var ih = +lm.internal_hours;
+  if(!(ih > 0) || ih === GrafikEngine.codeHours(P, code)) return '';
+  var t = lm.internal_start && lm.internal_end ? String(lm.internal_start).slice(0, 5) + '–' + String(lm.internal_end).slice(0, 5) + ' · ' : '';
+  return ' <span class="gr-lg-work" style="color:#0f766e;">· работен: ' + escVal(t + grHrsTxt(ih) + ' ч.') + '</span>';
+}
 function grLegendHtml(){
   var setup = (grData && grData.setup) || {};
   if(!(setup.letter_map || []).length) return '';
-  var P = GrafikEngine.prepare(setup), seen = {}, letters = [];
+  var P = GrafikEngine.prepare(setup), seen = {}, letters = [], lmOf = {};
   (setup.letter_map || []).forEach(function(l){
-    if((l.hours_per_day === null || l.hours_per_day === undefined) && !seen[l.letter]){ seen[l.letter] = 1; letters.push(l.letter); }
+    if(l.hours_per_day !== null && l.hours_per_day !== undefined) return;
+    lmOf[l.letter + '|' + l.day_kind] = l;
+    if(!seen[l.letter]){ seen[l.letter] = 1; letters.push(l.letter); }
   });
   var td = 'style="padding:2px 6px;border:1px solid #e2e8f0;white-space:nowrap;"';
   var h = '<div class="tbl-wrap" style="margin-bottom:4px;"><table id="gr-legend" style="border-collapse:collapse;font-size:11px;"><thead><tr><th ' + td + '>Буква</th>' +
     letters.map(function(l){ return '<th ' + td + '>' + escVal(l) + '</th>'; }).join('') + '</tr></thead><tbody>';
   [['Делник · ' + grSeasonLabel(setup), P.season], ['Неделя', 'Н']].forEach(function(k){
-    h += '<tr><td ' + td + '><b>' + escVal(k[0]) + '</b></td>' + letters.map(function(l){ return '<td class="gr-lg" data-l="' + escAttrVal(l) + '" data-k="' + escAttrVal(k[1]) + '" ' + td + '>' + grLegendCode(P, P.map[l + '|' + k[1]]) + '</td>'; }).join('') + '</tr>';
+    h += '<tr><td ' + td + '><b>' + escVal(k[0]) + '</b></td>' + letters.map(function(l){ return '<td class="gr-lg" data-l="' + escAttrVal(l) + '" data-k="' + escAttrVal(k[1]) + '" ' + td + '>' + grLegendCode(P, P.map[l + '|' + k[1]]) + grLegendWork(P, P.map[l + '|' + k[1]], lmOf[l + '|' + k[1]]) + '</td>'; }).join('') + '</tr>';
   });
   return h + '</tbody></table></div>' + grDayCodesHtml(P);
 }
@@ -1677,9 +1693,10 @@ function grDayGaps(){
   for(var d = 0; d < M.days; d++) out.push(secs.filter(function(k){ return !c.sec[k][d]; }));
   return out;
 }
-/* Колоните след дните: в двата изгледа „Часове“ (вътрешните) и „До нормата“; в официалния — и Офиц. / Цел. */
+/* Колоните след дните: работният изглед — „Часове“ (вътрешните) и „До нормата“; официалният — „Офиц.“, „Цел“ и
+   „До нормата“, без „Часове“ (работният график не е за ТРЗ, 10.12.2026). Броят им — grTailCols(). */
 function grTailHead(){
-  return '<th title="Вътрешни часове по буквите: ЛД / ЗД / П / В / М — часовете от „Смени“ (иначе ЛД 11 · ЗД 10, в неделя 9 · П / В / М 8); К 11 · О4 4 · число — толкова часа; на празник — пак по буквата. Отсъствията — 0 (намаляват целта)">Часове</th>' +
+  return (grOfficialOn() ? '' : '<th title="Вътрешни часове по буквите: ЛД / ЗД / П / В / М — часовете от „Смени“ (иначе ЛД 11 · ЗД 10, в неделя 9 · П / В / М 8); К 11 · О4 4 · число — толкова часа; на празник — пак по буквата. Отсъствията — 0 (намаляват целта)">Часове</th>') +
     (grOfficialOn() ? '<th title="Официални часове по кодовете">Офиц.</th><th title="Целта по официалните кодове">Цел</th>' : '') +
     '<th title="' + (grOfficialOn() ? '+/− спрямо законовата норма (обикновените дни; работата на празник — отделно)' : '+/− спрямо вътрешната цел (всички делници × договора)') + ': 0 = на нормата">До нормата</th>';
 }
@@ -1755,7 +1772,7 @@ function grRowHtml(ci, r, ctx){
     out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="grSelect(' + r + ',' + d + ',event)" ondblclick="grDropOpen(' + r + ',' + d + ')" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
       (gap ? 'border-left:2px solid #dc2626;border-right:2px solid #dc2626;' : '') +
       (bg ? 'background:' + bg + ';' : '') + (sel ? 'outline:2px solid #2563eb;outline-offset:-2px;' : '') + (inR ? 'box-shadow:inset 0 0 0 1000px rgba(37,99,235,.15);' : '') +
-      (sel || corner ? 'position:relative;' : '') + (warnDays[d + 1] ? 'color:#dc2626;font-weight:700;' : '') + (off ? 'font-size:10px;' : '') + '">' +
+      (sel || corner ? 'position:relative;' : '') + (warnDays[d + 1] ? 'color:#dc2626;font-weight:700;' : '') + (off ? 'font-size:10px;white-space:nowrap;' : '') + '">' +
       escVal(shown) + (lk ? '<span style="font-size:9px;">🔒</span>' : '') +
       (btnDrop ? '<span class="gr-drop-btn" onclick="event.stopPropagation();grDropOpen(' + r + ',' + d + ')" title="Списък с буквите (Alt+↓)" style="position:absolute;top:0;right:1px;font-size:9px;line-height:9px;color:#2563eb;cursor:pointer;">▾</span>' : '') +
       (corner ? '<span class="gr-fill" onmousedown="grFillStart(event)" title="Дръпни надясно — повтаря избраното по дните" style="position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;background:#2563eb;border:1px solid #fff;cursor:crosshair;z-index:0;"></span>' : '') +
@@ -1774,7 +1791,7 @@ function grRowHtml(ci, r, ctx){
   /* „Часове“ (09.12.2026) — същото число като „До нормата“ (intHours = internal, по буквите), спрямо вътрешната
      цел (intTarget — делниците × договора, минус отсъствията): под нея — червено, над нея + 3 ч. — оранжево. */
   var inC = grIntExempt(x) ? '' : x.internal < x.intTarget ? GR_GRID_FILL.under : x.internal > x.intTarget + 3 ? GR_GRID_FILL.over : '';
-  out += '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · цел ' + grHrsTxt(x.intTarget) + ' ч. (делниците × договора, минус отсъствията)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + x.internal + '</td>' + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
+  out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · цел ' + grHrsTxt(x.intTarget) + ' ч. (делниците × договора, минус отсъствията)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + x.internal + '</td>') + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
     '<td class="gr-diff" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
     (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" style="cursor:help;">💡</span>' : ''; })() + '</td></tr>';
   return out;
