@@ -5,3 +5,4 @@
 - index.html: `flex-shrink:0` в основното правило `.nav-tab` (едно място); медийните заявки ≤640 и ≤420 не го пипат. Нищо друго.
 - Тест `tests/nav-bez-zastapvane.test.js` (нов, в run-all): правилото, двете медийни заявки без flex-shrink ≠ 0, 17-те бутона в `#nav-tabs-container`. Мутанти 2/2 убити (без правилото; `flex-shrink:1` в ≤420).
 - Rollback: `git revert <sha>`. Без схема, без ред за Живко.
+- Проверка на живо 10.12 (чатът, admin; затваряне — сесия zatvaryane-open-10-12): при 1280 и 375 px — 17 раздела, 0 застъпени, 0 отрязани надписа, лентата се превърта докрай до „Администрация“, на 375 px страницата не излиза встрани; маркерът `.nav-tab{flex-shrink:0;` е в живия index.html (push `212df02a`). `claude/open/09-12-nav-bez-zastapvane-live.md` → closed.
