@@ -92,6 +92,8 @@ export type SetupRaw = {
   sectorStore?: SectorStore[];
   // Празнични смени по дата (01.12.2026, app_settings.grafik_day_codes): работна буква на този ден → кодът.
   dayCodes?: { day: string; code: string }[];
+  // Число в клетката → код (10.12.2026, app_settings.grafik_hours_codes) — parseHoursCodes.
+  hoursCodes?: HoursCode[];
   // Длъжности (03.12.2026): null — таблицата я няма (преди миграцията); изключенията на магазина.
   positions?: Position[] | null;
   positionStore?: PositionStore[];
@@ -316,6 +318,11 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     // иначе буквата се превежда по сезона, както досега (решение 01.12.2026, т.2).
     day_codes: vtr ? (raw.dayCodes || []).filter((d) => d.day >= start && d.day <= end &&
       raw.codes.some((c) => c.vtr_id === vtr && c.code === d.code && validAt(c, start))).map((d) => ({ day: d.day, code: d.code })) : [],
+    // Число → код (10.12.2026): само редовете, чийто код ВТР-то има към месеца, е работен, със същите часове
+    // и за сезона на месеца — същото филтриране като GrafikEngine.prepare.
+    hours_codes: vtr ? (raw.hoursCodes || []).filter((r) => raw.codes.some((c) => c.vtr_id === vtr && c.code === r.code && validAt(c, start) &&
+      c.kind === "work" && c.hours !== null && +c.hours === r.hours &&
+      (!c.seasons || !c.seasons.length || (!!seasonRow && !!seasonRow.months[mo] && c.seasons.indexOf(seasonRow.months[mo].charAt(0)) >= 0)))) : [],
     sectors: storeSectors(raw.sectors || [], raw.sectorStore || []),
     // Длъжности (03.12.2026): null → екранът ползва твърдия списък (GR_POSITIONS).
     positions: raw.positions ? storePositions(raw.positions, raw.positionStore || []) : null,
@@ -457,9 +464,35 @@ export function letterRows(rows: SetupRaw["letterMap"], vtr: string, start: stri
   });
 }
 
-// Клетка в графика: буква от grafik_letter_map, „свободни часове" (цяло 1–12,
-// колона BD в бланката) или празно. Всичко друго → изрична грешка, не тихо.
-export const HOURS_RE = /^(?:[1-9]|1[0-2])$/;
+// Клетка в графика: буква от grafik_letter_map, число (цяло 1–12 или половинка до 11,5 — „10,5“;
+// колона BD в бланката) или празно. Всичко друго → изрична грешка, не тихо. Същото като GrafikEngine.HOURS_RE.
+export const HOURS_RE = /^(?:[1-9]|1[0-2]|[1-9],5|1[01],5)$/;
+// Число → код (решение на Тенчо 10.12.2026 след ТРЗ): в работния график числото е толкова часа, в официалния —
+// първият ред от app_settings.grafik_hours_codes с тези часове за вида ден (Л / З1 / З2 / Н; без days — всеки).
+// Няма такъв → „N ч. на дд.мм — няма смяна с толкова часа“, спира „Подай“. Същото като GrafikEngine.hoursCode.
+export type HoursCode = { hours: number; code: string; days: string[] | null };
+export function parseHoursCodes(arr: unknown): HoursCode[] {
+  if (!Array.isArray(arr)) return [];
+  return arr.filter((x) => x && typeof x.code === "string" && x.code && typeof x.hours === "number" && x.hours > 0)
+    .map((x) => ({ hours: +x.hours, code: String(x.code),
+      days: Array.isArray(x.days) && x.days.length ? x.days.filter((d: unknown) => typeof d === "string") : null }));
+}
+// Празничната смяна първа (решение на Тенчо 10.12.2026): на дата от day_codes число със същите часове като
+// кода на деня → този код (7 на 24.12 → А1, 6 на 31.12 → А3); иначе — таблицата.
+export type HoursSetup = { season: string | null; hours_codes?: HoursCode[]; day_codes?: { day: string; code: string }[];
+  codes?: { code: string; hours: number | string | null; kind: string }[] };
+export function hoursCode(setup: HoursSetup, v: string, sunday: boolean, date?: string): string {
+  if (!HOURS_RE.test(v)) return "";
+  const h = +v.replace(",", "."), dk = sunday ? "Н" : (setup.season || "");
+  const dc = date ? (setup.day_codes || []).filter((d) => d.day === date)[0] : undefined;
+  const dck = dc ? (setup.codes || []).filter((c) => c.code === dc.code)[0] : undefined;
+  if (dc && dck && dck.kind === "work" && dck.hours !== null && +dck.hours === h) return dc.code;
+  const r = (setup.hours_codes || []).filter((x) => x.hours === h && (!x.days || x.days.indexOf(dk) >= 0))[0];
+  return r ? r.code : "";
+}
+export function hoursMsg(v: string, date: string): string {
+  return v + " ч. на " + date.slice(8, 10) + "." + date.slice(5, 7) + " — няма смяна с толкова часа";
+}
 export function badCells(letters: unknown, days: number, allowed: string[]): string[] | null {
   if (!Array.isArray(letters) || letters.length > 31) return null;
   const out: string[] = [];
@@ -578,7 +611,7 @@ export function checkSnapshot(s: unknown, days: number, staffIds: string[]): str
 // „Подай" спира (решение на Тенчо 04.11.2026, вариант а) — същото като grSubmitIssues в grafik.js:
 //   - служител в месеца без ред / с празен ред (без букви и без заключени кодове) — по grafik_rows;
 //     норма 0 в снимката (назначен след последния работен ден) → не се иска нищо;
-//   - свободни часове 1–12 в клетка — по grafik_rows;
+//   - число без код за деня (hoursCode, 10.12.2026) — по grafik_rows;
 //   - извън нормата — по diff от снимката (целта е сметната в браузъра: празниците и нормата
 //     още не са на сървъра — общото ядро е отворена точка).
 export const SUBMIT_HINT = "Сложи кодове за дните или О/Б/Н; ако човекът не работи този месец — сложи му „Назначен на“ / „Напуснал на“ в 👥 Персонал.";
@@ -629,7 +662,8 @@ export function pairIssues(staff: Staff[], rows: RowRec[], days: number): string
   return out;
 }
 
-export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<string, unknown>[], days: number, start: string): string[] {
+export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<string, unknown>[], days: number, start: string,
+  setup: HoursSetup = { season: null }): string[] {
   const month = +start.slice(5, 7), dow0 = new Date(start + "T00:00:00Z").getUTCDay();   // 0 = неделя
   const byRow: Record<string, RowRec> = {}, bySnap: Record<string, Record<string, unknown>> = {};
   rows.forEach((r) => { byRow[r.staff_id] = r; });
@@ -655,7 +689,11 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
       if (norm !== 0 && !(workDays > 0 && matDays === workDays)) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
     } else if (sr.diff !== 0) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
     letters.forEach((v, i) => {
-      if (typeof v === "string" && HOURS_RE.test(v)) out.push(name + ": " + p2(i + 1) + "." + p2(month) + " — написано е число " + v + ", избери смяна (П, ЛД…)");   // етап Б (24.11.2026): като grSubmitIssues в grafik.js
+      // 10.12.2026: число без код за деня (🔒 заключеният код и майчинството го покриват) — като grSubmitIssues в grafik.js
+      if (typeof v === "string" && HOURS_RE.test(v)) {
+        const date = addDay(start, i + 1);
+        if (!(r && r.locked && r.locked[String(i + 1)]) && !inMaternity(s, date) && !hoursCode(setup, v, (dow0 + i) % 7 === 0, date)) out.push(name + ": " + hoursMsg(v, date));
+      }
       else if (v === "ЛД" && (dow0 + i) % 7 === 0) out.push(name + ": ЛД в неделя на " + p2(i + 1) + "." + p2(month) + " — ползвай ЗД");
     });
   }
@@ -881,7 +919,7 @@ export function changesOpen(date: string, today: string): boolean { return date 
 export function changesMessage(today: string): string {
   return "Обектът променя „Промени“ от " + ddmm(shiftDate(today, -STORE_BACK_DAYS)) + " нататък (днес и " + STORE_BACK_DAYS + " дни назад, и бъдещите дни). По-старите дни — регионалният или admin.";
 }
-// Смяна по график: работна буква (вкл. К — командировка) или свободни часове.
+// Смяна по график: работна буква (вкл. К — командировка) или число (1–12, и 10,5).
 export const DAILY_ON_SHIFT = ["ЛД", "ЗД", "П", "В", "М", "К"];
 export const DAILY_WORK = ["ЛД", "ЗД", "П", "В", "М"];
 export const DAILY_ABSENT = ["Б", "О", "Н", "Д", "А", "С", "Майч", "почивка"];
@@ -996,7 +1034,7 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   // Само за хората на екрана; без имена (те са в people).
   const shown: Record<string, boolean> = {}; people.forEach((p) => { shown[p.staff_id] = true; });
   const norm_ctx = {
-    setup: { season: setup.season, codes: setup.codes, letter_map: setup.letter_map, extra_days: setup.extra_days, day_codes: setup.day_codes },
+    setup: { season: setup.season, codes: setup.codes, letter_map: setup.letter_map, extra_days: setup.extra_days, day_codes: setup.day_codes, hours_codes: setup.hours_codes },
     rows: snap.filter((sr) => shown[String(sr.staff_id)]).map((sr) => ({
       staff_id: String(sr.staff_id), hours_per_day: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
       codes: Array.isArray(sr.codes) ? sr.codes : [], norm: typeof sr.norm === "number" ? sr.norm : null,
@@ -1798,7 +1836,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const inMonthIds = monthStaff.map((s) => s.id);
       const err = checkSnapshot(b.snapshot, m.days, inMonthIds);
       if (err) throw new HttpError(400, "bad_snapshot", err);
-      const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start).concat(pairIssues(monthStaff, rows, m.days));
+      const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start, setup).concat(pairIssues(monthStaff, rows, m.days));
       if (issues.length) {
         throw new HttpError(409, "off_norm", "Графикът не може да се подаде:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
       }

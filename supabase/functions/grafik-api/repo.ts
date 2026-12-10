@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
 const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_stores,active";
@@ -196,7 +196,7 @@ export function makeRepo(): Repo {
       return ok<Staff | null>(await db.from("grafik_staff").update(fields).eq("id", id).select("*").maybeSingle());
     },
     async setupRaw(store) {
-      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst, pos, pst] = await Promise.all([
+      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst, pos, pst, hcs] = await Promise.all([
         db.from("grafik_store_company").select("*").eq("store_name", store),
         db.from("companies").select("id,name,eik,mol,addr"),
         db.from("grafik_company_terms").select("*"),
@@ -212,6 +212,7 @@ export function makeRepo(): Repo {
         // Длъжности (03.12.2026): без таблиците (преди миграцията grafik_positions) — null / [].
         db.from("grafik_positions").select("id,name,sort_order,daily_group_id,active"),
         db.from("grafik_position_store").select("position_id,store_name,hidden").eq("store_name", store),
+        db.from("app_settings").select("value").eq("key", "grafik_hours_codes").maybeSingle(),
       ]);
       // Празничните смени (01.12.2026): JSON [{day, code}]; липсва / повреден → без тях (буквите — по сезона).
       let dayCodes: { day: string; code: string }[] = [];
@@ -221,6 +222,12 @@ export function makeRepo(): Repo {
         if (Array.isArray(arr)) dayCodes = arr.filter((x) => x && typeof x.day === "string" && /^\d{4}-\d{2}-\d{2}$/.test(x.day) && typeof x.code === "string" && x.code)
           .map((x) => ({ day: x.day, code: x.code }));
       } catch (e) { console.error("grafik_day_codes: " + ((e as Error).message || String(e))); }
+      // Число → код (10.12.2026): JSON [{hours, code, days?}] по реда; липсва / повреден → без него (числото спира „Подай“).
+      let hoursCodes: { hours: number; code: string; days: string[] | null }[] = [];
+      try {
+        const v = ok<{ value: string } | null>(hcs);
+        hoursCodes = parseHoursCodes(v ? JSON.parse(v.value) : []);
+      } catch (e) { console.error("grafik_hours_codes: " + ((e as Error).message || String(e))); }
       return {
         storeCompany: ok(sc), companies: ok(co), terms: ok(te), codes: ok(cd),
         seasons: ok(se),
@@ -233,6 +240,7 @@ export function makeRepo(): Repo {
         positions: okOrMissing<Position[] | null>(pos, null),
         positionStore: okOrMissing<PositionStore[]>(pst, []),
         dayCodes,
+        hoursCodes,
       };
     },
     async getSector(id) {

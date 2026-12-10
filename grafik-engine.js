@@ -106,8 +106,11 @@
   E.pairLetters = function (letters) {
     return (letters || []).map(function (L) { return E.pairOk(L) ? E.PAIR_SPLIT[L || ''] : ''; });
   };
-  E.HOURS_RE = /^(?:[1-9]|1[0-2])$/;                           // „свободни часове“ (колона BD)
+  // Число в клетката (колона BD): цели 1–12 и половинки до 11,5 („10,5“). От 10.12.2026 (решение на Тенчо след ТРЗ)
+  // числото е толкова часа в работния график, а в официалния става код със същите часове — E.hoursCode.
+  E.HOURS_RE = /^(?:[1-9]|1[0-2]|[1-9],5|1[01],5)$/;
   E.isHours = function (v) { return typeof v === 'string' && E.HOURS_RE.test(v); };
+  E.hoursVal = function (v) { return E.isHours(v) ? +v.replace(',', '.') : 0; };
   E.dayKind = function (season, w) { return w === 7 ? 'Н' : season; };
 
   // Подготовка на setup → бързи справочници.
@@ -128,7 +131,17 @@
     });
     (setup.codes || []).forEach(function (c) {
       codes[c.code] = { hours: c.hours === null || c.hours === undefined ? null : +c.hours, kind: c.kind || 'work',
-        start: E.toMin(c.start_time), end: E.toMin(c.end_time) };
+        start: E.toMin(c.start_time), end: E.toMin(c.end_time), seasons: Array.isArray(c.seasons) && c.seasons.length ? c.seasons : null };
+    });
+    /* Число → код (10.12.2026, app_settings.grafik_hours_codes през setup.hours_codes): редовете по реда си;
+       остава само ред, чийто код е работен, със същите часове и за сезона на месеца. Няма настройка → няма код
+       (числото спира „Подай“, както до 10.12). */
+    var hoursCodes = [];
+    (setup.hours_codes || []).forEach(function (r) {
+      var k = r && r.code ? codes[r.code] : null, h = r ? +r.hours : NaN;
+      if (!k || k.kind !== 'work' || !(h > 0) || k.hours !== h) return;
+      if (k.seasons && !(setup.season && k.seasons.indexOf(String(setup.season).charAt(0)) >= 0)) return;
+      hoursCodes.push({ hours: h, code: r.code, days: Array.isArray(r.days) && r.days.length ? r.days : null });
     });
     // Нова буква (извън E.KNOWN_LETTERS) с работен код / командировка → смяна ('work' / 'trip').
     var extraWork = {};
@@ -160,13 +173,13 @@
       season: season, map: map, byHpd: byHpd, codes: codes, full: full, first: first, fullHours: fullH,
       mid: mid, extra: extra, fullFlex: flexOf['ЛД|' + season] !== false,
       sunFull: map['ЛД|Н'] || null, sunFirst: map['П|Н'] || null,
-      dayCodes: dayCodes, ih: ih, extraWork: extraWork, hint: hint
+      dayCodes: dayCodes, ih: ih, extraWork: extraWork, hint: hint, hoursCodes: hoursCodes
     };
   };
   /* Празнични смени по дата (01.12.2026, setup.day_codes от grafik-api ← app_settings.grafik_day_codes):
      на тези дати работната буква (ЛД, ЗД, П, В, М) → кодът на деня (А1 24.12, А2 25.12, А3 31.12),
      само при 8-часов договор — по-късите пазят своя код (временно, до отговор от ТРЗ). К, отсъствията
-     и свободните часове — както досега. Кодът не започва с „Д“ → изравняването не го мести. */
+     число — празничният код, ако часовете съвпадат (10.12.2026, E.hoursCode). Кодът не започва с „Д“ → изравняването не го мести. */
   E.DAY_CODE_LETTERS = ['ЛД', 'ЗД', 'П', 'В', 'М'];
 
   // Буквите за договора: 8 ч. (или без договор) → общите; иначе само редовете за
@@ -179,8 +192,26 @@
     if (!date || !P.dayCodes || !P.dayCodes[date] || (hpd && +hpd !== 8)) return '';
     return E.DAY_CODE_LETTERS.indexOf(letter) >= 0 || (P.extraWork && P.extraWork[letter] === 'work') ? P.dayCodes[date] : '';
   };
+  // Числото → първият ред от таблицата с тези часове за вида ден (Л / З1 / З2 / Н); няма → ''. Не зависи от договора.
+  // Празничната смяна първа (решение на Тенчо 10.12.2026): на дата от grafik_day_codes число със същите часове
+  // като кода на деня → този код (7 на 24.12 → А1, 7 на 25.12 → А2, 6 на 31.12 → А3); иначе — таблицата.
+  E.hoursCode = function (P, v, w, date) {
+    if (!E.isHours(v) || !P) return '';
+    var h = E.hoursVal(v), dk = E.dayKind(P.season, w);
+    var dc = date && P.dayCodes ? P.dayCodes[date] : '', dk0 = dc ? P.codes[dc] : null;
+    if (dk0 && dk0.kind === 'work' && dk0.hours === h) return dc;
+    if (!P.hoursCodes) return '';
+    for (var i = 0; i < P.hoursCodes.length; i++) {
+      var r = P.hoursCodes[i];
+      if (r.hours === h && (!r.days || r.days.indexOf(dk) >= 0)) return r.code;
+    }
+    return '';
+  };
+  // „N ч. на дд.мм — няма смяна с толкова часа“ — един текст за мрежата, „Подай“ и grafik-api.
+  E.hoursMsg = function (v, date) { return v + ' ч. на ' + date.slice(8, 10) + '.' + date.slice(5, 7) + ' — няма смяна с толкова часа'; };
   E.translate = function (P, letter, w, hpd, date) {
-    if (!letter || E.isHours(letter)) return '';
+    if (!letter) return '';
+    if (E.isHours(letter)) return E.hoursCode(P, letter, w, date);
     var dc = E.dayCode(P, letter, date, hpd);
     if (dc) return dc;
     var m = E.lettersFor(P, hpd);
@@ -211,7 +242,7 @@
   };
   E.internalHours = function (P, letter, hpd, w) {
     if (!letter) return 0;
-    if (E.isHours(letter)) return +letter;
+    if (E.isHours(letter)) return E.hoursVal(letter);
     if (letter === 'К') return 11;
     if (letter === 'О4') return 4;
     var v0 = E.internalSet(P, letter, hpd, w);
@@ -361,7 +392,11 @@
       if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5) { if (M.holiday[i]) absHolWd++; else absIn++; } }
       if (emp && M.dow[i] <= 5 && (L === 'Б' || L === 'НО')) unpaidIn++;
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
-      if (E.isHours(L)) notes.push({ day: i + 1, type: 'hours', text: L + ' свободни ч. — ръчен код' });
+      // Число без код за деня (10.12.2026) — грешка, спира „Подай“; бележката 'hours' остава за файла на ТРЗ.
+      if (E.isHours(L) && !c) {
+        notes.push({ day: i + 1, type: 'hours', text: L + ' ч. — няма смяна с толкова часа' });
+        warn.push({ day: i + 1, type: 'hours_nocode', text: E.hoursMsg(L, M.dates[i]) });
+      }
       if (E.isWork(P, L)) {
         // Празничната смяна (А1 / А2) е планирана от ТРЗ → без „смяна на празник“ (01.12.2026).
         if (M.holiday[i] && !(dc && c === dc)) warn.push({ day: i + 1, type: 'holiday', text: 'смяна на празник (' + M.holiday[i] + ')' });
@@ -553,14 +588,15 @@
      на смяната; hours са нетните часове и не се сверяват с нея). По часовник:
        - междудневна почивка: от края на смяната до началото на следващата, ≥ 12 ч.;
        - междуседмична: във всеки 7 поредни дни поне една непрекъсната почивка ≥ 36 ч.
-     Ден без часове (свободни часове 1–12, „К“, отпаднал код) → за 7-те дни, които го съдържат,
+     Ден без часове (число без код, „К“, отпаднал код; число С код — по кода, 10.12.2026) → за 7-те дни, които го съдържат,
      остава проверката по дни (7 поредни работни дни = няма 36 ч.), а 12-те часа не се смятат.
      Отсъствия (О, Б, Н) и празен ден = почивка. „Свободните часове“ са работен ден с тези часове. */
   function dayInfo(P, code, letter) {
-    var hrs = E.codeHours(P, code) + (E.isHours(letter) ? +letter : 0);
+    // Число с код (10.12.2026) — като буква: часовете и рамката на кода; число без код — толкова часа, без рамка.
     var k = code ? P.codes[code] : null;
+    var hrs = k ? E.codeHours(P, code) : E.hoursVal(letter);
     var worked = !!(k && k.kind !== 'absence') || E.isHours(letter);
-    var timed = worked && !E.isHours(letter) && !!k && k.start !== null && k.end !== null && k.end > k.start;
+    var timed = worked && !!k && k.start !== null && k.end !== null && k.end > k.start;
     return { worked: worked, hours: hrs, shift: E.codeHours(P, code), start: timed ? k.start : null, end: timed ? k.end : null };
   }
   function hm(min) { var m = ((min % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }

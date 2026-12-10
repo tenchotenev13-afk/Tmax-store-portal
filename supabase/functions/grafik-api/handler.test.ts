@@ -9,7 +9,7 @@ import {
   letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
-  storePositions,
+  storePositions, parseHoursCodes, hoursCode, submitIssues, type HoursCode,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
@@ -87,6 +87,7 @@ class MemRepo implements Repo {
     { id: "5ec00000-0000-4000-8000-000000000004", store_name: "Шумен", name: "Каса", sort_order: 10, active: true },
   ];
   sectorStore: SectorStore[] = [];
+  hoursCodes: HoursCode[] = [];          // app_settings.grafik_hours_codes (10.12.2026); [] — няма настройка
   noSectorStore = false;                 // true → таблицата я няма (стара схема): изключенията — []
   // Длъжности (03.12.2026): null — таблицата я няма (преди миграцията grafik_positions).
   positions: Position[] | null = null;
@@ -206,6 +207,7 @@ class MemRepo implements Repo {
       sectorStore: this.noSectorStore ? [] : this.sectorStore.filter((x) => x.store_name === store),
       positions: this.positions ? this.positions.map((p) => ({ ...p })) : null,
       positionStore: this.positionStore.filter((x) => x.store_name === store),
+      hoursCodes: this.hoursCodes.map((x) => ({ ...x })),
     };
   }
   async listPositions() { return this.positions ? this.positions.map((p) => ({ ...p })) : null; }
@@ -387,10 +389,58 @@ Deno.test("resolveSetup: празнични смени по дата (day_codes,
   eq(resolveSetup(await r.setupRaw("Добрич"), "2026-12-01", "2026-12-31").day_codes, [], "без ВТР → празно");
 });
 
+Deno.test("числа → код (10.12.2026): parseHoursCodes, resolveSetup.hours_codes, hoursCode", async () => {
+  eq(parseHoursCodes([{ hours: 8, code: "Д1/З", days: ["З1"] }, { hours: "8", code: "Х" }, { hours: 4 }, null, { hours: 4, code: "Д5/1", days: [] }]),
+    [{ hours: 8, code: "Д1/З", days: ["З1"] }, { hours: 4, code: "Д5/1", days: null }], "часовете — число; без код — вън; празни дни → всеки ден");
+  eq(parseHoursCodes("x"), [], "не масив → []");
+  const r = new MemRepo();
+  r.hoursCodes = parseHoursCodes([
+    { hours: 4, code: "Д5/1" },                          // кодът го няма в този setupRaw → вън
+    { hours: 8, code: "Д1/З", days: ["З1", "З2"] },
+    { hours: 9, code: "Д1/З" },                          // часовете не са на кода → вън
+    { hours: 8, code: "Д7" },                            // кодът е изтекъл (valid_to 31.10) → вън
+    { hours: 10.5, code: "Д5/З", days: ["З1"] },
+  ]);
+  const nov = resolveSetup(await r.setupRaw("Кърджали"), "2026-11-01", "2026-11-30");
+  eq(nov.hours_codes.map((x) => x.code), ["Д1/З", "Д5/З"], "ноември (З1): само валидните");
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2026-07-01", "2026-07-31").hours_codes.map((x) => x.code), ["Д7"], "юли (Л): зимните кодове — вън; Д7 (без сезон) още валиден до 31.10");
+  eq(resolveSetup(await r.setupRaw("Добрич"), "2026-11-01", "2026-11-30").hours_codes, [], "без ВТР → празно");
+  eq([hoursCode(nov, "8", false), hoursCode(nov, "8", true), hoursCode(nov, "10,5", false), hoursCode(nov, "9", false), hoursCode(nov, "П", false)],
+    ["Д1/З", "", "Д5/З", "", ""], "8 в делник → Д1/З; 8 в неделя (дни З1/З2) → няма; 10,5 → Д5/З; 9 → няма; буква → ''");
+  // Празничната смяна първа (решение на Тенчо 10.12.2026): числото = часовете на кода на деня → кодът на деня.
+  const hol = { season: "З1", hours_codes: [{ hours: 6, code: "Д8", days: null }], codes: [{ code: "А1", hours: 7, kind: "work" }, { code: "А3", hours: "6.0", kind: "work" }],
+    day_codes: [{ day: "2026-12-24", code: "А1" }, { day: "2026-12-31", code: "А3" }] };
+  eq([hoursCode(hol, "7", false, "2026-12-24"), hoursCode(hol, "6", false, "2026-12-31"), hoursCode(hol, "6", false, "2026-12-30"), hoursCode(hol, "8", false, "2026-12-24"), hoursCode(hol, "7", false, "2026-12-23")],
+    ["А1", "А3", "Д8", "", ""], "7 на 24.12 → А1; 6 на 31.12 → А3 (не Д8); 6 на 30.12 → Д8; 8 на 24.12 → таблицата (тук няма 8); 7 в обикновен ден → няма");
+});
+
+Deno.test("submit: число с код минава, без код → „N ч. на дд.мм — няма смяна с толкова часа“; 🔒 го покрива (10.12.2026)", async () => {
+  const r = new MemRepo();
+  r.hoursCodes = [{ hours: 8, code: "Д1/З", days: ["З1", "З2"] }];
+  const ids = await filled(r);
+  // Ноември 2026: 01.11 — неделя, 02.11 — понеделник, 05.11 — четвъртък.
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [
+    { staff_id: ids[0], letters: L30(["8", "8", "", "", "9"]) },
+    { staff_id: ids[1], letters: L30(["", "", "", "", "9"]), locked: { "5": "Д1/З" } },
+  ] });
+  const x = await sub(r, snap(ids));
+  eq([x.status, x.body.reason], [409, "off_norm"], "отказ");
+  eq(x.body.issues, [nm(r, ids[0]) + ": 8 ч. на 01.11 — няма смяна с толкова часа", nm(r, ids[0]) + ": 9 ч. на 05.11 — няма смяна с толкова часа"],
+    "неделята (8 е само за делник) и 9 — да; 8 в понеделник — не; заключеният код на втория — не");
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "8", "", "", "10,5"]) }] });
+  const bad = await sub(r, snap(ids));
+  eq(bad.body.issues, [nm(r, ids[0]) + ": 10,5 ч. на 05.11 — няма смяна с толкова часа"], "„10,5“ се приема като клетка; без ред в таблицата — грешка");
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "8"]) }] });
+  const ok = await sub(r, snap(ids));
+  eq([ok.status, ok.body.status], [200, "submitted"], "8 в делник → кодът Д1/З → подаден");
+  eq(submitIssues([], [], [], 30, "2026-11-01"), [], "без setup (стар извикващ) — нищо не гърми");
+});
+
 Deno.test("badCells: букви, свободни часове 1–12, извън месеца", () => {
   const ok = ["П", "ЛД"];
   eq(badCells(["П", "", "ЛД", "9", "12", "1"], 30, ok), [], "валидни");
   eq(badCells(["П", "0", "13", "1.5", "Х", 5], 30, ok), ["2: „0“", "3: „13“", "4: „1.5“", "5: „Х“", "6: не е текст"], "невалидни поотделно");
+  eq(badCells(["10,5", "1,5", "11,5", "12,5", "0,5", "10,4"], 30, ok), ["4: „12,5“", "5: „0,5“", "6: „10,4“"], "половинки (10.12.2026): 1,5 … 11,5 — да; 12,5 / 0,5 / 10,4 — не");
   const a = new Array(31).fill(""); a[30] = "П";
   eq(badCells(a, 30, ok), ["31: денят не е в месеца"], "31-ви при 30 дни");
   a[30] = ""; eq(badCells(a, 30, ok), [], "празен 31-ви е позволен");
@@ -571,7 +621,7 @@ Deno.test("submit: празен ред, липсващ ред и свободн�
   eq([x.status, x.body.reason], [409, "off_norm"], "отказ");
   eq(x.body.issues, [
     nm(r, ids[0]) + ": редът в графика е празен (0 ч. вместо 168 ч.)",
-    nm(r, ids[1]) + ": 05.11 — написано е число 9, избери смяна (П, ЛД…)",
+    nm(r, ids[1]) + ": 9 ч. на 05.11 — няма смяна с толкова часа",   // 10.12.2026: без настройка числото няма код
     "Нов Новев: няма ред в графика за месеца (0 ч. вместо 88 ч.)",
   ], "трите — с имената");
   eq((await sub(r, snap(ids))).body.reason, "bad_snapshot", "човек без ред не може просто да изпадне от снимката");

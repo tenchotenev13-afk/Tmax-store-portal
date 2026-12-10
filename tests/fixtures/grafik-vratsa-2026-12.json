@@ -1,0 +1,812 @@
+{
+ "note": "Обезличен еталон: Враца, 12.2026 (чернова), от живата база 10.12.2026. setup — ВТР ТЦД 3 (Враца е към ТЕМАКС ЮГ, същото ВТР като Кърджали), сезон З1: кодовете и „Смени и букви“ — като grafik-kardzhali-2026-12.json (общите редове, Враца няма свои), плюс К = 11 вътрешни ч. (екранът „Смени“, 10.12.2026) и hours_codes = app_settings.grafik_hours_codes (решение на Тенчо 10.12.2026). Хората: v1 — единственият с договор 4 ч. (буквите дословно, 30 клетки както в базата); v2 — договор 8 ч., целият месец с „4“ (дословно). Без имена, без ЕГН.",
+ "setup": {
+  "season": "З1",
+  "vtr_id": "6a1d0000-0000-4000-8000-000000000001",
+  "extra_days": [],
+  "day_codes": [
+   {
+    "day": "2026-12-24",
+    "code": "А1"
+   },
+   {
+    "day": "2026-12-25",
+    "code": "А2"
+   },
+   {
+    "day": "2026-12-31",
+    "code": "А3"
+   }
+  ],
+  "codes": [
+   {
+    "code": "Д1/Л",
+    "hours": 8,
+    "kind": "work",
+    "seasons": [
+     "Л"
+    ],
+    "start_time": "08:00:00",
+    "end_time": "17:00:00",
+    "sort_order": 10
+   },
+   {
+    "code": "Д1/З",
+    "hours": 8,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "08:00:00",
+    "end_time": "17:00:00",
+    "sort_order": 11
+   },
+   {
+    "code": "Д2/Л",
+    "hours": 8,
+    "kind": "work",
+    "seasons": [
+     "Л"
+    ],
+    "start_time": "11:00:00",
+    "end_time": "20:00:00",
+    "sort_order": 20
+   },
+   {
+    "code": "Д2/З",
+    "hours": 8,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "10:00:00",
+    "end_time": "19:00:00",
+    "sort_order": 21
+   },
+   {
+    "code": "Д3",
+    "hours": 8,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "08:30:00",
+    "end_time": "17:30:00",
+    "sort_order": 30
+   },
+   {
+    "code": "Д3/З",
+    "hours": 8,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "10:30:00",
+    "end_time": "19:30:00",
+    "sort_order": 31
+   },
+   {
+    "code": "Д4/Л",
+    "hours": 11,
+    "kind": "work",
+    "seasons": [
+     "Л"
+    ],
+    "start_time": "08:00:00",
+    "end_time": "20:00:00",
+    "sort_order": 40
+   },
+   {
+    "code": "Д4/З",
+    "hours": 10,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "08:00:00",
+    "end_time": "19:00:00",
+    "sort_order": 41
+   },
+   {
+    "code": "Д5/З",
+    "hours": 10.5,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "08:00:00",
+    "end_time": "19:30:00",
+    "sort_order": 50
+   },
+   {
+    "code": "Д5/1",
+    "hours": 4,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "08:00:00",
+    "end_time": "12:00:00",
+    "sort_order": 61
+   },
+   {
+    "code": "Д5/2",
+    "hours": 4,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "13:00:00",
+    "end_time": "17:00:00",
+    "sort_order": 62
+   },
+   {
+    "code": "Д5/3",
+    "hours": 4,
+    "kind": "work",
+    "seasons": [
+     "Л"
+    ],
+    "start_time": "16:00:00",
+    "end_time": "20:00:00",
+    "sort_order": 63
+   },
+   {
+    "code": "Д6/1",
+    "hours": 9,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "08:30:00",
+    "end_time": "18:30:00",
+    "sort_order": 71
+   },
+   {
+    "code": "Д6/2",
+    "hours": 8,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "08:30:00",
+    "end_time": "17:30:00",
+    "sort_order": 72
+   },
+   {
+    "code": "Д6/3",
+    "hours": 8,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "09:30:00",
+    "end_time": "18:30:00",
+    "sort_order": 73
+   },
+   {
+    "code": "Д8",
+    "hours": 6,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "08:30:00",
+    "end_time": "15:00:00",
+    "sort_order": 80
+   },
+   {
+    "code": "Д9",
+    "hours": 4,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "15:00:00",
+    "end_time": "19:00:00",
+    "sort_order": 90
+   },
+   {
+    "code": "К11",
+    "hours": 6,
+    "kind": "work",
+    "seasons": [
+     "З"
+    ],
+    "start_time": "08:30:00",
+    "end_time": "15:30:00",
+    "sort_order": 110
+   },
+   {
+    "code": "А1",
+    "hours": 7,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "08:00:00",
+    "end_time": "16:00:00",
+    "sort_order": 150
+   },
+   {
+    "code": "А2",
+    "hours": 7,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "09:00:00",
+    "end_time": "17:00:00",
+    "sort_order": 151
+   },
+   {
+    "code": "А3",
+    "hours": 6,
+    "kind": "work",
+    "seasons": null,
+    "start_time": "08:00:00",
+    "end_time": "15:00:00",
+    "sort_order": 152
+   },
+   {
+    "code": "К",
+    "hours": null,
+    "kind": "trip",
+    "seasons": null,
+    "start_time": null,
+    "end_time": null,
+    "sort_order": 200
+   },
+   {
+    "code": "О",
+    "hours": null,
+    "kind": "absence",
+    "seasons": null,
+    "start_time": null,
+    "end_time": null,
+    "sort_order": 210
+   },
+   {
+    "code": "Н",
+    "hours": null,
+    "kind": "absence",
+    "seasons": null,
+    "start_time": null,
+    "end_time": null,
+    "sort_order": 211
+   },
+   {
+    "code": "Б",
+    "hours": null,
+    "kind": "absence",
+    "seasons": null,
+    "start_time": null,
+    "end_time": null,
+    "sort_order": 212
+   }
+  ],
+  "letter_map": [
+   {
+    "letter": "Б",
+    "day_kind": "З1",
+    "code": "Б",
+    "hours_per_day": null
+   },
+   {
+    "letter": "Б",
+    "day_kind": "З1",
+    "code": "Б",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "Б",
+    "day_kind": "З2",
+    "code": "Б",
+    "hours_per_day": null
+   },
+   {
+    "letter": "Б",
+    "day_kind": "З2",
+    "code": "Б",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "Б",
+    "day_kind": "Л",
+    "code": "Б",
+    "hours_per_day": null
+   },
+   {
+    "letter": "Б",
+    "day_kind": "Л",
+    "code": "Б",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "Б",
+    "day_kind": "Н",
+    "code": "Б",
+    "hours_per_day": null
+   },
+   {
+    "letter": "Б",
+    "day_kind": "Н",
+    "code": "Б",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "В",
+    "day_kind": "З1",
+    "code": "Д3/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "В",
+    "day_kind": "З1",
+    "code": "Д5/2",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "В",
+    "day_kind": "З2",
+    "code": "Д2/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "В",
+    "day_kind": "З2",
+    "code": "Д5/2",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "В",
+    "day_kind": "Л",
+    "code": "Д2/Л",
+    "hours_per_day": null
+   },
+   {
+    "letter": "В",
+    "day_kind": "Л",
+    "code": "Д5/2",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "В",
+    "day_kind": "Н",
+    "code": "Д6/3",
+    "hours_per_day": null
+   },
+   {
+    "letter": "ЗД",
+    "day_kind": "З1",
+    "code": "Д4/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "ЗД",
+    "day_kind": "З2",
+    "code": "Д4/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "ЗД",
+    "day_kind": "Л",
+    "code": "Д4/Л",
+    "hours_per_day": null
+   },
+   {
+    "letter": "ЗД",
+    "day_kind": "Н",
+    "code": "Д6/1",
+    "hours_per_day": null,
+    "internal_hours": 9,
+    "internal_start": "08:30",
+    "internal_end": "18:30"
+   },
+   {
+    "letter": "ЗД/1",
+    "day_kind": "З1",
+    "code": "Д5/З",
+    "hours_per_day": null,
+    "internal_hours": 10.5,
+    "internal_start": "08:00",
+    "internal_end": "19:30"
+   },
+   {
+    "letter": "ЗД/1",
+    "day_kind": "Н",
+    "code": "Д6/1",
+    "hours_per_day": null,
+    "internal_hours": 9,
+    "internal_start": "08:30",
+    "internal_end": "18:30"
+   },
+   {
+    "letter": "К",
+    "day_kind": "З1",
+    "code": "К",
+    "hours_per_day": null,
+    "internal_hours": 11
+   },
+   {
+    "letter": "К",
+    "day_kind": "З2",
+    "code": "К",
+    "hours_per_day": null,
+    "internal_hours": 11
+   },
+   {
+    "letter": "К",
+    "day_kind": "Л",
+    "code": "К",
+    "hours_per_day": null,
+    "internal_hours": 11
+   },
+   {
+    "letter": "К",
+    "day_kind": "Н",
+    "code": "К",
+    "hours_per_day": null,
+    "internal_hours": 11
+   },
+   {
+    "letter": "ЛД",
+    "day_kind": "З1",
+    "code": "Д5/З",
+    "hours_per_day": null,
+    "internal_hours": 11,
+    "internal_start": "08:00",
+    "internal_end": "20:00"
+   },
+   {
+    "letter": "ЛД",
+    "day_kind": "З2",
+    "code": "Д4/З",
+    "hours_per_day": null,
+    "internal_hours": 11,
+    "internal_start": "08:00",
+    "internal_end": "20:00"
+   },
+   {
+    "letter": "ЛД",
+    "day_kind": "Л",
+    "code": "Д4/Л",
+    "hours_per_day": null
+   },
+   {
+    "letter": "ЛД",
+    "day_kind": "Н",
+    "code": "Д6/1",
+    "hours_per_day": null
+   },
+   {
+    "letter": "М",
+    "day_kind": "З1",
+    "code": "Д1/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "М",
+    "day_kind": "З2",
+    "code": "Д1/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "М",
+    "day_kind": "Л",
+    "code": "Д1/Л",
+    "hours_per_day": null
+   },
+   {
+    "letter": "М",
+    "day_kind": "Н",
+    "code": "Д6/2",
+    "hours_per_day": null
+   },
+   {
+    "letter": "НО",
+    "day_kind": "З1",
+    "code": "Н",
+    "hours_per_day": null
+   },
+   {
+    "letter": "НО",
+    "day_kind": "З1",
+    "code": "Н",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "НО",
+    "day_kind": "З2",
+    "code": "Н",
+    "hours_per_day": null
+   },
+   {
+    "letter": "НО",
+    "day_kind": "З2",
+    "code": "Н",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "НО",
+    "day_kind": "Л",
+    "code": "Н",
+    "hours_per_day": null
+   },
+   {
+    "letter": "НО",
+    "day_kind": "Л",
+    "code": "Н",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "НО",
+    "day_kind": "Н",
+    "code": "Н",
+    "hours_per_day": null
+   },
+   {
+    "letter": "НО",
+    "day_kind": "Н",
+    "code": "Н",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О",
+    "day_kind": "З1",
+    "code": "О",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О",
+    "day_kind": "З1",
+    "code": "О",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О",
+    "day_kind": "З2",
+    "code": "О",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О",
+    "day_kind": "З2",
+    "code": "О",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О",
+    "day_kind": "Л",
+    "code": "О",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О",
+    "day_kind": "Л",
+    "code": "О",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О",
+    "day_kind": "Н",
+    "code": "О",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О",
+    "day_kind": "Н",
+    "code": "О",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О4",
+    "day_kind": "З1",
+    "code": "Д5/1",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О4",
+    "day_kind": "З1",
+    "code": "Д5/1",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О4",
+    "day_kind": "З2",
+    "code": "Д5/1",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О4",
+    "day_kind": "З2",
+    "code": "Д5/1",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О4",
+    "day_kind": "Л",
+    "code": "Д5/1",
+    "hours_per_day": null
+   },
+   {
+    "letter": "О4",
+    "day_kind": "Л",
+    "code": "Д5/1",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "О4",
+    "day_kind": "Н",
+    "code": "Д5/1",
+    "hours_per_day": null
+   },
+   {
+    "letter": "П",
+    "day_kind": "З1",
+    "code": "Д1/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "П",
+    "day_kind": "З1",
+    "code": "Д5/1",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "П",
+    "day_kind": "З2",
+    "code": "Д1/З",
+    "hours_per_day": null
+   },
+   {
+    "letter": "П",
+    "day_kind": "З2",
+    "code": "Д5/1",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "П",
+    "day_kind": "Л",
+    "code": "Д1/Л",
+    "hours_per_day": null
+   },
+   {
+    "letter": "П",
+    "day_kind": "Л",
+    "code": "Д5/1",
+    "hours_per_day": 4
+   },
+   {
+    "letter": "П",
+    "day_kind": "Н",
+    "code": "Д6/2",
+    "hours_per_day": null
+   }
+  ],
+  "hours_codes": [
+   {
+    "hours": 4,
+    "code": "Д5/1",
+    "days": null
+   },
+   {
+    "hours": 6,
+    "code": "Д8",
+    "days": null
+   },
+   {
+    "hours": 8,
+    "code": "Д6/2",
+    "days": [
+     "Н"
+    ]
+   },
+   {
+    "hours": 8,
+    "code": "Д1/Л",
+    "days": [
+     "Л"
+    ]
+   },
+   {
+    "hours": 8,
+    "code": "Д1/З",
+    "days": [
+     "З1",
+     "З2"
+    ]
+   },
+   {
+    "hours": 9,
+    "code": "Д6/1",
+    "days": [
+     "Н"
+    ]
+   },
+   {
+    "hours": 10,
+    "code": "Д4/З",
+    "days": [
+     "З1",
+     "З2"
+    ]
+   },
+   {
+    "hours": 10.5,
+    "code": "Д5/З",
+    "days": [
+     "З1"
+    ]
+   },
+   {
+    "hours": 11,
+    "code": "Д4/Л",
+    "days": [
+     "Л"
+    ]
+   }
+  ]
+ },
+ "staff": [
+  {
+   "id": "v1",
+   "hours_per_day": 4,
+   "hired_on": "2026-01-01",
+   "letters": [
+    "4",
+    "4",
+    "4",
+    "",
+    "ЗД/1",
+    "9",
+    "",
+    "4",
+    "4",
+    "4",
+    "",
+    "",
+    "9",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "ЗД/1",
+    "9",
+    "",
+    "",
+    "4",
+    "4",
+    "",
+    "П",
+    "",
+    "",
+    "",
+    "4"
+   ]
+  },
+  {
+   "id": "v2",
+   "hours_per_day": 8,
+   "hired_on": "2026-01-01",
+   "letters": [
+    "4",
+    "4",
+    "4",
+    "4",
+    "",
+    "",
+    "4",
+    "4",
+    "4",
+    "4",
+    "4",
+    "",
+    "",
+    "4",
+    "4",
+    "4",
+    "4",
+    "4",
+    "",
+    "",
+    "4",
+    "4",
+    "4",
+    "О4",
+    "4",
+    "",
+    "",
+    "4",
+    "4",
+    "4",
+    "4"
+   ]
+  }
+ ]
+}

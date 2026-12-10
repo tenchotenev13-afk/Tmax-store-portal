@@ -448,8 +448,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
   h.w.grSelect(2, 0); typeIn(h, '9'); key(h, 'Enter');               // 1.11 (нд) — 9 свободни ч.
   realClick(h.w, btn(M, 'Подай')); await ticks(8);
   const bl2 = Array.from(h.doc.querySelectorAll('#gr-submit-issues li')).map(li => li.textContent);
-  ok('свободни часове → спира: „Петя Петрова: 01.11 — написано е число 9, избери смяна (П, ЛД…)“',
-    bl2.indexOf('Петя Петрова: 01.11 — написано е число 9, избери смяна (П, ЛД…)') >= 0 && !h.S.calls.some(c => c.action === 'submit'), bl2.join(' | '));
+  ok('число без смяна (10.12.2026; без grafik_hours_codes) → спира: „Петя Петрова: 9 ч. на 01.11 — няма смяна с толкова часа“',
+    bl2.indexOf('Петя Петрова: 9 ч. на 01.11 — няма смяна с толкова часа') >= 0 && !h.S.calls.some(c => c.action === 'submit'), bl2.join(' | '));
   realClick(h.w, btn(h.doc.getElementById('gr-submit-modal'), 'Затвори'));
   h.w.grSelect(2, 0); key(h, 'Delete');
   await wait(1000); await ticks();
@@ -776,8 +776,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       ok('Мария: 21 дни, 168 ч. (резултатът е записан до формулата)', v('AH13') === 21 && v('AI13') === 168);
       ok('ВСИЧКО за обекта: SUM по колоната', f('AH15') === 'SUM(AH12:AH14)' && f('AI15') === 'SUM(AI12:AI14)');
       const c4 = ws.getCell('G12');
-      ok('свободни часове в черновата: клетката е празна, червена, с бележка „9 свободни ч. — сложи код“', c4.value === null &&
-        c4.fill && c4.fill.fgColor.argb === 'FFFCA5A5' && /^9 свободни ч\. — сложи код$/.test(String(c4.note && (c4.note.texts ? c4.note.texts.map(t => t.text).join('') : c4.note))),
+      ok('число без код в черновата: клетката е празна, червена, с бележка „9 ч. — няма смяна с толкова часа“', c4.value === null &&
+        c4.fill && c4.fill.fgColor.argb === 'FFFCA5A5' && /^9 ч\. — няма смяна с толкова часа$/.test(String(c4.note && (c4.note.texts ? c4.note.texts.map(t => t.text).join('') : c4.note))),
         JSON.stringify(c4.note));
       const c6 = ws.getCell('I12');
       ok('„К“ — оранжево, бележка за часовете на пълната смяна', c6.value === 'К' && c6.fill.fgColor.argb === 'FFFED7AA' && /командировка — 10,5 ч\./.test(JSON.stringify(c6.note)));
@@ -868,10 +868,10 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const mdl = x.doc.getElementById('gr-export-issues');
     ok('подаден + извън нормата → без файл, съобщението казва кой', got2.length === 0 && !!mdl && /Мария Д'Анджело: 160 ч\. вместо 168 ч\. — извън нормата\./.test(mdl.textContent), mdl && mdl.textContent);
     S.months['Кърджали|2026-11-01'].snapshot.rows[0] = { staff_id: 'st-2', full_name: "Мария Д'Анджело", contract_title: '', hours_per_day: 8,
-      codes: wd.dow.map(w => (w <= 5 ? 'Д1/З' : '')), official: 168, target: 168, diff: 0, notes: [{ day: 3, type: 'hours', text: '9 свободни ч. — ръчен код' }] };
+      codes: wd.dow.map((w, i) => (w <= 5 && i !== 2 ? 'Д1/З' : '')), official: 168, target: 168, diff: 0, notes: [{ day: 3, type: 'hours', text: '9 свободни ч. — ръчен код' }] };   // стара снимка: денят с числото — без код
     await load(x); setupX(x, got2);
     realClick(x.w, btn(mod(x), 'Excel за ТРЗ')); await wait(200); await ticks(6);
-    ok('подаден + свободни часове → без файл, казва кой и кой ден', got2.length === 0 && /Мария Д'Анджело: 3-ви — 9 свободни ч\. без код\./.test(x.doc.getElementById('gr-export-issues').textContent));
+    ok('подаден + число без код → без файл, казва кой и кой ден', got2.length === 0 && /Мария Д'Анджело: 3-ви — 9 ч\. без код \(няма смяна с толкова часа\)\./.test(x.doc.getElementById('gr-export-issues').textContent));
     // Подаден със служител без нито един ден → без файл, казва кой.
     S.months['Кърджали|2026-11-01'].snapshot.rows.push({ staff_id: 'st-3', full_name: 'Петя Петрова', contract_title: '', hours_per_day: 4, codes: new Array(30).fill(''), official: 0, target: 0, diff: 0, notes: [] });
     S.months['Кърджали|2026-11-01'].snapshot.rows[0].notes = [];
@@ -2187,12 +2187,13 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const x = env(MGR, { server: S }); await load(x);
       // А3 (23.11.2026): в предупрежденията — с прости думи („03.11: написано е число 6 — избери смяна (П, ЛД…)“), в „Липсват данни“, с 🚫.
       const tr = Array.from(x.doc.querySelectorAll('#gr-warnings tr.gr-warn-hours'));
-      ok('1: „ИВАН · 03.11 · написано е число 6 · избери смяна (П, ЛД…)“ в предупрежденията', tr.length === 1 && wName(tr[0]) === 'ИВАН' &&
-        tr[0].querySelector('.gr-w-day').textContent === '03.11' && tr[0].querySelector('.gr-w-what').textContent === 'написано е число 6' &&
-        tr[0].querySelector('.gr-w-todo').textContent === 'избери смяна (П, ЛД…)' && tr[0].getAttribute('data-cat') === 'missing' && tr[0].getAttribute('data-block') === '1', tr.map(e => e.textContent).join(' | '));
+      // 10.12.2026: число без код за деня (тук няма grafik_hours_codes) — „6 ч. на 03.11 — няма смяна с толкова часа“.
+      ok('1: „ИВАН · 03.11 · 6 ч. на 03.11 — няма смяна с толкова часа“ в предупрежденията', tr.length === 1 && wName(tr[0]) === 'ИВАН' &&
+        tr[0].querySelector('.gr-w-day').textContent === '03.11' && tr[0].querySelector('.gr-w-what').textContent === '6 ч. на 03.11 — няма смяна с толкова часа' &&
+        /^смени числото/.test(tr[0].querySelector('.gr-w-todo').textContent) && tr[0].getAttribute('data-cat') === 'missing' && tr[0].getAttribute('data-block') === '1', tr.map(e => e.textContent).join(' | '));
       // При „Подай“ — същият прост текст, дословно като отказа на сървъра (grafik-api submitIssues, етап Б 24.11.2026).
-      const iss = x.w.grSubmitIssues().filter(t => /написано е число/.test(t));
-      ok('1: при „Подай“ — „Иван Иванов Иванов: 03.11 — написано е число 6, избери смяна (П, ЛД…)“ (като сървъра)', iss.length === 1 && iss[0] === 'Иван Иванов Иванов: 03.11 — написано е число 6, избери смяна (П, ЛД…)', JSON.stringify(iss));
+      const iss = x.w.grSubmitIssues().filter(t => /няма смяна с толкова часа/.test(t));
+      ok('1: при „Подай“ — „Иван Иванов Иванов: 6 ч. на 03.11 — няма смяна с толкова часа“ (като сървъра)', iss.length === 1 && iss[0] === 'Иван Иванов Иванов: 6 ч. на 03.11 — няма смяна с толкова часа', JSON.stringify(iss));
       ok('1: …и без стария текст „свободни ч. … сложи код“', !x.w.grSubmitIssues().some(t => /свободни ч\..*сложи код/.test(t)));
     }
     // 3 — ТРЗ: „📆 График“ отваря подаден обект, не обекта по подразбиране; няма подаден → съобщение.
@@ -2342,7 +2343,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('А3: заглавието брои 🚫 = редовете, които спират „Подай“', new RegExp('🚫 ' + blocks + ' спират „Подай“').test(d.querySelector('#gr-warnings summary').textContent) && blocks > 0, d.querySelector('#gr-warnings summary').textContent);
     ok('А3: 🚫 ⇔ grSubmitIssues — същият брой (за тези данни)', blocks === W.grSubmitIssues().length, blocks + ' / ' + W.grSubmitIssues().length);
     const hr = d.querySelector('#gr-warn-tbl tr.gr-warn-hours');
-    ok('А3: „05.11: написано е число 6 — избери смяна (П, ЛД…)“', !!hr && hr.querySelector('.gr-w-day').textContent === '05.11' && hr.querySelector('.gr-w-what').textContent === 'написано е число 6' && hr.querySelector('.gr-w-todo').textContent === 'избери смяна (П, ЛД…)');
+    ok('А3: „05.11: 6 ч. на 05.11 — няма смяна с толкова часа“ (10.12.2026)', !!hr && hr.querySelector('.gr-w-day').textContent === '05.11' && hr.querySelector('.gr-w-what').textContent === '6 ч. на 05.11 — няма смяна с толкова часа' && /^смени числото/.test(hr.querySelector('.gr-w-todo').textContent));
     const hcat = Array.from(d.querySelectorAll('#gr-warn-tbl tr')).map(tr => tr.getAttribute('data-cat'));
     ok('А3: всеки ред стои под заглавието на своята категория (непрекъснато)', hcat.every((c, i) => i < 2 || !c || c === hcat[i - 1] || d.querySelectorAll('#gr-warn-tbl tr')[i].classList.contains('gr-wcat')));
 
