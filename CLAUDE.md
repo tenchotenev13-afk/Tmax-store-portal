@@ -692,7 +692,7 @@ npm run brief   # -> docs/BRIEF.md: CLAUDE.md + PEOPLE + DECISIONS + PATTERNS + 
 ## Сигурност — текущо състояние
 
 - Anon ключът е публичен в клиента. RLS (01.11.2026): Advisor показва 19
-  таблици без RLS, плюс `users` (затворена с колонни grants, виж долу); общо
+  таблици без RLS (`users` е с RLS от 10.12.2026, виж долу); общо
   86 от 106 в `public` с включено RLS. Повечето политики следват permissive `anon_all_*`
   (`for all using (true) with check (true)`).
 - **„Кой какво получава“** (27.11.2026, сесия notify-tables-lock) —
@@ -704,8 +704,12 @@ npm run brief   # -> docs/BRIEF.md: CLAUDE.md + PEOPLE + DECISIONS + PATTERNS + 
   От 28.11.2026 (`notify-tables-lock-schema.sql`, миграция
   `20261128085642`) anon/authenticated нямат никакви права върху петте, RLS
   е включен, чете ги само `mirror_reader` (политика `mirror_reader_select`).
-- `users` е с **изключено RLS**. `anon` и `authenticated` имат САМО колонен
-  SELECT върху 11 безопасни колони (от `20260824190214_users_column_grants`) —
+- `users` е с **включено RLS** от 10.12.2026 (`users-rls-schema.sql`, миграция
+  `20261210093655`): политики САМО за четене — `users_select_portal` (anon,
+  authenticated) и `mirror_reader_select`; политика за писане няма. Етап 2
+  (имейлите / ролите да не се четат с публичния ключ) — не е решен.
+  `anon` и `authenticated` имат САМО колонен
+  SELECT върху безопасните колони (от `20260824190214_users_column_grants`) —
   без `password`, `password_hash`, `history_pin_hash`. От 30.09.2026
   (`20260930075914_users_revoke_anon_writes`) нямат INSERT/UPDATE/DELETE
   изобщо: всеки запис минава през едж функция със service_role (`admin-users`,

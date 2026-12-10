@@ -1,4 +1,5 @@
 Отворено: 10.12 · Кой чака: Тенчо · Сесия: grafik-view
+Затворено: 10.12 · Как: миграция 20261210093655 users_rls_read_only (users-rls-schema.sql); проверките — claude/log/2026-12-10-users-rls.md
 
 **`public.users` — Supabase advisor „Policy Exists RLS Disabled“ (ERROR).** Само проверка, нищо не е пипано. Чака „давай“ за етап 1.
 
