@@ -258,8 +258,27 @@
   /* ── Изравняване до нормата ───────────────────────────────────────────── */
   // Възможните ходове за един ден (делта в часове, нов код). Само Д-кодове,
   // само незаключени дни; реда на ходовете решава при равенство.
-  function moves(P, code, w) {
+  /* Празничната смяна на датата си (А1 24.12, А2 25.12, А3 31.12) — решение на Тенчо 10.12.2026 (официалният = точно
+     нормата, вкл. празниците): при нужда се заменя с по-къс Д-код от ВТР, който е за сезона на месеца и пада ИЗЦЯЛО в
+     рамката ѝ (начало ≥, край ≤). Декември 2026: А1 (08–16) → Д8 / Д5/1; А2 (09–17) → Д5/2; А3 (08–15) → Д5/1.
+     Само надолу; по часове отгоре надолу (най-малката промяна първа), при равенство — редът във ВТР. */
+  function dayCodeMoves(P, code, date) {
+    var k = P.codes[code], out = [];
+    if (!k || k.kind !== 'work' || !(k.hours > 0) || k.start === null || k.end === null) return out;
+    var sc = String(P.season || '').charAt(0);
+    Object.keys(P.codes).forEach(function (c) {
+      var z = P.codes[c];
+      if (c === code || c.charAt(0) !== 'Д' || z.kind !== 'work' || !(z.hours > 0) || z.hours >= k.hours) return;
+      if (z.start === null || z.end === null || z.start < k.start || z.end > k.end) return;
+      if (z.seasons && z.seasons.indexOf(sc) < 0) return;
+      out.push([z.hours - k.hours, c]);
+    });
+    return out.sort(function (a, b) { return b[0] - a[0]; });
+  }
+  E.dayCodeMoves = dayCodeMoves;
+  function moves(P, code, w, date) {
     var h = P.codes[code] ? P.codes[code].hours : null, out = [];
+    if (code && date && P.dayCodes && P.dayCodes[date] === code) return dayCodeMoves(P, code, date);
     if (!code || code.charAt(0) !== 'Д') return out;
     if (w === 7) {
       if (h === 8 && P.sunFull && code !== P.sunFull) out.push([+1, P.sunFull]);     // Д6/2, Д6/3 → Д6/1
@@ -288,15 +307,16 @@
   // Точна комбинация с най-малко сменени дни; при равенство — най-ранните дати.
   // Делтите са в половин часове (цели числа). Връща [[ден, нов код], …] или null.
   // upTo (т.3 В2, 09.12.2026): обхват need … upTo — първата постижима сума, като се тръгне от need към upTo.
-  // Без upTo — точно need (както досега; еталонът v70).
-  E.balance = function (P, codes, dws, locked, need, upTo) {
+  // Без upTo — точно need (както досега; еталонът v70). От 11.12.2026 computeRow вика без upTo (точно нормата).
+  // dates (по избор, 11.12.2026): датите на дните — за празничните смени (dayCodeMoves).
+  E.balance = function (P, codes, dws, locked, need, upTo, dates) {
     var unit = Math.round(need * 2);
     if (Math.abs(need * 2 - unit) > 1e-9) return null;
     var uEnd = typeof upTo === 'number' ? Math.round(upTo * 2) : unit, uStep = uEnd >= unit ? 1 : -1;
     if (unit === 0) return [];
     var n = codes.length, opts = [];
     for (var i = 0; i < n; i++) {
-      opts.push(locked && locked[i + 1] ? [] : moves(P, codes[i], dws[i]).map(function (o) { return [Math.round(o[0] * 2), o[1]]; }));
+      opts.push(locked && locked[i + 1] ? [] : moves(P, codes[i], dws[i], dates && dates[i]).map(function (o) { return [Math.round(o[0] * 2), o[1]]; }));
     }
     var INF = 1e9, OFF = 0, maxAbs = 0;
     opts.forEach(function (o) { var m = 0; o.forEach(function (x) { m = Math.max(m, Math.abs(x[0])); }); maxAbs += m; });
@@ -349,6 +369,34 @@
     if (!staff || !staff.maternity_from) return out;
     for (var i = 0; i < M.days; i++) if (E.inMaternity(staff, M.dates[i])) out[i + 1] = E.MATERNITY;
     return out;
+  };
+
+  /* ── Часовете на официалния — ЕДНА функция (решение на Тенчо 10.12.2026) ─────────────
+     Сборът за месеца = нормата, ВКЛ. часовете на празник; празничните — само пояснение (за ТРЗ, за плащане).
+     codes — кодовете по дни (О / Б / Н — отсъствие; „Майч“ и непознат код — нищо). Ползват я computeRow,
+     присъствената (E.presence), „График за явяване“ / Excel за ТРЗ и отчетът по хора — едно и също число.
+       hours    — всички часове (вкл. на празник);  holHours / holDays — от тях на празник;
+       days     — дни с работен код;  o / b / n — дни отсъствие (всички);
+       absReg   — дни О / Б / Н в ОБИКНОВЕН делник (не събота / неделя / празник — правилото за нормата, 09.12.2026);
+       total    — „общо ч. вкл. О/Б/Н“ = hours + договор × absReg. */
+  E.isRegularDay = function (M, i) { return M.dow[i] <= 5 && !M.holiday[i]; };
+  E.officialTotals = function (P, M, codes, hpd) {
+    var t = { days: 0, hours: 0, holHours: 0, holDays: 0, o: 0, b: 0, n: 0, absReg: 0, total: 0 };
+    hpd = +hpd || 8;
+    for (var i = 0; i < M.days; i++) {
+      var c = (codes && codes[i]) || '', k = c ? P.codes[c] : null;
+      if (!k) continue;
+      if (k.kind === 'absence') {
+        if (c === 'О') t.o++; else if (c === 'Б') t.b++; else if (c === 'Н') t.n++;
+        if ((c === 'О' || c === 'Б' || c === 'Н') && E.isRegularDay(M, i)) t.absReg++;
+        continue;
+      }
+      var h = E.codeHours(P, c);
+      t.days++; t.hours += h;
+      if (M.holiday[i] && h > 0) { t.holHours += h; t.holDays++; }
+    }
+    t.total = t.hours + hpd * t.absReg;
+    return t;
   };
 
   /* ── Един служител за месеца ─────────────────────────────────────────── */
@@ -410,31 +458,22 @@
     }
     // Законовата цел — обикновените работни дни (без празниците); отсъствието на празник не я намалява.
     var target = any ? wd * hpd - hpd * absIn : 0;
-    // Т.3 В2 (решение на Тенчо 09.12.2026, временно до ТРЗ): законовата норма се покрива от ВСИЧКИ официални
-    // часове, вкл. на празник; обикновените дни — не над нормата. Тоест на нормата е, когато
-    // норма − празнични ч. ≤ обикновени ≤ норма. Часовете на празник се водят отделно („+N пр.“) за плащане;
-    // изравняването ги не пипа (празничните дни са заключени за balance). Изравняването цели пак нормата за
-    // обикновените дни (кодовете на всички, които я стигат, са както при В) и слиза към „норма − празнични“
-    // само ако нормата не се стига — първата постижима сума отгоре надолу. Месец без празници → лентата е точно
-    // нормата (еталонът v70 не мърда).
-    var holLock = {}, k0;
-    for (k0 in locked) if (Object.prototype.hasOwnProperty.call(locked, k0)) holLock[k0] = locked[k0];
-    for (i = 0; i < M.days; i++) if (M.holiday[i]) holLock[i + 1] = codes[i] || '·';
-    var holHours = 0, holDays = 0;
-    for (i = 0; i < M.days; i++) if (M.holiday[i] && codes[i] && E.codeHours(P, codes[i]) > 0) { holHours += E.codeHours(P, codes[i]); holDays++; }
-    var lowT = target - holHours;
-    var regH = function () { var t = 0; for (var j = 0; j < M.days; j++) if (!M.holiday[j]) t += E.codeHours(P, codes[j]); return t; };
-    var out2 = function (h) { return h > target + 1e-9 ? h - target : h < lowT - 1e-9 ? h - lowT : 0; };
-    var off = regH();
+    // Решение на Тенчо 10.12.2026 (заменя В2 от 09.12): официалният = ТОЧНО законовата норма, ВКЛ. часовете на
+    // празник (декември 2026: 20 × 8 = 160 общо, не 160 + празничните). Изравняването сваля / качва във ВСИЧКИ
+    // дни — и на празник: обикновените кодове (26.12 / 28.12) — с обикновените ходове; А1 / А2 / А3 на датата си —
+    // по-къса смяна в рамката им (dayCodeMoves). Празничните часове се смятат СЛЕД изравняването (пояснение за ТРЗ).
+    var offH = function () { return E.officialTotals(P, M, codes, hpd).hours; };
+    var off = offH();
     var before = codes.slice(), changed = [], reachable = true;
     if (Math.abs(off - target) > 1e-9 && hpd >= 8) {
-      var sol = E.balance(P, codes, M.dow, holLock, target - off, lowT - off);
+      var sol = E.balance(P, codes, M.dow, locked, target - off, undefined, M.dates);
       if (sol) {
         sol.forEach(function (x) { changed.push({ day: x[0], from: codes[x[0] - 1], to: x[1] }); codes[x[0] - 1] = x[1]; });
-        off = regH();
+        off = offH();
       } else reachable = false;
-    } else if (out2(off) !== 0) reachable = false;                   // договор под 8 ч. — само проверка
-    var diff = Math.round(out2(off) * 2) / 2;                      // над: обикновените − нормата; под: всички − нормата
+    } else if (Math.abs(off - target) > 1e-9) reachable = false;     // договор под 8 ч. — само проверка
+    var tot = E.officialTotals(P, M, codes, hpd), holHours = tot.holHours, holDays = tot.holDays;
+    var diff = Math.round((off - target) * 2) / 2;                  // всички часове (вкл. на празник) − нормата
     // Вътрешната цел (работният график): всички делници × договора; прагът за „Вътр.“ — без дните Б / НО.
     var internalNorm = wdAll * hpd - hpd * unpaidIn;
     // Вътрешно — работният график, сякаш празниците са обикновени дни: на празник кодът по договора (не А1 / А2 / А3),
@@ -467,8 +506,8 @@
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
       codes: codes, before: before, changed: changed, internal: internal,
-      official: off,                                                 // т.3 В: само обикновените дни (сравнява се с target)
-      officialAll: off + holHours, holidayHours: holHours, holidayDays: holDays,
+      official: off,                                                 // 10.12.2026: всички часове, вкл. на празник (= target)
+      officialAll: off, holidayHours: holHours, holidayDays: holDays, // празничните — част от official (пояснение)
       target: target, diff: diff, reachable: diff === 0 ? true : reachable,
       intDiff: intDiff, intTarget: intTarget, intHours: intHours, normInternal: wdAll * hpd, intFill: intFill,                   // т.3 В: вътрешна цел (декември 2026: 23 × 8 = 184)
       message: diff === 0 ? 'OK' : diff < 0 ? 'не стигат ' + (-diff) + ' ч.' : 'над нормата с ' + diff + ' ч.',
@@ -494,12 +533,12 @@
     var code = E.translate(P, letter, w, hpd, date);
     if (!code) return null;
     var h = E.codeHours(P, code), lo = h, hi = h;
-    if (hpd >= 8) moves(P, code, w).forEach(function (m) { lo = Math.min(lo, h + m[0]); hi = Math.max(hi, h + m[0]); });
+    if (hpd >= 8) moves(P, code, w, date).forEach(function (m) { lo = Math.min(lo, h + m[0]); hi = Math.max(hi, h + m[0]); });
     return [lo, hi];
   };
   E.normHint = function (P, M, staff, letters, locked, mate, mode) {
     var ik = mode === 'internal' ? 'intDiff' : 'diff';               // т.3 В: в работния изглед — вътрешната цел
-    // т.3 (09.12.2026): вътрешната цел е МИНИМУМ — на или над нея е наред; законовата — точно (лентата В2 е в diff)
+    // т.3 (09.12.2026): вътрешната цел е МИНИМУМ — на или над нея е наред; законовата — точно (всички часове, вкл. на празник, 10.12.2026)
     var okD = function (r) { return ik === 'intDiff' ? r.intDiff >= 0 : r.diff === 0; };
     locked = locked || {};
     if (E.pairPart(staff) === 2) return null;                       // т.5: вторият следва първия — 💡 е там
@@ -567,8 +606,8 @@
     var inner = mode === 'internal';                                // т.3 В: вътрешната цел, без изравняване
     var dif = inner ? r.intDiff : r.diff, tg = inner ? r.intTarget : r.target;
     if (dif === 0 || (inner && dif > 0)) return null;               // вътрешната цел е минимум (09.12.2026)
-    // законово (В2): над нормата — обикновените дни; под нея — всички, вкл. на празник; вътрешно — всички
-    var normDays = Math.round(tg / hpd), days = inner || dif < 0 ? r.manDays : r.manDays - r.holidayDays, dir = null, need = 0;
+    // законово (10.12.2026) и вътрешно — всички дни, вкл. на празник
+    var normDays = Math.round(tg / hpd), days = r.manDays, dir = null, need = 0;
     if ((inner || !r.reachable) && dif > 0 && days > normDays) { dir = 'remove'; need = days - normDays; }
     else if ((inner || !r.reachable) && dif < 0 && days < normDays) { dir = 'add'; need = normDays - days; }
     var used = E.WORK_LETTERS.concat(Object.keys(P.extraWork || {}).sort()).filter(function (Y) { return base.indexOf(Y) >= 0; });
@@ -852,8 +891,9 @@
      Ден с промяна: работна буква → код по сезона, неделята и договора → часовете на кода
      (без изравняване — както бланката); неявяване → буквата (Майч → „М“); почивка → празно.
      Ден без промяна: празно → празно; О / Б / Н → буквата; иначе часовете на кода.
-     Колоните: AI дни (с часове), AJ часове, О, М, Б, Д, А, С, Н, AR = AJ + договор × (О + Б + Н).
-     ПРОВЕРКА L/M/N: реално − норма (норма на човека − договор × (О + Б + Н)), макс. дни в 7,
+     Колоните: AI дни (с часове), AJ часове, О, М, Б, Д, А, С, Н, AR = AJ + договор × (О + Б + Н
+     само в обикновен делник — не в събота / неделя / празник; E.officialTotals, 11.12.2026).
+     ПРОВЕРКА L/M/N: реално (AR, вкл. часовете на празник) − законовата норма, макс. дни в 7,
      и правилата по ВТР чл. 19 върху реалните дни. */
   E.PRESENCE_ABSENCE = { 'О': 'О', 'Б': 'Б', 'Н': 'Н', 'Д': 'Д', 'А': 'А', 'С': 'С', 'Майч': 'М', 'почивка': '' };
   E.PRESENCE_LETTERS = ['О', 'М', 'Б', 'Д', 'А', 'С', 'Н'];
@@ -890,24 +930,24 @@
         var di = dayInfo(P, typeof v === 'number' ? code : '', '');
         days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true });
       }
-      var num = cells.filter(function (c) { return typeof c.v === 'number'; });
+      // Часовете — от E.officialTotals (същата функция като графика, „График за явяване“ и Excel за ТРЗ, 10.12.2026):
+      // клетка с часове → кодът ѝ; О / Б / Н → буквата; иначе (М, Д, А, С, „X?“, почивка) — нищо.
+      var ot = E.officialTotals(P, M, cells.map(function (c) {
+        return typeof c.v === 'number' ? c.code : c.v === 'О' || c.v === 'Б' || c.v === 'Н' ? c.v : '';
+      }), hpd);
       var r = { staff_id: sr.staff_id, name: sr.full_name || sr.short_name || '', title: sr.contract_title || '', hpd: hpd, cells: cells,
-        days: num.length, hours: num.reduce(function (s, c) { return s + c.v; }, 0), changes: cells.filter(function (c) { return c.change; }).length, issues: issues };
+        days: ot.days, hours: ot.hours, changes: cells.filter(function (c) { return c.change; }).length, issues: issues };
       E.PRESENCE_LETTERS.forEach(function (l) { r[l] = cells.filter(function (c) { return c.v === l; }).length; });
-      r.total = r.hours + hpd * (r['О'] + r['Б'] + r['Н']);
+      // „общо ч. вкл. О/Б/Н“ — О / Б / Н с часове само в обикновен делник (не събота / неделя / празник, 10.12.2026).
+      r.total = ot.total; r.absReg = ot.absReg;
       var norm = typeof sr.norm === 'number' ? sr.norm : M.workDays * hpd;
-      // Т.3 В: работа на празник — отделно (над нормата); отсъствие на празник не намалява законовата норма.
       // Отсъствие намалява нормата само в работен ден (09.12.2026): законовата — в обикновен делник (absReg),
       // вътрешната — в делник, вкл. делничен празник (absWd); в събота / неделя — нищо.
-      var hh = 0, hd = 0, absReg = 0, absWd = 0;
-      cells.forEach(function (c, j) {
-        if (M.holiday[j] && typeof c.v === 'number' && c.v > 0) { hh += c.v; hd++; }
-        if ((c.v === 'О' || c.v === 'Б' || c.v === 'Н') && M.dow[j] <= 5) { absWd++; if (!M.holiday[j]) absReg++; }
-      });
-      r.holHours = hh; r.holDays = hd;
-      // В2 (09.12.2026): нормата се покрива от всички часове, вкл. на празник; обикновените — не над нея.
-      var normR = norm - hpd * absReg, regR = r.hours - hh;
-      r.realDiff = upTo ? null : r.days ? Math.round((regR > normR ? regR - normR : r.hours < normR ? r.hours - normR : 0) * 2) / 2 : 0;
+      var absWd = 0;
+      cells.forEach(function (c, j) { if ((c.v === 'О' || c.v === 'Б' || c.v === 'Н') && M.dow[j] <= 5) absWd++; });
+      r.holHours = ot.holHours; r.holDays = ot.holDays;              // пояснение — част от hours (за ТРЗ, за плащане)
+      // 10.12.2026 (заменя В2): всички часове, вкл. на празник, + О / Б / Н в обикновен делник срещу нормата.
+      r.realDiff = upTo ? null : r.days ? Math.round((r.total - norm) * 2) / 2 : 0;
       // Вътрешно (сигналите в „Днес“ / „Промени“): всички часове срещу вътрешната цел; стара снимка без нея — законовата.
       var normI = typeof sr.norm_internal === 'number' ? sr.norm_internal : null;
       r.intDiff = upTo ? null : !r.days ? 0 : normI === null ? r.realDiff : Math.round((r.hours - (normI - hpd * absWd)) * 2) / 2;

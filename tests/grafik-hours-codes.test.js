@@ -4,7 +4,7 @@
    неделя: Д6/2) · 9 → Д6/1 само в неделя · 10 → Д4/З · 10,5 → Д5/З (само Зима 1) · 11 → Д4/Л (само лято).
    Без код за деня → „N ч. на дд.мм — няма смяна с толкова часа“, спира „Подай“ (както grafik-api).
    Еталон: Враца, 12.2026 (tests/fixtures/grafik-vratsa-2026-12.json — ВТР ТЦД 3, З1, обезличено).
-   Т. 8 от задачата: човек на 4 ч. с „4“ и „8“ — работни 92 / цел 92; официални 80 / 80, кодове Д5/1 и Д1/З,
+   Т. 8 от задачата: човек на 4 ч. с „4“ и „8“ — официални 80 / 80 (от 10.12.2026 вкл. 12 ч. на празник), кодове Д5/1 и Д1/З,
    „Подай“ минава; „9“ в делник → грешка.
    node tests/grafik-hours-codes.test.js . */
 'use strict';
@@ -19,9 +19,10 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   const w = h.w, E = w.GrafikEngine;
   const P = E.prepare(F.setup), M = E.monthInfo('2026-12', F.setup.extra_days);
 
-  // v3 — построеният ред от т. 8: договор 4 ч.; делниците „4“, два от тях „8“ (14 и 15.12), 1 и 2.12 — почивка;
-  // празниците в делник (24, 25, 28.12) — „4“. Работни: 16×4 + 2×8 + 3×4 = 92; официални (без празниците): 80.
-  const L3 = []; for (let i = 0; i < M.days; i++) L3.push(M.dow[i] > 5 || i < 2 ? '' : (i === 13 || i === 14) ? '8' : '4');
+  // v3 — построеният ред от т. 8: договор 4 ч.; делниците „4“, два от тях „8“ (14 и 15.12), 1, 2 и 29–31.12 — почивка;
+  // празниците в делник (24, 25, 28.12) — „4“. 13×4 + 2×8 + 3×4 = 80 = нормата 20 × 4 — ВКЛ. празничните 12 ч. (10.12.2026);
+  // работният (вътрешен) — същите 80 срещу цел 23 × 4 = 92 → −12 (само предупреждение).
+  const L3 = []; for (let i = 0; i < M.days; i++) L3.push(M.dow[i] > 5 || i < 2 || i >= 28 ? '' : (i === 13 || i === 14) ? '8' : '4');
   // v4 — договор 8 ч.: делниците без празници „8“, на 2.12 — „10“ (Д4/З); изравняването го сваля до Д1/З.
   const L4 = []; for (let i = 0; i < M.days; i++) L4.push(M.dow[i] > 5 || M.holiday[i] ? '' : '8'); L4[1] = '10';
 
@@ -39,16 +40,16 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   ok('без настройката (стар setup) — нито едно число няма код (както до 10.12)', E.prepare(Object.assign({}, F.setup, { hours_codes: undefined })).hoursCodes.length === 0);
   ok('ред с грешни часове за кода (8 → Д5/1) — вън', E.prepare(Object.assign({}, F.setup, { hours_codes: [{ hours: 8, code: 'Д5/1' }] })).hoursCodes.length === 0);
 
-  section('1. Т. 8: човек на 4 ч. с „4“ и „8“ — работни 92 / 92, официални 80 / 80, Д5/1 и Д1/З');
+  section('1. Т. 8: човек на 4 ч. с „4“ и „8“ — официални 80 / 80 (вкл. 12 пр.), работни 80 / 92, Д5/1 и Д1/З');
   const r3 = E.computeRow(P, M, { hours_per_day: 4 }, L3, {});
-  ok('работни (вътрешни): 92 срещу цел 92 (23 делника × 4)', r3.intHours === 92 && r3.intTarget === 92 && r3.intDiff === 0, r3.intHours + ' / ' + r3.intTarget);
-  ok('официални: 80 срещу норма 80 (20 × 4); +12 ч. на празник отделно; diff 0', r3.official === 80 && r3.target === 80 && r3.diff === 0 && r3.holidayHours === 12, r3.official + ' / ' + r3.target + ' / ' + r3.holidayHours);
+  ok('работни (вътрешни): 80 срещу цел 92 (23 делника × 4) → −12', r3.intHours === 80 && r3.intTarget === 92 && r3.intDiff === -12, r3.intHours + ' / ' + r3.intTarget);
+  ok('официални (10.12): 80 срещу норма 80 (20 × 4), от тях 12 ч. на празник; diff 0', r3.official === 80 && r3.target === 80 && r3.diff === 0 && r3.holidayHours === 12, r3.official + ' / ' + r3.target + ' / ' + r3.holidayHours);
   ok('кодовете: „4“ → Д5/1, „8“ (14 и 15.12) → Д1/З, празниците с „4“ → Д5/1', r3.codes[2] === 'Д5/1' && r3.codes[13] === 'Д1/З' && r3.codes[14] === 'Д1/З' && r3.codes[23] === 'Д5/1' && r3.codes.filter(c => c === 'Д1/З').length === 2, r3.codes.join(','));
   ok('без предупреждения и без бележка „hours“', r3.warnings.length === 0 && r3.notes.length === 0, JSON.stringify(r3.warnings));
   const L3b = L3.slice(); L3b[2] = '9';
   const r3b = E.computeRow(P, M, { hours_per_day: 4 }, L3b, {});
   ok('„9“ в делник (03.12) → грешка „9 ч. на 03.12 — няма смяна с толкова часа“, без код', r3b.codes[2] === '' && r3b.warnings.length === 1 && r3b.warnings[0].type === 'hours_nocode' && r3b.warnings[0].text === '9 ч. на 03.12 — няма смяна с толкова часа', JSON.stringify(r3b.warnings));
-  ok('…работните часове пак броят числото (92 − 4 + 9 = 97)', r3b.intHours === 97, r3b.intHours);
+  ok('…работните часове пак броят числото (80 − 4 + 9 = 85)', r3b.intHours === 85, r3b.intHours);
   const r3c = E.computeRow(P, M, { hours_per_day: 4 }, L3b, { '3': 'Д5/1' });
   ok('🔒 заключен код на същия ден → няма грешка, кодът е заключеният', r3c.codes[2] === 'Д5/1' && r3c.warnings.length === 0, JSON.stringify(r3c.warnings));
 
@@ -91,7 +92,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   ok('„Подай“: нищо не спира (grSubmitIssues = [])', w.grSubmitIssues().length === 0, JSON.stringify(w.grSubmitIssues()));
   ok('⚠: нито едно 🚫', !w.grWarnItems().some(x => x.block), JSON.stringify(w.grWarnItems()));
   await guard('grRecalc 9', () => load([{ id: 'v3', hpd: 4, L: L3b }]));
-  ok('„9“ в делник → „Подай“ спира: „Служител 3: 9 ч. на 03.12 — няма смяна с толкова часа“', JSON.stringify(w.grSubmitIssues()) === JSON.stringify(['Служител 3: 9 ч. на 03.12 — няма смяна с толкова часа']), JSON.stringify(w.grSubmitIssues()));
+  ok('„9“ в делник → „Подай“ спира: „9 ч. на 03.12 — няма смяна …“ и (10.12) нормата — 76 вместо 80 (денят без код е 0 ч.)', JSON.stringify(w.grSubmitIssues()) === JSON.stringify(['Служител 3: 76 ч. (вкл. 12 ч. на празник) вместо 80 ч.', 'Служител 3: 9 ч. на 03.12 — няма смяна с толкова часа']), JSON.stringify(w.grSubmitIssues()));
   const wi = w.grWarnItems().filter(x => x.t === 'hours');
   ok('⚠: един ред „Липсват данни“, 🚫, ден 03.12', wi.length === 1 && wi[0].block && wi[0].cat === 'missing' && wi[0].day === '03.12' && /^смени числото/.test(wi[0].todo), JSON.stringify(wi));
   await guard('grRecalc v3', () => load([{ id: 'v3', hpd: 4, L: L3 }]));
@@ -118,7 +119,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   let em = null;
   await guard('grExportModel', () => { em = w.grExportModel(); });
   const er = em && em.rows && em.rows[0];
-  ok('Excel (чернова): кодовете на реда, без червена клетка, 21 човекодни, 92 ч. (вкл. празниците)', !!er && er.codes[13] === 'Д1/З' && Object.keys(er.cell).length === 0 && er.days === 21 && er.hours === 92 && !er.off, er && JSON.stringify({ c: er.cell, d: er.days, h: er.hours, off: er.off }));
+  ok('Excel (чернова): кодовете на реда, без червена клетка, 18 човекодни, 80 ч. (вкл. 12 на празник)', !!er && er.codes[13] === 'Д1/З' && Object.keys(er.cell).length === 0 && er.days === 18 && er.hours === 80 && er.holHours === 12 && !er.off, er && JSON.stringify({ c: er.cell, d: er.days, h: er.hours, off: er.off }));
   await guard('grRecalc 9 excel', () => load([{ id: 'v3', hpd: 4, L: L3b }]));
   await guard('grExportModel 9', () => { em = w.grExportModel(); });
   const e9 = em && em.rows && em.rows[0];
@@ -162,7 +163,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   section('7. Без настройката — числото спира „Подай“ (както до 10.12)');
   await guard('grRecalc no table', () => load([{ id: 'v3', hpd: 4, L: L3 }], Object.assign({}, F.setup, { hours_codes: [] })));
   const iss = w.grSubmitIssues().filter(t => /няма смяна с толкова часа/.test(t));
-  ok('всяко число → „N ч. на дд.мм — няма смяна с толкова часа“ (21 дни; плюс „0 ч. вместо 80 ч.“ — официалният ред е празен)', iss.length === 21 && iss[0] === 'Служител 3: 4 ч. на 03.12 — няма смяна с толкова часа', iss.length + ' ' + iss[0]);
+  ok('всяко число → „N ч. на дд.мм — няма смяна с толкова часа“ (18 дни; плюс „0 ч. вместо 80 ч.“ — официалният ред е празен)', iss.length === 18 && iss[0] === 'Служител 3: 4 ч. на 03.12 — няма смяна с толкова часа', iss.length + ' ' + iss[0]);
 
   report();
 })();

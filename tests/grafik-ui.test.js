@@ -861,7 +861,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     // Подаден месец със служител извън нормата → НЕ се прави (нито файл, нито печат), казва кой.
     S.months['Кърджали|2026-11-01'].status = 'submitted';
     S.months['Кърджали|2026-11-01'].snapshot = { header: { company_name: 'Д', company_eik: '1', company_addr: 'А', store_blank_name: 'О', approver: 'У', compiled_by: 'Управител Кърджали', season: 'З1' },
-      rows: [{ staff_id: 'st-2', full_name: "Мария Д'Анджело", contract_title: '', hours_per_day: 8, codes: new Array(30).fill(''), official: 160, target: 168, diff: -8, notes: [] }] };
+      rows: [{ staff_id: 'st-2', full_name: "Мария Д'Анджело", contract_title: '', hours_per_day: 8, codes: new Array(30).fill('').map((c, i) => (i < 20 ? 'Д1/З' : '')), official: 160, target: 168, diff: -8, notes: [] }] };   // 10.12.2026: часовете — от кодовете (20 × 8)
     realClick(x.w, btn(x.doc.getElementById('mod-print'), 'Назад')); await load(x);
     const got2 = []; setupX(x, got2);
     realClick(x.w, btn(mod(x), 'Excel за ТРЗ')); await wait(200); await ticks(6);
@@ -881,6 +881,13 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       /Петя Петрова: няма ред в графика за месеца \(0 ч\. вместо 84 ч\.\)\./.test(x.doc.getElementById('gr-export-issues').textContent), x.doc.getElementById('gr-export-issues').textContent);
     realClick(x.w, btn(x.doc.getElementById('gr-export-modal'), 'Затвори'));
     S.months['Кърджали|2026-11-01'].snapshot.rows.pop();
+    // 11.12.2026: снимка с diff 0, но кодовете дават 160 при цел 168 → извън нормата по часовете от кодовете (не по записания diff).
+    await load(x); setupX(x, got2);
+    realClick(x.w, btn(mod(x), 'Excel за ТРЗ')); await wait(200); await ticks(6);
+    ok('подаден, diff 0, но кодовете 160 ≠ 168 → без файл: „Мария Д\'Анджело: 160 ч. вместо 168 ч. — извън нормата.“', got2.length === 0 &&
+      /Мария Д'Анджело: 160 ч\. вместо 168 ч\. — извън нормата\./.test(x.doc.getElementById('gr-export-issues').textContent), x.doc.getElementById('gr-export-issues').textContent);
+    realClick(x.w, btn(x.doc.getElementById('gr-export-modal'), 'Затвори'));
+    S.months['Кърджали|2026-11-01'].snapshot.rows[0].codes[2] = 'Д1/З';   // 11.12.2026: „чист“ = 21 × 8 = 168 по кодовете (извън нормата се гледа и по часовете)
     await load(x); setupX(x, got2);
     realClick(x.w, btn(mod(x), 'Excel за ТРЗ')); await wait(400); await ticks(8);
     ok('подаден и чист → файл без „_ЧЕРНОВА“', got2.length === 1 && got2[0].name === 'График_Кърджали_2026-11.xlsx', got2[0] && got2[0].name);
@@ -1215,7 +1222,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const v = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' && 'result' in c ? c.result : c; };
       const f = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' ? c.formula : null; };
       ok('т.5: колона AO след „неплатен (Н) дни“ — „общо часове вкл. О/Б/Н (по договора)“', v('AM5') === 'неплатен (Н) дни' && v('AN5') === 'общо часове вкл. О/Б/Н (по договора)', v('AN5'));
-      ok('т.5: формулата — човекочасове + договор × (О + Б + Н): Иван × 8, Петя (4 ч.) × 4', f('AN12') === 'AI12+8*(AK12+AL12+AM12)' && f('AN14') === 'AI14+4*(AK14+AL14+AM14)', f('AN12') + ' | ' + f('AN14'));
+      ok('т.5 (10.12): формулата — човекочасове + договор × дните О / Б / Н в обикновен делник: Иван × 8 × 3 (ср О, чт Б, пт НО), Петя (4 ч.) × 0', f('AN12') === 'AI12+8*3' && f('AN14') === 'AI14+4*0', f('AN12') + ' | ' + f('AN14'));
       const r0 = x.w.grExportModel().rows;
       ok('т.5: резултатът до формулата = общото от модела (Иван: часове + 8 × (О + Б + Н от НО) = + 24)', v('AN12') === r0[0].total && r0[0].total === r0[0].hours + 24, v('AN12') + ' / ' + r0[0].total);
       ok('т.5: ред „ВСИЧКО за обекта“ — и в AO: SUM', v('A15') === 'ВСИЧКО за обекта:' && f('AN15') === 'SUM(AN12:AN14)' && v('AN15') === r0.reduce((s, r) => s + r.total, 0), f('AN15'));
@@ -1379,8 +1386,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const f = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' ? c.formula : null; };
       // 30 дни: D..AG; AH дни, AI часове, AJ..AP О М Б Д А С Н, AQ общо.
       ok('Excel: заглавия — дни, часове, О…Н, общо', v('AH7') === 'дни' && v('AI7') === 'часове' && v('AJ11') === 'О' && v('AP11') === 'Н' && v('AQ5') === 'общо часове вкл. О/Б/Н (по договора)');
-      ok('Excel: формулите — COUNT / SUM / COUNTIF, AR = часове + договор × (О + Б + Н)', f('AH12') === 'COUNT(D12:AG12)' && f('AI12') === 'SUM(D12:AG12)' && f('AJ12') === 'COUNTIF(D12:AG12,"О")' &&
-        f('AQ12') === 'AI12+8*(AJ12+AL12+AP12)' && f('AQ13') === 'AI13+4*(AJ13+AL13+AP13)', f('AQ12'));
+      ok('Excel (10.12): формулите — COUNT / SUM / COUNTIF, AQ = часове + договор × дните О / Б / Н в обикновен делник (числото)', f('AH12') === 'COUNT(D12:AG12)' && f('AI12') === 'SUM(D12:AG12)' && f('AJ12') === 'COUNTIF(D12:AG12,"О")' &&
+        /^AI12\+8\*\d+$/.test(f('AQ12')) && /^AI13\+4\*\d+$/.test(f('AQ13')) && v('AQ12') === v('AI12') + 8 * +f('AQ12').split('*')[1], f('AQ12') + ' | ' + f('AQ13'));
       ok('Excel: стойностите — Иван 20 дни, 162.5 ч.; 3.11 = „Б“, 10.11 = 10.5 (число)', v('AH12') === 20 && v('AI12') === 162.5 && ws.getCell('F12').value === 'Б' && ws.getCell('M12').value === 10.5);
       const c3 = ws.getCell('F12');
       ok('Excel: денят с промяна — оранжев, с бележка „промяна: П → Б (болничен)“', c3.fill && c3.fill.fgColor.argb === 'FFF8CBAD' && /промяна: П → Б \(болничен\)/.test(JSON.stringify(c3.note)));
@@ -1834,38 +1841,38 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     W.grOfficial = true; W.grRender();
     ok('реалните редове — официално на нормата → без 💡', !hintOf('st-1') && !hintOf('st-2'), hintOf('st-1') + ' | ' + hintOf('st-2'));
     W.grOfficial = false; W.grRender();
-    /* Т.3, вариант В (09.12.2026, временно до ТРЗ): работният изглед — вътрешната цел (23 делника × 8 = 184),
-       „👁 Официален график“ — законовата (20 обикновени дни = 160); смените на 24, 25, 28.12 — „работа на празник“, отделно. */
+    /* Работният изглед — вътрешната цел (23 делника × 8 = 184). „👁 Официален график“ — от 10.12.2026 точно законовата норма
+       (20 × 8 = 160), ВКЛ. смените на 24, 25, 28.12; празничните — пояснение „(вкл. N пр.)“. Без day_codes П е 8 ч. и не слиза → +24. */
     const allP = W.grCalc.month.dow.map(w => (w <= 5 ? 'П' : ''));
     set('st-1', allP.slice());
     ok('В: само П всеки делник (и празниците) — работен изглед 0, без 💡', diffCell('st-1').firstChild.textContent.trim() === '0' && !hintOf('st-1'), diffCell('st-1').textContent);
     ok('В: …подсказката на числото — по график 184 срещу цел 184 (всички делници)', (diffCell('st-1').getAttribute('title')).indexOf("по график 184 ч.") >= 0 && (diffCell('st-1').getAttribute('title')).indexOf("цел 184 ч.") >= 0, diffCell('st-1').getAttribute('title'));
     const snP = W.grSnapshot().rows.filter(r => r.staff_id === 'st-1')[0];
-    ok('В: снимката при „Подай“ — official 160 (обикновените дни), target 160, diff 0, holiday_hours 24 (3 дни), norm_internal 184',
-      snP.official === 160 && snP.target === 160 && snP.diff === 0 && snP.holiday_hours === 24 && snP.holiday_days === 3 && snP.norm_internal === 184, JSON.stringify(snP).slice(0, 200));
+    ok('10.12: снимката при „Подай“ — official 184 (всички, вкл. празника), target 160, diff +24, holiday_hours 24 (3 дни), norm_internal 184',
+      snP.official === 184 && snP.target === 160 && snP.diff === 24 && snP.holiday_hours === 24 && snP.holiday_days === 3 && snP.norm_internal === 184, JSON.stringify(snP).slice(0, 200));
     const exP = W.grExportModel(), exR = exP && (exP.rows || []).filter(r => { const st = W.grCalc.rows.filter(x => x.staff.id === 'st-1')[0].staff; return r.name === (st.full_name || st.short_name); })[0];
-    ok('В: файлът за ТРЗ — часовете на човека са всички 184 (вкл. 24 на празник), не 160', !!exR && exR.hours === 184 && exR.total === 184 && !exR.off, exP && JSON.stringify((exP.rows || []).map(r => [r.hours, r.total, r.off])));
+    ok('10.12: файлът за ТРЗ — 184 (вкл. 24 на празник) срещу 160 → „184 ч. (вкл. 24 ч. на празник) вместо 160 ч. — извън нормата“', !!exR && exR.hours === 184 && exR.holHours === 24 && exR.total === 184 && exR.off === '184 ч. (вкл. 24 ч. на празник) вместо 160 ч. — извън нормата', exP && JSON.stringify((exP.rows || []).map(r => [r.hours, r.total, r.off])));
     set('st-1', with1(allP, 5, 'П'));
     ok('В: + събота 5.12 → работен изглед: 192 срещу цел 184 — минимумът е покрит: зелено „+8“, без 💡',
       !hintOf('st-1') && diffCell('st-1').firstChild.textContent.trim() === '+8' && /16a34a/.test(diffCell('st-1').getAttribute('style')), diffCell('st-1').textContent);
     const wn = Array.from(d.querySelectorAll('#gr-warnings tr.gr-warn-norm')).filter(tr => wName(tr) === 'ИВАН');
-    const tL = '💡 Нормата е 20 дни × 8 ч. = 160 ч. Има 21 работни дни (П) → махни 1 ден П';
-    ok('В: предупреждението („Над нормата“, спира „Подай“) — законовото: 20 дни = 160, почивни 24/25/28 и трите смени на празник',
+    const tL = '💡 Нормата е 20 дни × 8 ч. = 160 ч. Има 24 работни дни (П) → махни 4 дни П';
+    ok('10.12: предупреждението („Над нормата“, спира „Подай“) — законовото: 20 дни = 160, 24 дни вкл. празничните, почивни 24/25/28 и трите смени на празник',
       wn.length === 1 && wn[0].getAttribute('data-cat') === 'over' && wn[0].querySelector('.gr-w-todo').textContent.indexOf(tL) === 0 &&
       (wn[0].querySelector('.gr-w-todo').textContent).indexOf("Почивни: 24, 25, 28.12. П на 24.12, П на 25.12, П на 28.12 — празници") >= 0, wn[0] && wn[0].textContent);
     W.grOfficial = true; W.grRender();
     ok('В: „👁 Официален график“ — 💡 законовото (20 дни = 160)', (hintOf('st-1') || '').indexOf(tL) === 0, hintOf('st-1'));
     const offRow = d.getElementById('gr-row-st-1');
-    ok('В: официално — Офиц. 168 (само обикновените дни) „+24 пр.“, Цел 160, До нормата +8', offRow.querySelector('.gr-off').textContent === '168 +24 пр.' && offRow.querySelector('.gr-tg').textContent === '160' &&
-      diffCell('st-1').firstChild.textContent.trim() === '+8', offRow.querySelector('.gr-off').textContent + ' | ' + offRow.querySelector('.gr-tg').textContent + ' | ' + diffCell('st-1').textContent);
+    ok('10.12: официално — Офиц. „192 (вкл. 24 пр.)“, Цел 160, До нормата +32 (превишението се вижда)', offRow.querySelector('.gr-off').textContent === '192 (вкл. 24 пр.)' && offRow.querySelector('.gr-tg').textContent === '160' &&
+      diffCell('st-1').firstChild.textContent.trim() === '+32', offRow.querySelector('.gr-off').textContent + ' | ' + offRow.querySelector('.gr-tg').textContent + ' | ' + diffCell('st-1').textContent);
     set('st-1', allP.slice());
-    ok('В: официално само П — 160 / 160, 0, „+24 пр.“ с подсказка „работа на празник 24 ч. (3 дни) — отделно“', d.getElementById('gr-row-st-1').querySelector('.gr-off').textContent === '160 +24 пр.' && diffCell('st-1').firstChild.textContent.trim() === '0' &&
-      (diffCell('st-1').getAttribute('title')).indexOf("работа на празник 24 ч. (3 дни) — влиза в нормата, плаща се отделно") >= 0, d.getElementById('gr-row-st-1').textContent.slice(-40));
+    ok('10.12: официално само П — „184 (вкл. 24 пр.)“ / 160, +24, подсказка „от тях на празник 24 ч. (3 дни) — влизат в нормата“', d.getElementById('gr-row-st-1').querySelector('.gr-off').textContent === '184 (вкл. 24 пр.)' && diffCell('st-1').firstChild.textContent.trim() === '+24' &&
+      (diffCell('st-1').getAttribute('title')).indexOf("от тях на празник 24 ч. (3 дни) — влизат в нормата, плащат се отделно") >= 0, d.getElementById('gr-row-st-1').textContent.slice(-40));
     set('st-2', with1(allP, 5, 'ЛД'));
-    ok('В: официално, + ЛД в събота → „ЛД не може под 8 ч.; махни 1 ден П“',
-      (hintOf('st-2') || '').indexOf("💡 Нормата е 20 дни × 8 ч. = 160 ч. Има 21 работни дни (ЛД, П) → ЛД не може под 8 ч.; махни 1 ден П") === 0, hintOf('st-2'));
+    ok('10.12: официално, + ЛД в събота → „ЛД не може под 8 ч.; махни 4 дни П“',
+      (hintOf('st-2') || '').indexOf("💡 Нормата е 20 дни × 8 ч. = 160 ч. Има 24 работни дни (ЛД, П) → ЛД не може под 8 ч.; махни 4 дни П") === 0, hintOf('st-2'));
     set('st-1', with1(with1(allP, 5, 'П'), 12, 'П'));
-    ok('В: официално, 2 съботи → „Има 22 … → махни 2 дни П“', (hintOf('st-1') || '').indexOf("Има 22 работни дни (П) → махни 2 дни П") >= 0, hintOf('st-1'));
+    ok('10.12: официално, 2 съботи → „Има 25 … → махни 5 дни“', (hintOf('st-1') || '').indexOf("Има 25 работни дни (П) → махни 5 дни") >= 0, hintOf('st-1'));
     W.grOfficial = false; W.grRender();
     ok('В: обратно в работния изглед — 25 дни срещу 23: „+16“ зелено, без 💡 (вътрешната цел е минимум)', !hintOf('st-1') && diffCell('st-1').firstChild.textContent.trim() === '+16' && /16a34a/.test(diffCell('st-1').getAttribute('style')), diffCell('st-1').textContent);
     set('st-1', with1(with1(with1(KL, 29, ''), 30, ''), 31, ''));
@@ -1873,13 +1880,13 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       (hintOf('st-1') || '').indexOf("не стигат и четири смени повече") >= 0 && diffCell('st-1').firstChild.textContent.trim() === '-48' &&
       (W.grOfficial = true, W.grRender(), !hintOf('st-1') && diffCell('st-1').firstChild.textContent.trim() === '0'), hintOf('st-1') + ' | ' + diffCell('st-1').textContent);
     W.grOfficial = false; W.grRender();
-    // Корекция на т.3 (09.12.2026): В2 — под нормата се смята със часовете на празник; текстът ги показва.
+    // 10.12.2026: под нормата — всички часове, вкл. на празник; текстът казва колко от тях са на празник.
     const lowL = allP.slice(); [0, 1, 2, 3, 6, 7, 8, 9, 10].forEach(j => { lowL[j] = ''; });
     set('st-1', lowL);
     const xl = W.grCalc.rows.filter(r => r.staff.id === 'st-1')[0];
     const iss = W.grSubmitIssues().filter(t => t.indexOf('ИВАН') === 0 || t.indexOf(xl.staff.full_name || '@@') === 0)[0] || '';
-    ok('В2: под нормата и с празника → „Подай“ спира с „N ч. + 24 ч. на празник вместо 160 ч.“', xl.diff < 0 && xl.diff === Math.round((xl.official + 24 - 160) * 2) / 2 &&
-      iss.indexOf(W.grHrsTxt(xl.official) + ' ч. + 24 ч. на празник вместо 160 ч.') > 0, JSON.stringify([xl.diff, xl.official, iss]));
+    ok('10.12: под нормата и с празника → „Подай“ спира с „N ч. (вкл. 24 ч. на празник) вместо 160 ч.“', xl.diff < 0 && xl.diff === Math.round((xl.official - 160) * 2) / 2 && xl.holidayHours === 24 &&
+      iss.indexOf(W.grHrsTxt(xl.official) + ' ч. (вкл. 24 ч. на празник) вместо 160 ч.') > 0, JSON.stringify([xl.diff, xl.official, iss]));
     set('st-1', allP.slice());
     ok('без day_codes от сървъра — без ред „Празнични смени“ и кодовете по сезона', !d.getElementById('gr-daycodes'));
   }
@@ -1906,19 +1913,24 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('над мрежата: „🎄 Празнични смени“ — 24.12 А1 08:00–16:00 · 7 ч., 25.12 А2 09:00–17:00, 31.12 А3 08:00–15:00 · 6 ч.',
       !!dc && /24\.12 А1 08:00–16:00 · 7 ч\./.test(dc.textContent) && /25\.12 А2 09:00–17:00 · 7 ч\./.test(dc.textContent) && /31\.12 А3 08:00–15:00 · 6 ч\./.test(dc.textContent), dc && dc.textContent);
     const L = row('st-1'), Ar = row('st-2'), P = row('st-3');
-    ok('Лилков: П на 25.12 → А2, П на 31.12 → А3; останалите П — Д1/З или изравнени', L.codes[24] === 'А2' && L.codes[30] === 'А3' && L.codes[1].charAt(0) === 'Д', L.codes.join(' '));
-    ok('В2: Лилков — 25.12 (А2) 7 ч. на празник, отделно; обикновените изравнени до 160 (както при В); вътрешно по буквите 20 П = 160 срещу 184 → −24', L.diff === 0 && L.holidayHours === 7 && L.official === 160 && L.intHours === 160 && L.intDiff === -24, JSON.stringify([L.diff, L.holidayHours, L.official, L.intDiff]));
-    ok('В: Стоянова — П на 24.12 → А1, на 31.12 → А3; 24, 26, 28.12 — на празник (отделно), обикновените на нормата', Ar.codes[23] === 'А1' && Ar.codes[30] === 'А3' && Ar.diff === 0 && Ar.holidayDays === 3, Ar.codes[23] + ' ' + Ar.diff);
+    ok('Лилков: П на 25.12 → А2, П на 31.12 → А3 (10.12: изравнена до Д5/1); останалите П — Д1/З или изравнени', L.codes[24] === 'А2' && L.before[30] === 'А3' && L.codes[30] === 'Д5/1' && L.codes[1].charAt(0) === 'Д', L.codes.join(' '));
+    ok('10.12: Лилков — 160 общо, от тях 25.12 (А2) 7 ч. на празник; вътрешно по буквите 20 П = 160 срещу 184 → −24', L.diff === 0 && L.holidayHours === 7 && L.official === 160 && L.intHours === 160 && L.intDiff === -24, JSON.stringify([L.diff, L.holidayHours, L.official, L.intDiff]));
+    ok('10.12: Стоянова — П на 24.12 → А1, на 31.12 → А3 → Д5/1; 24, 26, 28.12 — на празник, в сбора 160', Ar.codes[23] === 'А1' && Ar.before[30] === 'А3' && Ar.codes[30] === 'Д5/1' && Ar.diff === 0 && Ar.official === 160 && Ar.holidayDays === 3, Ar.codes[23] + ' ' + Ar.diff);
     ok('договор 4 ч.: П на 24.12 — своят код (Д5/1), не А1', P.codes[23] === 'Д5/1' && P.codes[22] === 'Д5/1', P.codes[23]);
     ok('без „смяна на празник“ за А2 на 25.12 (Лилков)', !L.warnings.some(w => w.type === 'holiday' && w.day === 25), JSON.stringify(L.warnings));
     ok('ЛД на 26.12 (събота, Коледа 2 — без празнична смяна) — предупреждението остава', Ar.warnings.some(w => w.type === 'holiday' && w.day === 26), JSON.stringify(Ar.warnings));
     W.grOfficial = true; W.grRender();
     ok('В: Лилков официално на нормата → без 💡 в колоната', !d.getElementById('gr-row-st-1').querySelector('.gr-diff .gr-hint'));
     W.grOfficial = false; W.grRender();
-    // Изравняването не пипа А1–А3 (кодът не е „Д…“): Лилков с П и на 24.12 — и трите дни остават празнични.
-    W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grRender();
-    ok('изравняването не сменя А1 / А2 / А3', row('st-1').codes[23] === 'А1' && row('st-1').codes[24] === 'А2' && row('st-1').codes[30] === 'А3' &&
-      !row('st-1').changed.some(c => [24, 25, 31].indexOf(c.day) >= 0), JSON.stringify(row('st-1').changed));
+    // 10.12.2026: изравняването сваля и празничните смени (по-къса смяна в рамката им): Лилков с П и на 24.12 — 164 → 160.
+    W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grOfficial = true; W.grRender();
+    ok('10.12: изравняването сменя 24.12 А1 → Д8 и 25.12 А2 → Д5/2; 160, от тях 10 пр.', row('st-1').codes[23] === 'Д8' && row('st-1').codes[24] === 'Д5/2' && row('st-1').official === 160 && row('st-1').diff === 0 && row('st-1').holidayHours === 10,
+      JSON.stringify(row('st-1').changed));
+    const c24 = Array.from(d.getElementById('gr-row-st-1').querySelectorAll('td.gr-c')).filter(td => /автоматично: А1 → Д8/.test(td.getAttribute('title') || ''))[0];
+    ok('10.12: сменената празнична смяна — жълто, като останалите автоматични (24.12, „автоматично: А1 → Д8“)', !!c24 && /253, 230, 138|fde68a/i.test(c24.getAttribute('style')), c24 && c24.getAttribute('style'));
+    ok('10.12: клетката „Офиц.“ — „160 (вкл. 10 пр.)“, До нормата 0', d.getElementById('gr-row-st-1').querySelector('.gr-off').textContent === '160 (вкл. 10 пр.)' && d.getElementById('gr-row-st-1').querySelector('.gr-diff').firstChild.textContent.trim() === '0',
+      d.getElementById('gr-row-st-1').querySelector('.gr-off').textContent);
+    W.grOfficial = false; W.grRender();
   }
 
   section('23в-2. Вътрешна норма — само предупреждение (решение на Тенчо 09.12.2026): брояч и „📤 Подай все пак“');

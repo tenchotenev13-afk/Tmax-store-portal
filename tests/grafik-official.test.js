@@ -165,6 +165,8 @@ const ELSE = () => ({ elsewhere: { 'st-1': 'Шумен' }, guests: [], missing: 
     await load(h);
     const gb = h.doc.getElementById('gr-off-guests');
     ok('таблица само за четене: Гост Гостев, Кърджали, подаден', !!gb && /Гост Гостев/.test(gb.textContent) && /Кърджали/.test(gb.textContent) && /подаден/.test(gb.textContent) && !gb.querySelector('button, input, select'));
+    const gtr = gb && gb.querySelector('.gr-off-guest'), gH = h.w.GrafikEngine.officialTotals(h.w.GrafikEngine.prepare(h.w.grData.setup || {}), h.w.grCalc.month, guestRow.codes, +guestRow.hours_per_day || 8).hours;
+    ok('гостът: Офиц. ч. — от кодовете на снимката (11.12.2026)', !!gtr && gtr.children[4].textContent.indexOf(h.w.grHrsTxt(gH)) === 0, gtr && gtr.children[4].textContent + ' / ' + gH);
     const m = h.w.grExportModel();
     ok('Excel (чернова) — тримата + гостът накрая', names(m).join() === 'Иван Иванов,Мария Петрова,Петър Петров,Гост Гостев', names(m).join());
     await file(h);
