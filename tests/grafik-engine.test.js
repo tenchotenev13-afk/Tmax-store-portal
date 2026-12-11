@@ -683,12 +683,13 @@ check('12г: inMaternity — границите включително, без �
   !E.inMaternity({ maternity_from: '2026-11-10', maternity_to: '2026-11-20' }, '2026-11-09') && !E.inMaternity({ maternity_from: '2026-11-10', maternity_to: '2026-11-20' }, '2026-11-21') &&
   E.inMaternity({ maternity_from: '2026-11-10', maternity_to: null }, '2027-06-01') && !E.inMaternity({}, '2026-11-15') && !E.inMaternity({ maternity_to: '2026-11-20' }, '2026-11-15'));
 var mFull = E.computeRow(P11, M11, { hours_per_day: 8, maternity_from: '2026-10-01' }, [], {});
-check('12г: целият месец — всички кодове „Майч“, норма 0, цел 0, разлика 0, 0 човекодни',
-  mFull.codes.every(function (c) { return c === 'Майч'; }) && mFull.norm === 0 && mFull.target === 0 && mFull.diff === 0 && mFull.manDays === 0 && mFull.internal === 0, JSON.stringify([mFull.norm, mFull.target, mFull.diff]));
+// 11.12.2026: „Майч“ само в делник (вкл. делничен празник); събота / неделя — празно.
+check('12г: целият месец — „Майч“ в делниците, празно в събота / неделя, норма 0, цел 0, разлика 0, 0 човекодни',
+  mFull.codes.every(function (c, i) { return c === (M11.dow[i] <= 5 ? 'Майч' : ''); }) && mFull.norm === 0 && mFull.target === 0 && mFull.diff === 0 && mFull.manDays === 0 && mFull.internal === 0, JSON.stringify([mFull.norm, mFull.target, mFull.diff]));
 var mHalfL = L30(onDays(2, 13, 'П')); [7, 8].forEach(function (d) { mHalfL[d - 1] = ''; });
 var mHalf = E.computeRow(P11, M11, { hours_per_day: 8, maternity_from: '2026-11-16', maternity_to: '2026-11-30' }, mHalfL, {});
-check('12г: от 16-и — норма 10 делника × 8 = 80, 10 × П → на нормата; 16–30 „Майч“',
-  mHalf.norm === 80 && mHalf.target === 80 && mHalf.diff === 0 && mHalf.codes.slice(15).every(function (c) { return c === 'Майч'; }) && mHalf.codes[1] === 'Д1/З', JSON.stringify([mHalf.norm, mHalf.target, mHalf.diff]));
+check('12г: от 16-и — норма 10 делника × 8 = 80, 10 × П → на нормата; 16–30 „Майч“ в делниците, събота / неделя празни',
+  mHalf.norm === 80 && mHalf.target === 80 && mHalf.diff === 0 && mHalf.codes.slice(15).every(function (c, j) { return c === (M11.dow[15 + j] <= 5 ? 'Майч' : ''); }) && mHalf.codes[1] === 'Д1/З', JSON.stringify([mHalf.norm, mHalf.target, mHalf.diff]));
 var mBad = E.computeRow(P11, M11, { hours_per_day: 8, maternity_from: '2026-11-16' }, (function () { var a = mHalfL.slice(); a[16] = 'П'; return a; })(), {});
 check('12г: П в ден на майчинство (17.11) — предупреждение „maternity“, кодът остава „Майч“, часовете не се броят',
   mBad.codes[16] === 'Майч' && mBad.warnings.some(function (w) { return w.type === 'maternity' && w.day === 17; }) && mBad.official === 80 && mBad.internal === 80, JSON.stringify(mBad.warnings));
@@ -705,11 +706,45 @@ check('12г: майчинство до 15.11 — подсказката пред
 var mUp = E.computeRow(P11, M11, { hours_per_day: 8, maternity_from: '2026-11-16' }, (function () { var a = mHalfL.slice(); a[12] = ''; return a; })(), {});
 check('12г: изравняването не пипа дните на майчинство', !mUp.changed.some(function (c) { return c.day >= 16; }), JSON.stringify(mUp.changed));
 var mPr = E.presence(S11, '2026-11', [{ staff_id: 'm', hours_per_day: 8, codes: mHalf.codes, norm: 80 }], []).rows[0];
-check('12г: присъствената — „Майч“ → „М“ (15 дни), 80 ч., реално спрямо нормата 0', mPr.cells[16].v === 'М' && mPr['М'] === 15 && mPr.hours === 80 && mPr.realDiff === 0, JSON.stringify([mPr['М'], mPr.hours, mPr.realDiff]));
+check('12г: присъствената — „Майч“ → „М“ (11 делника от 16 до 30.11), 80 ч., реално спрямо нормата 0', mPr.cells[16].v === 'М' && mPr.cells[20].v === '' && mPr['М'] === 11 && mPr.hours === 80 && mPr.realDiff === 0, JSON.stringify([mPr['М'], mPr.hours, mPr.realDiff]));
 var mPr2 = E.presence(S11, '2026-11', [{ staff_id: 'm', hours_per_day: 8, codes: mHalf.codes, norm: 80 }], [{ staff_id: 'm', day: 20, actual: 'Б' }]).rows[0];
-check('12г: присъствената — промяна в ден на майчинство (Б на 20.11) бие „М“', mPr2.cells[19].v === 'Б' && mPr2['М'] === 14, JSON.stringify([mPr2.cells[19].v, mPr2['М']]));
+check('12г: присъствената — промяна в ден на майчинство (Б на 20.11) бие „М“', mPr2.cells[19].v === 'Б' && mPr2['М'] === 10, JSON.stringify([mPr2.cells[19].v, mPr2['М']]));
 var mMonth = E.computeMonth(S11, '2026-11', [{ staff: { id: 'mm', hours_per_day: 8, maternity_from: '2026-09-01' }, letters: [], locked: {} }]);
 check('12г: computeMonth — целият месец в майчинство не е „извън нормата“', mMonth.totals.offNorm === 0 && mMonth.rows.length === 1);
+/* ── 12м. Майчинство само в делник + най-отдолу (11.12.2026, сесия grafik-drebni-1112) ─────────────
+   Декември 2026: 24 (чт), 25 (пт) и 28 (пн, ползван за 26-и) — делнични празници → „Майч“; 26 / 27 (сб / нд) и
+   всички събота / неделя — празни. Периодът не се мени: нормата и „общо ч. вкл. О/Б/Н“ — същите числа. */
+var MD12 = E.monthInfo('2026-12', S11.extra_days), PD12 = E.prepare(S11);
+var mDec = E.computeRow(PD12, MD12, { hours_per_day: 8, maternity_from: '2026-09-01' }, [], {});
+check('12м: целият декември — „Майч“ в 23-те делника (вкл. 24, 25 и 28.12), празно в събота / неделя',
+  mDec.codes.filter(function (c) { return c === 'Майч'; }).length === 23 && mDec.codes[23] === 'Майч' && mDec.codes[24] === 'Майч' && mDec.codes[27] === 'Майч' &&
+  mDec.codes[25] === '' && mDec.codes[26] === '' && mDec.codes[4] === '' && mDec.codes[5] === '', JSON.stringify(mDec.codes));
+check('12м: целият декември — норма / цел / вътрешна цел 0, разлика 0', mDec.norm === 0 && mDec.target === 0 && mDec.intTarget === 0 && mDec.diff === 0 && mDec.intDiff === 0,
+  JSON.stringify([mDec.norm, mDec.target, mDec.intTarget, mDec.diff, mDec.intDiff]));
+// Майчинство от 14.12; П в 1–4 и 7–11.12 (9 делника) → нормата = 9 × 8 = 72, вкл. „общо ч. вкл. О/Б/Н“.
+var mDecL = new Array(31).fill(''); [1, 2, 3, 4, 7, 8, 9, 10, 11].forEach(function (d) { mDecL[d - 1] = 'П'; });
+var mDecH = E.computeRow(PD12, MD12, { hours_per_day: 8, maternity_from: '2026-12-14' }, mDecL, {});
+var mDecT = E.officialTotals(PD12, MD12, mDecH.codes, 8);
+check('12м: от 14.12 — норма 72, цел 72, вътрешна цел 72, общо вкл. О/Б/Н 72, разлика 0 (събота / неделя не пипат числата)',
+  mDecH.norm === 72 && mDecH.target === 72 && mDecH.intTarget === 72 && mDecT.total === 72 && mDecH.diff === 0 && mDecH.codes[18] === '' && mDecH.codes[17] === 'Майч',
+  JSON.stringify([mDecH.norm, mDecH.target, mDecH.intTarget, mDecT.total, mDecH.diff]));
+var mDecBad = E.computeRow(PD12, MD12, { hours_per_day: 8, maternity_from: '2026-12-14' }, (function () { var a = mDecL.slice(); a[18] = 'П'; return a; })(), {});
+check('12м: буква в събота в периода (19.12) — пак предупреждение „maternity“, кодът празен', mDecBad.codes[18] === '' &&
+  mDecBad.warnings.some(function (w) { return w.type === 'maternity' && w.day === 19; }) && mDecBad.official === 72, JSON.stringify(mDecBad.warnings));
+// Снимка, подадена преди правилото („Майч“ всеки ден) — присъствената пак е без „М“ в събота / неделя.
+var mOld = E.presence(S11, '2026-12', [{ staff_id: 'o', hours_per_day: 8, codes: new Array(31).fill('Майч'), norm: 0 }], []).rows[0];
+check('12м: присъствената от стара снимка — „М“ само в 23-те делника', mOld['М'] === 23 && mOld.cells[4].v === '' && mOld.cells[23].v === 'М' && mOld.total === 0,
+  JSON.stringify([mOld['М'], mOld.cells[4].v, mOld.total]));
+check('12м: maternityShown — „Майч“ в събота / неделя → празно, другото не се пипа',
+  JSON.stringify(E.maternityShown(MD12, ['Майч', 'Д1/З', 'Майч', 'Майч', 'Майч', 'Майч'])) === JSON.stringify(['Майч', 'Д1/З', 'Майч', 'Майч', '', '']));
+check('12м: maternityWhole — целият месец / назначен в периода / до 31.12 / напуснал в периода — да; част от месеца / без период — не',
+  E.maternityWhole(MD12, { maternity_from: '2026-09-01' }) && E.maternityWhole(MD12, { hired_on: '2026-12-10', maternity_from: '2026-12-10' }) &&
+  E.maternityWhole(MD12, { maternity_from: '2026-11-01', maternity_to: '2026-12-31' }) && !E.maternityWhole(MD12, { maternity_from: '2026-12-14' }) &&
+  !E.maternityWhole(MD12, { maternity_from: '2026-09-01', maternity_to: '2026-12-30' }) && !E.maternityWhole(MD12, {}) &&
+  E.maternityWhole(MD12, { left_on: '2026-12-10', maternity_from: '2026-12-01' }));
+check('12м: maternityCodesOnly — само „Майч“ и празни (поне едно „Майч“)', E.maternityCodesOnly(['Майч', '', 'Майч']) && !E.maternityCodesOnly(['Майч', 'Д1/З']) && !E.maternityCodesOnly(['', '']));
+check('12м: maternityLast — стабилно: останалите в реда си, после майчинството в реда си',
+  JSON.stringify(E.maternityLast([1, 2, 3, 4, 5], function (x) { return x === 2 || x === 4; })) === JSON.stringify([1, 3, 5, 2, 4]));
 
 // ── Етап В (24.11.2026): отпуските по фирмената политика ────────────────────
 console.log('\n=== В. Отпуски: лято (поредни / общо), първите 6 месеца ===');

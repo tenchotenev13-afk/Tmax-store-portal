@@ -370,6 +370,37 @@
     for (var i = 0; i < M.days; i++) if (E.inMaternity(staff, M.dates[i])) out[i + 1] = E.MATERNITY;
     return out;
   };
+  /* 11.12.2026 (решение на Тенчо): кодът „Майч“ стои САМО в делник (пон–пет, вкл. делничен празник); събота и
+     неделя в периода — празни. Периодът (inMaternity / withMaternity) не се мени: денят пак е заключен, буква в
+     него пак е грешка, нормата — същата (събота / неделя не влизат в нея). matCode — кодът на деня в майчинство;
+     maternityShown — същото върху вече готови кодове (снимка, подадена преди правилото). */
+  E.matCode = function (M, i) { return M.dow[i] <= 5 ? E.MATERNITY : ''; };
+  E.maternityShown = function (M, codes) {
+    return (codes || []).map(function (c, i) { return c === E.MATERNITY && M.dow[i] > 5 ? '' : c; });
+  };
+  /* Целият месец в майчинство (дните на работа; поне един) — такъв човек е най-отдолу в графика, печата, Excel и
+     присъствената (11.12.2026). Без данни за човека (ред от снимка на гост) — по кодовете: само „Майч“ и празни. */
+  E.maternityWhole = function (M, staff) {
+    if (!staff || !staff.maternity_from) return false;
+    var n = 0;
+    for (var i = 0; i < M.days; i++) {
+      if ((staff.hired_on && M.dates[i] < String(staff.hired_on).slice(0, 10)) || (staff.left_on && M.dates[i] > String(staff.left_on).slice(0, 10))) continue;
+      if (!E.inMaternity(staff, M.dates[i])) return false;
+      n++;
+    }
+    return n > 0;
+  };
+  E.maternityCodesOnly = function (codes) {
+    var any = false;
+    for (var i = 0; i < (codes || []).length; i++) { if (codes[i] === E.MATERNITY) any = true; else if (codes[i]) return false; }
+    return any;
+  };
+  // Стабилно: първо останалите в реда си, после майчинството в реда си.
+  E.maternityLast = function (list, isMat) {
+    var a = [], b = [];
+    (list || []).forEach(function (x) { (isMat(x) ? b : a).push(x); });
+    return a.concat(b);
+  };
 
   /* ── Часовете на официалния — ЕДНА функция (решение на Тенчо 10.12.2026) ─────────────
      Сборът за месеца = нормата, ВКЛ. часовете на празник; празничните — само пояснение (за ТРЗ, за плащане).
@@ -418,7 +449,7 @@
       var L = (letters && letters[i]) || '';
       var mat = locked[i + 1] === E.MATERNITY;
       if (mat) {                                                    // майчинство: без норма, без часове
-        codes.push(E.MATERNITY);
+        codes.push(E.matCode(M, i));                                // 11.12.2026: събота / неделя — празно
         if (L) warn.push({ day: i + 1, type: 'maternity', text: '„' + L + '“ в майчинство — махни буквата' });
         continue;
       }
@@ -913,6 +944,7 @@
       for (var d = 0; d < M.days; d++) {
         if (upTo && d >= upTo) { cells.push({ v: '', code: '', change: null, cut: true }); continue; }
         var ch = byKey[sr.staff_id + '|' + (d + 1)], code = ((sr.codes || [])[d]) || '', v;
+        if (code === E.MATERNITY && M.dow[d] > 5) code = '';        // 11.12.2026: „М“ само в делник (и в стара снимка)
         if (ch) {
           if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = ch.actual === 'О' || ch.actual === 'Б' || ch.actual === 'Н' ? ch.actual : ''; }
           else {
