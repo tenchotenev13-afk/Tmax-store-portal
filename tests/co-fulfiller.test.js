@@ -94,6 +94,9 @@ function env(user, opts) {
     fail: { GET: url => state.failUsers && /\/users\?/.test(url) }
   });
   h.db = db; h.state = state;
+  /* jsdom без pretendToBeVisual е „скрит таб“ (document.hidden=true), а от
+     11.12.2026 checkNewOrders() не пита нищо в скрит таб — тук табът е видим. */
+  Object.defineProperty(h.w.document, 'hidden', { configurable: true, get: () => false });
   h.w.transportOrders = [];
   h.w.clientOrders = [];
   /* Дочитането след вход се задържа, докато тестът не пусне gate.open() */

@@ -693,8 +693,16 @@ function checkNewTransfers(){
   });
 }
 
+/* Скрит таб = без пулс (11.12.2026). На 11.12 Supabase (Nano) падна два пъти:
+   checkNewOrders() теглеше ~8–10 заявки на 30 сек и от табове, които никой не
+   гледа. Пропуснатият цикъл НЕ пипа _seenIds / _llWatermark / _tfWatermark —
+   каквото е дошло междувременно, се обявява при връщане. Образец:
+   sdRefreshTabBadge() в stock-differences.js. */
+var _pollLastRun=0; /* ms на последния РЕАЛЕН цикъл (не пропуснат) */
 function checkNewOrders(){
+  if(document.hidden)return;
   if(!currentUser)return;
+  _pollLastRun=Date.now();
   var stores=assignedStores();
   /* Транспортните — както бяха */
   var tq='order=created_at.desc';
@@ -796,6 +804,13 @@ function startPolling(){
   _coNotifyRows={};
   _poll=setInterval(checkNewOrders,30000);
 }
+/* Връщане към таба → един цикъл веднага, но не по-често от веднъж на 30 сек
+   (бързото превключване не прави наплив). Само след startPolling(). */
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden||!_poll)return;
+  if(Date.now()-_pollLastRun<30000)return;
+  checkNewOrders();
+});
 
 /* Hook into renderMetrics — показва банера след като данните са заредени
    Брои 2 извиквания (транспорт + клиентски), след което е сигурно, че имаме данни */

@@ -364,6 +364,7 @@ const TESTS = [
   'sr-compact.test.js',
   'today-wrong-receipt-row.test.js',
   'notifications-poll.test.js',
+  'notif-hidden-tab.test.js',
   'weekly-report-window.test.js',
   'weekly-report-lists-window.test.js',
   'weekly-report-item-dates.test.js',

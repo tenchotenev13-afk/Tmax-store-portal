@@ -33,6 +33,9 @@ const h = boot({
 });
 
 const w = h.w;
+/* jsdom без pretendToBeVisual е „скрит таб“ (document.hidden=true), а от
+   11.12.2026 checkNewOrders() не пита нищо в скрит таб — тук табът е видим. */
+Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
 const calls = h.calls;
 
 w.transportOrders = [];
