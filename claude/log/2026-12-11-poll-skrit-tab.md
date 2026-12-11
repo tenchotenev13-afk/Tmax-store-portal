@@ -6,3 +6,4 @@
 - Тест `tests/notif-hidden-tab.test.js` (22 проверки, в `TESTS`); мутации: 5 от 6 го събарят, 1 еквивалентна (описана в хедъра). Три стари теста (notifications-poll, co-fulfiller, co-new-for-fulfiller) — изрично видим таб, защото jsdom без pretendToBeVisual е „скрит“.
 - Няма схема, няма миграция, няма едж функция, няма ред за Живко.
 - Отворени: `11-12-product-catalog-bavni`, `11-12-supabase-micro-obratno`, `11-12-supabase-pismo-natovarvane`.
+- Push dc35c925 (rebase върху 426323ff, пълният пакет: 34450 проверки, 0 падащи, 608 теста), Pages сверен 12:06:52 UTC (notifications.js байт в байт, и без ?cb= в 12:26:09); portal_version 2026-12-11T12:26:18Z.
