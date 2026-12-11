@@ -258,10 +258,10 @@
   /* ── Изравняване до нормата ───────────────────────────────────────────── */
   // Възможните ходове за един ден (делта в часове, нов код). Само Д-кодове,
   // само незаключени дни; реда на ходовете решава при равенство.
-  /* Празничната смяна на датата си (А1 24.12, А2 25.12, А3 31.12) — решение на Тенчо 10.12.2026 (официалният = точно
-     нормата, вкл. празниците): при нужда се заменя с по-къс Д-код от ВТР, който е за сезона на месеца и пада ИЗЦЯЛО в
-     рамката ѝ (начало ≥, край ≤). Декември 2026: А1 (08–16) → Д8 / Д5/1; А2 (09–17) → Д5/2; А3 (08–15) → Д5/1.
-     Само надолу; по часове отгоре надолу (най-малката промяна първа), при равенство — редът във ВТР. */
+  /* Празничната смяна на датата си (А1 24.12, А2 25.12, А3 31.12): по-къс Д-код от ВТР, който е за сезона на месеца и
+     пада ИЗЦЯЛО в рамката ѝ. ОТ 11.12.2026 НЕ СЕ ПОЛЗВА от изравняването (решение на Тенчо — празничните смени не се
+     съкращават, както в одобрения график на ТРЗ, Кърджали 12.2026; отменя решението от 10.12.2026 „А1 → Д8 / Д5/1,
+     А2 → Д5/2, А3 → Д5/1“). Функцията остава само за справка. */
   function dayCodeMoves(P, code, date) {
     var k = P.codes[code], out = [];
     if (!k || k.kind !== 'work' || !(k.hours > 0) || k.start === null || k.end === null) return out;
@@ -278,7 +278,9 @@
   E.dayCodeMoves = dayCodeMoves;
   function moves(P, code, w, date) {
     var h = P.codes[code] ? P.codes[code].hours : null, out = [];
-    if (code && date && P.dayCodes && P.dayCodes[date] === code) return dayCodeMoves(P, code, date);
+    // 11.12.2026: празничната смяна (А1 / А2 / А3 на датата си) няма ходове — остава цяла (одобреният график на ТРЗ,
+    // Кърджали 12.2026). Кодът ѝ не започва с „Д“, но проверката е изрична, за да не зависи от името.
+    if (code && date && P.dayCodes && P.dayCodes[date] === code) return out;
     if (!code || code.charAt(0) !== 'Д') return out;
     if (w === 7) {
       if (h === 8 && P.sunFull && code !== P.sunFull) out.push([+1, P.sunFull]);     // Д6/2, Д6/3 → Д6/1
@@ -308,7 +310,7 @@
   // Делтите са в половин часове (цели числа). Връща [[ден, нов код], …] или null.
   // upTo (т.3 В2, 09.12.2026): обхват need … upTo — първата постижима сума, като се тръгне от need към upTo.
   // Без upTo — точно need (както досега; еталонът v70). От 11.12.2026 computeRow вика без upTo (точно нормата).
-  // dates (по избор, 11.12.2026): датите на дните — за празничните смени (dayCodeMoves).
+  // dates (по избор, 11.12.2026): датите на дните — празничната смяна на датата си няма ходове (moves).
   E.balance = function (P, codes, dws, locked, need, upTo, dates) {
     var unit = Math.round(need * 2);
     if (Math.abs(need * 2 - unit) > 1e-9) return null;
@@ -430,6 +432,23 @@
     return t;
   };
 
+  /* ── Правило 2 (решение на Тенчо 11.12.2026): кои дни се махат, когато официалният е над нормата ──
+     Кандидатите по ред (дни 1..31): (а) дните с празничен код по P.dayCodes, по дата; (б) неделите,
+     (в) съботите, (г) останалите делници — от края на месеца назад. Само дни с работен код (часове > 0);
+     не заключени (вкл. майчинство), не отсъствия. (а) — както ТРЗ (Кърджали 12.2026); (б)–(г) — избор на чата. */
+  E.removeOrder = function (P, M, codes, locked) {
+    var a = [], b = [], c = [], g = [];
+    for (var i = 0; i < M.days; i++) {
+      var k = codes[i] ? P.codes[codes[i]] : null;
+      if (!k || k.kind === 'absence' || !(E.codeHours(P, codes[i]) > 0) || (locked && locked[i + 1])) continue;
+      if (P.dayCodes && P.dayCodes[M.dates[i]] === codes[i]) a.push(i + 1);         // празничният код на датата си
+      else if (M.dow[i] === 7) b.unshift(i + 1);
+      else if (M.dow[i] === 6) c.unshift(i + 1);
+      else g.unshift(i + 1);
+    }
+    return a.concat(b, c, g);
+  };
+
   /* ── Един служител за месеца ─────────────────────────────────────────── */
   // staff: {hours_per_day, hired_on, left_on, maternity_from, maternity_to}; letters: масив до 31; locked: {"5":"Д1/З"}
   E.computeRow = function (P, M, staff, letters, locked) {
@@ -490,16 +509,42 @@
     // Законовата цел — обикновените работни дни (без празниците); отсъствието на празник не я намалява.
     var target = any ? wd * hpd - hpd * absIn : 0;
     // Решение на Тенчо 10.12.2026 (заменя В2 от 09.12): официалният = ТОЧНО законовата норма, ВКЛ. часовете на
-    // празник (декември 2026: 20 × 8 = 160 общо, не 160 + празничните). Изравняването сваля / качва във ВСИЧКИ
-    // дни — и на празник: обикновените кодове (26.12 / 28.12) — с обикновените ходове; А1 / А2 / А3 на датата си —
-    // по-къса смяна в рамката им (dayCodeMoves). Празничните часове се смятат СЛЕД изравняването (пояснение за ТРЗ).
+    // празник (декември 2026: 20 × 8 = 160 общо, не 160 + празничните). Празничните часове се смятат СЛЕД
+    // изравняването (пояснение за ТРЗ).
+    // Решение на Тенчо 11.12.2026 (правило 1), както в одобрения график на ТРЗ, Кърджали 12.2026: празничните
+    // смени (А1 / А2 / А3 на датата си) НЕ се съкращават — изравняването работи само в другите дни (moves). Отменя
+    // „изравняването сваля и празничните дни“ от 10.12.2026. Обикновените кодове на празник (26.12 / 28.12) —
+    // с обикновените ходове, както досега.
     var offH = function () { return E.officialTotals(P, M, codes, hpd).hours; };
     var off = offH();
-    var before = codes.slice(), changed = [], reachable = true;
+    var before = codes.slice(), changed = [], removed = [], reachable = true;
     if (Math.abs(off - target) > 1e-9 && hpd >= 8) {
       var sol = E.balance(P, codes, M.dow, locked, target - off, undefined, M.dates);
+      // Правило 2 (решение на Тенчо 11.12.2026, заменя решение А от 11.12 — „Подай“ спира, управителят маха дни):
+      // над нормата и без точна комбинация → в ОФИЦИАЛНИТЕ кодове се махат цели работни дни един по един, докато
+      // изравняването (същото E.balance върху останалите дни) намери точно нормата. Ред (E.removeOrder):
+      // (а) дните с празничен код (P.dayCodes — 24, 25, 31.12), по дата — така прави ТРЗ в одобрения график на
+      // Кърджали 12.2026; (б) неделите, (в) съботите, (г) делниците — от края на месеца назад. (б)–(г) е избор
+      // на чата (във файла на ТРЗ няма еднозначно правило за тях). Не се махат заключени дни, отсъствия, майчинство.
+      // Работният график (буквите, вътрешните часове) не се пипа. Няма точна и след всички → както досега.
+      // Смяна извън периода на работа (преди назначаване / след напускане) → правилото НЕ се прилага (иначе маха
+      // дните на работа, а грешните остават); първо се поправя тя — както досега, „Подай“ спира (избор на Code, 11.12.2026).
+      var rm = [], outWork = codes.some(function (c0, j) { return E.codeHours(P, c0) > 0 && (M.dates[j] < lo || M.dates[j] > hi); });
+      if (!sol && off > target && !outWork) {
+        var cand = E.removeOrder(P, M, codes, locked), trial = codes.slice();
+        for (var q = 0; q < cand.length && !sol; q++) {
+          trial[cand[q] - 1] = '';
+          rm.push(cand[q]);
+          var offT = E.officialTotals(P, M, trial, hpd).hours;
+          sol = Math.abs(offT - target) < 1e-9 ? [] : E.balance(P, trial, M.dow, locked, target - offT, undefined, M.dates);
+        }
+        if (!sol) rm = [];
+      }
       if (sol) {
+        rm.forEach(function (d) { changed.push({ day: d, from: codes[d - 1], to: '' }); removed.push(d); codes[d - 1] = ''; });
         sol.forEach(function (x) { changed.push({ day: x[0], from: codes[x[0] - 1], to: x[1] }); codes[x[0] - 1] = x[1]; });
+        changed.sort(function (a, b) { return a.day - b.day; });
+        removed.sort(function (a, b) { return a - b; });
         off = offH();
       } else reachable = false;
     } else if (Math.abs(off - target) > 1e-9) reachable = false;     // договор под 8 ч. — само проверка
@@ -537,6 +582,7 @@
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
       codes: codes, before: before, changed: changed, internal: internal,
+      removed: removed,                                              // 11.12.2026 (правило 2): махнатите дни — и в changed с to: ''
       official: off,                                                 // 10.12.2026: всички часове, вкл. на празник (= target)
       officialAll: off, holidayHours: holHours, holidayDays: holDays, // празничните — част от official (пояснение)
       target: target, diff: diff, reachable: diff === 0 ? true : reachable,
@@ -846,6 +892,9 @@
     return !(staff.left_on && staff.left_on < M.start) && !(staff.hired_on && staff.hired_on > M.end);
   };
 
+  // Кодът на деня за ВТР чл. 19 (почивки, 56 ч.): махнатият по правило 2 ден (11.12.2026) е махнат само в официалния —
+  // човекът го работи по работния график, затова проверките го броят с кода преди махането (избор на Code, 11.12.2026).
+  E.workedCode = function (x, i) { return x.removed && x.removed.indexOf(i + 1) >= 0 ? x.before[i] : x.codes[i]; };
   // Целият месец на обекта. rows: [{staff, letters, locked}] → редовете + сборовете.
   // prev (по избор): {setup, ym, rows: {staff_id: {letters, locked}}} — предходният месец,
   // за седмицата и поредните дни през границата. Без него първата седмица е „непълна“.
@@ -874,12 +923,12 @@
         var pr = (prev.rows && r.staff && prev.rows[r.staff.id]) || { letters: [], locked: {} };
         var px = E.computeRow(PP, PM, r.staff, pr.letters, pr.locked);
         for (var p = 0; p < PM.days; p++) {
-          var pi = dayInfo(PP, px.codes[p], (pr.letters || [])[p] || '');
+          var pi = dayInfo(PP, E.workedCode(px, p), (pr.letters || [])[p] || '');
           days.push({ date: PM.dates[p], worked: pi.worked, hours: pi.hours, shift: pi.shift, start: pi.start, end: pi.end, own: false });
         }
       }
       for (var d = 0; d < M.days; d++) {
-        var di = dayInfo(P, x.codes[d], (r.letters || [])[d] || '');
+        var di = dayInfo(P, E.workedCode(x, d), (r.letters || [])[d] || '');
         days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true });
       }
       if (part) (pairDays[r.staff.pair_id] = pairDays[r.staff.pair_id] || {})[part] = { x: x, days: days };

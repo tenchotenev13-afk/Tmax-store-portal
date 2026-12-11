@@ -61,7 +61,9 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   // Като живите редове в 4 обекта (175 клетки на 10.12.2026): П в делниците, „7“ на 24 и 25.12, „6“ на 31.12.
   const LH = []; for (let i = 0; i < M.days; i++) LH.push(M.dow[i] > 5 || M.holiday[i] ? '' : 'П'); LH[23] = '7'; LH[24] = '7'; LH[30] = '6';
   const rh = E.computeRow(P, M, { hours_per_day: 8 }, LH, {});
-  ok('8 ч.: кодовете А1 / А2 / А3, без грешка „няма смяна“ и без „смяна на празник“', rh.codes[23] === 'А1' && rh.codes[24] === 'А2' && rh.codes[30] === 'А3' && rh.warnings.length === 0, JSON.stringify([rh.codes.slice(22), rh.warnings]));
+  ok('8 ч.: кодовете А1 / А2 / А3 (преди изравняването), без грешка „няма смяна“ и без „смяна на празник“', rh.before[23] === 'А1' && rh.before[24] === 'А2' && rh.before[30] === 'А3' && rh.warnings.length === 0, JSON.stringify([rh.before.slice(22), rh.warnings]));
+  // 11.12.2026: 19 × 8 + 7 + 7 + 6 = 172 → над нормата; А1 / А2 / А3 не се съкращават (правило 1) → правило 2 маха 24 и 25.12 (158), +2 с Д4/З.
+  ok('11.12: правило 2 — махнати 24 и 25.12, А3 на 31.12 цяла, 160 / 160', rh.removed.join() === '24,25' && rh.codes[23] === '' && rh.codes[24] === '' && rh.codes[30] === 'А3' && rh.diff === 0, JSON.stringify([rh.removed, rh.official, rh.codes.slice(22)]));
   ok('…работни: 19 × 8 + 7 + 7 + 6 = 172', rh.intHours === 172, rh.intHours);
 
   section('2. Реалните редове от Враца');
@@ -76,7 +78,9 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   ok('договор 8 ч.: „10“ на 02.12 (Д4/З) → изравнено до Д1/З (жълто: changed), официални 160 / 160', r4.diff === 0 && r4.official === 160 && r4.changed.length === 1 && r4.changed[0].day === 2 && r4.changed[0].from === 'Д4/З' && r4.changed[0].to === 'Д1/З', JSON.stringify(r4.changed));
   ok('…работните остават по числото: 162', r4.intHours === 162, r4.intHours);
   const r4l = E.computeRow(P, M, { hours_per_day: 8 }, L4, { '2': 'Д4/З' });
-  ok('🔒 Д4/З на 02.12 → кодът не се пипа (без смени), 162 / 160', r4l.codes[1] === 'Д4/З' && r4l.changed.length === 0 && r4l.official === 162, r4l.official);
+  // 11.12.2026: 162 / 160 без точна комбинация → правило 2 маха цял ден (не заключения) и изравнява останалите.
+  ok('🔒 Д4/З на 02.12 → кодът не се пипа; 11.12: правило 2 маха друг ден → 160 / 160', r4l.codes[1] === 'Д4/З' && !r4l.changed.some(c => c.day === 2) && r4l.removed.length > 0 && r4l.removed.indexOf(2) < 0 && r4l.official === 160,
+    JSON.stringify([r4l.official, r4l.removed, r4l.changed]));
 
   section('4. Мрежата: grRecalc, „Подай“, предупреждения, легенда, официален изглед');
   const mk = (id, hpd) => ({ id, short_name: 'С' + id.slice(1), full_name: 'Служител ' + id.slice(1), contract_title: 'продавач', sort_order: +id.slice(1), hours_per_day: hpd, hired_on: '2026-01-01',
