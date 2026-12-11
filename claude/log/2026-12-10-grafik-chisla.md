@@ -5,4 +5,5 @@
 - `grafik-engine.js` (`hoursCode`, `hoursVal`, `hoursMsg`, `prepare.hoursCodes`), `grafik.js`, `grafik-api` (`parseHoursCodes`, `hoursCode`, `resolveSetup.hours_codes`, `submitIssues(…, setup)`, `HOURS_RE`).
 - Без схема: нов ред в `app_settings` (`grafik-hours-codes-data.sql`, с rollback) — данни, не колона; опашката на Живко — без нов ред.
 - Cross-file преглед: „10,5“ от клавиатурата (филтърът на клавишите, `grHalfCands` — чака „,5“ само „10“, ако таблицата има половинка), `grAttOnShift` на новия регекс, мобилният изглед показва „8 ч.“ пред кода.
-- Тест: `tests/grafik-hours-codes.test.js` (Враца 12.2026, обезличено): 4 ч. с „4“ и „8“ → работни 92 / 92, официални 80 / 80, Д5/1 / Д1/З, „Подай“ минава; „9“ в делник → грешка. Deno `handler.test.ts` 172/172.
+- Тест: `tests/grafik-hours-codes.test.js` (Враца 12.2026, обезличено): 4 ч. с „4“ и „8“ → работни 92 / 92, официални 80 / 80, Д5/1 / Д1/З, „Подай“ минава; „9“ в делник → грешка. Deno `handler.test.ts` 172/172. Пълен пакет: 607 теста, 0 падащи.
+- Push `463086e6`. `grafik-api` → версия 39 (CLI; обратното четене е байт в байт с комита). `grafik-hours-codes-data.sql` е изпълнен (ред `grafik_hours_codes`, 9 реда — всичките са с код във `grafik_vtr_codes`, работни, със същите часове). Pages сверен (с `?cb` и без) в 22:02 UTC; `portal_version` → 2026-12-11T05:06:36Z.
