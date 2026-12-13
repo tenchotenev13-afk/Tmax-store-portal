@@ -1,4 +1,6 @@
 /* Срок по подразбиране 10 работни дни + задължителна дата от ЦО.
+   13.12.2026: датите, които трябва да са РАЗЛИЧНИ от срока, са n-ти работен ден след срока (wkAfter), не
+   отделен отстъп от днес — около празниците wk(12) и wk(15) даваха един и същ ден и тестът падаше по календара.
    Пускане: node tests/delivery-default.test.js .
    Зарежда shared.js + transport.js + client-orders.js + history.js +
    notifications.js заедно (реалният ред от index.html), с истински клик. */
@@ -15,6 +17,10 @@ const USER = { email: 'sn@temax.bg', display_name: 'Снабдяване ЦО', 
 const PROBE = boot({ modules: [], user: USER, data: {} }).w;
 const iso = dt => dt.getFullYear() + '-' + String(dt.getMonth() + 1).padStart(2, '0') + '-' + String(dt.getDate()).padStart(2, '0');
 const wk = n => { let dt = new Date(dayOffset(n) + 'T00:00:00'); while (!PROBE.isBgWorkday(iso(dt))) dt.setDate(dt.getDate() + 1); return iso(dt); };
+/* n-тият РАБОТЕН ден СЛЕД дата d (13.12.2026): „различна от срока дата“ се взема оттук, не като друг отстъп от
+   днес. wk(12) и wk(15) се сливат, когато между тях има празници — на 13.12.2026 и двете дават 28.12
+   (25–27.12 почивни), „различната“ дата е равна на срока и тестът пада без промяна в кода. */
+const wkAfter = (d, n) => { const dt = new Date(d + 'T00:00:00'); for (let k = 0; k < n;) { dt.setDate(dt.getDate() + 1); if (PROBE.isBgWorkday(iso(dt))) k++; } return iso(dt); };
 /* Първата събота/неделя на или след днес+30 и първото 22.09 във делник след днес */
 const nextDow = (dow) => { const dt = new Date(dayOffset(30) + 'T00:00:00'); while (dt.getDay() !== dow) dt.setDate(dt.getDate() + 1); return iso(dt); };
 const nextIndep = () => { for (let y = new Date().getFullYear(); ; y++) { const dt = new Date(y, 8, 22); const w = dt.getDay(); if (w >= 1 && w <= 5 && iso(dt) > dayOffset(0)) return iso(dt); } };
@@ -175,7 +181,8 @@ const lastBody = calls => { const p = orderPosts(calls); return p.length ? p[p.l
 
   section('5. Модал „Обработена от ЦО"');
   {
-    const O = mkOrder('c1', { delivery: wk(12) });
+    const DLV = wk(12), OTHER = wkAfter(DLV, 3);   /* OTHER ≠ DLV при всяка дата (празници между тях) */
+    const O = mkOrder('c1', { delivery: DLV });
     const open = (e) => { e.w.openCoProcessedModal('c1'); return e.w.document; };
     const submit = async (e) => { realClick(e.w, e.w.document.getElementById('cop-submit')); await ticks(); };
     const patches = e => e.calls.patch.filter(p => /client_orders/.test(p.url));
@@ -192,7 +199,7 @@ const lastBody = calls => { const p = orderPosts(calls); return p.length ? p[p.l
     ok('co_eta в миналото → отказ', patches(e).length === 0);
 
     e = env([O]); doc = open(e);
-    doc.getElementById('cop-eta').value = wk(15);
+    doc.getElementById('cop-eta').value = OTHER;
     fire(e.w, doc.getElementById('cop-eta'), 'change');
     ok('различна дата → етикетът на коментара е със *', /\*$/.test(doc.getElementById('cop-note-lbl').textContent));
     await submit(e);
@@ -200,11 +207,11 @@ const lastBody = calls => { const p = orderPosts(calls); return p.length ? p[p.l
 
     doc.getElementById('cop-note').value = 'ТЕСИ, поръчка 1';
     await submit(e);
-    ok('с коментар → запис', patches(e).length === 1 && patches(e)[0].body.co_eta === wk(15));
+    ok('с коментар → запис', patches(e).length === 1 && patches(e)[0].body.co_eta === OTHER);
     ok('delivery не се пипа', !('delivery' in patches(e)[0].body));
 
     e = env([O]); doc = open(e);
-    doc.getElementById('cop-eta').value = wk(12);
+    doc.getElementById('cop-eta').value = DLV;
     fire(e.w, doc.getElementById('cop-eta'), 'change');
     ok('равна на delivery → без звезда на коментара', !/\*$/.test(doc.getElementById('cop-note-lbl').textContent));
     await submit(e);
@@ -258,7 +265,7 @@ const lastBody = calls => { const p = orderPosts(calls); return p.length ? p[p.l
 
     /* работен ден ≠ срока без коментар → отказ (правилото за коментара е същото) */
     e = env([O]); doc = open(e);
-    doc.getElementById('cop-eta').value = wk(20);
+    doc.getElementById('cop-eta').value = wkAfter(WD, 5);   /* ≠ срока при всяка дата */
     fire(e.w, doc.getElementById('cop-eta'), 'change');
     await submit(e);
     ok('работен ден ≠ срока без коментар → отказ', patches(e).length === 0 && /коментар/.test(toasts(e)), toasts(e));
