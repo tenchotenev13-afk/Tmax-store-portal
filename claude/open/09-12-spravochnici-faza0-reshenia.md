@@ -38,3 +38,14 @@
   на живо — `claude/open/09-12-spravochnici-s2-live.md`). **3д за
   product_catalog** — след 2 работни дни с 0 anon записа към него в
   `edge_logs` от push-а на С2. Следва Р1 (Разлики).
+- **3д за справочниците и каталога — ГОТОВО (14.12, сесия zatvaryane-3d-14-12):**
+  `spravochnici-3d-schema.sql` (`spravochnici_3d`, 20261214071950 — 7-те:
+  revoke INSERT / UPDATE / DELETE / TRUNCATE / REFERENCES / TRIGGER от anon и
+  authenticated, махнати `portal_insert` / `_update` / `_delete`),
+  `catalog-3d-schema.sql` (`catalog_3d`, 20261214073222 — същото за
+  product_catalog) и `catalog-prices-execute-schema.sql`
+  (`catalog_prices_execute`, 20261214073228 — EXECUTE на
+  `catalog_set_sale_prices` само postgres / service_role). SELECT +
+  `portal_select` остават (решение 2). Лог
+  `claude/log/2026-12-14-zatvaryane-3d-14-12.md`. Точката остава отворена за
+  Р1–Р4 (Разлики) и тяхното 3д.

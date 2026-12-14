@@ -1,8 +1,10 @@
 -- catalog-prices-execute-schema.sql — EXECUTE на catalog_set_sale_prices само за
 -- service_role (09.12.2026, сесия spravochnici-s2; етап С2 от
 -- claude/spravochnici-razliki-dizajn.md, решение 5 на Тенчо 09.12).
--- НЕ Е ПРИЛОЖЕНА. Прилага се с apply_migration (`catalog_prices_execute`)
--- САМО след: деплой на spravochnici-api с catalog_prices_batch → push на
+-- ПРИЛОЖЕНА 14.12.2026 (сесия zatvaryane-3d-14-12, версия 20261214073228,
+-- веднага след catalog-3d-schema.sql); след нея proacl =
+-- {postgres=X/postgres,service_role=X/postgres}. Условието беше: САМО след:
+-- деплой на spravochnici-api с catalog_prices_batch → push на
 -- admin.js → сверка на Pages → вдигнат portal_version (≥ 20 мин) → проверка,
 -- че отворените портали са на новия код. Преди това старият admin.js вика
 -- rpc/catalog_set_sale_prices с публичния ключ и би загубил цените.

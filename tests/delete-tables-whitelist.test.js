@@ -51,9 +51,9 @@ const DELETE_ALLOWED = [
   // минава през notify-admin, правата се отнемат в notify-tables-lock-schema.sql.
   // order_restrictions, warranty_brands, warranty_entries, warranty_subcategories —
   // махнати 09.12.2026 (справочници, С1): триенето минава през spravochnici-api;
-  // правата в базата се отнемат в етап 3д (след 2 работни дни без anon запис).
+  // правата в базата — отнети в етап 3д (14.12.2026, spravochnici-3d-schema.sql).
   // product_catalog — махнат 09.12.2026 (справочници, С2): триенето минава през
-  // spravochnici-api (catalog_item_delete); правата — в етап 3д.
+  // spravochnici-api (catalog_item_delete); правата — отнети в 3д (14.12.2026, catalog-3d-schema.sql).
   'loading_list_products', 'loading_lists', 'picking_batches',
   'picking_pallet_items', 'picking_pallets', 'picking_shipments',
   'recurring_task_periods', 'recurring_task_skips',
@@ -145,12 +145,16 @@ ok('DELETE_ALLOWED без повторения', new Set(DELETE_ALLOWED).size ==
    − notification_matrix, notification_overrides, notification_schedules,
      report_recipients (27.11.2026, notify-tables-lock-schema.sql)
    − order_restrictions, warranty_brands, warranty_entries, warranty_subcategories
-     (09.12.2026, spravochnici-api; revoke — в етап 3д)
-   − product_catalog (09.12.2026, С2, spravochnici-api; revoke — в етап 3д). */
+     (09.12.2026, spravochnici-api; revoke — 3д, spravochnici-3d-schema.sql)
+   − product_catalog (09.12.2026, С2, spravochnici-api; revoke — 3д, catalog-3d-schema.sql). */
 ok('36 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“ − 5 справочника)', DELETE_ALLOWED.length === 36, 'реално: ' + DELETE_ALLOWED.length);
 
 /* Таблици, отнети по-късно с ОТДЕЛНА миграция — revoke delete трябва да е там. */
-const REVOKED_LATER = { kasa_storno: 'kasa-etap2-schema.sql', kasa_storno_items: 'kasa-etap2-schema.sql' };
+const REVOKED_LATER = { kasa_storno: 'kasa-etap2-schema.sql', kasa_storno_items: 'kasa-etap2-schema.sql',
+  /* 3д, 14.12.2026 (сесия zatvaryane-3d-14-12) */
+  order_restrictions: 'spravochnici-3d-schema.sql', warranty_brands: 'spravochnici-3d-schema.sql',
+  warranty_entries: 'spravochnici-3d-schema.sql', warranty_subcategories: 'spravochnici-3d-schema.sql',
+  product_catalog: 'catalog-3d-schema.sql' };
 section('Отнетите по-късно — revoke в своята миграция и извън DELETE_ALLOWED');
 Object.keys(REVOKED_LATER).forEach(t => {
   const f = path.join(ROOT, REVOKED_LATER[t]);

@@ -390,6 +390,7 @@ const TESTS = [
   'kasa-etap3g-no-anon.test.js',
   'kasa-etap3v-oborot-writes.test.js',
   'kasa-3d-daily-turnover-schema.test.js',
+  'zatvaryane-3d-14-12.test.js',
   'audit-log-prava-schema.test.js',
   'maintain-revoke-schema.test.js',
   'kasa-api-oborot-sync.test.js',

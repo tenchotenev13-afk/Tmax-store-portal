@@ -1,4 +1,5 @@
 Отворено: 09.12 · Кой чака: Тенчо · Сесия: spravochnici-s2
+Затворено: 14.12 · Как: т.1 — catalog_prices_execute (20261214073228), proacl {postgres=X,service_role=X}; т.2 — импортът и цените видени на живо 11.12 от чата (накрая 107 913 / 107 811, но с 500/503/504 → claude/open/14-12-catalog-import-timeouts.md); т.3 — catalog_3d (20261214073222), anon = само SELECT, GET 200; сесия zatvaryane-3d-14-12
 
 С2 (каталогът през `spravochnici-api`) — какво остава след push-а:
 

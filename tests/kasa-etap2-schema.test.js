@@ -236,7 +236,8 @@ const VIA_API = { daily_turnover: '3в, 02.12.2026 — 3д: claude/open/02-12-ka
   kasa_storno: '3б-1а, 03.12.2026 — 3д: след 2 работни дни без anon записи',
   kasa_reports: '3а-1 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10',
   kasa_glavna: '3а-2 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10',
-  kasa_zoborot: '3а-2 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10' };
+  kasa_zoborot: '3а-2 / 3а-3, 09.12.2026 — 3д: claude/open/26-11-kasa-etap3-zapisi.md т.10',
+  kasa_documents: '3б-2, 03.12.2026 — 3д: kasa-3d-docs-schema.sql (14.12.2026)' };
 TABLES.forEach(t => {
   const u = Array.from(used[t] || []).sort().join(',');
   if (VIA_API[t]) {

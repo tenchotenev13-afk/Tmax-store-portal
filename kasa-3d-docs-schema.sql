@@ -1,0 +1,31 @@
+-- Каса, етап 3д за документите (14.12.2026, сесия zatvaryane-3d-14-12).
+-- Точката: claude/open/26-11-kasa-etap3-zapisi.md т.4 и т.9.
+-- ПРИЛОЖЕНА 14.12.2026 (apply_migration kasa_3d_docs, версия 20261214070401).
+--
+-- anon / authenticated губят INSERT в kasa_documents; политиката
+-- kasa_docs_upload (INSERT в bucket-а kasa-docs за anon) пада. Документите
+-- се качват само през kasa-api: doc_upload_url → PUT на подписан адрес
+-- (/storage/v1/object/upload/sign/kasa-docs/…; подписаният адрес не минава
+-- през политиките за anon) → doc_register (service ключ, INSERT в
+-- kasa_documents). Четенето — kasa-api (day / doc_url → подписан адрес).
+--
+-- Сверено преди миграцията (14.12.2026, MCP — само четене):
+--   * edge_logs 24 ч: браузър — 0 POST към /storage/v1/object/kasa-docs и
+--     0 заявки към /rest/v1/kasa_documents; PUT /object/upload/sign 27 × 200
+--     (браузър) с 27 × POST 201 в kasa_documents (Deno) — новият път.
+--   * браузърът: 0 sb*('kasa_documents') и 0 URL /rest/v1/kasa_documents;
+--     kasa-docs.js качва само през kasa-api.
+--   * storage.objects за kasa-docs — само две политики: kasa_docs_upload
+--     (INSERT, to anon, with check bucket_id = 'kasa-docs') и
+--     mirror_reader_kasa_docs_read (SELECT, mirror_reader) — втората остава.
+--   * kasa_documents: RLS включен; anon_all_docs (to anon) и
+--     mirror_reader_select остават (без права anon_all_docs не дава нищо).
+--
+-- Права ПРЕДИ (точно това връща rollback-ът, kasa-3d-docs-schema-down.sql):
+--   kasa_documents: anon / authenticated = a; колонни права — няма.
+--   storage.objects: kasa_docs_upload — as permissive for insert to anon
+--   with check (bucket_id = 'kasa-docs'::text).
+-- Не се пипат: postgres, service_role, mirror_reader. Ред за Живко няма.
+
+revoke all on public.kasa_documents from anon, authenticated;
+drop policy kasa_docs_upload on storage.objects;
