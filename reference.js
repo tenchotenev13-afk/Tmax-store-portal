@@ -285,7 +285,7 @@ function refSectorRowHtml() {
   if (refOpenSector >= 0 && refSectorTemplates(refOpenSector).length) {
     h += '<div id="ref-sector-list" style="background:#fff;border:1px solid #bfdbfe;border-radius:8px;padding:6px 0;margin-bottom:10px;max-width:520px;">' +
       refSectorTemplates(refOpenSector).map(function(t){
-        return '<a href="warranty-templates/'+encodeURIComponent(t.filename)+'" target="_blank" style="display:block;padding:8px 14px;font-size:15px;color:#1a1a1a;text-decoration:none;" onmouseover="this.style.background=\'#f8fafc\'" onmouseout="this.style.background=\'#fff\'">🖨 '+esc(t.label)+'</a>';
+        return '<a href="'+esc(refTplHref(t.filename))+'" target="_blank" style="display:block;padding:8px 14px;font-size:15px;color:#1a1a1a;text-decoration:none;" onmouseover="this.style.background=\'#f8fafc\'" onmouseout="this.style.background=\'#fff\'">🖨 '+esc(t.label)+'</a>';
       }).join('') +
       '</div>';
   }
@@ -301,6 +301,126 @@ function refRenderSectorRow() {
 function refToggleSector(idx) {
   refOpenSector = (refOpenSector === idx) ? -1 : idx;
   refRenderSectorRow();
+}
+
+/* Линкът към бланката: пълен адрес (качена през „➕ Нова карта“) — както е;
+   иначе старият вид — име на файл в папката warranty-templates/ в репото. */
+function refTplHref(fn) {
+  var s = String(fn || '');
+  return /^https?:\/\//i.test(s) ? s : 'warranty-templates/' + encodeURIComponent(s);
+}
+/* Името за показване в „Управление“: последната част на адреса. */
+function refTplShortName(fn) {
+  var s = String(fn || '');
+  return /^https?:\/\//i.test(s) ? s.split('/').pop() : s;
+}
+
+/* ── „➕ Нова карта“ (сесия ref-karti-kachvane, 13.12.2026, решение на Тенчо) ──
+   PDF до 10 MB → Storage bulletin-files/warranty-templates/<timestamp>_<безопасно
+   име>.pdf (както другите качвания в портала) → ред през spravochnici-api
+   ref_template_create с ПЪЛНИЯ публичен адрес; sort_order — от сървъра.
+   Провал на качването → нищо не се записва; провал на реда → червен toast и
+   DELETE на качения файл. Смяна на PDF и триене на карта — не (решение 6). */
+var REF_TPL_BKT = 'bulletin-files';
+var REF_TPL_MAX = 10 * 1024 * 1024;
+var REF_TPL_TR = {'а':'a','б':'b','в':'v','г':'g','д':'d','е':'e','ж':'zh','з':'z','и':'i','й':'y',
+  'к':'k','л':'l','м':'m','н':'n','о':'o','п':'p','р':'r','с':'s','т':'t','у':'u','ф':'f','х':'h',
+  'ц':'ts','ч':'ch','ш':'sh','щ':'sht','ъ':'a','ь':'y','ю':'yu','я':'ya'};
+var refTplNewBusy = false;
+
+/* Само латиница, цифри, _ и - (= TPL_URL_RE в spravochnici-api); до 60 знака. */
+function refTplSafeName(name) {
+  var base = String(name || '').replace(/\.pdf$/i, '').toLowerCase();
+  var out = base.split('').map(function(c){ return REF_TPL_TR[c] !== undefined ? REF_TPL_TR[c] : c; }).join('');
+  out = out.replace(/[^a-z0-9_-]+/g, '_').replace(/_+/g, '_').replace(/^[_-]+|[_-]+$/g, '').slice(0, 60);
+  return out || 'karta';
+}
+function refTplUploadPath(name, nowMs) {
+  return 'warranty-templates/' + nowMs + '_' + refTplSafeName(name) + '.pdf';
+}
+/* PDF = разширение .pdf и (ако браузърът го знае) тип application/pdf. */
+function refTplFileError(file) {
+  if (!file) return 'Избери PDF файл';
+  var isPdf = /\.pdf$/i.test(file.name || '') && (!file.type || file.type === 'application/pdf');
+  if (!isPdf) return 'Само PDF файл';
+  if (file.size > REF_TPL_MAX) return 'Файлът е над 10 MB';
+  return '';
+}
+
+function refTemplateNewModalHtml() {
+  return '<div class="bov open" id="reftpl-new-ov"><div class="bmod" style="width:440px;">' +
+    '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">' +
+    '<div style="font-size:15px;font-weight:600;">➕ Нова гаранционна карта</div>' +
+    '<button onclick="document.getElementById(\'reftpl-new-ov\').remove()" style="border:none;background:none;font-size:20px;color:#94a3b8;cursor:pointer;">✕</button></div>' +
+    '<label class="fl">PDF файл (до 10 MB)</label><input class="fi" type="file" id="reftpl-new-file" accept=".pdf,application/pdf">' +
+    '<label class="fl" style="margin-top:10px;">Име на картата</label><input class="fi" id="reftpl-new-label" placeholder="напр. Hobby">' +
+    '<label class="fl" style="margin-top:10px;">Сектори (поне един)</label>' +
+    '<div id="reftpl-new-sectors" style="display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:#475569;">' +
+      REF_SECTORS.map(function(sec, i){
+        return '<label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;white-space:nowrap;">' +
+          '<input type="checkbox" data-sector="'+i+'">' + esc(sec) + '</label>';
+      }).join('') +
+    '</div>' +
+    '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px;">' +
+    '<button onclick="document.getElementById(\'reftpl-new-ov\').remove()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;">Откажи</button>' +
+    '<button id="reftpl-new-save" onclick="submitRefTemplateNew()" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">Качи и запиши</button>' +
+    '</div></div></div>';
+}
+function refTemplateNewOpen() {
+  if (!canEditRef()) return;
+  var existing = document.getElementById('reftpl-new-ov'); if (existing) existing.remove();
+  var div = document.createElement('div');
+  div.innerHTML = refTemplateNewModalHtml();
+  document.body.appendChild(div.firstChild);
+}
+function submitRefTemplateNew() {
+  if (refTplNewBusy || !canEditRef()) return;
+  var fileEl = document.getElementById('reftpl-new-file');
+  var file = fileEl && fileEl.files ? fileEl.files[0] : null;
+  var fErr = refTplFileError(file);
+  if (fErr) { toast(fErr, '#dc2626'); return; }
+  var label = (v('reftpl-new-label') || '').trim();
+  if (!label) { toast('Въведи име', '#dc2626'); return; }
+  var sectors = REF_SECTORS.filter(function(sec, i){
+    var cb = document.querySelector('#reftpl-new-sectors input[data-sector="'+i+'"]');
+    return !!(cb && cb.checked);
+  });
+  if (!sectors.length) { toast('Избери поне един сектор', '#dc2626'); return; }
+
+  var path = refTplUploadPath(file.name, Date.now());
+  var pub = SB_URL + '/storage/v1/object/public/' + REF_TPL_BKT + '/' + path;
+  var btn = document.getElementById('reftpl-new-save');
+  refTplNewBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Качване…'; }
+  var done = function(){ refTplNewBusy = false; if (btn) { btn.disabled = false; btn.textContent = 'Качи и запиши'; } };
+
+  fetch(SB_URL + '/storage/v1/object/' + REF_TPL_BKT + '/' + path, {
+    method: 'POST',
+    headers: {'Authorization':'Bearer '+SB_KEY, 'apikey':SB_KEY, 'Content-Type':'application/pdf'},
+    body: file
+  }).then(function(r){ return r.ok; }, function(){ return false; }).then(function(upOk){
+    if (!upOk) { done(); toast('Грешка при качване на файла — нищо не е записано', '#dc2626'); return; }
+    return spravochniciApi('ref_template_create', {fields:{label:label, sectors:sectors, filename:pub}}).then(function(res){
+      if (res.ok) {
+        done();
+        var row = (res.data && res.data.row) || {filename:pub, label:label, sectors:sectors};
+        warrantyTemplates.push(row);
+        var ov = document.getElementById('reftpl-new-ov'); if (ov) ov.remove();
+        toast('✅ Картата е качена');
+        var adminOv = document.getElementById('ref-admin-ov'); if (adminOv) { adminOv.remove(); openRefAdminList(); }
+        refRenderSectorRow();
+        return;
+      }
+      /* Редът не е записан → качения файл не го оставяме сирак (правило 13). */
+      return fetch(SB_URL + '/storage/v1/object/' + REF_TPL_BKT + '/' + path, {
+        method: 'DELETE',
+        headers: {'Authorization':'Bearer '+SB_KEY, 'apikey':SB_KEY}
+      }).then(function(r){ return r.ok; }, function(){ return false; }).then(function(delOk){
+        done();
+        toast(sprErrText('Картата не е записана', res) + (delOk ? ' (каченият файл е изтрит)' : ' (каченият файл остана: ' + path + ')'), '#dc2626');
+      });
+    });
+  });
 }
 
 /* „⚙️ Управление на записи“: 8 отметки на бланка → PATCH warranty_templates.sectors
@@ -533,13 +653,16 @@ function openRefAdminList() {
     '<div style="font-size:12px;color:#64748b;margin-top:14px;">Изтриването е блокирано, ако марката/категорията вече се използва в гаранционен запис или сервизна точка — изтрий тях първо.</div>' +
 
     '<div style="margin-top:18px;padding-top:14px;border-top:1px solid #e2e8f0;">' +
-      '<div style="font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;margin-bottom:6px;">Имена на гаранционни шаблони (карти) ('+warrantyTemplates.length+')</div>' +
-      '<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">Тук се редактират показваното име на бланката и секторите ѝ — бланката излиза в реда „Гаранционни карти по сектори“ под всеки отметнат сектор — самите PDF файлове са в папката warranty-templates в репото.</div>' +
+      '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">' +
+      '<div style="font-size:12px;font-weight:700;color:#64748b;text-transform:uppercase;">Имена на гаранционни шаблони (карти) ('+warrantyTemplates.length+')</div>' +
+      '<button id="reftpl-new-btn" onclick="refTemplateNewOpen()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:6px;padding:3px 10px;font-size:11px;cursor:pointer;">➕ Нова карта</button>' +
+      '</div>' +
+      '<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">Тук се редактират показваното име на бланката и секторите ѝ — бланката излиза в реда „Гаранционни карти по сектори“ под всеки отметнат сектор. Нова карта (PDF) се качва с „➕ Нова карта“; по-старите PDF файлове са в папката warranty-templates в репото.</div>' +
       '<div style="border:1px solid #e2e8f0;border-radius:8px;max-height:280px;overflow-y:auto;">' +
         warrantyTemplates.map(function(t){
           return '<div style="padding:5px 8px;border-bottom:1px solid #f1f5f9;font-size:12.5px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;">' +
-            '<span>'+esc(t.label)+' <span style="color:#cbd5e1;font-size:10.5px;">('+esc(t.filename)+')</span></span>' +
+            '<span>'+esc(t.label)+' <span style="color:#cbd5e1;font-size:10.5px;">('+esc(refTplShortName(t.filename))+')</span></span>' +
             '<span style="display:flex;gap:6px;align-items:center;flex-shrink:0;">' +
               '<button onclick="refTemplateRenamePrompt(\''+t.id+'\')" title="Преименувай" style="border:1px solid #e2e8f0;background:#fff;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;flex-shrink:0;">✏️</button>' +
             '</span>' +

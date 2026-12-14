@@ -1,0 +1,4 @@
+Отворено: 14.12 · Кой чака: Тенчо · Сесия: ref-karti-kachvane
+
+- **„➕ Нова карта“ — проверка на живо.** Само след „да“ от Тенчо: чатът качва тестова карта „проверка дд.мм“ (малък PDF, един сектор), сверява в базата (`select id, filename, label, sort_order, sectors from warranty_templates order by sort_order desc limit 1` — filename започва с `https://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1/object/public/bulletin-files/warranty-templates/`, sort_order = 13) и че линкът под сектора отваря PDF-а.
+- **Махане на тестовата карта** (изтриване от портала няма, т.6): в „Управление“ се махат всички отметки на сектори → картата не се вижда никъде (жълтото „Без сектор“ остава само в „Управление“). Пълно махане — само ръчно: `delete from warranty_templates where id = '<id>'` (anon няма DELETE; през MCP/Dashboard) + файлът от Storage (bulletin-files/warranty-templates/<име>).

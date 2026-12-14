@@ -50,6 +50,10 @@
 //     обектите — списъкът REF_STORES от reference.js;
 //   • бланка: label не е празен; sectors — null или непразен масив от
 //     REF_SECTORS в техния ред (браузърът никога не праща []).
+//   • нова бланка (ref_template_create, сесия ref-karti-kachvane, 13.12.2026):
+//     label не е празен; sectors — поне един от REF_SECTORS в техния ред;
+//     filename — САМО публичен адрес в bulletin-files/warranty-templates/ на
+//     нашия проект (TPL_URL_RE); sort_order = последният + 1 (от сървъра).
 import { verifySession } from "../_shared/session.ts";
 
 // ── Типове ────────────────────────────────────────────────────────────────
@@ -69,6 +73,8 @@ export interface Repo {
   update(table: string, id: string | number, patch: Row): Promise<number | WriteFail>;
   remove(table: string, id: string | number): Promise<number | WriteFail>;
   audit(e: AuditEntry): Promise<void>;
+  // Най-големият warranty_templates.sort_order (0 при празна таблица).
+  tplMaxSort(): Promise<number>;
   // product_catalog (ключ sap_code, не id).
   catalogGet(sap: string): Promise<Row | null>;
   catalogDelete(sap: string): Promise<number | WriteFail>;
@@ -92,6 +98,7 @@ export const ACTION_ROLES: Record<string, string[]> = {
   ref_name_save: ["admin", "accounting"], ref_name_delete: ["admin", "accounting"],
   ref_entry_save: ["admin", "accounting"], ref_entry_delete: ["admin", "accounting"],
   ref_locations_save: ["admin", "accounting"], ref_template_save: ["admin", "accounting"],
+  ref_template_create: ["admin", "accounting"],
   catalog_item_save: ["admin"], catalog_item_delete: ["admin"],
   catalog_upsert_batch: ["admin"], catalog_prices_batch: ["admin"],
 };
@@ -103,6 +110,7 @@ export const BODY_KEYS: Record<string, string[]> = {
   ref_name_save: ["kind", "id", "name"], ref_name_delete: ["kind", "id"],
   ref_entry_save: ["id", "brand_id", "subcategory_ids", "fields"], ref_entry_delete: ["id"],
   ref_locations_save: ["brand_id", "rows"], ref_template_save: ["id", "fields"],
+  ref_template_create: ["fields"],
   catalog_item_save: ["fields"], catalog_item_delete: ["sap_code"],
   catalog_upsert_batch: ["rows", "import_id", "part", "parts", "total"],
   catalog_prices_batch: ["rows", "uploaded_at", "import_id", "part", "parts", "total"],
@@ -120,6 +128,10 @@ export const ENTRY_FIELDS = [
 ];
 export const LOC_FIELDS = ["store_name", "service_name", "phone", "email", "contact_person"];
 export const TPL_FIELDS = ["label", "sectors"];
+export const TPL_CREATE_FIELDS = ["label", "sectors", "filename"];
+// Адресът на нова бланка: <timestamp>_<безопасно име>.pdf в нашия bucket — нищо друго
+// (= refTplSafeName / refTplUploadPath в reference.js).
+export const TPL_URL_RE = /^https:\/\/xiwkdiqqplgdcrkewgtv\.supabase\.co\/storage\/v1\/object\/public\/bulletin-files\/warranty-templates\/\d{10,16}_[a-z0-9_-]{1,80}\.pdf$/;
 export const CAT_ITEM_FIELDS = ["sap_code", "product_name", "default_unit"];
 export const CAT_IMPORT_FIELDS = ["sap_code", "product_name", "default_unit", "category", "ean_code"];
 export const CAT_PRICE_FIELDS = ["sap_code", "price", "unit", "valid_from"];
@@ -412,6 +424,23 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       if (typeof r !== "number") failOf(r, "");
       if (!r) notFound();
       return { count: r };
+    }
+
+    case "ref_template_create": {
+      const f = pick(b.fields, TPL_CREATE_FIELDS);
+      const l = text(f.label, "label").trim();
+      if (!l) throw bad("Въведи име");
+      if (l.length > 200) throw bad("Твърде дълго име.");
+      const s = f.sectors;
+      if (!Array.isArray(s) || !s.length) throw bad("Избери поне един сектор.");
+      if (s.some((x) => REF_SECTORS.indexOf(x as string) < 0)) throw bad("Непознат сектор.");
+      if (new Set(s).size !== s.length) throw bad("Секторът е два пъти.");
+      if (REF_SECTORS.filter((x) => s.indexOf(x) >= 0).join("|") !== s.join("|")) throw bad("Секторите не са в реда на справочника.");
+      if (typeof f.filename !== "string" || !TPL_URL_RE.test(f.filename)) throw bad("Невалиден адрес на файла.");
+      const sort = (await repo.tplMaxSort()) + 1;
+      const r = await repo.insert(T.tpl, [{ filename: f.filename, label: l, sectors: s, sort_order: sort }]);
+      if (!Array.isArray(r)) failOf(r, "Бланката вече е записана.");
+      return { row: r[0] };
     }
 
     // ── Каталог (S4–S7, етап С2) ──

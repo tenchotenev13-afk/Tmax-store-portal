@@ -1,0 +1,9 @@
+# 14.12 — ref-karti-kachvane
+
+- Рекламации → „⚙️ Управление на записи“ → „➕ Нова карта“ (решение на Тенчо 13.12.2026, т.1–6): PDF (само .pdf, до 10 MB вкл.) + име + поне един от 8-те сектора → Storage `bulletin-files/warranty-templates/<timestamp>_<безопасно име>.pdf` (латиница/цифри/_/-, до 60 знака) → ред през `spravochnici-api` с новото действие `ref_template_create` (admin, accounting — като `ref_template_save`); `filename` = пълният публичен адрес, `sort_order` = последен + 1 от сървъра.
+- Сървърът приема `filename` САМО по `TPL_URL_RE` (нашият проект, bucket `bulletin-files`, папка `warranty-templates/`, `<цифри>_<[a-z0-9_-]>.pdf`); label непразен; sectors — непразен, познати, в реда на REF_SECTORS. Нов repo метод `tplMaxSort()`.
+- Линкът (`refTplHref`): `http(s)://…` → както е; иначе `warranty-templates/<име>` както досега. Старите 12 карти — без промяна. Само reference.js строи линка (grep: печат, „Днес“, бюлетин, отчети, tools/, едж функции — никъде другаде).
+- Провал на реда след качването → червен toast + DELETE на качения файл (ако и DELETE падне — пътят е в toast-а); провал на качването → нищо.
+- Тест `tests/ref-karti-kachvane.test.js` (90 проверки; jsdom, реален клик, + Deno `--filter ref_template_create --no-lock`), в `TESTS`; Deno `handler.test.ts` — 3 нови теста + `ref_template_create` в матрицата на правата (65/65). Мутанти M1–M5 — всички съборени. Пакетът след rebase върху 75e57b86: 610/610 (вкл. `delivery-default`, поправен от grafik-hora-trz в 20a8ae2c), smoke exit 0.
+- Без схема, без миграция, без ред за Живко. Смяна на PDF и триене на карта — не (т.6).
+- Rollback: `git revert` + деплой на предишния `spravochnici-api` (файловете от комита преди този). Качените през бутона PDF и редовете остават; ред се скрива с празни сектори (отметките в „Управление“), файлът — от Storage на ръка.

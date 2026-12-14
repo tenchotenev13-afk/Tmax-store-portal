@@ -650,6 +650,7 @@ const TESTS = [
   'korekcii-1511.test.js',
   'publish-instrukcii.test.js',
   'reference-sectors.test.js',
+  'ref-karti-kachvane.test.js',
   'storage-files-index-readonly.test.js',
   'mirror-reader-key.test.js',
   'mirror-reader-audit-log.test.js',

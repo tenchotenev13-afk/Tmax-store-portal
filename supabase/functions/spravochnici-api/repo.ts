@@ -112,6 +112,12 @@ export function makeRepo(): Repo {
       if (!d || typeof d.updated !== "number") throw new Error(PRICES_RPC + ": неочакван отговор");
       return { updated: d.updated, unknown: Array.isArray(d.unknown) ? d.unknown.map(String) : [] };
     },
+    async tplMaxSort() {
+      const r = await db.from(T.tpl).select("sort_order").order("sort_order", { ascending: false }).limit(1);
+      if (r.error) throw new Error(r.error.message);
+      const d = (r.data as Row[]) || [];
+      return d.length ? Number(d[0].sort_order) || 0 : 0;
+    },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });
       if (r.error) throw new Error(r.error.message);

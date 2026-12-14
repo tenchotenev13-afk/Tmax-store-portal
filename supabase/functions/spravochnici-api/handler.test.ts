@@ -81,6 +81,7 @@ class MemRepo implements Repo {
     return n - this.t[table].length;
   }
   async audit(e: AuditEntry) { this.audits.push(e); }
+  async tplMaxSort() { return this.t.warranty_templates.reduce((m, r) => Math.max(m, Number(r.sort_order) || 0), 0); }
   // ── product_catalog ──
   timeoutOver = Infinity;            // порция с повече редове → 57014
   catFail: WriteFail | null = null;  // друга грешка от базата
@@ -128,6 +129,9 @@ async function call(repo: MemRepo, u: User | null, body: Row): Promise<{ status:
 }
 
 const ENTRY_FIELDS = { warranty_period: "24 м.", covers: "всичко", question_1: "Кога?" };
+// Нова бланка (ref-karti-kachvane, 13.12.2026) — адрес, какъвто строи reference.js.
+const TPL_URL = "https://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1/object/public/bulletin-files/warranty-templates/1765620000000_garancia_karta.pdf";
+const TPL_NEW = { label: "Нова карта", sectors: ["Машини", "Баня"], filename: TPL_URL };
 
 // ── Пропуск и роля ────────────────────────────────────────────────────────
 Deno.test("без валиден пропуск → 401 session_expired, нищо не е записано", async () => {
@@ -159,6 +163,7 @@ const ALL_ACTIONS: [string, Row, string[]][] = [
   ["ref_entry_delete", { id: 100 }, ["admin", "accounting"]],
   ["ref_locations_save", { brand_id: 1, rows: [{ store_name: "Шумен", service_name: "С", phone: "", email: "", contact_person: "" }] }, ["admin", "accounting"]],
   ["ref_template_save", { id: TID, fields: { label: "Ново" } }, ["admin", "accounting"]],
+  ["ref_template_create", { fields: TPL_NEW }, ["admin", "accounting"]],
   ["catalog_item_save", { fields: { sap_code: "2002", product_name: "Ново", default_unit: "бр." } }, ["admin"]],
   ["catalog_item_delete", { sap_code: "1001" }, ["admin"]],
   ["catalog_upsert_batch", { rows: [{ sap_code: "2002", product_name: "Ново", default_unit: "бр.", category: null, ean_code: null }], import_id: RID, part: 1, parts: 1, total: 1 }, ["admin"]],
@@ -348,6 +353,63 @@ Deno.test("ref_template_save: label и sectors (null / непразен, в ре
   eq((await call(r, U.acc, { action: "ref_template_save", id: TID, fields: { label: "Хоби" } })).status, 200, "име");
   eq(r.t.warranty_templates[0].label, "Хоби", "записано");
   eq(REF_SECTORS.length, 8, "8 сектора");
+});
+
+Deno.test("ref_template_create: ред с пълния адрес, sort_order = последният + 1", async () => {
+  const r = new MemRepo();
+  r.t.warranty_templates[0].sort_order = 12;
+  const x = await call(r, U.acc, { action: "ref_template_create", fields: { label: "  Нова карта  ", sectors: ["Машини", "Баня"], filename: TPL_URL } });
+  eq(x.status, 200, JSON.stringify(x.d));
+  const row = r.t.warranty_templates[1];
+  eq([row.filename, row.label, row.sectors, row.sort_order], [TPL_URL, "Нова карта", ["Машини", "Баня"], 13], "редът");
+  eq((x.d.row as Row).filename, TPL_URL, "отговорът носи реда");
+  const r0 = new MemRepo(); r0.t.warranty_templates = [];
+  eq((await call(r0, U.admin, { action: "ref_template_create", fields: TPL_NEW })).status, 200, "празна таблица");
+  eq(r0.t.warranty_templates[0].sort_order, 1, "първа → 1");
+});
+Deno.test("ref_template_create: без права / неактивен / без пропуск → нищо не е записано", async () => {
+  for (const who of [U.mgr, U.logi, U.off, null]) {
+    const r = new MemRepo();
+    const x = await call(r, who, { action: "ref_template_create", fields: TPL_NEW });
+    assert(x.status === 403 || x.status === 401, "статус " + x.status);
+    eq(r.t.warranty_templates.length, 1, "редове"); eq(r.writes, 0, "записи");
+  }
+});
+Deno.test("ref_template_create: чужд адрес / празно име / непознат сектор → 400, нищо не е записано", async () => {
+  const P = "https://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1/object/public/";
+  const badUrls = [
+    "hobby.pdf",                                                          // само име (старият вид)
+    "warranty-templates/1765620000000_a.pdf",
+    "https://evil.example.com/storage/v1/object/public/bulletin-files/warranty-templates/1765620000000_a.pdf",
+    "https://xiwkdiqqplgdcrkewgtw.supabase.co/storage/v1/object/public/bulletin-files/warranty-templates/1765620000000_a.pdf", // друг проект
+    P + "docs/warranty-templates/1765620000000_a.pdf",                   // друг bucket
+    P + "bulletin-files/stock-returns/1765620000000_a.pdf",              // друга папка
+    P + "bulletin-files/warranty-templates/../stock-returns/1765620000000_a.pdf",
+    P + "bulletin-files/warranty-templates/1765620000000_a.html",
+    P + "bulletin-files/warranty-templates/a.pdf",                       // без timestamp
+    P + "bulletin-files/warranty-templates/1765620000000_a.pdf?x=1",
+    "http://xiwkdiqqplgdcrkewgtv.supabase.co/storage/v1/object/public/bulletin-files/warranty-templates/1765620000000_a.pdf",
+    "javascript:alert(1)//1765620000000_a.pdf",
+    null, 5,
+  ];
+  const cases: [Row, string][] = badUrls.map((u) => [Object.assign({}, TPL_NEW, { filename: u }), "адрес " + u]);
+  cases.push([Object.assign({}, TPL_NEW, { label: "   " }), "празно име"]);
+  cases.push([Object.assign({}, TPL_NEW, { label: undefined }), "без име"]);
+  cases.push([Object.assign({}, TPL_NEW, { sectors: ["Космос"] }), "непознат сектор"]);
+  cases.push([Object.assign({}, TPL_NEW, { sectors: [] }), "без сектор"]);
+  cases.push([Object.assign({}, TPL_NEW, { sectors: null }), "sectors null"]);
+  cases.push([Object.assign({}, TPL_NEW, { sectors: ["Баня", "Машини"] }), "обратен ред"]);
+  cases.push([Object.assign({}, TPL_NEW, { sectors: ["Баня", "Баня"] }), "два пъти"]);
+  cases.push([Object.assign({}, TPL_NEW, { sort_order: 1 }), "sort_order от браузъра"]);
+  cases.push([Object.assign({}, TPL_NEW, { id: TID }), "id от браузъра"]);
+  for (const [fields, what] of cases) {
+    const r = new MemRepo();
+    const x = await call(r, U.admin, { action: "ref_template_create", fields });
+    eq(x.status, 400, what + " " + JSON.stringify(x.d));
+    eq(r.t.warranty_templates.length, 1, what + ": редове"); eq(r.writes, 0, what + ": записи");
+  }
+  const r = new MemRepo();
+  eq((await call(r, U.admin, { action: "ref_template_create", fields: Object.assign({}, TPL_NEW, { label: "" }) })).d.message, "Въведи име", "текстът");
 });
 
 // ── Repo пазачи ──────────────────────────────────────────────────────────
