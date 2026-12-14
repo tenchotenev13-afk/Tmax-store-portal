@@ -27,6 +27,11 @@
         за service_role, трите таблици в една функция, без confirmed_at в
         kasa_zoborot; rollback-ът я маха.
 
+   CI (Linux) падаше на секция 2 от 09.12 до 14.12.2026: openPos() не чакаше
+   setTimeout(initKasaDocsView, 50) от renderKasa() и той подменяше бутона
+   между двата клика. Сега openPos() чака, докато бутонът спре да се
+   подменя — подробно при openPos() (сесия ci-kasa-day-flaky).
+
    Пускане:  node tests/kasa-etap3a3-day.test.js .
 */
 'use strict';
@@ -124,6 +129,22 @@ async function openPos(h) {
   h.w.renderKasa();
   h.w.initKasaDocsView();
   await settle(4);
+  /* CI „test“ червен от 09.12.2026 (сесия ci-kasa-day-flaky): renderKasa()
+     насрочва setTimeout(initKasaDocsView, 50) (kasa.js), а той подменя
+     #k-btn-mark-ready с нов, незаключен бутон. На Windows settle(4) =
+     4 × setTimeout(0) при ~15.6 ms резолюция ≈ 62 ms > 50 и минаваше; на
+     Linux е ~4 ms, таймерът пада между двата клика в секция 2 и „бутонът е
+     заключен“ гледа новия елемент. Чакаме, докато бутонът спре да се
+     подменя (същият елемент след afterReload()), и чак тогава тестът
+     кликва. Кодът на портала е правилен — kasaLock заключва синхронно. */
+  let prev = sendBtn(h);
+  for (let i = 0; i < 20; i++) {
+    await afterReload();
+    const cur = sendBtn(h);
+    if (cur === prev) return;
+    prev = cur;
+  }
+  throw new Error('openPos: #k-btn-mark-ready не спира да се подменя');
 }
 const sendBtn = h => h.doc.getElementById('k-btn-mark-ready');
 async function afterReload() { await settle(10); await new Promise(r => setTimeout(r, 120)); }
