@@ -354,6 +354,31 @@
     return out;
   };
 
+  /* ── Правило 3 (решение на Тенчо 15.12.2026, по одобрения график на ТРЗ за Кърджали 12.2026 — 6 души със 159 и
+     159,5 при норма 160): когато изравняването НЕ намира точно нормата, официалният се приема с най-близката сума
+     ПОД нормата, ако разликата е до 1 ч. включително (target − 1 ≤ official < target). Над нормата — никога (решение
+     11.12: без извънреден труд). Над 1 ч. — както досега: недостижимо, „Подай“ спира.
+       • точно = target винаги е с предимство пред толеранса;
+       • в толеранса — най-близкият до нормата (−0,5 преди −1); при еднаква сума — досегашният ред на ходовете (E.balance);
+       • с правило 2 (махане на цели дни): точното — на която и да е стъпка — бие толеранса (решение на Тенчо 15.12.2026,
+         след проверката върху черновите); точно няма никъде → на всяка стъпка се търси толеранс и се спира на ПЪРВАТА
+         стъпка, която го дава. „По-близо е по-добре“ (−0,5 преди −1) и „спира на първата стъпка с толеранс“ — избор на
+         чата, 15.12.2026. Кодът — в E.computeRow (search / exact / tolOnly).
+     Работи в половин часове (както E.balance), затова в толеранса са само −0,5 и −1. Договор под 8 ч. (без
+     изравняване) — същото правило върху сумата му. Сървърът (grafik-api, submitIssues / snapshotOffNorm) приема
+     същия обхват по diff от снимката. */
+  E.TOL_UNDER = 1;
+  E.TOL_TXT = 'до 1 ч. под нормата — както ТРЗ (правило 3, 15.12.2026)';
+  // official спрямо target в толеранса → с колко часа е под нормата (0,5 / 1); иначе 0 (вкл. точно и над нормата).
+  E.underTol = function (official, target) {
+    var d = Math.round((target - official) * 2) / 2;
+    return d > 0 && d <= E.TOL_UNDER ? d : 0;
+  };
+  // Същото по готова разлика (diff = official − target) — за снимки и места без official / target поотделно.
+  E.diffInTol = function (diff) { return typeof diff === 'number' && diff < 0 && diff >= -E.TOL_UNDER; };
+  // „На нормата“ по законовата: точно или в толеранса.
+  E.normOk = function (diff) { return diff === 0 || E.diffInTol(diff); };
+
   /* ── Майчинство (т.3, решение на Тенчо 02.12.2026) ───────────────────────
      staff.maternity_from – maternity_to (вкл.; без „до“ — без край). Дните в периода: заключен код
      „Майч“ (не е код на ВТР → 0 ч., не е човекоден), извън нормата и изравняването; буква в такъв
@@ -519,27 +544,37 @@
     var off = offH();
     var before = codes.slice(), changed = [], removed = [], reachable = true;
     if (Math.abs(off - target) > 1e-9 && hpd >= 8) {
-      var sol = E.balance(P, codes, M.dow, locked, target - off, undefined, M.dates);
       // Правило 2 (решение на Тенчо 11.12.2026, заменя решение А от 11.12 — „Подай“ спира, управителят маха дни):
       // над нормата и без точна комбинация → в ОФИЦИАЛНИТЕ кодове се махат цели работни дни един по един, докато
       // изравняването (същото E.balance върху останалите дни) намери точно нормата. Ред (E.removeOrder):
       // (а) дните с празничен код (P.dayCodes — 24, 25, 31.12), по дата — така прави ТРЗ в одобрения график на
       // Кърджали 12.2026; (б) неделите, (в) съботите, (г) делниците — от края на месеца назад. (б)–(г) е избор
       // на чата (във файла на ТРЗ няма еднозначно правило за тях). Не се махат заключени дни, отсъствия, майчинство.
-      // Работният график (буквите, вътрешните часове) не се пипа. Няма точна и след всички → както досега.
+      // Работният график (буквите, вътрешните часове) не се пипа. Няма точна и след всички → правило 3 (долу).
       // Смяна извън периода на работа (преди назначаване / след напускане) → правилото НЕ се прилага (иначе маха
       // дните на работа, а грешните остават); първо се поправя тя — както досега, „Подай“ спира (избор на Code, 11.12.2026).
-      var rm = [], outWork = codes.some(function (c0, j) { return E.codeHours(P, c0) > 0 && (M.dates[j] < lo || M.dates[j] > hi); });
-      if (!sol && off > target && !outWork) {
-        var cand = E.removeOrder(P, M, codes, locked), trial = codes.slice();
-        for (var q = 0; q < cand.length && !sol; q++) {
+      var outWork = codes.some(function (c0, j) { return E.codeHours(P, c0) > 0 && (M.dates[j] < lo || M.dates[j] > hi); });
+      // Един проход: без махане, после правило 2 стъпка по стъпка; спира на първата стъпка, на която fn намира решение.
+      var search = function (fn) {
+        var s0 = fn(codes, target - off);
+        if (s0) return { sol: s0, rm: [] };
+        if (!(off > target) || outWork) return null;
+        var cand = E.removeOrder(P, M, codes, locked), trial = codes.slice(), r = [];
+        for (var q = 0; q < cand.length; q++) {
           trial[cand[q] - 1] = '';
-          rm.push(cand[q]);
-          var offT = E.officialTotals(P, M, trial, hpd).hours;
-          sol = Math.abs(offT - target) < 1e-9 ? [] : E.balance(P, trial, M.dow, locked, target - offT, undefined, M.dates);
+          r.push(cand[q]);
+          var sq = fn(trial, target - E.officialTotals(P, M, trial, hpd).hours);
+          if (sq) return { sol: sq, rm: r.slice() };
         }
-        if (!sol) rm = [];
-      }
+        return null;
+      };
+      var exact = function (cs, need) { return E.balance(P, cs, M.dow, locked, need, undefined, M.dates); };
+      var tolOnly = function (cs, need) { return E.balance(P, cs, M.dow, locked, need - 0.5, need - E.TOL_UNDER, M.dates); };
+      // Правило 3 (решение на Тенчо 15.12.2026): ТОЧНОТО НАВСЯКЪДЕ ПЪРВО — целият проход (вкл. всички стъпки на правило 2)
+      // търси точно; само ако точно няма никъде — същият проход с толеранса до 1 ч. под нормата (спира на първата
+      // стъпка с толеранс; в нея −0,5 преди −1). Иначе ред, който досега излизаше точно с махане на ден, би излязъл
+      // −0,5 без махане (проверено върху черновите за 12.2026 — 3 реда; решение на Тенчо 15.12.2026, не „дословно“).
+      var found = search(exact) || search(tolOnly), sol = found ? found.sol : null, rm = found ? found.rm : [];
       if (sol) {
         rm.forEach(function (d) { changed.push({ day: d, from: codes[d - 1], to: '' }); removed.push(d); codes[d - 1] = ''; });
         sol.forEach(function (x) { changed.push({ day: x[0], from: codes[x[0] - 1], to: x[1] }); codes[x[0] - 1] = x[1]; });
@@ -547,9 +582,10 @@
         removed.sort(function (a, b) { return a - b; });
         off = offH();
       } else reachable = false;
-    } else if (Math.abs(off - target) > 1e-9) reachable = false;     // договор под 8 ч. — само проверка
+    } else if (Math.abs(off - target) > 1e-9 && !E.underTol(off, target)) reachable = false;   // договор под 8 ч. — само проверка (правило 3 — и тук)
     var tot = E.officialTotals(P, M, codes, hpd), holHours = tot.holHours, holDays = tot.holDays;
     var diff = Math.round((off - target) * 2) / 2;                  // всички часове (вкл. на празник) − нормата
+    var underTol = E.underTol(off, target);                         // правило 3: 0 < x ≤ 1 → приет под нормата; иначе 0
     // Вътрешната цел (работният график): всички делници × договора; прагът за „Вътр.“ — без дните Б / НО.
     var internalNorm = wdAll * hpd - hpd * unpaidIn;
     // Вътрешно — работният график, сякаш празниците са обикновени дни: на празник кодът по договора (не А1 / А2 / А3),
@@ -585,9 +621,10 @@
       removed: removed,                                              // 11.12.2026 (правило 2): махнатите дни — и в changed с to: ''
       official: off,                                                 // 10.12.2026: всички часове, вкл. на празник (= target)
       officialAll: off, holidayHours: holHours, holidayDays: holDays, // празничните — част от official (пояснение)
-      target: target, diff: diff, reachable: diff === 0 ? true : reachable,
+      target: target, diff: diff, reachable: diff === 0 || underTol ? true : reachable,
+      under_tol: underTol,                                           // 15.12.2026 (правило 3): с колко часа под нормата е приет официалният (0 — точно / извън)
       intDiff: intDiff, intTarget: intTarget, intHours: intHours, normInternal: wdAll * hpd, intFill: intFill,                   // т.3 В: вътрешна цел (декември 2026: 23 × 8 = 184)
-      message: diff === 0 ? 'OK' : diff < 0 ? 'не стигат ' + (-diff) + ' ч.' : 'над нормата с ' + diff + ' ч.',
+      message: diff === 0 ? 'OK' : underTol ? 'под нормата с ' + (-diff) + ' ч. — приет (правило 3)' : diff < 0 ? 'не стигат ' + (-diff) + ' ч.' : 'над нормата с ' + diff + ' ч.',
       absences: abs, manDays: manDays, notes: notes, warnings: warn,
       workDays: wd, norm: wd * hpd,                                  // норма на човека (дните на работа)
       // За „Вътр.“ (бланката BE срещу BL): вътрешните часове броят О по договора, а Б и НО — 0,
@@ -616,7 +653,8 @@
   E.normHint = function (P, M, staff, letters, locked, mate, mode) {
     var ik = mode === 'internal' ? 'intDiff' : 'diff';               // т.3 В: в работния изглед — вътрешната цел
     // т.3 (09.12.2026): вътрешната цел е МИНИМУМ — на или над нея е наред; законовата — точно (всички часове, вкл. на празник, 10.12.2026)
-    var okD = function (r) { return ik === 'intDiff' ? r.intDiff >= 0 : r.diff === 0; };
+    // правило 3 (15.12.2026): законовата — точно или до 1 ч. под нея (E.normOk) → без 💡
+    var okD = function (r) { return ik === 'intDiff' ? r.intDiff >= 0 : E.normOk(r.diff); };
     locked = locked || {};
     if (E.pairPart(staff) === 2) return null;                       // т.5: вторият следва първия — 💡 е там
     var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8;
@@ -683,6 +721,7 @@
     var inner = mode === 'internal';                                // т.3 В: вътрешната цел, без изравняване
     var dif = inner ? r.intDiff : r.diff, tg = inner ? r.intTarget : r.target;
     if (dif === 0 || (inner && dif > 0)) return null;               // вътрешната цел е минимум (09.12.2026)
+    if (!inner && E.diffInTol(dif)) return null;                    // правило 3 (15.12.2026): до 1 ч. под законовата — наред
     // законово (10.12.2026) и вътрешно — всички дни, вкл. на празник
     var normDays = Math.round(tg / hpd), days = r.manDays, dir = null, need = 0;
     if ((inner || !r.reachable) && dif > 0 && days > normDays) { dir = 'remove'; need = days - normDays; }
@@ -937,7 +976,7 @@
       out.push(x);
       // Т.6 (02.12.2026): „Не влиза в човекочасовете на обекта“ — редът остава (нормата, ТРЗ), сборът — не.
       if (!(r.staff && r.staff.not_in_store_hours === true)) { tot.manDays += x.manDays; tot.manHours += x.official; }
-      if (x.diff !== 0) tot.offNorm++;
+      if (!E.normOk(x.diff)) tot.offNorm++;                         // правило 3: до 1 ч. под нормата — не е „извън“
       x.codes.forEach(function (c) { if (c === 'О') tot.o++; else if (c === 'Б') tot.b++; else if (c === 'Н') tot.n++; });
     });
     // Т.5: ВТР чл. 19 върху СБОРА на двата договора (един човек) — предупрежденията са на първия ред;

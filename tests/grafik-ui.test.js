@@ -1936,16 +1936,19 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       !!dc && /24\.12 А1 08:00–16:00 · 7 ч\./.test(dc.textContent) && /25\.12 А2 09:00–17:00 · 7 ч\./.test(dc.textContent) && /31\.12 А3 08:00–15:00 · 6 ч\./.test(dc.textContent), dc && dc.textContent);
     const L = row('st-1'), Ar = row('st-2'), P = row('st-3');
     // 11.12.2026 (правило 1): А1 / А2 / А3 не се съкращават. Редовете тук са буквите от 30.11 (не днешните на Кърджали).
-    ok('11.12: Лилков (буквите от 30.11): П на 25.12 → А2, П на 31.12 → А3 — цели; останалите П — Д1/З', L.codes[24] === 'А2' && L.codes[30] === 'А3' && L.codes[1] === 'Д1/З', L.codes.join(' '));
-    ok('11.12: Лилков — 157 (18 × 8 + А2 7 + А3 6), −3: П нагоре само +2 / +2,5 → недостижимо (под нормата — правило 2 не важи); вътрешно 160 срещу 184 → −24',
-      L.diff === -3 && !L.reachable && L.holidayHours === 7 && L.official === 157 && L.intHours === 160 && L.intDiff === -24 && !L.removed.length, JSON.stringify([L.diff, L.holidayHours, L.official, L.intDiff]));
+    ok('11.12: Лилков (буквите от 30.11): П на 25.12 → А2, П на 31.12 → А3 — цели; останалите П — Д1/З (15.12, правило 3: 2.12 → Д5/З)', L.codes[24] === 'А2' && L.codes[30] === 'А3' && L.codes[1] === 'Д5/З' && L.codes[2] === 'Д1/З', L.codes.join(' '));
+    // 15.12.2026 (правило 3): до тогава 157, −3, недостижимо; сега точно няма → най-близкото под нормата до 1 ч. — 159,5 (П → Д5/З).
+    ok('15.12 (правило 3): Лилков — 157 (18 × 8 + А2 7 + А3 6), точно няма (П нагоре само +2 / +2,5) → 159,5, приет (под нормата с 0,5); вътрешно 160 срещу 184 → −24',
+      L.diff === -0.5 && L.under_tol === 0.5 && L.reachable === true && L.holidayHours === 7 && L.official === 159.5 && L.intHours === 160 && L.intDiff === -24 && !L.removed.length, JSON.stringify([L.diff, L.holidayHours, L.official, L.intDiff]));
     ok('11.12: Стоянова — над нормата → правило 2 маха 24.12 (А1, празничният код първи); А3 на 31.12 — цяла; 26, 28.12 на празник, в сбора 160',
       Ar.codes[23] === '' && Ar.removed.join() === '24' && Ar.codes[30] === 'А3' && Ar.diff === 0 && Ar.official === 160 && Ar.holidayDays === 2, Ar.codes[23] + ' ' + Ar.diff + ' ' + JSON.stringify(Ar.removed));
     ok('договор 4 ч.: П на 24.12 — своят код (Д5/1), не А1', P.codes[23] === 'Д5/1' && P.codes[22] === 'Д5/1', P.codes[23]);
     ok('без „смяна на празник“ за А2 на 25.12 (Лилков)', !L.warnings.some(w => w.type === 'holiday' && w.day === 25), JSON.stringify(L.warnings));
     ok('ЛД на 26.12 (събота, Коледа 2 — без празнична смяна) — предупреждението остава', Ar.warnings.some(w => w.type === 'holiday' && w.day === 26), JSON.stringify(Ar.warnings));
     W.grOfficial = true; W.grRender();
-    ok('11.12: Лилков официално −3 (недостижимо) → 💡 в колоната', !!d.getElementById('gr-row-st-1').querySelector('.gr-diff .gr-hint'));
+    const lkD = d.getElementById('gr-row-st-1').querySelector('.gr-diff');
+    ok('15.12 (правило 3): Лилков официално −0,5 — без 💡, не червено, title „до 1 ч. под нормата — както ТРЗ (правило 3, 15.12.2026)“',
+      !!lkD && !lkD.querySelector('.gr-hint') && !/dc2626/i.test(lkD.getAttribute('style')) && lkD.getAttribute('title').indexOf('правило 3, 15.12.2026') >= 0, lkD && lkD.outerHTML.slice(0, 260));
     W.grOfficial = false; W.grRender();
     // 11.12.2026: Лилков с П и на 24.12 — 164; А1 / А2 не се свалят (правило 1) → правило 2 маха 24, после 25.12 (по дата), +10 с 4 × Д5/З → 160.
     W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grOfficial = true; W.grRender();

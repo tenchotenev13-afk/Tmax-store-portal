@@ -652,9 +652,11 @@ check('12в (11.12): празничната смяна на датата си �
   JSON.stringify(E.dayCodeMoves(PA, 'А1')) === '[[-1,"Д8"],[-3,"Д5/1"]]',
   JSON.stringify([E.moves(PA, 'А1', 4, '2026-12-24'), E.moves(PA, 'А3', 4, '2026-12-31')]));
 /* Ред 1 (само П, 20 дни: А2 7 + А3 6 + 18 × 8 = 157): +3 не се стъпва (П нагоре — само +2 / +2,5), а А3 вече не слиза
-   до Д5/1 → под нормата с 3 ч., недостижимо (правило 2 е само за НАД нормата). Последица от правило 1 — в доклада. */
-check('12в (11.12): ред 1 (само П, 20 дни: А2 7 + А3 6 + 18 × 8 = 157) → −3, недостижимо; А2 и А3 остават цели; 7 ч. празник',
-  rL.codes[24] === 'А2' && rL.codes[30] === 'А3' && rL.diff === -3 && rL.reachable === false && rL.official === 157 && rL.holidayHours === 7 && !rL.changed.length && !rL.removed.length,
+   до Д5/1 (правило 1). До 15.12.2026 — −3, недостижимо. Правило 3 (решение на Тенчо 15.12.2026): точно няма → най-близкото
+   под нормата до 1 ч. — +2,5 (2.12 П → Д5/З) → 159,5, приет (под_толеранс 0,5); 159 (+2) — не, 159,5 е по-близо. */
+check('12в (15.12, правило 3): ред 1 (само П, 20 дни: А2 7 + А3 6 + 18 × 8 = 157) → 159,5 (не 159), приет; А2 и А3 остават цели; 7 ч. празник',
+  rL.codes[24] === 'А2' && rL.codes[30] === 'А3' && rL.diff === -0.5 && rL.under_tol === 0.5 && rL.reachable === true && rL.official === 159.5 && rL.holidayHours === 7 &&
+  rL.changed.length === 1 && rL.changed[0].day === 2 && rL.changed[0].to === 'Д5/З' && !rL.removed.length,
   rL.codes.join(' ') + ' ' + rL.diff);
 check('12в (11.12): ред 2 (П + ЛД) — 24.12 А1, 25.12 П → А2, … над нормата → правило 2 маха 24.12 (А1, празничният код първи); 160, празник 2 дни (26.12 ЛД 10,5 + 28.12 П 8)',
   rA.codes[23] === '' && rA.removed.join() === '24' && rA.diff === 0 && rA.official === 160 && rA.holidayDays === 2 && rA.holidayHours === 18.5,
@@ -683,7 +685,7 @@ var cA3 = rL.codes.slice(); cA3[30] = 'А3';
 var pr = E.presence(SA, '2026-12', [{ staff_id: 'q', hours_per_day: 8, codes: cA3, norm: 160 }], [{ staff_id: 'q', day: 30, actual: 'П' }]).rows[0];
 check('12в: присъствената — промяна „П“ на 30.12 → Д1/З 8 ч.; А3 по график на 31.12 → 6 ч.', pr.cells[29].v === 8 && pr.cells[30].v === 6 && pr.cells[30].code === 'А3', pr.cells[29].v + ' ' + pr.cells[30].v);
 var prL = E.presence(SA, '2026-12', [{ staff_id: 'q', hours_per_day: 8, codes: rL.codes, norm: 160 }], []).rows[0];
-check('12в (11.12): присъствената по график = графика — 157 ч. (вкл. 7 пр.), 31.12 А3 6 ч. (не се съкращава), разлика −3', prL.hours === 157 && prL.holHours === 7 && prL.cells[30].v === 6 && prL.realDiff === -3 && prL.total === 157,
+check('12в (15.12): присъствената по график = графика — 159,5 ч. (вкл. 7 пр.; правило 3), 31.12 А3 6 ч. (не се съкращава), разлика −0,5', prL.hours === 159.5 && prL.holHours === 7 && prL.cells[30].v === 6 && prL.realDiff === -0.5 && prL.total === 159.5,
   JSON.stringify([prL.hours, prL.holHours, prL.realDiff]));
 var pr2 = E.presence(SA, '2026-12', [{ staff_id: 'q', hours_per_day: 8, codes: rL.codes, norm: 160 }], [{ staff_id: 'q', day: 24, actual: 'ЛД' }]).rows[0];
 check('12в: присъствената — промяна „ЛД“ на 24.12 → А1 (7 ч.), не Д5/З', pr2.cells[23].code === 'А1' && pr2.cells[23].v === 7, pr2.cells[23].code);

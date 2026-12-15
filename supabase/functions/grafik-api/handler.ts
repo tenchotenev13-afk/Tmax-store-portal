@@ -662,6 +662,13 @@ export function pairIssues(staff: Staff[], rows: RowRec[], days: number): string
   return out;
 }
 
+// Правило 3 (решение на Тенчо 15.12.2026; същото като GrafikEngine.normOk в grafik-engine.js): законовата норма е
+// „на нормата“ точно или до 1 ч. ПОД нея (diff от −1 до 0) — така ТРЗ одобри Кърджали 12.2026. Над нормата — никога.
+// Браузърът приема толеранса само когато точната сума е недостижима; сървърът вярва на diff от снимката, както досега.
+export function normOkDiff(d: unknown): boolean {
+  return d === 0 || (typeof d === "number" && d < 0 && d >= -1);
+}
+
 export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<string, unknown>[], days: number, start: string,
   setup: HoursSetup = { season: null }): string[] {
   const month = +start.slice(5, 7), dow0 = new Date(start + "T00:00:00Z").getUTCDay();   // 0 = неделя
@@ -687,7 +694,7 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
     }
     if (!any) {
       if (norm !== 0 && !(workDays > 0 && matDays === workDays)) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
-    } else if (sr.diff !== 0) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
+    } else if (!normOkDiff(sr.diff)) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
     letters.forEach((v, i) => {
       // 10.12.2026: число без код за деня (🔒 заключеният код и майчинството го покриват) — като grSubmitIssues в grafik.js
       if (typeof v === "string" && HOURS_RE.test(v)) {
@@ -1150,7 +1157,7 @@ export function snapshotOffNorm(snap: unknown): string[] {
     const empty = !(Array.isArray(r.codes) && r.codes.some((c) => !!c));
     const norm = typeof r.norm === "number" ? r.norm : null;
     if (empty && norm !== 0) out.push(name + ": " + (norm ? "няма ред в графика за месеца (0 ч. вместо " + hrs(norm) + " ч.)" : "няма нито един ден"));
-    else if (!empty && typeof r.diff === "number" && r.diff !== 0) out.push(name + ": " + hrs(Number(r.official)) + " ч. вместо " + hrs(Number(r.target)) + " ч.");
+    else if (!empty && typeof r.diff === "number" && !normOkDiff(r.diff)) out.push(name + ": " + hrs(Number(r.official)) + " ч. вместо " + hrs(Number(r.target)) + " ч.");
   }
   return out;
 }

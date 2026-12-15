@@ -9,7 +9,7 @@ import {
   letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
-  storePositions, parseHoursCodes, hoursCode, submitIssues, type HoursCode,
+  storePositions, parseHoursCodes, hoursCode, submitIssues, normOkDiff, type HoursCode,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
@@ -989,6 +989,14 @@ Deno.test("snapshotOffNorm: празно, стара снимка без norm, �
   eq(snapshotOffNorm({ rows: [{ full_name: "А", codes: ["", ""], diff: 0 }] }), ["А: няма нито един ден"], "стара снимка без norm");
   eq(snapshotOffNorm({ rows: [{ full_name: "Б", codes: [""], diff: 0, norm: 0 }] }), [], "норма 0 — нищо");
   eq(snapshotOffNorm({ rows: [{ short_name: "В", codes: ["Д1/З"], official: 168.5, target: 168, diff: 0.5 }] }), ["В: 168,5 ч. вместо 168 ч."], "над нормата, кратко име");
+});
+
+Deno.test("правило 3 (15.12.2026): до 1 ч. под нормата минава, над — никога, над 1 ч. — спира", () => {
+  eq([0, -0.5, -1].map(normOkDiff), [true, true, true], "точно, −0,5, −1 — наред");
+  eq([-1.5, 0.5, 1, -2, null, undefined, "0"].map(normOkDiff), [false, false, false, false, false, false, false], "−1,5 / над нормата / не число — не");
+  const row = (n: string, off: number) => ({ full_name: n, codes: ["Д1/З"], official: off, target: 160, diff: off - 160, norm: 160 });
+  eq(snapshotOffNorm({ rows: [row("А", 159.5), row("Б", 159), row("В", 158.5), row("Г", 160.5)] }),
+    ["В: 158,5 ч. вместо 160 ч.", "Г: 160,5 ч. вместо 160 ч."], "снимката — само извън толеранса");
 });
 
 // ── „Промени“ (П1, 05.11.2026; решения а–з) ─────────────────────────────────
