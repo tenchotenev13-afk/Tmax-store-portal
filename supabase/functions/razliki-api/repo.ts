@@ -1,0 +1,98 @@
+// supabase/functions/razliki-api/repo.ts
+// Repo на razliki-api върху supabase-js със service ключа (етап Р1). Отделно от
+// index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
+
+// Само безопасни колони — никога password_hash / history_pin_hash.
+export const USER_COLS = "id,email,display_name,role,store_name,assigned_stores,active";
+export const REPORTS = "differences_reports";
+export const LINES = "stock_differences";
+export const SUBMIT_RPC = "razliki_report_submit";
+
+function guardId(id: unknown) {
+  // Запис без конкретен id би бил „поправи всичко“ — не тръгва.
+  if (id === null || id === undefined || id === "") throw new Error("razliki-api: запис без id");
+}
+export function failOf(err: { message: string; code?: string }): WriteFail {
+  if (err.code === "23505") return "conflict";
+  if (err.code === "23503") return "fk";
+  if (err.code === "23514" || err.code === "22P02" || err.code === "23502" || err.code === "22007" || err.code === "22008" || err.code === "22023") return "check";
+  throw new Error(err.message);
+}
+function rows(r: { data: unknown; error: { message: string } | null }): Row[] {
+  if (r.error) throw new Error(r.error.message);
+  return (r.data as Row[]) || [];
+}
+
+export function makeRepo(): Repo {
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  return {
+    async getUser(id) {
+      const r = await db.from("users").select(USER_COLS).eq("id", id).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return (r.data as User | null) || null;
+    },
+    async storeUsers(store) {
+      return rows(await db.from("users").select("display_name,email,store_name").eq("store_name", store).limit(1000));
+    },
+    async getReport(id) {
+      guardId(id);
+      const r = await db.from(REPORTS).select("*").eq("id", id).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return (r.data as Row | null) || null;
+    },
+    async getLine(id) {
+      guardId(id);
+      const r = await db.from(LINES).select("*").eq("id", id).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return (r.data as Row | null) || null;
+    },
+    async linesOfReport(reportId) {
+      guardId(reportId);
+      return rows(await db.from(LINES).select("*").eq("report_id", reportId).limit(2000));
+    },
+    async swapsForLines(ids) {
+      if (!ids.length) return [];
+      const list = ids.join(",");
+      return rows(await db.from("stock_diff_swaps").select("*").or("from_line_id.in.(" + list + "),to_line_id.in.(" + list + ")"));
+    },
+    async notesForReport(reportId) {
+      guardId(reportId);
+      return rows(await db.from("storno_notes").select("id,report_id").eq("report_id", reportId));
+    },
+    async returnLinked(lineId) {
+      guardId(lineId);
+      const r = await db.from("stock_returns").select("id").eq("diff_line_id", lineId).limit(1);
+      return rows(r).length > 0;
+    },
+    async submitReport(report, lines) {
+      const r = await db.rpc(SUBMIT_RPC, { p_report: report, p_lines: lines });
+      if (r.error) return failOf(r.error);
+      const d = r.data as { report?: Row; lines?: unknown } | null;
+      if (!d || !d.report || typeof d.lines !== "number") throw new Error(SUBMIT_RPC + ": неочакван отговор");
+      return { report: d.report, lines: d.lines };
+    },
+    async insertLine(row) {
+      const r = await db.from(LINES).insert(row).select("*").single();
+      if (r.error) return failOf(r.error);
+      return r.data as Row;
+    },
+    async updateLine(id, patch) {
+      guardId(id);
+      const r = await db.from(LINES).update(patch).eq("id", id).select("*").maybeSingle();
+      if (r.error) return failOf(r.error);
+      return (r.data as Row | null) || null;
+    },
+    async updateReport(id, patch) {
+      guardId(id);
+      const r = await db.from(REPORTS).update(patch).eq("id", id).select("*").maybeSingle();
+      if (r.error) return failOf(r.error);
+      return (r.data as Row | null) || null;
+    },
+    async audit(e: AuditEntry) {
+      const r = await db.from("audit_log").insert({ ...e, success: true });
+      if (r.error) throw new Error(r.error.message);
+    },
+  };
+}

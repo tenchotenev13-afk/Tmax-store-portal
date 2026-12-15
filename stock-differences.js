@@ -392,6 +392,72 @@ var DIFF_SB  = 'https://xiwkdiqqplgdcrkewgtv.supabase.co';
 var DIFF_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA';
 var DIFF_BKT = 'bulletin-files'; /* преизползваме съществуващия bucket, отделен префикс на пътя */
 
+/* ─── razliki-api (етап Р1, 14.12.2026, сесия razliki-r1) ─────────────────
+   Записите по D1 (подаване), D2 (нов ред / редакция), D3 (корекция от
+   обекта) и D18–D21 (attachments на реда / photos на бланката) минават САМО
+   през едж функцията razliki-api с пропуска (currentSession); правата —
+   там (supabase/functions/razliki-api/rules.js, копие 1:1 на правилата тук;
+   синхрон в tests/razliki-rules-sync.test.js). Проверките тук остават като
+   първа (по-ранен тост). Не добавяй sbPost/sbPatch към тези пътища —
+   заковано в tests/razliki-r1.test.js. Самите файлове в bulletin-files — с
+   публичния ключ (решение 9, отделна точка). Останалите записи (D4–D29) —
+   етапи Р2–Р4.
+   Връща {ok, status, data}. 401 session_expired → модалът за повторен вход
+   (kasaReauth) и една повторна заявка; формата остава отворена и попълнена.
+   Двоен клик: докато заявка със същото действие + id тече, второто
+   извикване връща {busy:true} без заявка. */
+var razlikiApiPending = {};
+function razlikiApi(action, params){
+  params = params || {};
+  var key = action+'|'+(params.id!=null?params.id:'');
+  if(razlikiApiPending[key]) return Promise.resolve({ok:false,busy:true,status:0,data:{}});
+  razlikiApiPending[key] = true;
+  var send = function(){
+    var b = {action:action, session:currentSession};
+    for(var k in params) if(Object.prototype.hasOwnProperty.call(params,k) && params[k]!==undefined) b[k] = params[k];
+    return fetch(DIFF_SB+'/functions/v1/razliki-api',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+DIFF_KEY,'apikey':DIFF_KEY},
+      body:JSON.stringify(b)
+    }).then(function(r){
+      return r.json().catch(function(){return null;}).then(function(d){
+        return {ok:r.ok&&!!d&&d.ok===true,status:r.status,data:d||{}};
+      });
+    }).catch(function(){
+      return {ok:false,status:0,data:{reason:'network',message:'Няма връзка със сървъра.'}};
+    });
+  };
+  return send().then(function(res){
+    if(res.status===401&&res.data&&res.data.reason==='session_expired'&&typeof kasaReauth==='function'){
+      return kasaReauth().then(send,function(e){
+        return {ok:false,status:401,data:{reason:'reauth_cancelled',message:(e&&e.message)||'Сесията е изтекла.'}};
+      });
+    }
+    return res;
+  }).then(function(res){
+    delete razlikiApiPending[key];
+    if(!res.ok){ try{console.error('razliki-api '+action+' → '+(res.status||'мрежов срив')+': '+((res.data&&res.data.message)||''));}catch(e){} }
+    return res;
+  });
+}
+/* Провал на запис през razliki-api: ВИНАГИ червен тост — досегашният текст +
+   причината от сървъра (отказ на права 403, изтекла сесия, мрежа). */
+function razlikiFail(base, res){
+  if(res && res.busy) return;
+  var m = res && res.data && res.data.message;
+  toast(m && m!==base ? base+': '+m : base, '#dc2626');
+}
+/* Ключовете, които модалът на реда праща към line_save (бял списък и на
+   сървъра — LINE_SAVE_FIELDS). Кой / кога (created_by, resolved_*,
+   completed_*, store_corrected_at) смята сървърът. */
+var SD_SAVE_KEYS = ['store_name','supplier','material_code','material_name','quantity','order_number','confirmed_date',
+  'type','status','comment','resolution_comment','quantity_received','quantity_supplier_doc','return_order_number'];
+function sdPickKeys(data, keys){
+  var o = {};
+  keys.forEach(function(k){ if(Object.prototype.hasOwnProperty.call(data,k)) o[k] = data[k]; });
+  return o;
+}
+
 var diffReports = [];       /* differences_reports - заредени бланки */
 var sdSwaps = [];           /* stock_diff_swaps - размените, в които участват заредените междускладови редове */
 var diffPendingPhotos = []; /* снимки, качени в текущо отворената форма за подаване, преди submit */
@@ -3361,24 +3427,25 @@ function submitSDFileRemove(kind, ownerId, url){
     if(st.err) return stop('⚠️ Файлът НЕ е махнат — проверката не се зареди: '+sbErrMsg(st.err));
     if(st.gone) return stop('Бланката вече я няма — списъкът е опреснен','#64748b');
     if(!sdStoreReportDeletable(fresh.rep, fresh.lines, fresh.swaps, fresh.notes, true)) return stop('Някой вече е действал по бланката — файлът не може да се махне');
-    var table, filter, data, target;
+    var action, ownerKey, target;
     if(kind === 'line'){
       var fl = fresh.lines.find(function(x){ return String(x.id)===String(ownerId); });
       var atts = fl ? normSDAttachments(fl.attachments) : [];
       target = atts.find(function(x){ return x && x.url===url; });
       if(!target) return stop('Файлът вече го няма — списъкът е опреснен','#64748b');
-      table = 'stock_differences'; filter = 'id=eq.'+encodeURIComponent(fl.id);
-      data = { attachments: atts.filter(function(x){ return x !== target; }) };
+      action = 'line_attachments_set'; ownerKey = fl.id;
     } else {
       var ph = Array.isArray(fresh.rep.photos) ? fresh.rep.photos : [];
       target = ph.find(function(x){ return x && x.url===url; });
       if(!target) return stop('Файлът вече го няма — списъкът е опреснен','#64748b');
       if(sdReportFileRequired(fresh.rep, fresh.lines, target)) return stop(SD_FILE_KEEP_MSG);
-      table = 'differences_reports'; filter = 'id=eq.'+rid;
-      data = { photos: ph.filter(function(x){ return x !== target; }) };
+      action = 'report_photos_set'; ownerKey = fresh.rep.id;
     }
-    return sbPatch(table, filter, data).then(function(res){
-      if(!res.ok){ if(btn) btn.disabled = false; toast('Грешка при запис','#dc2626'); return false; }
+    /* Р1: махането от колоната — през razliki-api; сървърът препрочита и
+       проверява същото правило още веднъж. */
+    return razlikiApi(action, {id:ownerKey, op:'remove', url:url}).then(function(res){
+      if(res.busy) return false;
+      if(!res.ok){ if(btn) btn.disabled = false; razlikiFail('Грешка при запис',res); return false; }
       closeSDFileRemoveModal();
       sdKeepScroll(fresh.rep.id);
       var path = sdStoragePathFromUrl(url);
@@ -3684,11 +3751,11 @@ function sdUploadLineAttachment(input,lineId){
       }).then(function(r){return r.ok;}).then(function(ok){
         if(!ok){toast('Грешка при качване','#dc2626');return;}
         var pub=DIFF_SB+'/storage/v1/object/public/'+DIFF_BKT+'/'+path;
-        var atts=normSDAttachments(record.attachments).slice();
-        atts.push({type:isImg?'image':'file',url:pub,filename:file.name});
-        sbPatch('stock_differences','id=eq.'+record.id,{attachments:atts}).then(function(res){
-          if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-          record.attachments=atts;
+        /* Р1: сървърът добавя към масива В БАЗАТА (не към локалното копие). */
+        razlikiApi('line_attachments_set',{id:record.id, op:'add', file:{type:isImg?'image':'file',url:pub,filename:file.name}}).then(function(res){
+          if(res.busy) return;
+          if(!res.ok){razlikiFail('Грешка при запис',res);return;}
+          record.attachments=res.data.attachments;
           toast('✅ Прикачено!');
           sdMarkDiffTask(record.store_name);
           sdKeepScroll(record.report_id);
@@ -3727,13 +3794,12 @@ function sdUploadReportPhoto(input,reportId,kind){
       }).then(function(r){return r.ok;}).then(function(ok){
         if(!ok){toast('Грешка при качване','#dc2626');return;}
         var pub=DIFF_SB+'/storage/v1/object/public/'+DIFF_BKT+'/'+path;
-        /* Копие на съществуващия масив + новият елемент. Записване на масив с
-           един елемент би изтрило снимките от подаването. */
-        var arr=(Array.isArray(rep.photos)?rep.photos:[]).slice();
-        arr.push(kind==='stokova'?{url:pub,name:file.name,kind:'stokova'}:{url:pub,name:file.name});
-        sbPatch('differences_reports','id=eq.'+reportId,{photos:arr}).then(function(res){
-          if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-          rep.photos=arr;
+        /* Р1: сървърът добавя новия елемент към масива В БАЗАТА — снимките
+           от подаването не се губят. */
+        razlikiApi('report_photos_set',{id:rep.id, op:'add', file:(kind==='stokova'?{url:pub,name:file.name,kind:'stokova'}:{url:pub,name:file.name})}).then(function(res){
+          if(res.busy) return;
+          if(!res.ok){razlikiFail('Грешка при запис',res);return;}
+          rep.photos=res.data.photos;
           toast('✅ Прикачено!');
           sdMarkDiffTask(rep.store_name);
           sdKeepScroll(rep.id);
@@ -3763,11 +3829,10 @@ function sdUploadAttachment(input){
     }).then(function(r){return r.ok;}).then(function(ok){
       if(!ok){toast('Грешка при качване','#dc2626');return;}
       var pub=DIFF_SB+'/storage/v1/object/public/'+DIFF_BKT+'/'+path;
-      var atts=normSDAttachments(record.attachments).slice();
-      atts.push({type:isImg?'image':'file',url:pub,filename:file.name});
-      sbPatch('stock_differences','id=eq.'+sdEditId,{attachments:atts}).then(function(res){
-        if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-        record.attachments=atts;
+      razlikiApi('line_attachments_set',{id:record.id, op:'add', file:{type:isImg?'image':'file',url:pub,filename:file.name}}).then(function(res){
+        if(res.busy) return;
+        if(!res.ok){razlikiFail('Грешка при запис',res);return;}
+        record.attachments=res.data.attachments;
         openSDModal(sdEditId);
         toast('✅ Прикачено!');
       });
@@ -3779,11 +3844,13 @@ function sdRemoveAttachment(idx){
   if(!sdEditId)return;
   var record = sdData.find(function(x){return x.id===sdEditId;});
   if(!record)return;
-  var atts=normSDAttachments(record.attachments).slice();
-  atts.splice(parseInt(idx),1);
-  sbPatch('stock_differences','id=eq.'+sdEditId,{attachments:atts}).then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
-    record.attachments=atts;
+  var target=normSDAttachments(record.attachments)[parseInt(idx)];
+  if(!target||!target.url)return;
+  /* Р1: махането е по адреса на файла, на сървъра (razliki-api). */
+  razlikiApi('line_attachments_set',{id:record.id, op:'remove', url:target.url}).then(function(res){
+    if(res.busy) return;
+    if(!res.ok){razlikiFail('Грешка',res);return;}
+    record.attachments=res.data.attachments;
     openSDModal(sdEditId);
   });
 }
@@ -3959,11 +4026,13 @@ function submitSD(sync) {
      diff_line_id преди да пише. Нов ред минава през sbPostReturn, защото
      sbPost не връща id, а то е нужно за връзката. */
   var needsReturn = data.type==='return';
-  var p = sdEditId
-    ? sbPatch('stock_differences','id=eq.'+sdEditId,data)
-    : (needsReturn ? sbPostReturn('stock_differences',data) : sbPost('stock_differences',data));
-  p.then(function(res){
-    if(!res.ok){toast('Грешка','#dc2626');return;}
+  /* Р1 (14.12.2026): записът — през razliki-api (line_save). Пращат се само
+     полетата от модала; кой / кога и заключванията по роля смята сървърът
+     (rules.js, rzLineSave — същите правила като горе). Отговорът носи реда
+     (id на новия — за autoCreateReturnFromDiff). */
+  razlikiApi('line_save',{id:sdEditId||undefined, fields:sdPickKeys(data, SD_SAVE_KEYS)}).then(function(res){
+    if(res.busy) return;
+    if(!res.ok){razlikiFail('Грешка',res);return;}
     var returnSyncFailed = false;
     var returnDropErr = null;
     var returnCreateErr = null;
@@ -4011,7 +4080,7 @@ function submitSD(sync) {
         next();
       });
     };
-    var lineId = sdEditId || (res.row && res.row.id);
+    var lineId = sdEditId || (res.data.row && res.data.row.id);
     if(needsReturn && lineId){
       /* Провалът на autoCreateReturnFromDiff стига тук като съобщение и излиза
          ПОСЛЕДЕН във finish - същото като в resolveDiffLine. */
@@ -5544,9 +5613,13 @@ function submitSDCorrection(){
   };
   if(qtySupEl) data.quantity_supplier_doc = qtySupEl.value;
   sdCleanPayload(data);
+  /* Р1: часът на корекцията — от сървъра; правилото на ✏️ (обект, подател,
+     без решение) се проверява там (razliki-api, line_correct). */
+  delete data.store_corrected_at;
   sdKeepScroll(current?current.report_id:null);
-  sbPatch('stock_differences','id=eq.'+sdCorrectLineId,data).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+  razlikiApi('line_correct',{id:sdCorrectLineId, fields:data}).then(function(res){
+    if(res.busy) return;
+    if(!res.ok){razlikiFail('Грешка при запис',res);return;}
     var el=document.getElementById('sdc-ov'); if(el)el.remove();
     toast('✅ Корекцията е запазена!');
     sdMarkDiffTask(current && current.store_name);
@@ -7239,62 +7312,41 @@ function submitDiffReport(){
     /* ИД № — само при междускладов; иначе null. */
     outbound_doc:direction==='interstore' ? outboundDoc : null,
     doc_date:document.getElementById('diff-docdate').value||null,
-    submitted_by:currentUser.display_name||currentUser.email,
     general_comment:document.getElementById('diff-comment').value.trim(),
     photos:diffPendingPhotos,
     /* Винаги булев - false, а не липсващ ключ, когато отметката е изключена. */
     no_document:noDocument,
-    no_inbound:noInbound,
-    reviewed:false
+    no_inbound:noInbound
   };
+  /* Редовете — без report_id / обект / доставчик / статус / кой: тях ги
+     слага сървърът (razliki-api → rpc razliki_report_submit). */
+  var lineItems=items.map(function(it){
+    return {
+      material_code:it.sap,
+      material_name:it.name,
+      quantity:it.qty,
+      quantity_supplier_doc:it.qtySupplierDoc,
+      quantity_received:it.qtyReal,
+      difference_category:it.category,
+      reads_as_code:it.category==='wrong_barcode'?(it.readsAs||null):null,
+      unit:it.unit,
+      comment:it.comment,
+      /* „Поръчка №" от формата - на ВСЕКИ ред (41…); празно → null. */
+      order_number:orderNum||null
+    };
+  });
 
-  /* id-то на бланката — от отговора на самия POST (return=representation).
-     Дотогава се взимаше „последната бланка на обекта“ (GET по store_name):
-     при две едновременни подавания от един обект редовете можеха да се
-     закачат към чуждата бланка (03.12.2026). */
-  sbPostReturn('differences_reports',reportData).then(function(res){
-    if(!res.ok){toast('Грешка при запис на бланката','#dc2626');return;}
-    Promise.resolve(res.row).then(function(row){
-      var report=(row&&row.id!=null)?row:null;
-      if(!report){toast('Бланката е записана, но сървърът не върна номера ѝ — артикулите НЕ са записани. Опреснете и проверете бланката.','#dc2626');closeDiffSubmitModal();loadStockDiff();return;}
-      var lines=items.map(function(it){
-        return {
-          report_id:report.id,
-          store_name:store,
-          supplier:counterpart,
-          material_code:it.sap,
-          material_name:it.name,
-          quantity:it.qty,
-          quantity_supplier_doc:it.qtySupplierDoc,
-          quantity_received:it.qtyReal,
-          difference_category:it.category,
-          /* „Чете се като“ — винаги ключ (масивът в един POST иска едни и
-             същи колони); при друга категория / празно — null. */
-          reads_as_code:it.category==='wrong_barcode'?(it.readsAs||null):null,
-          unit:it.unit,
-          comment:it.comment,
-          /* „Поръчка №" от формата - на ВСЕКИ ред (41…); празно → null. */
-          order_number:orderNum||null,
-          status:'new',
-          created_by:currentUser.display_name||currentUser.email
-        };
-      });
-      fetch(DIFF_SB+'/rest/v1/stock_differences',{
-        method:'POST',
-        headers:{'apikey':DIFF_KEY,'Authorization':'Bearer '+DIFF_KEY,'Content-Type':'application/json','Prefer':'return=minimal'},
-        body:JSON.stringify(lines)
-      }).then(function(r2){
-        if(!r2.ok){
-          var partialMsg='Бланката е записана, но артикулите не се записаха - виж конзолата';
-          console.error('stock_differences batch insert failed');
-          /* Бланката СЪЩЕСТВУВА - съобщението се свързва с нея, иначе повторно
-             „Направи сторно" би подало втора бланка. Червеното за артикулите
-             излиза последно (sdNoteMarkStorno го показва вместо „✅"). */
-          var partialNoteId=sdStornoNoteFor;
-          closeDiffSubmitModal();
-          if(partialNoteId){ sdNoteMarkStorno(partialNoteId, report.id, partialMsg); return; }
-          toast(partialMsg,'#dc2626');loadStockDiff();return;
-        }
+  /* Р1 (14.12.2026): бланката и редовете — в ЕДНА транзакция на сървъра.
+     Провал → нищо не е записано и формата остава отворена и попълнена
+     (вкл. снимките); 401 → повторен вход и същата заявка. Дотогава бяха две
+     заявки и можеше да остане бланка без редове. */
+  razlikiApi('report_submit',{report:reportData, lines:lineItems}).then(function(res){
+    if(res.busy) return;
+    if(!res.ok){razlikiFail('Грешка при запис на бланката',res);return;}
+    var report=res.data.report||{};
+    var lines=lineItems.map(function(it){
+      return Object.assign({report_id:report.id, store_name:store, supplier:counterpart, status:'new'}, it);
+    });
         /* Бланка от „🧾 Направи сторно": съобщението се отбелязва СЛЕД успешното
            подаване. Идентификаторът се чете преди closeDiffSubmitModal (тя го нулира). */
         var stornoNoteId=sdStornoNoteFor;
@@ -7320,8 +7372,6 @@ function submitDiffReport(){
           var supBc=lines.filter(function(x){ return sdSupplierNotifyRoute(x)!=='warehouse'; });
           if(supBc.length) sdRouteNotify({ direction:'supplier', store:store, counterpart:counterpart, lines:supBc });
         }
-      });
-    });
   });
 }
 

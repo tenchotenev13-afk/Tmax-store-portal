@@ -667,7 +667,9 @@ const TESTS = [
   'portal-version-refresh.test.js',
   'portal-version-dirty-forms.test.js',
   'spravochnici-s1.test.js',
-  'spravochnici-s2.test.js'
+  'spravochnici-s2.test.js',
+  'razliki-rules-sync.test.js',
+  'razliki-r1.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

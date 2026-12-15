@@ -57,7 +57,8 @@ function withPostIds(h, prefix) {
   h.w.fetch = function (url, init) {
     const p = orig(url, init);
     const method = ((init || {}).method || 'GET').toUpperCase();
-    if (method !== 'POST') return p;
+    /* Едж функциите (razliki-api от Р1) връщат реда сами — не се обвиват. */
+    if (method !== 'POST' || /\/functions\/v1\//.test(String(url))) return p;
     let body = null;
     try { body = JSON.parse((init || {}).body); } catch (e) { body = null; }
     return p.then(function (res) {
@@ -151,7 +152,9 @@ function fillAndSubmitSR(h, fields) {
     if (ok('създаден е точно 1 запис в stock_returns', posts.length === 1,
            'брой: ' + posts.length)) {
       const b = posts[0].body;
-      ok('diff_line_id сочи реалното id от sbPostReturn', b.diff_line_id === 'diff-1',
+      /* Р1: id-то на новия ред идва от razliki-api (line_save → row.id). */
+      const newLine = h.calls.post.filter(p => p.via === 'razliki-api' && p.table === 'stock_differences')[0];
+      ok('diff_line_id сочи реалното id от сървъра', !!newLine && b.diff_line_id === newLine.rowId,
          'diff_line_id=' + b.diff_line_id);
       ok('source е "diff"', b.source === 'diff', 'source=' + b.source);
       ok('status е "pending"', b.status === 'pending', 'status=' + b.status);

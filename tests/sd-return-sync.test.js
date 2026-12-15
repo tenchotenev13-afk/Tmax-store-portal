@@ -165,7 +165,7 @@ async function modalToType(h, type) {
   {
     const h = env({ lines: [line({ report_id: null })], reports: [], returns: [ret()] });
     if (ok('pending: модалът е записан', await modalToType(h, 'writein'))) {
-      const iPatch = idx(h, /^PATCH .*stock_differences\?id=eq\.l-1/);
+      const iPatch = idx(h, /^POST .*functions\/v1\/razliki-api/);   /* Р1: модалът пише през razliki-api (line_save) */
       const iDel = idx(h, /^DELETE .*stock_returns.*id=in\.\(sr-1\)/);
       ok('pending: PATCH, после DELETE', iPatch >= 0 && iDel > iPatch, JSON.stringify(writes(h)));
     }

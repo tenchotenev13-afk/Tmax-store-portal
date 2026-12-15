@@ -353,7 +353,6 @@ function keysOk(body) {
       'shared.js|setStatus': 'statusTargetTable — transport_orders / client_orders',
       'shared.js|revertStatus': 'transport_orders / client_orders',
       'shared.js|submitCorrection': 'correctionTargetTable — transport_orders / client_orders',
-      'stock-differences.js|submitSDFileRemove': 'stock_differences / differences_reports',
       'stock-differences.js|sdNoteNotify': 'storno_notes / storno_note_replies',
     };
     const fnAt = (src, idx) => { const re = /function\s+([A-Za-z0-9_$]+)\s*\(/g; let mm, n = '(горно ниво)'; while ((mm = re.exec(src)) && mm.index < idx) n = mm[1]; return n; };

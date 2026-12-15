@@ -146,7 +146,8 @@ function assertNoDash(body) {
 
   section('5. Нов запис (POST), а не редакция');
   {
-    const { w, doc, calls } = env(STORE, EMPTY);
+    /* Р1: нов ред добавя само офисът (canAddSD — бутонът); сървърът го пази. */
+    const { w, doc, calls } = env(ADMIN, EMPTY);
     if (guard('модалът се отваря празен', () => w.openSDModal(null))) {
       doc.getElementById('sd-name').value = 'НОВ АРТИКУЛ';
       realClick(w, btn(doc.getElementById('sd-ov'), 'Добави'));

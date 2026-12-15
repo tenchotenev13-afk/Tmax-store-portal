@@ -159,7 +159,9 @@ async function editAndSave(h, id, fill, direct) {
         .forEach(k => ok('PATCH-ът пак носи ' + k, has(p.body, k)));
       ok('comment НЕ се праща (както преди)', !has(p.body, 'comment'));
       ok('status НЕ се праща (както преди)', !has(p.body, 'status'));
-      ok('датата е новата', p.body.confirmed_date === today, String(p.body.confirmed_date));
+      /* Р1 (14.12.2026): решеният ред е заключен за обекта (полето в модала е
+         само за четене) — сървърът записва стойността на реда, не подменената. */
+      ok('датата е тази на реда (заключено поле)', p.body.confirmed_date === null && today !== null, String(p.body.confirmed_date));
       /* Решен ред — store_corrected_at не се слага (както преди: само при нерешен). */
       ok('store_corrected_at НЕ се слага за решен ред (както преди)', !has(p.body, 'store_corrected_at'));
       ok('return_order_number НЕ се праща от обекта (както преди)', !has(p.body, 'return_order_number'));

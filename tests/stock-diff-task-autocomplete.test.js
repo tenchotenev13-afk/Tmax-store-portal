@@ -290,7 +290,9 @@ async function sapDone(h) {
   section('9. Останалите места на магазина');
   {
     const cases = [
-      ['корекция на подаден ред', h => { h.w.sdCorrectLineId = 'l-1'; h.doc.body.insertAdjacentHTML('beforeend',
+      ['корекция на подаден ред', h => { h.w.sdCorrectLineId = 'l-1';
+        /* Р1: правилото на ✏️ (бланка, подадена от обекта) е и на сървъра. */
+        h.w.diffReports[0].submitted_by = MANAGER.display_name; h.w.sdStoreSubmitters = { store: STORE, names: { [MANAGER.display_name]: 1 } }; h.doc.body.insertAdjacentHTML('beforeend',
         '<div id="sdc-ov"><input id="sdc-sap" value="100"><input id="sdc-name" value="Артикул">' +
         '<input id="sdc-qty" value="2"><input id="sdc-qty-real" value="1"><textarea id="sdc-comment"></textarea></div>');
         h.w.submitSDCorrection(); }],
@@ -432,7 +434,8 @@ async function sapDone(h) {
        не пишат. Модалите се инжектират на ръка, защото submit-ите четат
        полетата си от DOM-а. */
     const places = [
-      ['корекция', h2 => { h2.w.sdCorrectLineId = 'l-1'; h2.doc.body.insertAdjacentHTML('beforeend',
+      ['корекция', h2 => { h2.w.sdCorrectLineId = 'l-1';
+        h2.w.diffReports[0].submitted_by = MANAGER.display_name; h2.w.sdStoreSubmitters = { store: STORE, names: { [MANAGER.display_name]: 1 } }; h2.doc.body.insertAdjacentHTML('beforeend',
         '<div id="sdc-ov"><input id="sdc-sap" value="100"><input id="sdc-name" value="Артикул">' +
         '<input id="sdc-qty" value="2"><input id="sdc-qty-real" value="1"><textarea id="sdc-comment"></textarea></div>');
         h2.w.submitSDCorrection(); }],

@@ -49,3 +49,11 @@
   `portal_select` остават (решение 2). Лог
   `claude/log/2026-12-14-zatvaryane-3d-14-12.md`. Точката остава отворена за
   Р1–Р4 (Разлики) и тяхното 3д.
+- **Р1 — направено (14.12, сесия razliki-r1):** `razliki-api` — D1
+  (бланка + редове в една транзакция, rpc `razliki_report_submit`), D2, D3,
+  D18–D21 от `stock-differences.js` само през функцията; правилата 1:1 в
+  `supabase/functions/razliki-api/rules.js` (синхрон —
+  `tests/razliki-rules-sync.test.js`). Лог
+  `claude/log/2026-12-14-razliki-r1.md`, на живо —
+  `claude/open/14-12-razliki-r1-live.md`. anon правата върху трите таблици
+  остават (3д — след Р4). **Следва Р2.**

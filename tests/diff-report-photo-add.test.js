@@ -178,11 +178,19 @@ function fakeInput(w, name, type) {
          чете през същия fetch — брой на ВСИЧКИ заявки тук вече не значи
          „качване". */
       if (String(url).indexOf('/storage/') >= 0) uploads.push({ url: url, opt: opt });
+      /* Р1 (14.12.2026): записът в photos — през razliki-api (report_photos_set,
+         op add); сървърът добавя към масива в базата и връща новия масив. */
+      if (String(url).indexOf('/functions/v1/razliki-api') >= 0) {
+        const body = JSON.parse(opt.body);
+        patches.push({ table: 'differences_reports', q: 'id=eq.' + body.id, body: body });
+        const photos = w.diffReports[0].photos.concat([body.file]);
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, photos: photos }) });
+      }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve([]) });
     };
     const patches = [];
     w.sbPatch = function (table, q, body) {
-      patches.push({ table: table, q: q, body: body });
+      patches.push({ table: 'REST ' + table, q: q, body: body });
       return Promise.resolve({ ok: true, status: 204 });
     };
     w.renderStockDiff = function () {};
@@ -201,14 +209,14 @@ function fakeInput(w, name, type) {
         uploads[0].url.indexOf('/stock-differences/') < 0, uploads[0].url);
     }
 
-    if (ok('sbPatch е извикан веднъж', patches.length === 1, String(patches.length))) {
+    if (ok('един запис — през razliki-api', patches.length === 1, String(patches.length))) {
       const p = patches[0];
       ok('таблицата е differences_reports', p.table === 'differences_reports', String(p.table));
-      ok('филтърът е по id на бланката', p.q === 'id=eq.rep-a', String(p.q));
-      const arr = p.body && p.body.photos;
-      if (ok('подадено е поле photos с масив', Array.isArray(arr))) {
-        ok('масивът е СТАРИТЕ + един нов', arr.length === 2, String(arr.length));
-        ok('старата снимка е запазена', arr[0] && arr[0].url === JPG_URL);
+      ok('по id на бланката', p.q === 'id=eq.rep-a', String(p.q));
+      ok('действие report_photos_set / op add', p.body.action === 'report_photos_set' && p.body.op === 'add', JSON.stringify(p.body.action + '/' + p.body.op));
+      /* Само новият елемент — старите добавя сървърът (handler.test.ts). */
+      const arr = p.body && p.body.file ? [null, p.body.file] : null;
+      if (ok('подаден е новият файл', Array.isArray(arr))) {
         const nw = arr[1] || {};
         ok('новият елемент има ключ url', typeof nw.url === 'string' && nw.url.length > 0);
         ok('новият елемент има ключ name', nw.name === 'стокова разписка.pdf', String(nw.name));

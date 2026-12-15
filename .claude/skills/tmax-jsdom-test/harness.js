@@ -156,6 +156,7 @@ function boot(opts) {
     kasaApi: [],     /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
     onlineOborot: [], /* телата към online-oborot-api (03.12.2026) */
     spravochnici: [], /* телата към spravochnici-api (справочниците, С1 09.12.2026) */
+    razliki: [],     /* телата към razliki-api (Разлики, Р1 14.12.2026) */
     storagePut: []   /* PUT към подписан адрес за качване (kasa-docs, етап 3б-2) */
   };
 
@@ -372,6 +373,113 @@ function boot(opts) {
       return reply(f.status, Object.assign({ ok: false }, f.body || { message: 'boom' }));
     }
     return reply(200, { ok: true });
+  }
+
+  /* Едж функцията razliki-api (Р1, 14.12.2026): D1, D2, D3, D18–D21 на
+     stock-differences.js. Емулира се като някогашните записи, за да виждат
+     тестовете същото, а телата се СМЯТАТ с истинския
+     supabase/functions/razliki-api/rules.js (каквото би записал сървърът):
+       · report_submit → calls.post ×2: differences_reports (бланката) и
+         stock_differences (масив редове с report_id) — URL …?via=razliki-api;
+         отказ по правилата (rzSubmitCheck) → 403 без запис; opts.fail.POST
+         по който и да е от двата URL → цялото пада (една транзакция);
+       · line_save → calls.post (нов) / calls.patch (…?id=eq.<id>&via=…),
+         тяло = rzLineSave(…).patch; line_correct → calls.patch (rzLineCorrect);
+       · line_attachments_set / report_photos_set → calls.patch с
+         {attachments} / {photos} — новият масив.
+     Редът / бланката за правилата — от opts.data (масив или fn(url)), иначе
+     от w.sdData / w.diffReports; подателите — w.sdStoreSubmitters.names.
+     Суровите тела — calls.razliki; opts.razliki(body) → {status, body}
+     подменя отговора изцяло. */
+  let RZ = null;
+  function rzRules() {
+    if (RZ) return RZ;
+    const f = DIR + 'supabase/functions/razliki-api/rules.js';
+    const src = fs.readFileSync(f, 'utf8').replace(/^export\s*\{[\s\S]*?\};?\s*$/m, '');
+    const sb = {};
+    require('vm').runInNewContext(src + '\nthis.R={rzSubmitCheck:rzSubmitCheck,rzReportRows:rzReportRows,rzLineSave:rzLineSave,rzLineCorrect:rzLineCorrect};', sb);
+    RZ = sb.R; return RZ;
+  }
+  function rzRowsOf(table) {
+    let rows = data[table];
+    if (typeof rows === 'function') rows = rows((w.SB_URL || '') + '/rest/v1/' + table + '?via=razliki-api');
+    return Array.isArray(rows) ? rows : [];
+  }
+  function rzFind(table, glob, id) {
+    /* Първо заредените в браузъра (тестовете често ги сменят след boot), после opts.data. */
+    const r = (Array.isArray(w[glob]) ? w[glob].find(x => String(x.id) === String(id)) : null) ||
+      rzRowsOf(table).find(x => String(x.id) === String(id));
+    return r ? JSON.parse(JSON.stringify(r)) : null;
+  }
+  function razlikiReply(b) {
+    const reply = (st, body) => ({ ok: st < 400, status: st, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+    const custom = typeof opts.razliki === 'function' ? opts.razliki(b) : null;
+    if (custom) {
+      const st = custom.status || 200;
+      if (st >= 400) calls.notOk.push({ method: 'POST', url: 'functions/v1/razliki-api', status: st });
+      return reply(st, custom.body === undefined ? { ok: st < 400 } : custom.body);
+    }
+    const SB = w.SB_URL || '';
+    const u = w.currentUser;
+    const a = String((b && b.action) || '');
+    const deny = (st, msg) => { calls.notOk.push({ method: 'POST', url: 'functions/v1/razliki-api', status: st }); return reply(st, { ok: false, reason: st === 403 ? 'forbidden' : 'bad_request', message: msg }); };
+    const failed = (method, url, f) => { calls.notOk.push({ method, url, status: f.status }); return reply(f.status, Object.assign({ ok: false }, f.body || { message: 'boom' })); };
+    const nowIso = new Date().toISOString();
+    if (a === 'report_submit') {
+      const r = b.report || {};
+      const chk = rzRules().rzSubmitCheck(u, String(r.store_name || '').trim(), String(r.direction || ''));
+      if (chk) return deny(chk.status, chk.msg);
+      const rows = rzRules().rzReportRows(u, r, b.lines || []);
+      const ru = SB + '/rest/v1/differences_reports?via=razliki-api', lu = SB + '/rest/v1/stock_differences?via=razliki-api';
+      const f = failureFor('POST', ru) || failureFor('POST', lu);
+      if (f) return failed('POST', ru, f);
+      const report = Object.assign({ id: 'differences_reports-new-' + (++postSeq), created_at: nowIso }, rows.report);
+      calls.post.push({ url: ru, table: 'differences_reports', body: rows.report, via: 'razliki-api', action: a });
+      calls.post.push({ url: lu, table: 'stock_differences', body: rows.lines.map(l => Object.assign({ report_id: report.id }, l)), via: 'razliki-api', action: a });
+      return reply(200, { ok: true, report, lines: rows.lines.length });
+    }
+    const id = b && b.id !== undefined && b.id !== null && b.id !== '' ? String(b.id) : null;
+    if (a === 'line_save' || a === 'line_correct' || a === 'line_attachments_set') {
+      const orig = id ? rzFind('stock_differences', 'sdData', id) : null;
+      const rep = orig && orig.report_id ? rzFind('differences_reports', 'diffReports', orig.report_id) : null;
+      let patch;
+      if (a === 'line_save') {
+        const linked = !!orig && orig.type === 'return' && rzRowsOf('stock_returns').some(x => String(x.diff_line_id) === id);
+        const out = rzRules().rzLineSave(u, orig, rep, b.fields || {}, { nowIso, returnLinked: linked });
+        if (out.error) return deny(out.error.status, out.error.msg);
+        patch = out.patch;
+      } else if (a === 'line_correct') {
+        if (!orig) return deny(404, 'Записът вече го няма — списъкът е опреснен');
+        const names = w.sdStoreSubmitters && w.sdStoreSubmitters.names;
+        const out = rzRules().rzLineCorrect(u, orig, rep, names, b.fields || {}, { nowIso });
+        if (out.error) return deny(out.error.status, out.error.msg);
+        patch = out.patch;
+      } else {
+        let atts = orig && orig.attachments;
+        if (typeof atts === 'string') { try { atts = JSON.parse(atts); } catch (e) { atts = []; } }
+        atts = Array.isArray(atts) ? atts : [];
+        patch = { attachments: b.op === 'add' ? atts.concat([b.file]) : atts.filter(x => !(x && x.url === b.url)) };
+      }
+      const url = SB + '/rest/v1/stock_differences?' + (id ? 'id=eq.' + encodeURIComponent(id) + '&' : '') + 'via=razliki-api';
+      const method = id ? 'PATCH' : 'POST';
+      const f = failureFor(method, url);
+      const newId = id ? null : 'stock_differences-new-' + (++postSeq);
+      (id ? calls.patch : calls.post).push({ url, table: 'stock_differences', body: patch, via: 'razliki-api', action: a, rowId: id || newId });
+      if (f) return failed(method, url, f);
+      if (a === 'line_attachments_set') return reply(200, { ok: true, attachments: patch.attachments });
+      return reply(200, { ok: true, row: Object.assign({}, orig || {}, patch, { id: id || newId }) });
+    }
+    if (a === 'report_photos_set') {
+      const rep = id ? rzFind('differences_reports', 'diffReports', id) : null;
+      const ph = rep && Array.isArray(rep.photos) ? rep.photos : [];
+      const patch = { photos: b.op === 'add' ? ph.concat([b.file]) : ph.filter(x => !(x && x.url === b.url)) };
+      const url = SB + '/rest/v1/differences_reports?id=eq.' + encodeURIComponent(id) + '&via=razliki-api';
+      const f = failureFor('PATCH', url);
+      calls.patch.push({ url, table: 'differences_reports', body: patch, via: 'razliki-api', action: a });
+      if (f) return failed('PATCH', url, f);
+      return reply(200, { ok: true, photos: patch.photos });
+    }
+    return deny(400, 'Непознато действие.');
   }
 
   /* Едж функцията kasa-api (етап 3г, 02.12.2026): касовите таблици вече не се
@@ -787,6 +895,12 @@ function boot(opts) {
       return Promise.resolve(notifyAdminReply(parsed));
     }
 
+    if (String(url).indexOf('/functions/v1/razliki-api') >= 0) {
+      let parsed = null;
+      try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
+      calls.razliki.push(parsed);
+      return Promise.resolve(razlikiReply(parsed));
+    }
     if (String(url).indexOf('/functions/v1/spravochnici-api') >= 0) {
       let parsed = null;
       try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }

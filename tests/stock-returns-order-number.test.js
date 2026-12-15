@@ -197,7 +197,8 @@ function cells(doc) {
         ok('нов запис: стойността е от полето sd-order (4100999111)',
           post[0].body.order_number === '4100999111', JSON.stringify(post[0].body.order_number));
         ok('нов запис: връзката към разликата е новото id',
-          post[0].body.diff_line_id === 'new-1', JSON.stringify(post[0].body.diff_line_id));
+          /* Р1: id-то на новия ред идва от razliki-api (line_save → row.id). */
+          post[0].body.diff_line_id === (calls.post.filter(p => p.via === 'razliki-api')[0] || {}).rowId, JSON.stringify(post[0].body.diff_line_id));
       }
       /* Другата половина на същата проверка: думата за НОВ запис не бива да се
          смени, докато оправяме тази за редакция. */

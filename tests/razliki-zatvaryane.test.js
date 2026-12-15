@@ -12,12 +12,12 @@
    3. Пълната редакция (sdModalHtml / ✏️): „📬 ПРИЕТА“ — само на междускладов
       ред; на ред, който вече е с нея (и не е междускладов), опцията остава и е
       избрана.
-   4. submitDiffReport: id-то на бланката е от отговора на POST-а
-      (return=representation), не „последната бланка на обекта“. Две
-      подавания с различни върнати id → редовете на всяка с нейния report_id,
-      въпреки че GET-ът за „последната“ би върнал трета бланка; GET с limit=1
-      изобщо няма. Празен отговор → няма POST на stock_differences и червен
-      toast.
+   4. submitDiffReport: от Р1 (14.12.2026) бланката и редовете са ЕДНА
+      заявка към razliki-api (report_submit → rpc в една транзакция);
+      report_id слага сървърът. Две едновременни подавания → всяко със
+      своите редове; GET „последната бланка“ (limit=1) изобщо няма. Отказ /
+      грешка на сървъра → нищо записано, червен toast, формата остава
+      отворена. (Дотогава: id от отговора на POST-а, 03.12.2026.)
    5. Видимият текст на Наръчника (всички карти отворени) и редовете
       „При действие в портала“ в „Кой какво получава“ (WHO_BROWSER_MAILS — от
       тях се рисува таблицата) — без собствени имена и без @temax.bg.
@@ -29,8 +29,8 @@
      М1 т.1 sdPaSeesAllStores → винаги true             → 4 ❌
      М2 т.2 въпросът пак е „ВЗЕТА?“                     → 3 ❌
      М3 т.3 „📬 ПРИЕТА“ при всяка посока                 → 1 ❌
-     М4 т.4 без проверка за id в отговора                → 6 ❌
-     М5 т.4 POST без representation (sbPost)             → 3 ❌
+     (М4 / М5 от 03.12 бяха за двустъпковия POST — отпаднаха с Р1;
+      подаването през razliki-api е под мутации в tests/razliki-r1.test.js.)
      М6 т.5 имейл в стъпката „Грешен баркод“             → 1 ❌
      М7 т.5 „(Ц. Тенева, admin)“                         → 2 ❌
    Всички — exit 1. Неуловени: няма.
@@ -200,27 +200,18 @@ const isOn = b => !!b && !b.disabled && !!b.getAttribute('onclick');
     ok('ред, който ВЕЧЕ е „Приета“ (доставчик) → опцията остава и е избрана', rcv.sel && rcv.has && rcv.selected, JSON.stringify(rcv));
   }
 
-  section('4. submitDiffReport — id от отговора на POST-а');
+  section('4. submitDiffReport — една заявка към razliki-api (Р1)');
   {
     const STORE = { email: 'vraca@temax.bg', display_name: 'Склад Враца', role: 'sklad', store_name: 'Враца', assigned_stores: [] };
     /* GET „последната бланка на Враца“ би върнал R-OTHER — чужда бланка. */
     const OTHER = [{ id: 'R-OTHER', direction: 'supplier', store_name: 'Враца', counterpart: 'ТЕСИ ООД', reviewed: false, photos: [], created_at: '2099-01-01T00:00:00Z' }];
-    const one = async (reply, label) => {
+    const one = async (fail, label) => {
       const h = boot({
         modules: ['transport.js', 'stock-returns.js', 'stock-differences.js'],
-        user: STORE, confirm: true,
+        user: STORE, confirm: true, fail: fail || {},
         data: { differences_reports: OTHER, stock_differences: [], stock_returns: [], transport_orders: [],
           users: [{ store_name: 'Враца' }], contacts: [], stores: [], stock_diff_swaps: [] }
       });
-      const base = h.w.fetch;
-      h.w.fetch = function (url, init) {
-        const m = ((init && init.method) || 'GET').toUpperCase();
-        if (m === 'POST' && /\/rest\/v1\/differences_reports/.test(String(url))) {
-          h.calls.post.push({ url: String(url), table: 'differences_reports', body: JSON.parse(init.body), prefer: (init.headers || {}).Prefer });
-          return new Promise(res => setTimeout(() => res({ ok: true, status: 201, json: () => Promise.resolve(reply), text: () => Promise.resolve(JSON.stringify(reply)) }), label === 'A' ? 30 : 5));
-        }
-        return base(url, init);
-      };
       h.colors = [];
       const t0 = h.w.toast;
       h.w.toast = (msg, c) => { h.colors.push([msg, c]); t0(msg, c); };
@@ -248,27 +239,32 @@ const isOn = b => !!b && !b.disabled && !!b.getAttribute('onclick');
     const linePosts = h => h.calls.post.filter(p => p.table === 'stock_differences')
       .map(p => Array.isArray(p.body) ? p.body : [p.body]).reduce((a, b) => a.concat(b), []);
 
-    /* Двете подавания тръгват едновременно; A отговаря ПО-КЪСНО от B. */
-    const hA = await one([{ id: 'R-A', store_name: 'Враца' }], 'A');
-    const hB = await one([{ id: 'R-B', store_name: 'Враца' }], 'B');
+    /* Двете подавания тръгват едновременно — всяко със своите редове. */
+    const hA = await one(null, 'A');
+    const hB = await one(null, 'B');
     submit(hA); submit(hB);
-    await new Promise(r => setTimeout(r, 120)); await settle(); await settle();
-    const pa0 = hA.calls.post.filter(p => p.table === 'differences_reports')[0];
-    ok('POST-ът на бланката иска return=representation', !!pa0 && pa0.prefer === 'return=representation', pa0 && pa0.prefer);
+    await new Promise(r => setTimeout(r, 60)); await settle(); await settle();
+    const callsA = hA.calls.razliki, callsB = hB.calls.razliki;
+    ok('по ЕДНА заявка report_submit на подаване', callsA.length === 1 && callsB.length === 1 && callsA[0].action === 'report_submit', JSON.stringify(callsA.map(c => c.action)));
+    ok('браузърът не праща report_id / кой / статус', callsA[0] && callsA[0].lines.every(l => !('report_id' in l) && !('created_by' in l) && !('status' in l)) && !('submitted_by' in callsA[0].report) && !('reviewed' in callsA[0].report), JSON.stringify(callsA[0] && callsA[0].lines[0]));
     const LA = linePosts(hA), LB = linePosts(hB);
-    ok('бланка A: два реда, и двата с report_id R-A', LA.length === 2 && LA.every(l => l.report_id === 'R-A'), JSON.stringify(LA.map(l => l.report_id)));
-    ok('бланка B: два реда, и двата с report_id R-B', LB.length === 2 && LB.every(l => l.report_id === 'R-B'), JSON.stringify(LB.map(l => l.report_id)));
+    const ra = hA.calls.post.filter(p => p.table === 'differences_reports')[0], rb = hB.calls.post.filter(p => p.table === 'differences_reports')[0];
+    ok('бланка A: два реда, и двата с нейния report_id', !!ra && LA.length === 2 && LA.every(l => /ПЛАНКА A|ЩУЦЕР A/.test(l.material_name)), JSON.stringify(LA.map(l => l.material_name)));
+    ok('бланка B: два реда, само нейните', !!rb && LB.length === 2 && LB.every(l => /ПЛАНКА B|ЩУЦЕР B/.test(l.material_name)), JSON.stringify(LB.map(l => l.material_name)));
     ok('нито един ред към чуждата R-OTHER', !LA.concat(LB).some(l => l.report_id === 'R-OTHER'));
+    ok('нито един запис през /rest/v1 (всичко — via razliki-api)', hA.calls.post.concat(hB.calls.post).every(p => p.via === 'razliki-api'), JSON.stringify(hA.calls.post.map(p => p.url)));
     { const bad = hA.calls.get.concat(hB.calls.get).filter(u => /differences_reports/.test(u) && /limit=1(&|$)/.test(u)); ok('няма GET „последната бланка“ (differences_reports … limit=1)', bad.length === 0, bad.join(' ')); }
     hA.close(); hB.close();
 
-    for (const [reply, name] of [[[], 'празен масив'], [null, 'null'], [[{ store_name: 'Враца' }], 'ред без id']]) {
-      const h = await one(reply, 'E');
+    /* Грешка на сървъра (транзакцията пада): нищо записано, червен toast, формата остава. */
+    {
+      const h = await one({ POST: { url: /differences_reports\?via=razliki-api/, status: 500, body: { ok: false, message: 'boom' } } }, 'E');
       submit(h);
       await new Promise(r => setTimeout(r, 40)); await settle();
-      ok(name + ': няма POST на stock_differences', linePosts(h).length === 0 && !h.calls.post.some(p => p.table === 'stock_differences'));
+      ok('грешка: нито бланка, нито редове', h.calls.post.length === 0, JSON.stringify(h.calls.post));
       const red = h.colors.filter(c => c[1] === '#dc2626');
-      ok(name + ': червен toast', red.length === 1 && /НЕ са записани/.test(red[0][0]), JSON.stringify(h.colors));
+      ok('грешка: червен toast с причината', red.length === 1 && /Грешка при запис на бланката: boom/.test(red[0][0]), JSON.stringify(h.colors));
+      ok('грешка: формата е отворена и попълнена', !!h.doc.getElementById('diff-submit-ov') && h.doc.querySelector('#diff-items .di-name').value === 'ПЛАНКА E');
       h.close();
     }
   }

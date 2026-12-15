@@ -592,7 +592,7 @@ const rep0 = h => h.w.diffReports[0];
     realClick(h.w, xBtns(h).find(b => b.dataset.kind === 'line')); await settle();
     realClick(h.w, h.doc.getElementById('sdfx-go')); await settle();
     const p = sdPatches(h);
-    ok('файл на реда: PATCH attachments = []', p.length === 1 && /id=eq\.a$/.test(p[0].url) && JSON.stringify(p[0].body) === '{"attachments":[]}', JSON.stringify(p));
+    ok('файл на реда: PATCH attachments = []', p.length === 1 && /id=eq\.a(&via=razliki-api)?$/.test(p[0].url) && JSON.stringify(p[0].body) === '{"attachments":[]}', JSON.stringify(p));
     ok('файл на реда: DELETE в Storage', h.calls.del.some(u => /sd_a_1\.jpg$/.test(u)));
     h.close();
   }

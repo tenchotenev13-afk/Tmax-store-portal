@@ -286,9 +286,12 @@ async function reply(h, id, text) {
     h.close();
   }
 
-  section('г2) Частичен запис: бланката е създадена, артикулите — не → съобщението пак е свързано');
+  section('г2) Провал при подаване (Р1: една транзакция) → нищо не е записано, съобщението остава');
   {
-    const h = env(MGR, { fail: { POST: /stock_differences/ } }); await settle();
+    /* До 14.12.2026 тук се проверяваше „бланката е създадена, артикулите —
+       не“. От Р1 бланката и редовете са ЕДНА заявка към razliki-api (rpc в
+       една транзакция) — частичен запис няма как да има. */
+    const h = env(MGR, { fail: { POST: /stock_differences\?via=razliki-api/ } }); await settle();
     realClick(h.w, btn(card(h, 'n-troyan'), '🧾 Направи сторно')); await settle();
     const doc = h.doc;
     doc.getElementById('diff-order-num').value = '4100135756';
@@ -296,16 +299,12 @@ async function reply(h, id, text) {
     doc.querySelector('#diff-items .di-name').value = 'ЛАЙСНА';
     doc.querySelector('#diff-items .di-qty').value = '2';
     realClick(h.w, btn(doc.getElementById('diff-submit-ov'), 'Подай бланка')); await settle();
-    ok('бланката е създадена', posts(h, 'differences_reports').length === 1);
-    ok('артикулите паднаха', h.calls.notOk.some(x => /stock_differences/.test(x.url)));
-    const pt = patches(h, 'storno_notes')[0];
-    ok('PATCH {storno, report_id:rep-1} въпреки частичния запис', !!pt && pt.body.status === 'storno' && pt.body.report_id === 'differences_reports-new-1',
-      JSON.stringify(pt && pt.body) + ' | ' + h.calls.toast.join(' | '));
+    ok('нито бланка, нито редове', posts(h, 'differences_reports').length === 0 && posts(h, 'stock_differences').length === 0);
+    ok('без PATCH на съобщението', patches(h, 'storno_notes').length === 0, JSON.stringify(patches(h, 'storno_notes')));
     const last = h.calls.toast[h.calls.toast.length - 1] || '';
-    ok('последният toast е червеното за артикулите', /артикулите не се записаха/.test(last), h.calls.toast.join(' | '));
+    ok('червен toast „Грешка при запис на бланката“', /Грешка при запис на бланката/.test(last), h.calls.toast.join(' | '));
     ok('без „✅" toast', !h.calls.toast.some(t => /^✅ Бланката/.test(t)), h.calls.toast.join(' | '));
-    ok('съобщението вече не е отворено → няма „Направи сторно" за втора бланка',
-      !mod(h).querySelector('#sd-notes-open #sd-note-n-troyan'));
+    ok('формата е отворена и попълнена', !!doc.getElementById('diff-submit-ov') && doc.querySelector('#diff-items .di-name').value === 'ЛАЙСНА');
     h.close();
   }
 
