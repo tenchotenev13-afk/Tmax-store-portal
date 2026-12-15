@@ -14,6 +14,7 @@ import {
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
 import { egnClean, egnMask, egnValid } from "./egn.ts";
+import { inChunks, IN_CHUNK } from "./chunk.ts";
 // Т.5: тестов ключ (32 байта, base64) — само за тестовете.
 const EGN_TEST_KEY = btoa(String.fromCharCode(...Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256)));
 Deno.env.set("GRAFIK_EGN_KEY", EGN_TEST_KEY);
@@ -929,6 +930,58 @@ Deno.test("т.5 egn_import: три имена + обект; преглед не 
   // Двама с едни и същи три имена в обекта (не двойка) → „двама“, не се записва.
   Object.assign(S(ids[1]), { full_name: "Петя Колева Маринова" });
   eq((await call(r, U.trz, { action: "egn_import", rows: [rows[0]] })).body.rows[0].status, "ambiguous", "двама със същите имена");
+});
+
+// 15.12.2026 (сесия grafik-egn-chunk): на живо 553 души → един GET към grafik_staff_egn с ~20 KB URL → „Вътрешна грешка.“
+// Тук egnGet минава през същия inChunks като repo.ts и пада като живия, ако една част е над IN_CHUNK.
+// Самото разделяне в repo.ts (мутацията без него пада) — repo.chunk.test.ts.
+const egnFor = (n: number) => {   // измислено ЕГН с вярна контролна цифра: 750102 + пореден номер
+  const d = "750102" + String(n).padStart(3, "0"), w = [2, 4, 8, 5, 10, 9, 7, 3, 6];
+  let c = 0; for (let i = 0; i < 9; i++) c += +d[i] * w[i]; c = c % 11; return d + (c === 10 ? 0 : c);
+};
+function bigRepo(n: number) {
+  const r = new MemRepo(), parts: number[] = [];
+  const mem = r.egnGet.bind(r);
+  r.egnGet = (ids: string[]) => inChunks(ids, async (p) => {
+    parts.push(p.length);
+    if (p.length > IN_CHUNK) throw new TypeError("error sending request (" + p.length + " staff_id в един .in())");
+    return await mem(p);
+  });
+  const stores = ["Кърджали", "Шумен", "Раднево"], people: { id: string; name: string; store: string }[] = [];
+  for (let i = 0; i < n; i++) {
+    const st = stores[i % 3], id = nid(), name = "Лице" + i + " Тестово Импортно";
+    r.staff.push({ id, store_name: st, short_name: "Л" + i, full_name: name, sort_order: 0, left_on: null });
+    people.push({ id, name, store: st });
+  }
+  return { r, parts, people };
+}
+
+Deno.test("15.12 egn_import с 600 души: преглед и запис — без грешка, egnGet на части по ≤100, всички 600", async () => {
+  const { r, parts, people } = bigRepo(600);
+  for (const x of people.slice(0, 250)) await call(r, U.admin, { action: "egn_set", store: x.store, staff_id: x.id, egn: egnFor(people.indexOf(x)) });
+  const rows = people.map((x, i) => ({ name: x.name, store: x.store, egn: egnFor(i) }));
+  parts.length = 0;
+  const pv = await call(r, U.trz, { action: "egn_import", rows });
+  eq(pv.status, 200, "преглед: " + JSON.stringify(pv.body).slice(0, 200));
+  eq([pv.body.counts.same, pv.body.counts.new, pv.body.written], [250, 350, 0], "250 без промяна, 350 нови, нищо не е записано");
+  eq(parts, [100, 100, 100, 100, 100, 100], "egnGet — 6 части по 100 (600 съвпаднали)");
+  const ap = await call(r, U.trz, { action: "egn_import", rows, apply: true });
+  eq([ap.status, ap.body.written, Object.keys(r.egns).length], [200, 350, 600], "записът — 350 нови, в базата 600");
+  parts.length = 0;
+  const pv2 = await call(r, U.trz, { action: "egn_import", rows });
+  eq([pv2.body.counts.same, parts.length], [600, 6], "повторен преглед — всички 600 без промяна (пълни части)");
+});
+
+Deno.test("15.12 report_people с 600 души: без грешка, egnGet на части по ≤100, ЕГН за всички", async () => {
+  const { r, parts, people } = bigRepo(600);
+  for (const x of people) await call(r, U.admin, { action: "egn_set", store: x.store, staff_id: x.id, egn: egnFor(people.indexOf(x)) });
+  parts.length = 0;
+  for (const u of [U.admin, U.trz]) {
+    const rp = await call(r, u, { action: "report_people", month: "2026-11" });
+    eq(rp.status, 200, u.email + ": " + JSON.stringify(rp.body).slice(0, 200));
+    assert(people.every((x, i) => rp.body.egn[x.id] === egnFor(i)), u.email + ": ЕГН на всички 600, по staff_id");
+  }
+  assert(parts.length >= 12 && parts.every((n) => n <= IN_CHUNK), "на части по ≤" + IN_CHUNK + " — " + JSON.stringify(parts));
 });
 
 Deno.test("snapshotOffNorm: празно, стара снимка без norm, норма 0", () => {

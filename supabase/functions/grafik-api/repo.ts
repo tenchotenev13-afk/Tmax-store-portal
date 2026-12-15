@@ -4,6 +4,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
 import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
 const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_stores,active";
@@ -32,15 +33,17 @@ function okOrMissing<T>(r: R, empty: T): T {
   return ok<T>(r);
 }
 
-export function makeRepo(): Repo {
-  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+// client — само за repo.chunk.test.ts (фалшив клиент, броене на заявките); index.ts вика makeRepo() без него.
+// deno-lint-ignore no-explicit-any
+export function makeRepo(client?: any): Repo {
+  const db = client || createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
   return {
     async getUser(id) {
       return ok(await db.from("users").select(USER_COLS).eq("id", id).maybeSingle());
     },
     async changeStats(ids) {
       if (!ids.length) return {};
-      const rows = ok<{ month_id: string; trz_done: boolean }[]>(await db.from("grafik_changes").select("month_id,trz_done").in("month_id", ids));
+      const rows = await inChunks(ids, async (p) => ok<{ month_id: string; trz_done: boolean }[]>(await db.from("grafik_changes").select("month_id,trz_done").in("month_id", p)));
       const out: Record<string, { n: number; open: number }> = {};
       rows.forEach((r) => { const o = out[r.month_id] || (out[r.month_id] = { n: 0, open: 0 }); o.n++; if (!r.trz_done) o.open++; });
       return out;
@@ -118,8 +121,8 @@ export function makeRepo(): Repo {
     },
     async rowStats(ids) {
       if (!ids.length) return {};
-      const rows = ok<{ month_id: string; updated_at: string | null; updated_by: string | null }[]>(
-        await db.from("grafik_rows").select("month_id,updated_at,updated_by").in("month_id", ids));
+      const rows = await inChunks(ids, async (p) => ok<{ month_id: string; updated_at: string | null; updated_by: string | null }[]>(
+        await db.from("grafik_rows").select("month_id,updated_at,updated_by").in("month_id", p)));
       const out: Record<string, { rows: number; last_at: string | null; last_by: string | null }> = {};
       rows.forEach((r) => {
         const o = out[r.month_id] || (out[r.month_id] = { rows: 0, last_at: null, last_by: null });
@@ -130,7 +133,7 @@ export function makeRepo(): Repo {
     },
     async userNames(emails) {
       if (!emails.length) return {};
-      const rows = ok<{ email: string; display_name: string | null }[]>(await db.from("users").select("email,display_name").in("email", emails));
+      const rows = await inChunks(emails, async (p) => ok<{ email: string; display_name: string | null }[]>(await db.from("users").select("email,display_name").in("email", p)));
       const out: Record<string, string> = {};
       rows.forEach((r) => { if (r.display_name) out[r.email.toLowerCase()] = r.display_name; });
       return out;
@@ -160,11 +163,11 @@ export function makeRepo(): Repo {
     },
     async monthLetters(ids) {
       if (!ids.length) return [];
-      return ok(await db.from("grafik_rows").select("month_id,staff_id,letters").in("month_id", ids));
+      return await inChunks(ids, async (p) => ok(await db.from("grafik_rows").select("month_id,staff_id,letters").in("month_id", p)));
     },
     async monthChanges(ids) {
       if (!ids.length) return [];
-      return ok(await db.from("grafik_changes").select("month_id,staff_id,day,actual").in("month_id", ids));
+      return await inChunks(ids, async (p) => ok(await db.from("grafik_changes").select("month_id,staff_id,day,actual").in("month_id", p)));
     },
     // Пакет 1, т.7 — активните потребители на обекта (само имейл и име) и писмото през resend-email.
     async storeUsers(store) {
@@ -187,7 +190,7 @@ export function makeRepo(): Repo {
     },
     async getStaff(ids) {
       if (!ids.length) return [];
-      return ok<Staff[]>(await db.from("grafik_staff").select("*").in("id", ids));
+      return await inChunks(ids, async (p) => ok<Staff[]>(await db.from("grafik_staff").select("*").in("id", p)));
     },
     async insertStaff(fields) {
       return ok<Staff>(await db.from("grafik_staff").insert(fields).select("*").single());
@@ -335,7 +338,8 @@ export function makeRepo(): Repo {
     // ── Т.5 (09.12.2026): grafik_staff_egn — само шифърът (egn.ts); без права за anon / mirror_reader.
     async egnGet(ids) {
       if (!ids.length) return [];
-      return ok<{ staff_id: string; enc: string }[]>(await db.from("grafik_staff_egn").select("staff_id,enc").in("staff_id", ids));
+      // На части (15.12.2026): импортът от ТРЗ праща всички хора (553) — един GET беше ~20 KB URL и не тръгваше.
+      return await inChunks(ids, async (p) => ok<{ staff_id: string; enc: string }[]>(await db.from("grafik_staff_egn").select("staff_id,enc").in("staff_id", p)));
     },
     async egnPut(staffId, enc, by) {
       ok(await db.from("grafik_staff_egn").upsert({ staff_id: staffId, enc, key_ver: 1, updated_at: new Date().toISOString(), updated_by: by }, { onConflict: "staff_id" }));
@@ -361,7 +365,7 @@ export function makeRepo(): Repo {
     async pinStates() {
       const rows = ok<(PinState & { user_id: string })[]>(await db.from("grafik_pin").select("user_id," + PIN_COLS));
       if (!rows.length) return [];
-      const us = ok<{ id: string; email: string | null }[]>(await db.from("users").select("id,email").in("id", rows.map((r) => r.user_id)));
+      const us = await inChunks(rows.map((r) => r.user_id), async (p) => ok<{ id: string; email: string | null }[]>(await db.from("users").select("id,email").in("id", p)));
       const em: Record<string, string | null> = {};
       us.forEach((u) => { em[u.id] = u.email; });
       return rows.map((r) => ({ ...r, email: em[r.user_id] || null }));
