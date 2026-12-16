@@ -54,7 +54,7 @@ import {
   rzLateReceiveAllowed, rzLateReceivePatch, rzReportFileUrls, rzSentBackPatch, rzStockFixedAllowed, rzStockFixedPatch,
   rzStoreDeleteLineOwner, rzStoreReportOwner, rzStoreResponsePatch, rzToCOPatch, rzWhResponsePatch, rzWhResponseValues,
   RZ_BS, RZ_BS_KEY, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_VALUES, rzBsSubmitCheck, rzBsLineCheck, rzBsTransferCheck,
-  rzBsIsSender, rzBsIsReceiver, rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
+  rzBsIsSender, rzBsIsReceiver, rzBsStoreLocked, RZ_BS_LOCKED_MSG, rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
   RZ_WH_VALUES, rzCanEditSD, rzIsInterstoreStoreSide, rzIsMyWarehouse,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
   rzLineCorrect, rzLineSave, rzReportFileRequired, rzReportRows, rzStoreReportDeletable, rzSubmitCheck,
@@ -654,6 +654,8 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const { line, rep, swaps } = await lineCtx(repo, id);
       const names = await storeNames(repo, u);
       if (!rzStoreDeleteLineOwner(u, line, rep, names)) throw forbidden(NO_RIGHTS);
+      // МО1б: изпращачът вече е отговорил → обектът-получател не трие (403).
+      if (rzBsStoreLocked(line, rep)) throw forbidden(RZ_BS_LOCKED_MSG);
       const siblings = (await repo.linesOfReport(String(line.report_id))).length;
       if (siblings <= 1) throw new HttpError(409, "last_line", LAST_LINE_MSG);
       if (!rzCanStoreDeleteLine(u, line, rep, names, swaps, siblings)) throw new HttpError(409, "conflict", LINE_DEL_MSG);
@@ -671,6 +673,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const fr = await freshReport(repo, id);
       const names = await storeNames(repo, u);
       if (!rzStoreReportOwner(u, fr.rep, names)) throw forbidden(NO_RIGHTS);
+      if (fr.lines.some((l: Row) => rzBsStoreLocked(l, fr.rep))) throw forbidden(RZ_BS_LOCKED_MSG);
       if (!rzStoreReportDeletable(u, fr.rep, fr.lines, fr.swaps, fr.notes, false, nowMs, names)) throw new HttpError(409, "acted", REPORT_DEL_MSG);
       const res = await repo.deleteReport(id);
       if (isFail(res)) failOf(res);

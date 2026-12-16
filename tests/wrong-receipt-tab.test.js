@@ -598,7 +598,8 @@ const repCard = (doc, id) => doc.getElementById('diff-rep-' + id);
     ok('непозната посока дава етикет на доставчик, не срив',
       w.diffDirShortLabel('нещо_друго') === '📦 Доставчик');
     ok('и подзаглавие за печат', typeof w.diffDirPrintSub(undefined) === 'string');
-    ok('регистърът брои трите посоки', w.diffDirKeys().length === 3,
+    /* МО1б (16.12.2026): четвърта посока between_stores — „Между обекти“. */
+    ok('регистърът брои четирите посоки', w.diffDirKeys().join(',') === 'supplier,interstore,wrong_receipt,between_stores',
       w.diffDirKeys().join(','));
   }
 

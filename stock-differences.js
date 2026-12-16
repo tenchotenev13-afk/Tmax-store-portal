@@ -313,7 +313,11 @@ var DIFF_DIRECTIONS = [
   ['interstore','🔄 Разлики от междускладови трансфери','🔄 Междускладов',
    'Разлика при междускладов трансфер','Обект изпращач','междускладов трансфер'],
   ['wrong_receipt','🧾 Сторна по грешен прием','🧾 Сторна по грешен прием',
-   'Сторно по грешен прием — разлика между фактура и заприходена стока','Доставчик','сторно по грешен прием']
+   'Сторно по грешен прием — разлика между фактура и заприходена стока','Доставчик','сторно по грешен прием'],
+  /* МО1б (16.12.2026): обект → обект. store_name = получателят, counterpart =
+     изпращачът (обект, не склад). Правилата — блокът sdBs* по-долу. */
+  ['between_stores','↔️ Разлики между обекти','↔️ Между обекти',
+   'Разлика при трансфер между обекти','Обект изпращач','трансфер между обекти']
 ];
 function diffDirKeys(){ return DIFF_DIRECTIONS.map(function(d){ return d[0]; }); }
 /* Липсваща/непозната посока пада на "Доставчик" - същият fallback, който
@@ -335,7 +339,8 @@ function diffDirEmailPhrase(dir){ return diffDirMeta(dir)[5]; }
 var DIFF_EMAIL_CASES = {
   supplier:      {to:'доставчик', of:'доставчика'},
   interstore:    {to:'изпращач',  of:'обекта изпращач'},
-  wrong_receipt: {to:'доставчик', of:'доставчика'}
+  wrong_receipt: {to:'доставчик', of:'доставчика'},
+  between_stores:{to:'изпращач',  of:'обекта изпращач'}
 };
 function diffDirEmailTo(dir){ return (DIFF_EMAIL_CASES[dir]||DIFF_EMAIL_CASES.supplier).to; }
 function diffDirEmailOf(dir){ return (DIFF_EMAIL_CASES[dir]||DIFF_EMAIL_CASES.supplier).of; }
@@ -373,6 +378,12 @@ function diffQtyLabels(dir){
                                        printDoc:'Фактура',     printReal:'Заприх.',
                                        formDoc:'Количество по фактура (бр.)', formSupDoc:'',
                                        formReal:'Реално заприходено (бр.)', unit:'Мярка'};
+  /* МО1б: между обекти — документът на изпращача и реално дошлото. */
+  if (dir === 'between_stores') return {doc:'Количество по документ (бр.)', docShort:'Кол. по документ',
+                                       real:'Реално дошло (бр.)',  realShort:'Дошло',
+                                       printDoc:'Кол.',        printReal:'Реално',
+                                       formDoc:'По документ (бр.)', formSupDoc:'',
+                                       formReal:'Реално дошло (бр.)', unit:'Мярка'};
   /* „по входяща", не „по док." — Цвети: „Кол. по док." се бърка (29.09.2026).
      Важи за доставчик и междускладов; printDoc и сторната не се пипат. */
   return {doc:'Количество по входяща (бр.)', docShort:'Кол. по входяща',
@@ -465,6 +476,427 @@ function sdPickKeys(data, keys){
   return o;
 }
 
+/* ══ МО1б (16.12.2026, сесия razliki-mo1b) — Разлики между обекти ══
+   claude/razliki-mezhdu-obekti-dizajn.md т.8 и раздел „Решения“.
+   Посоката 'between_stores': store_name = получателят (подава бланката),
+   counterpart = изпращачът (обект, не склад / ЦО). Всички записи — през
+   razliki-api (report_submit, bs_sender_respond, bs_receiver_confirm,
+   bs_close). Правилата по-долу са КОПИЕ 1:1 на rzBs* в
+   supabase/functions/razliki-api/rules.js (с currentUser / sdMe вместо
+   аргумента u); синхронът — tests/razliki-rules-sync.test.js, секция 7.
+   Видимост (решение на Тенчо 16.12): ключът app_settings.between_stores_stores
+   решава САМО кой ПОДАВА (обектът-получател). Изпращач извън ключа вижда
+   реда и отговаря (razliki-api не гледа ключа при bs_*). Обектът вижда
+   бланките си като получател и като изпращач (sdLoadBsExtra), регионалният —
+   своите, групата controlling — всички. */
+var SD_BS = 'between_stores';
+var SD_BS_CATS = ['undelivered', 'excess', 'damaged'];
+var SD_BS_SENDER_BY_CAT = {
+  undelivered: ['send_next', 'accept_by_doc', 'disagree'],
+  excess: ['return_next', 'keep', 'disagree'],
+  damaged: ['send_next', 'accept_by_doc', 'disagree']
+};
+var SD_BS_SENDER_VALUES = ['send_next', 'accept_by_doc', 'return_next', 'keep', 'disagree'];
+var SD_BS_CONFIRM_FOR = { accepted: ['send_next', 'return_next'], written_off: ['accept_by_doc', 'keep'] };
+var SD_BS_CONFIRM_VALUES = ['accepted', 'written_off'];
+var SD_BS_STORE_ROLES = ['manager', 'sklad'];
+var SD_BS_CONTROLLING = 'controlling';
+var SD_BS_KEY = 'between_stores_stores';
+var SD_BS_DEADLINE_DAYS = 3; /* работни дни за отговор на изпращача (т.5 на дизайна) */
+/* Надписите на бутоните на изпращача — по вида на разликата (решение 1). */
+var SD_BS_SENDER_LABELS = {
+  undelivered: { send_next: '🚚 Изпращам със следващия превоз', accept_by_doc: '📄 Приемете по документ', disagree: '✋ Не съм съгласен' },
+  excess: { return_next: '🚚 Върнете със следващия превоз', keep: '📦 Задръжте го', disagree: '✋ Не съм съгласен' },
+  damaged: { send_next: '🚚 Изпращам замяна със следващия превоз', accept_by_doc: '📄 Приемете, правя корекция в SAP', disagree: '✋ Не съм съгласен' }
+};
+var SD_BS_CONFIRM_LABELS = { accepted: '✅ Прието', written_off: '📄 Изписано' };
+var sdBsKeyStores = [];  /* app_settings.between_stores_stores — кой ПОДАВА */
+var sdBsAllStores = [];  /* имената от stores (за изпращача във формата) */
+
+/* ── копия на rules.js ── */
+function sdBsListOf(v) {
+  if (Array.isArray(v)) return v.map(function (s) { return String(s).trim(); }).filter(Boolean);
+  if (typeof v !== 'string') return [];
+  return v.replace(/^{|}$/g, '').split(',').map(function (s) { return s.trim().replace(/^"|"$/g, ''); }).filter(Boolean);
+}
+function sdBsIsStore(name, allStores) {
+  return !!name && (allStores || []).indexOf(name) >= 0 && LOGISTICS_WAREHOUSES.indexOf(name) < 0 && !isCentralOffice(name);
+}
+/* = rzBsSubmitCheck. null = позволено, иначе {status, msg}. */
+function sdBsSubmitCheck(store, counterpart, keyStores, allStores) {
+  if (isLogisticsWarehouseUser() || !canSubmitDiff()) return { status: 403, msg: 'Нямаш права за това действие' };
+  if (!store) return { status: 400, msg: 'Избери магазин' };
+  var mine = assignedStores();
+  if (mine && mine.indexOf(store) < 0) return { status: 403, msg: 'Бланка се подава само за обект от твоя обхват (' + store + ')' };
+  if (!sdBsIsStore(store, allStores)) return { status: 400, msg: 'Получателят трябва да е обект (не склад и не ЦО)' };
+  if (sdBsListOf(keyStores).indexOf(store) < 0) return { status: 403, msg: '„Между обекти“ още не е пуснато за ' + store };
+  if (!counterpart) return { status: 400, msg: 'Избери обект изпращач' };
+  if (counterpart === store) return { status: 400, msg: 'Изпращачът и получателят са един и същ обект' };
+  if (!sdBsIsStore(counterpart, allStores)) return { status: 400, msg: 'Изпращачът трябва да е обект (не склад и не ЦО)' };
+  return null;
+}
+/* = rzBsLineCheck. */
+function sdBsLineCheck(cat) {
+  if (cat === 'wrong_item') return { status: 400, msg: '„Друг артикул“ се подава като два реда: липса на поръчания и излишък на дошлия' };
+  if (SD_BS_CATS.indexOf(cat) < 0) return { status: 400, msg: 'Избери вид на разликата: липса, излишък или повредено' };
+  return null;
+}
+function sdBsStoreSide(store) { return !!currentUser && !!store && SD_BS_STORE_ROLES.indexOf(currentUser.role) >= 0 && currentUser.store_name === store; }
+function sdBsIsSender(rep) { return !!rep && (rep.direction || 'supplier') === SD_BS && sdBsStoreSide(rep.counterpart); }
+function sdBsIsReceiver(rep) { return !!rep && (rep.direction || 'supplier') === SD_BS && sdBsStoreSide(rep.store_name); }
+/* = rzBsSenderValues — бутоните на изпращача ([] = няма). */
+function sdBsSenderValues(l, rep) {
+  if (!l || !sdBsIsSender(rep)) return [];
+  if (l.status === 'received' || l.sender_response || l.escalated_at) return [];
+  return (SD_BS_SENDER_BY_CAT[String(l.difference_category || '')] || []).slice();
+}
+/* Грешката на rzBsSenderPatch (null = минава). */
+function sdBsSenderCommentError(val, comment) {
+  var c = String(comment == null ? '' : comment).trim();
+  return val === 'disagree' && !c ? 'Впиши защо не си съгласен' : null;
+}
+/* = rzBsConfirmValues — бутоните на получателя. */
+function sdBsConfirmValues(l, rep) {
+  if (!l || !sdBsIsReceiver(rep)) return [];
+  if (l.status === 'received' || l.escalated_at || l.receiver_confirm) return [];
+  var s = String(l.sender_response || '');
+  if (!s || s === 'disagree') return [];
+  return SD_BS_CONFIRM_VALUES.filter(function (k) { return SD_BS_CONFIRM_FOR[k].indexOf(s) >= 0; });
+}
+/* = rzBsIsCloser: група controlling или регионален на единия от двата обекта.
+   notify_groups / is_regional / assigned_stores — от sdMe (sdLoadMe). */
+function sdBsIsCloser(rep) {
+  if (!currentUser || !rep || (rep.direction || 'supplier') !== SD_BS) return false;
+  if (sdBsListOf(sdMe.groups).indexOf(SD_BS_CONTROLLING) >= 0) return true;
+  if (sdMe.is_regional !== true) return false;
+  var mine = sdBsListOf(sdMe.stores);
+  return mine.indexOf(rep.store_name) >= 0 || mine.indexOf(rep.counterpart) >= 0;
+}
+/* Бутонът „Приключи“ — условието на bs_close в handler.ts. */
+function sdBsCanClose(l, rep) {
+  return !!l && sdBsIsCloser(rep) && !!l.escalated_at && l.status !== 'received';
+}
+function sdBsCloseCommentError(comment) {
+  return String(comment == null ? '' : comment).trim() ? null : 'Впиши как е приключено';
+}
+
+/* ── видимост и данни ── */
+function sdIsBsRep(rep) { return !!rep && rep.direction === SD_BS; }
+/* Ред, по който изпращачът вече е действал — обектът-получател не го
+   коригира (✏️) и не трие ред / бланка. = rzBsLocked / rzBsStoreLocked
+   (razliki-api отказва с 403). */
+var SD_BS_LOCKED_MSG = 'Изпращачът вече е отговорил — редът не се коригира и не се трие';
+function sdBsLocked(l) { return !!l && (!!l.sender_response || !!l.escalated_at || l.status === 'received'); }
+function sdBsStoreLocked(l, rep) { return !!rep && (rep.direction || 'supplier') === SD_BS && sdBsLocked(l); }
+/* Може ли текущият потребител да подаде „Между обекти“ за поне един обект. */
+function sdBsCanSubmitAny() {
+  if (!currentUser || isLogisticsWarehouseUser() || !canSubmitDiff()) return false;
+  var key = sdBsListOf(sdBsKeyStores);
+  if (!key.length) return false;
+  var mine = assignedStores();
+  return !mine || mine.some(function (s) { return key.indexOf(s) >= 0; });
+}
+/* Подтабът „Между обекти“: офисът — винаги; обектът — ако може да подава или
+   има такава бланка (като изпращач). Складът няма подтабове. */
+function sdDirTabVisible(k) {
+  if (k !== SD_BS) return true;
+  if (!currentUser) return false;
+  if (isGlobal()) return true;
+  return sdBsCanSubmitAny() || (diffReports || []).some(sdIsBsRep);
+}
+function sdLoadBsKey() {
+  return sbGetOk('app_settings', 'key=eq.' + SD_BS_KEY + '&select=key,value').then(function (r) {
+    var row = r.ok ? r.rows.filter(function (x) { return x && x.key === SD_BS_KEY; })[0] : null;
+    sdBsKeyStores = row ? sdBsListOf(row.value) : [];
+  }).catch(function () { sdBsKeyStores = []; });
+}
+/* Бланките „Между обекти“, в които обектът (или обхватът на регионалния) е
+   ИЗПРАЩАЧ — основното четене е по store_name (получателя). Групата
+   controlling чете всички. Кой вижда всичко (storeQ празно) — нищо повече. */
+function sdLoadBsExtra() {
+  if (!currentUser || isLogisticsWarehouseUser() || sdIsCOViewer()) return Promise.resolve();
+  if (!storeQ()) return Promise.resolve();
+  var ctl = sdBsListOf(sdMe.groups).indexOf(SD_BS_CONTROLLING) >= 0;
+  return sdGetAllPaged('differences_reports', 'direction=eq.' + SD_BS + (ctl ? '' : storeQ('counterpart')) + '&order=created_at.desc,id.desc').then(function (reps) {
+    var have = {};
+    diffReports.forEach(function (r) { have[String(r.id)] = 1; });
+    /* Същото условие и тук, не само в заявката — бланка извън него не се слива. */
+    var mine = assignedStores() || [];
+    var add = (reps || []).filter(function (r) {
+      return r && r.direction === SD_BS && !have[String(r.id)] && (ctl || mine.indexOf(r.counterpart) >= 0);
+    });
+    if (!add.length) return;
+    diffReports = diffReports.concat(add);
+    var ids = add.map(function (r) { return r.id; }), chunks = [];
+    for (var i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100));
+    return Promise.all(chunks.map(function (c) {
+      return sdGetAllPaged('stock_differences', 'report_id=in.(' + c.map(function (x) { return encodeURIComponent(x); }).join(',') + ')&order=created_at.desc.nullslast,id.desc');
+    })).then(function (parts) {
+      var seen = {}, want = {};
+      ids.forEach(function (x) { want[String(x)] = 1; });
+      sdData.forEach(function (l) { seen[String(l.id)] = 1; });
+      parts.forEach(function (rows) { (rows || []).forEach(function (l) { if (l && want[String(l.report_id)] && !seen[String(l.id)]) { seen[String(l.id)] = 1; sdData.push(l); } }); });
+    });
+  }).catch(function (e) {
+    try { console.error('sdLoadBsExtra', e); } catch (_) {}
+    toast('„Между обекти“: бланките, в които сте изпращач, не се заредиха', '#d97706');
+  });
+}
+
+/* ── картата на реда ── */
+function sdBsSenderLabel(l, val) {
+  var m = SD_BS_SENDER_LABELS[String((l && l.difference_category) || '')] || {};
+  return m[val] || (val === 'disagree' ? '✋ Не съм съгласен' : val);
+}
+/* Срокът за отговор на изпращача: подаване в ден D (по часовника на обекта)
+   → addBgWorkdays(D, 3). Невалидна дата → null (addBgWorkdays иначе върти). */
+function sdBsDeadline(rep) {
+  if (!rep || !rep.created_at) return null;
+  var d = new Date(rep.created_at);
+  if (isNaN(d.getTime())) return null;
+  return addBgWorkdays(localDateISO(d), SD_BS_DEADLINE_DAYS);
+}
+/* Чий е ходът. who: 'sender' | 'receiver' | 'closer'; null = затворен. */
+function sdBsTurn(l, rep) {
+  if (!l || !rep || l.status === 'received') return null;
+  if (l.escalated_at) return { who: 'closer', text: 'Ход: регионален / Контролинг' + (l.escalation_reason === 'disagree' ? ' (изпращачът не е съгласен)' : ' (изтекъл срок)') };
+  if (!l.sender_response) return { who: 'sender', text: 'Ход: изпращача — ' + (rep.counterpart || '—') };
+  return { who: 'receiver', text: 'Ход: получателя — ' + (rep.store_name || '—') };
+}
+function sdBsTurnHtml(l, rep) {
+  var t = sdBsTurn(l, rep);
+  if (!t) return '';
+  var h = '<div class="sd-bs-turn" style="margin-top:3px;font-size:11px;font-weight:600;color:#475569;">' + esc(t.text) + '</div>';
+  if (t.who === 'sender') {
+    var due = sdBsDeadline(rep);
+    if (due) {
+      var late = today() > due;
+      h += '<div class="sd-bs-due" style="font-size:10.5px;color:' + (late ? '#dc2626;font-weight:700' : '#64748b') + ';">' +
+        (late ? '⚠️ Срокът за отговор изтече ' : 'Срок за отговор: ') + fmtDate(due) + '</div>';
+    }
+  }
+  return h;
+}
+/* Надписът на затворен ред — по посока (дизайн т.8). */
+function sdBsClosedLabel(l) {
+  if (!l || l.status !== 'received') return '';
+  var how = l.receiver_confirm === 'accepted' ? 'прието' : (l.receiver_confirm === 'written_off' ? 'изписано' : 'приключено');
+  return '✅ Затворено — ' + how + ' от ' + (l.completed_by || '—') + (l.completed_at ? ' · ' + sdFmtDayMonth(l.completed_at) : '');
+}
+function sdBsCellHtml(l, rep) {
+  var h = '';
+  if (l.sender_response) {
+    h += '<div class="sd-bs-resp" style="font-size:11px;white-space:normal;"><span style="color:#64748b;">Изпращачът:</span> <b>' + esc(sdBsSenderLabel(l, l.sender_response)) + '</b>' +
+      (l.sender_response_by ? ' · ' + esc(l.sender_response_by) : '') + (l.sender_response_at ? ' · ' + sdFmtDayMonth(l.sender_response_at) : '') +
+      (l.sender_response_comment ? '<div style="color:#1e293b;">💬 ' + esc(l.sender_response_comment) + '</div>' : '') + '</div>';
+  }
+  if (l.status === 'received') {
+    h += '<div class="sd-bs-closed" style="font-size:11px;color:#047857;font-weight:600;white-space:normal;">' + esc(sdBsClosedLabel(l)) +
+      (l.resolution_comment ? ' — <span style="font-weight:400;color:#1e293b;">' + esc(l.resolution_comment) + '</span>' : '') + '</div>';
+    return h;
+  }
+  var btn = function (cls, attrs, label, bg, fg) {
+    return '<button class="' + cls + '" ' + attrs + ' style="border:1px solid ' + fg + ';background:' + bg + ';color:' + fg + ';border-radius:5px;padding:2px 8px;font-size:10.5px;font-weight:600;cursor:pointer;margin:2px 2px 0 0;">' + label + '</button>';
+  };
+  sdBsSenderValues(l, rep).forEach(function (v) {
+    h += btn('sd-bs-send', 'data-lid="' + escAttr(String(l.id)) + '" data-val="' + v + '" onclick="sdBsSenderClick(this.dataset.lid,this.dataset.val)"',
+      sdBsSenderLabel(l, v), v === 'disagree' ? '#fef2f2' : '#eff6ff', v === 'disagree' ? '#dc2626' : '#2563eb');
+  });
+  sdBsConfirmValues(l, rep).forEach(function (v) {
+    h += btn('sd-bs-confirm', 'data-lid="' + escAttr(String(l.id)) + '" data-val="' + v + '" onclick="sdBsConfirmClick(this.dataset.lid,this.dataset.val)"',
+      SD_BS_CONFIRM_LABELS[v], '#f0fdf4', '#16a34a');
+  });
+  if (sdBsCanClose(l, rep)) {
+    h += btn('sd-bs-close', 'data-lid="' + escAttr(String(l.id)) + '" onclick="openSDBsCloseModal(this.dataset.lid)"', '✅ Приключи', '#ecfdf5', '#047857');
+  }
+  return h + sdBsTurnHtml(l, rep);
+}
+
+/* Списъкът „Обект изпращач“ във формата: обектите от stores без склад / ЦО
+   и без получателя. Смяна на „Магазин“ го строи наново. */
+function sdBsFillSenders(sel) {
+  var storeEl = document.getElementById('diff-store');
+  if (storeEl && storeEl.tagName === 'SELECT') storeEl.onchange = function () {
+    var d = document.getElementById('diff-direction');
+    var s2 = document.getElementById('diff-counterpart');
+    if (d && d.value === SD_BS && s2) sdBsFillSenders(s2);
+  };
+  return loadAllStores().then(function (list) {
+    sdBsAllStores = Array.isArray(list) ? list.slice() : [];
+    var dirEl = document.getElementById('diff-direction');
+    if (!dirEl || dirEl.value !== SD_BS) return;
+    var store = storeEl ? String(storeEl.value || '').trim() : '';
+    var keep = sel.value || sel.getAttribute('data-want') || '';
+    var opts = sdBsAllStores.filter(function (n) { return sdBsIsStore(n, sdBsAllStores) && n !== store; });
+    sel.innerHTML = '<option value="">-- Избери обект --</option>' + opts.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
+    if (keep && opts.indexOf(keep) >= 0) sel.value = keep;
+  });
+}
+
+/* ── действията (всички през razliki-api) ── */
+function sdBsLineCtx(lid) {
+  var l = (sdData || []).find(function (x) { return String(x.id) === String(lid); }) || null;
+  var rep = l ? (diffReports || []).find(function (x) { return x.id === l.report_id; }) || null : null;
+  return { l: l, rep: rep };
+}
+/* Отговорът е приет от сървъра → редът тук + известието + презареждане. */
+function sdBsApplyRow(lid, row) {
+  var i = (sdData || []).findIndex(function (x) { return String(x.id) === String(lid); });
+  if (i >= 0 && row) sdData[i] = Object.assign({}, sdData[i], row);
+}
+function sdBsSenderClick(lid, val) {
+  var c = sdBsLineCtx(lid);
+  if (!c.l || sdBsSenderValues(c.l, c.rep).indexOf(val) < 0) { toast('Някой вече е отговорил по реда — списъкът е опреснен', '#d97706'); loadStockDiff(); return; }
+  if (val === 'disagree') { openSDBsDisagreeModal(lid); return; }
+  sdBsSendResponse(lid, val, '');
+}
+function sdBsSendResponse(lid, val, comment) {
+  var c = sdBsLineCtx(lid);
+  var err = sdBsSenderCommentError(val, comment);
+  if (err) { toast(err, '#dc2626'); return Promise.resolve(false); }
+  return razlikiApi('bs_sender_respond', { id: lid, value: val, comment: comment || null }).then(function (res) {
+    if (res.busy) return false;
+    if (!res.ok) { razlikiFail('Отговорът не е записан', res); loadStockDiff(); return false; }
+    var el = document.getElementById('sdbs-ov'); if (el) el.remove();
+    sdBsApplyRow(lid, res.data.row);
+    toast(val === 'disagree' ? 'Записано — редът отива при регионалния / Контролинга' : 'Отговорът е записан — получателят ще потвърди');
+    sdBsNotify(val === 'disagree' ? 'disagree' : 'respond', { line: Object.assign({}, c.l, res.data.row || {}), rep: c.rep, value: val, comment: comment });
+    loadStockDiff();
+    return true;
+  });
+}
+function sdBsConfirmClick(lid, val) {
+  var c = sdBsLineCtx(lid);
+  if (!c.l || sdBsConfirmValues(c.l, c.rep).indexOf(val) < 0) { toast('Редът вече е променен — списъкът е опреснен', '#d97706'); loadStockDiff(); return Promise.resolve(false); }
+  return razlikiApi('bs_receiver_confirm', { id: lid, value: val }).then(function (res) {
+    if (res.busy) return false;
+    if (!res.ok) { razlikiFail('Потвърждението не е записано', res); loadStockDiff(); return false; }
+    sdBsApplyRow(lid, res.data.row);
+    toast('✅ Редът е затворен — ' + (val === 'accepted' ? 'прието' : 'изписано'));
+    sdBsNotify('confirm', { line: Object.assign({}, c.l, res.data.row || {}), rep: c.rep, value: val });
+    loadStockDiff();
+    return true;
+  });
+}
+function sdBsModalHtml(title, sub, placeholder, okLabel, okFn, lid) {
+  return '<div class="bov open" id="sdbs-ov"><div class="bmod" style="width:440px;">' +
+    '<div style="font-size:15px;font-weight:600;margin-bottom:4px;">' + title + '</div>' +
+    '<div style="font-size:12px;color:#64748b;margin-bottom:10px;">' + sub + '</div>' +
+    '<textarea class="fi" id="sdbs-comment" rows="3" placeholder="' + escAttr(placeholder) + '"></textarea>' +
+    '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">' +
+    '<button onclick="document.getElementById(\'sdbs-ov\').remove()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;">Откажи</button>' +
+    '<button id="sdbs-ok" data-lid="' + escAttr(String(lid)) + '" onclick="' + okFn + '(this.dataset.lid)" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">' + okLabel + '</button>' +
+    '</div></div></div>';
+}
+function sdBsItemText(l) { return (l.material_code ? l.material_code + ' ' : '') + (l.material_name || ''); }
+function openSDBsDisagreeModal(lid) {
+  var c = sdBsLineCtx(lid);
+  if (!c.l) return;
+  var old = document.getElementById('sdbs-ov'); if (old) old.remove();
+  document.body.insertAdjacentHTML('beforeend', sdBsModalHtml('✋ Не съм съгласен', esc(sdBsItemText(c.l)) + ' · ' + esc(c.rep ? c.rep.store_name || '' : '') +
+    '<br>Редът отива при регионалния / Контролинга.', 'Защо не сте съгласни (задължително)', 'Изпрати', 'submitSDBsDisagree', lid));
+}
+function submitSDBsDisagree(lid) {
+  var el = document.getElementById('sdbs-comment');
+  return sdBsSendResponse(lid, 'disagree', el ? el.value : '');
+}
+function openSDBsCloseModal(lid) {
+  var c = sdBsLineCtx(lid);
+  if (!c.l || !sdBsCanClose(c.l, c.rep)) { toast('Нямаш права за това действие', '#dc2626'); return; }
+  var old = document.getElementById('sdbs-ov'); if (old) old.remove();
+  document.body.insertAdjacentHTML('beforeend', sdBsModalHtml('✅ Приключи реда', esc(sdBsItemText(c.l)) + ' · ' + esc(c.rep.counterpart || '') + ' → ' + esc(c.rep.store_name || ''),
+    'Как е приключено (задължително)', '✅ Приключи', 'submitSDBsClose', lid));
+}
+function submitSDBsClose(lid) {
+  var c = sdBsLineCtx(lid);
+  var el = document.getElementById('sdbs-comment');
+  var comment = el ? el.value : '';
+  var err = sdBsCloseCommentError(comment);
+  if (err) { toast(err, '#dc2626'); return Promise.resolve(false); }
+  return razlikiApi('bs_close', { id: lid, comment: String(comment).trim() }).then(function (res) {
+    if (res.busy) return false;
+    if (!res.ok) { razlikiFail('Редът не е приключен', res); loadStockDiff(); return false; }
+    var ov = document.getElementById('sdbs-ov'); if (ov) ov.remove();
+    sdBsApplyRow(lid, res.data.row);
+    toast('✅ Редът е приключен');
+    sdBsNotify('close', { line: Object.assign({}, c.l, res.data.row || {}), rep: c.rep, comment: comment });
+    loadStockDiff();
+    return true;
+  });
+}
+
+/* ── известията (дизайн т.6, решение 5) — от браузъра, след успешния запис ──
+   submit   → manager + sklad на изпращача: push + имейл;
+   respond  → manager + sklad на получателя: само push;
+   disagree → получателят (push) + регионалните на ДВАТА обекта и група
+              controlling: push + имейл;
+   confirm  → manager + sklad на изпращача: push;
+   close    → manager + sklad на двата обекта: push.
+   Провал → жълт toast, записът остава. sendEmail стои тук заради
+   „Кой какво получава“ (admin.js, WHO_BROWSER_MAILS). */
+var SD_BS_USERS_Q = 'active=eq.true&select=email,display_name,role,store_name,is_regional,assigned_stores,notify_groups,active';
+function sdBsRecipients(users, kind, rep) {
+  var push = [], mail = [], seenP = {}, seenM = {};
+  var add = function (list, seen, u) { var k = u.email || u.display_name; if (k && !seen[k]) { seen[k] = 1; list.push(u); } };
+  var storeOf = function (u, s) { return u.store_name === s && SD_BS_STORE_ROLES.indexOf(u.role) >= 0; };
+  (users || []).forEach(function (u) {
+    if (!u || u.active === false || !rep) return;
+    var sender = storeOf(u, rep.counterpart), receiver = storeOf(u, rep.store_name);
+    if (kind === 'submit' && sender) { add(push, seenP, u); add(mail, seenM, u); }
+    if ((kind === 'respond' || kind === 'disagree') && receiver) add(push, seenP, u);
+    if (kind === 'confirm' && sender) add(push, seenP, u);
+    if (kind === 'close' && (sender || receiver)) add(push, seenP, u);
+    if (kind === 'disagree') {
+      var st = sdBsListOf(u.assigned_stores);
+      var esc8 = sdBsListOf(u.notify_groups).indexOf(SD_BS_CONTROLLING) >= 0 ||
+        (u.is_regional === true && (st.indexOf(rep.store_name) >= 0 || st.indexOf(rep.counterpart) >= 0));
+      if (esc8) { add(push, seenP, u); add(mail, seenM, u); }
+    }
+  });
+  return { push: push, mail: mail };
+}
+function sdBsNotifyText(kind, info) {
+  var rep = info.rep || {}, l = info.line || {};
+  var head = 'Разлики между обекти · ' + (rep.counterpart || '—') + ' → ' + (rep.store_name || '—') + ': ';
+  if (kind === 'submit') {
+    var due = sdBsDeadline(rep);
+    return head + 'нова бланка, ' + (info.lines || []).length + ' арт. — отговорете' + (due ? ' до ' + fmtDate(due) : '');
+  }
+  if (kind === 'respond') return head + sdBsSenderLabel(l, info.value) + ' · ' + sdBsItemText(l) + ' — потвърдете';
+  if (kind === 'disagree') return head + 'изпращачът не е съгласен · ' + sdBsItemText(l) + ' — ' + String(info.comment || '').trim();
+  if (kind === 'confirm') return head + (SD_BS_CONFIRM_LABELS[info.value] || '') + ' · ' + sdBsItemText(l);
+  return head + 'приключено от ' + (currentUser.display_name || currentUser.email) + ' · ' + sdBsItemText(l);
+}
+function sdBsNotify(kind, info) {
+  var rep = info.rep;
+  var warn = function (msg) { toast('Записано, но известието ' + msg, '#d97706'); return false; };
+  if (!rep) return Promise.resolve(false);
+  var text = sdBsNotifyText(kind, info);
+  var where = 'Отворете: Разлики → ' + DIFF_DIRECTIONS.filter(function (d) { return d[0] === SD_BS; })[0][1];
+  return sbGetOk('users', SD_BS_USERS_Q).then(function (res) {
+    if (!res.ok) return warn('не тръгна (получателите не се прочетоха)');
+    var rec = sdBsRecipients(res.rows, kind, rep);
+    if (!rec.push.length && !rec.mail.length) return warn('няма получатели');
+    var names = rec.push.map(function (u) { return u.display_name; }).filter(Boolean);
+    var emails = rec.mail.map(function (u) { return u.email; }).filter(Boolean);
+    var items = kind === 'submit' ? (info.lines || []).map(sdBsItemText) : [sdBsItemText(info.line || {})];
+    var html = '<p>' + esc(text) + '</p><p>Изпращач: ' + esc(rep.counterpart || '—') + '<br>Получател: ' + esc(rep.store_name || '—') +
+      '<br>От: ' + esc(currentUser.display_name || currentUser.email) + '</p>' +
+      '<ul>' + items.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ul>' +
+      '<p>' + esc(where) + '</p>';
+    return Promise.all([
+      names.length && typeof pushToPeople === 'function' ? pushToPeople(names, 'Разлики', text + ' · ' + where) : Promise.resolve({ ok: true, skipped: true }),
+      emails.length && typeof sendEmail === 'function' ? sendEmail(emails, text, html) : Promise.resolve({ ok: true, skipped: true })
+    ]).then(function (r) {
+      var bad = [];
+      if (!r[0] || !r[0].ok) bad.push('push');
+      if (!r[1] || !r[1].ok) bad.push('имейл');
+      if (bad.length) return warn('не тръгна (' + bad.join(', ') + ')');
+      return true;
+    });
+  }).catch(function (e) { return warn('не тръгна (' + ((e && e.message) || e) + ')'); });
+}
+
 var diffReports = [];       /* differences_reports - заредени бланки */
 var sdSwaps = [];           /* stock_diff_swaps - размените, в които участват заредените междускладови редове */
 var diffPendingPhotos = []; /* снимки, качени в текущо отворената форма за подаване, преди submit */
@@ -514,7 +946,10 @@ function loadStockDiff() {
     diffReports = Array.isArray(res[1]) ? res[1] : [];
     /* Размените и връзките към „За връщане" зависят от вече заредените
        редове - затова след Promise.all, не в него. */
-    return Promise.all([sdLoadSwaps(), sdLoadReturnLinks(), sdLoadStornoNotes(sq), sdLoadMe(), sdLoadProblemArticles(), sdLoadStoreSubmitters(), sdLoadReadsAsNames()]);
+    return Promise.all([sdLoadSwaps(), sdLoadReturnLinks(), sdLoadStornoNotes(sq), sdLoadMe(), sdLoadProblemArticles(), sdLoadStoreSubmitters(), sdLoadReadsAsNames(), sdLoadBsKey()]);
+  }).then(function(){
+    /* МО1б: бланките „Между обекти“, в които обектът е изпращач — след sdLoadMe (групата controlling). */
+    return sdLoadBsExtra();
   }).then(function(){
     renderStockDiff();
   }).catch(function(err) {
@@ -608,7 +1043,9 @@ function renderStockDiff() {
       });
     }
     h += '<div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap;">';
+    if(!sdDirTabVisible(sdDirTab)) sdDirTab = 'supplier';
     DIFF_DIRECTIONS.forEach(function(t){
+      if(!sdDirTabVisible(t[0])) return;
       var a = sdDirTab===t[0];
       var cnt = storeTabs
         ? ' <span class="sd-dir-reps" style="font-weight:500;">· '+dirReps[t[0]]+' '+(dirReps[t[0]]===1?'бланка':'бланки')+'</span>'+
@@ -800,7 +1237,8 @@ function renderStockDiff() {
           var takenLabel = sdMarkTakenLabel(r.type);
           h += '<button data-id="'+r.id+'" onclick="sdMarkTaken(this.dataset.id)" style="border:1px solid #bbf7d0;background:#f0fdf4;color:#16a34a;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">'+takenLabel+'</button>';
         }
-        if (canEdit) {
+        /* МО1б: ред „Между обекти“ се затваря само през razliki-api (bs_*) — без ✏️. */
+        if (canEdit && sdLineDirection(r) !== SD_BS) {
           h += '<button data-id="'+r.id+'" onclick="openSDModal(this.dataset.id)" style="border:1px solid #bfdbfe;background:#eff6ff;color:#2563eb;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;margin-right:2px;">✏️</button>';
         }
         /* Печат само за редове, дошли от бланка - ръчно добавените нямат
@@ -812,7 +1250,7 @@ function renderStockDiff() {
            изчезва, щом бланката слезе (решение 20.10.2026). Вече пратен →
            бутонът остава, title-ът казва кога. Сторното не се изпраща на
            доставчика (решение 21.10.2026) - там бутон няма. */
-        var emRep = (r.report_id && canSendDiffEmail() && sdLineDirection(r) !== 'wrong_receipt') ? diffReports.find(function(x){ return String(x.id) === String(r.report_id); }) : null;
+        var emRep = (r.report_id && canSendDiffEmail() && sdLineDirection(r) !== 'wrong_receipt' && sdLineDirection(r) !== SD_BS) ? diffReports.find(function(x){ return String(x.id) === String(r.report_id); }) : null;
         if (emRep) {
           var emTitle = emRep.email_sent_at ? 'Вече изпратен на '+sdFmtDayTime(emRep.email_sent_at)+' — изпрати отново' : 'Изпрати имейл до '+diffDirEmailTo(emRep.direction);
           h += '<button data-rid="'+emRep.id+'" onclick="openDiffEmailModal(this.dataset.rid)" title="'+escAttr(emTitle)+'" style="border:1px solid #bae6fd;background:#f0f9ff;color:#0369a1;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;margin-right:2px;">✉️</button>';
@@ -886,11 +1324,15 @@ function sdExcelRows(list){
   /* „ИД №" (razliki-id-nomer) — само когато в износа има междускладова
      бланка; в Доставчик / Сторна колоната я няма. */
   var xShowId = list.some(function(r){ return repOfX(r).direction==='interstore'; });
+  /* МО1б: „Между обекти“ — изпращач, получател, отговор, потвърждение; само
+     когато в износа има такава бланка. */
+  var xShowBs = list.some(function(r){ return repOfX(r).direction===SD_BS; });
   var aoa = [['Тип','Магазин','Доставчик','Материал','Наименование','Кол.','Поръчка','Поръчка за връщане',
               'Дата потвърд.','Статус','Кредитно','Коментар','Коментар контролер']
              .concat(xShowWh?['Отговор на склада','Заявка ZSTR №','Към Контролинг']:[])
              .concat(['Дата на подаване','Документ №']).concat(xShowId?['ИД №']:[])
-             .concat(['Дата на документ','Няма входяща','Чете се като'])];
+             .concat(['Дата на документ','Няма входяща','Чете се като'])
+             .concat(xShowBs?['Изпращач','Получател','Отговор на изпращача','Потвърждение / затваряне']:[])];
   list.forEach(function(r){
     var rep = diffReports.find(function(x){ return x.id===r.report_id; }) || {};
     var q = parseFloat(r.quantity);
@@ -922,7 +1364,12 @@ function sdExcelRows(list){
       rep.no_inbound ? 'да' : '',
       /* „Грешен баркод“: код + име от каталога (23.11.2026); иначе празно. */
       sdReadsAsCode(r) ? (sdReadsAsCode(r) + (sdReadsAsNames[sdReadsAsCode(r)] ? ' ' + sdReadsAsNames[sdReadsAsCode(r)] : '')) : ''
-    ]));
+    ]).concat(xShowBs ? (rep.direction===SD_BS ? [
+      txt(rep.counterpart), txt(rep.store_name),
+      r.sender_response ? sdBsSenderLabel(r, r.sender_response).replace(/^[^A-Za-z\u0400-\u04FF]+/,'') + (r.sender_response_by ? ' · '+r.sender_response_by : '') +
+        (r.sender_response_at ? ' · '+sdFmtDayMonth(r.sender_response_at) : '') + (r.sender_response_comment ? ' — '+r.sender_response_comment : '') : '',
+      r.status==='received' ? sdBsClosedLabel(r).replace(/^[^A-Za-z\u0400-\u04FF]+/,'') + (r.resolution_comment ? ' — '+r.resolution_comment : '') : (r.escalated_at ? 'Ескалирано' : '')
+    ] : ['','','','']) : []));
   });
   return aoa;
 }
@@ -1251,7 +1698,7 @@ function sdTableRows(over){
        страна (status='received'). Там решение от Цвети няма и никога няма да
        дойде - потокът свършва с потвърждението, а приключеният ред трябва да
        е видим и след като бланката се затвори. */
-    if (!r.type && !(sdLineDirection(r)==='interstore' && r.status==='received')) return false;
+    if (!r.type && !((sdLineDirection(r)==='interstore' || sdLineDirection(r)===SD_BS) && r.status==='received')) return false;
     /* Логистичен склад - вижда само собствените си насрещни разлики.
        counterpart живее в differences_reports, не директно в реда - търсим
        през report_id. */
@@ -1325,7 +1772,8 @@ function sdRowStatusBadge(r, dir){
   function badge(bg,fg,txt){
     return '<span style="background:'+bg+';color:'+fg+';padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;">'+txt+'</span>';
   }
-  if(r.status==='received') return badge('#f0fdfa','#0d9488','📬 ПРИЕТА');
+  /* МО1б: затворен ред „Между обекти“ — надписът е по посока (как е затворен). */
+  if(r.status==='received') return badge('#f0fdfa','#0d9488',(dir || sdLineDirection(r))===SD_BS ? esc(sdBsClosedLabel(r)) : '📬 ПРИЕТА');
   /* Същите цветове и икона като в „За връщане" (srStatusBadge). */
   if(sdIsCompleted(r)) return badge('#ede9fe','#5b21b6','🏁 ПРИКЛЮЧЕНА');
   /* Посоката влиза ЕДИНСТВЕНО за да смени думата при сторна по грешен прием
@@ -1386,7 +1834,7 @@ function sdReviewedPatch(reportId){
   var p = {reviewed:true};
   /* Сторна по грешен прием не се изпраща на доставчика (решение на Тенчо,
      19-20.10.2026) - бланката слиза направо, без „Решена — чака имейл". */
-  if(rep && rep.direction !== 'interstore' && rep.direction !== 'wrong_receipt' && !rep.email_sent_at) p.email_pending = true;
+  if(rep && rep.direction !== 'interstore' && rep.direction !== 'wrong_receipt' && rep.direction !== SD_BS && !rep.email_sent_at) p.email_pending = true;
   return p;
 }
 /* „✓ Без имейл": бланката е решена, имейл до доставчика нарочно не се праща.
@@ -3019,6 +3467,8 @@ function sdCanStoreDeleteLine(l, rep){
   if(sdLineTouchedByOthers(l)) return false;
   if(sdSwapsForLine(l).length) return false;
   if((rep.direction||'supplier')==='supplier' && rep.email_sent_at) return false;
+  /* МО1б: изпращачът вече е отговорил (= rzCanStoreDeleteLine). */
+  if(sdBsStoreLocked(l, rep)) return false;
   /* Единственият ред на бланката — без 🗑 (решение А): бланка без редове би
      висяла за преглед. Проверката в sdStoreDeleteLine остава като предпазител. */
   if((sdData||[]).filter(function(x){ return x.report_id===l.report_id; }).length<=1) return false;
@@ -3221,6 +3671,8 @@ function sdStoreReportDeletable(rep, lines, swaps, notes, forFile){
   if((rep.direction||'supplier')==='supplier' && rep.email_sent_at) return false;
   /* Съобщение от счетоводството, свързано с бланката — офисът е действал. */
   if((notes||[]).some(function(n){ return String(n.report_id)===String(rep.id); })) return false;
+  /* МО1б: ред „Между обекти“, по който изпращачът е отговорил (= rzStoreReportDeletable). */
+  if((lines||[]).some(function(l){ return sdBsStoreLocked(l, rep); })) return false;
   /* Бланка без редове (Троян, 16.09) — позволено. */
   return (lines||[]).every(function(l){ return canEditSD(l) && sdLineUntouchedForStoreReport(l, swaps); });
 }
@@ -4067,11 +4519,11 @@ var DIFF_CATEGORIES = [
   /* [key, label, посоки[], снимки задължителни?, към кого отива известието
       (група, НЕ имейл — 01.12.2026, преглед на писмата на Миглена),
       кратко име за надписа под "Снимки"] */
-  ['undelivered','📦 Недоставен артикул (липса)', ['supplier','interstore'], false, null, 'липса'],
-  ['excess','📈 Излишък (получен в повече)', ['supplier','interstore'], false, null, 'излишък'],
-  ['wrong_item','❌ Грешен артикул (не е поръчван)', ['supplier'], false, null, 'грешен артикул'],
+  ['undelivered','📦 Недоставен артикул (липса)', ['supplier','interstore','between_stores'], false, null, 'липса'],
+  ['excess','📈 Излишък (получен в повече)', ['supplier','interstore','between_stores'], false, null, 'излишък'],
+  ['wrong_item','❌ Грешен артикул (не е поръчван)', ['supplier','between_stores'], false, null, 'грешен артикул'],
   ['pack_mismatch','📦 Разлика от фабрична опаковка', ['interstore'], true, 'ЦО (група „Разлики — към ЦО“)', 'разлика от опаковка'],
-  ['damaged','💔 Увредена стока / липсват части', ['supplier','interstore'], true, null, 'увредена стока'],
+  ['damaged','💔 Увредена стока / липсват части', ['supplier','interstore','between_stores'], true, null, 'увредена стока'],
   ['wrong_barcode','🏷️ Грешен баркод / етикет / описание', ['supplier','interstore'], true, 'ЦО (група „Разлики — грешен баркод“)', 'грешен баркод'],
   ['similar_item','🎨 Сходен артикул (различен цвят/размер)', ['interstore'], false, 'ЦО (група „Разлики — към ЦО“, за ZPACK корекция)', 'сходен артикул'],
   /* Входяща за палет (решение Д1 от 12.11.2026 + Тенчо 26.11.2026): само към
@@ -5144,7 +5596,9 @@ function renderDiffReportsSection(){
        Иначе картата вечно пишеше "⬜ 0/N — недокосната" за поток, който
        върви и по който складът вече е отговорил. */
     var repIsInterstore = (rep.direction==='interstore');
-    var doneCount = repIsInterstore
+    /* МО1б: „Между обекти“ — като междускладовата, прогресът е затворените редове. */
+    var repIsBs = sdIsBsRep(rep);
+    var doneCount = (repIsInterstore || repIsBs)
       ? lines.filter(function(l){return l.status==='received';}).length
       : lines.filter(function(l){return !!l.type;}).length;
     var totalCount = lines.length;
@@ -5155,8 +5609,8 @@ function renderDiffReportsSection(){
     h+='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">';
     h+='<div><span style="font-weight:700;">🏪 '+esc(rep.store_name||'')+'</span>'+
        (wasCorrected?' <span style="background:#fffbeb;color:#92400e;padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;">✏️ КОРИГИРАНА</span>':'')+
-       (totalCount?' <span title="'+(repIsInterstore?'Потвърдени редове от тази бланка':'Решени редове от тази бланка')+'" style="background:'+(inProgress?'#ecfdf5':'#f5f3ff')+';color:'+(inProgress?'#047857':'#6d28d9')+';padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;">'+(repIsInterstore?'📬 '+doneCount+'/'+totalCount+' потвърдени':(doneCount?'⏳ '+doneCount+'/'+totalCount+' решени':'⬜ 0/'+totalCount+' — недокосната'))+'</span>':'')+
-       '<span style="color:#94a3b8;font-size:12px;margin-left:8px;">'+diffDirShortLabel(rep.direction)+' — '+esc(rep.counterpart||'')+'</span>'+
+       (totalCount?' <span title="'+(repIsInterstore?'Потвърдени редове от тази бланка':'Решени редове от тази бланка')+'" style="background:'+(inProgress?'#ecfdf5':'#f5f3ff')+';color:'+(inProgress?'#047857':'#6d28d9')+';padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;">'+(repIsBs?'📬 '+doneCount+'/'+totalCount+' затворени':repIsInterstore?'📬 '+doneCount+'/'+totalCount+' потвърдени':(doneCount?'⏳ '+doneCount+'/'+totalCount+' решени':'⬜ 0/'+totalCount+' — недокосната'))+'</span>':'')+
+       '<span style="color:#94a3b8;font-size:12px;margin-left:8px;">'+diffDirShortLabel(rep.direction)+' — '+(repIsBs?'изпращач ':'')+esc(rep.counterpart||'')+'</span>'+
        sdDocFlagBadgesHtml(rep)+
        '</div>'+
        '<div style="display:flex;align-items:center;gap:8px;">'+
@@ -5176,7 +5630,7 @@ function renderDiffReportsSection(){
        '<button data-rid="'+rep.id+'" onclick="loadDiffPrint(this.dataset.rid)" title="Печат на бланката" style="border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">🖨 Печат</button>'+
        (sdCanMoveReport(rep)?'<button data-rid="'+rep.id+'" onclick="openSDMoveModal(this.dataset.rid)" title="Смени посоката на бланката" style="border:1px solid #c4b5fd;background:#f5f3ff;color:#6d28d9;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">'+(sdMoveTarget(rep)==='wrong_receipt'?'🧾 Премести в Сторна':'📦 Върни в Доставчици')+'</button>':'')+
        /* Сторното не се изпраща на доставчика (решение 21.10.2026). */
-       (canSendDiffEmail()&&rep.direction!=='wrong_receipt'?'<button data-rid="'+rep.id+'" onclick="openDiffEmailModal(this.dataset.rid)" style="border:none;background:#0ea5e9;color:#fff;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">✉️ Изпрати имейл</button>':'')+
+       (canSendDiffEmail()&&rep.direction!=='wrong_receipt'&&!repIsBs?'<button data-rid="'+rep.id+'" onclick="openDiffEmailModal(this.dataset.rid)" style="border:none;background:#0ea5e9;color:#fff;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">✉️ Изпрати имейл</button>':'')+
        (canSendDiffEmail()&&rep.reviewed&&rep.email_pending?'<button data-rid="'+rep.id+'" onclick="sdSkipDiffEmail(this.dataset.rid)" title="Бланката е решена — слиза долу без имейл" style="border:1px solid #a7f3d0;background:#ecfdf5;color:#047857;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">✓ Без имейл</button>':'')+
        (sdCanDeleteReport()?'<button data-rid="'+rep.id+'" onclick="sdDeleteReport(this.dataset.rid)" title="Изтрий ЦЯЛАТА бланка — редове и файлове, необратимо" style="border:1px solid #fecaca;background:#fef2f2;color:#dc2626;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">🗑 Изтрий бланката</button>':'')+
        (sdCanStoreDeleteReport(rep)?'<button class="sd-store-del-rep" data-rid="'+rep.id+'" onclick="sdStoreDeleteReport(this.dataset.rid)" title="Изтрий бланката — само ако е подадена по грешка" style="border:1px solid #fecaca;background:#fef2f2;color:#dc2626;border-radius:6px;padding:4px 10px;font-size:11px;font-weight:600;cursor:pointer;">🗑 Изтрий бланката</button>':'')+
@@ -5199,14 +5653,15 @@ function renderDiffReportsSection(){
          Заприх./Връщане/Липса, които по този поток не бива да се натискат.
          Скриват се по същия начин, по който „По стокова" се показва само за
          доставчикова бланка. */
-      var repShowResolve=rep.direction!=='interstore';
+      var repShowResolve=rep.direction!=='interstore' && !repIsBs;
       var repShowWh=sdWhColumnInCard(rep, lines);
       h+='<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-bottom:6px;">';
       var headRow='<tr style="color:#94a3b8;text-align:left;"><th style="padding:3px 6px;">SAP</th><th style="padding:3px 6px;">Артикул</th><th style="padding:3px 6px;">Категория</th><th style="padding:3px 6px;text-align:right;">'+repQty.docShort+'</th>'+
         (repIsSupplier?'<th style="padding:3px 6px;text-align:right;">По стокова</th>':'')+
         '<th style="padding:3px 6px;text-align:right;">'+repQty.realShort+'</th><th style="padding:3px 6px;">Коментар (магазин)</th><th style="padding:3px 6px;">Снимки</th>'+
         (repShowResolve?'<th style="padding:3px 6px;">Коментар (Контролинг)</th><th style="padding:3px 6px;">Решение (Контролинг)</th>':'')+
-        (repShowWh?'<th style="padding:3px 6px;">Отговор на склада</th>':'')+'</tr>';
+        (repShowWh?'<th style="padding:3px 6px;">Отговор на склада</th>':'')+
+        (repIsBs?'<th style="padding:3px 6px;">Изпращач / получател</th>':'')+'</tr>';
       h+=headRow;
       /* Приключените редове се свиват, за да изпъкне това, по което още се
          работи. ДВЕ условия, и второто е по-важното: бланка, в която ВСИЧКО е
@@ -5250,7 +5705,7 @@ function renderDiffReportsSection(){
            живееше в нейната клетка. Скрие ли се колоната, той се мести при
            артикула, чието количество и SAP код коригира. Без това
            междускладовата бланка оставаше без никакъв път за поправка. */
-        var correctBtn = (canEditSD(l)&&!l.type&&currentUser.store_name===rep.store_name&&sdStoreMayCorrect(rep))
+        var correctBtn = (canEditSD(l)&&!l.type&&currentUser.store_name===rep.store_name&&sdStoreMayCorrect(rep)&&!sdBsStoreLocked(l,rep))
           ? ' <button data-lid="'+l.id+'" onclick="openSDCorrectModal(this.dataset.lid)" title="Коригирай количество/SAP код" style="border:1px solid #e2e8f0;background:#fff;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;">✏️</button>'
           : '';
         if(sdCanStoreDeleteLine(l, rep)) correctBtn += ' <button class="sd-line-del" data-lid="'+l.id+'" onclick="sdStoreDeleteLine(this.dataset.lid)" title="Изтрий реда" style="border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;">🗑</button>';
@@ -5279,6 +5734,7 @@ function renderDiffReportsSection(){
             ? sdRoutedCellHtml(l,rep)
             : diffWarehouseResolveButtons(l,rep)+sdInterstoreConfirmButton(l,rep)+sdToCOHtml(l)+markHtml+sdLateReceiveButton(l,rep)+sdSwapPanel(l)+
               sdInterstoreTurnHtml(l,rep)+sdToCOBtnHtml(l,rep)+sdCloseBtnHtml(l,rep))+'</td>':'')+
+          (repIsBs?'<td class="sd-bs-cell" style="padding:3px 6px;">'+sdBsCellHtml(l,rep)+'</td>':'')+
         '</tr>';
       });
       h+='</table></div>';
@@ -5331,7 +5787,7 @@ function renderDiffReportsSection(){
         '</label>';
         /* „📄 Добави стокова" - същите права; стара или непълна бланка се
            допълва. При междускладов стокова няма. */
-        if(rep.direction!=='interstore'){
+        if(rep.direction!=='interstore' && !repIsBs){
           h+='<label title="Добави стоковата разписка на доставчика към бланката" data-add-stokova-rid="'+rep.id+'" style="display:inline-flex;align-items:center;gap:5px;border:1px solid #99f6e4;background:#f0fdfa;color:#0f766e;border-radius:6px;padding:5px 10px;font-size:11.5px;font-weight:600;cursor:pointer;">'+
             '📄 Добави стокова<input type="file" accept=".jpg,.jpeg,.png,.gif,.webp,.pdf" style="display:none;" data-rid="'+rep.id+'" onchange="sdUploadReportPhoto(this,this.dataset.rid,\'stokova\')">'+
           '</label>';
@@ -5359,6 +5815,7 @@ function openSDCorrectModal(lineId){
   }
   /* Същото правило като на бутона (sdStoreMayCorrect) — и при отварянето. */
   var cRep = diffReports.find(function(x){ return x.id===l.report_id; });
+  if(sdBsStoreLocked(l, cRep)){ toast(SD_BS_LOCKED_MSG,'#dc2626'); return; }
   if(!sdStoreMayCorrect(cRep)){
     toast('Бланката е подадена от друг потребител — обектът коригира само свои бланки','#dc2626');
     return;
@@ -5796,8 +6253,11 @@ function updateDiffItemHint(selectEl){
   var route=sdLineRoute({difference_category:selectEl.value},{direction:dirV});
   var routeTo=route==='warehouse'?'':sdRouteToText(route);
   var supBc=dirV==='supplier'&&sdSupplierNotifyRoute({difference_category:selectEl.value})!=='warehouse';
-  if(!photosReq&&!notifyHint&&!routeTo&&!supBc){hintEl.innerHTML='';return;}
+  /* МО1б: „Друг артикул“ между обекти = два реда (решение 1). */
+  var bsWrong=dirV===SD_BS&&selectEl.value==='wrong_item';
+  if(!photosReq&&!notifyHint&&!routeTo&&!supBc&&!bsWrong){hintEl.innerHTML='';return;}
   var parts=[];
+  if(bsWrong)parts.push('↔️ '+esc(sdBsLineCheck('wrong_item').msg));
   if(photosReq)parts.push('📸 <b>Задължителни снимки</b> за тази категория');
   if(routeTo)parts.push('➡️ Отива автоматично към <b>'+esc(routeTo)+'</b>');
   else if(supBc)parts.push('➡️ Известие отива автоматично до <b>'+esc(sdRouteToText('co_barcode'))+'</b>; решението по реда е на Контролинга');
@@ -6188,6 +6648,8 @@ function diffSubmitModalHtml(){
       '<option value="interstore">🔄 Междускладов трансфер</option>'+
       '<option value="supplier">📦 Доставчик</option>'+
       ((canSubmitWrongReceipt()||canStoreSubmitWrongReceipt())?'<option value="wrong_receipt">🧾 Сторна по грешен прием</option>':'')+
+      /* МО1б: само ако обектът (или обхватът) е в between_stores_stores. */
+      (sdBsCanSubmitAny()?'<option value="between_stores">↔️ Между обекти</option>':'')+
     '</select></div>'+
     '<div><label class="fl">Магазин *</label>'+storeField+'</div>'+
     '</div>'+
@@ -6284,7 +6746,7 @@ function updateDiffCounterpartLabel(){
   var docEl=document.getElementById('diff-docnum');
   if(docLbl) docLbl.innerHTML = dir==='interstore'
     ? 'ВД № <span style="color:#94a3b8;font-weight:400;">(вашата входяща, по избор)</span>'
-    : 'Документ №';
+    : (dir===SD_BS ? 'Документ № <span style="color:#94a3b8;font-weight:400;">(стоковата на изпращача)</span>' : 'Документ №');
   if(docEl) docEl.setAttribute('placeholder', dir==='interstore' ? '180486328' : 'вх. доставка 180486328 или документ 4600179694');
   var obWrap=document.getElementById('diff-outbound-wrap');
   if(obWrap){
@@ -6313,6 +6775,10 @@ function updateDiffCounterpartLabel(){
         sel.value=want;
       }
     });
+  } else if(dir===SD_BS){
+    /* МО1б: изпращачът е обект от stores — не склад, не ЦО, не получателят. */
+    sel.innerHTML='<option value="">-- Избери обект --</option>';
+    sdBsFillSenders(sel);
   } else {
     /* Междускладов трансфер: изпращачът може да бъде САМО логистичен склад.
        Пълният списък с обекти (fillStoreSelect от allStoresCache - 23 записа)
@@ -7060,6 +7526,7 @@ function sdSupplierNotifyRoute(l){
    изречение в този ред. Без редове → като към склада. */
 function sdSubmitToastText(direction, counterpart, lines){
   var base = '✅ Бланката е подадена! ';
+  if(direction === 'between_stores') return base + (counterpart || 'Изпращачът') + ' ще отговори (срок ' + SD_BS_DEADLINE_DAYS + ' работни дни).';
   if(direction !== 'interstore') return base + 'Контролингът ще я прегледа.';
   var has = { warehouse: false, co: false, regional: false };
   (lines || []).forEach(function(l){
@@ -7148,7 +7615,7 @@ function submitDiffReport(){
      стига до никого - и двата списъка тръгват от празна опция, значи "не съм
      избрал" е стойност по подразбиране, не изключение. */
   if(!counterpart){
-    toast(direction==='interstore'?'Избери склад изпращач':'Избери доставчик','#dc2626');
+    toast(direction==='interstore'?'Избери склад изпращач':(direction===SD_BS?'Избери обект изпращач':'Избери доставчик'),'#dc2626');
     return;
   }
   /* ИД № (изходящата на склада) — задължителна при междускладов, само цифри
@@ -7180,11 +7647,24 @@ function submitDiffReport(){
   if(!items.length){toast('Добави поне един артикул с наименование','#dc2626');return;}
   /* Междускладов: категорията е задължителна на всеки ред (среща 12.11.2026).
      Доставчик и сторна — без промяна. Номерата са на екрана, 1-базирани. */
-  if(direction==='interstore'){
+  /* МО1б: получателят в ключа, изпращачът — друг обект (= rzBsSubmitCheck). */
+  if(direction===SD_BS){
+    var bsAll=sdBsAllStores.length ? sdBsAllStores : (Array.isArray(allStoresCache) ? allStoresCache : []);
+    if(!bsAll.length){ toast('Списъкът с обекти още се зарежда — опитай пак','#d97706'); return; }
+    var bsDeny=sdBsSubmitCheck(store, counterpart, sdBsKeyStores, bsAll);
+    if(bsDeny){ toast(bsDeny.msg,'#dc2626'); return; }
+  }
+  if(direction==='interstore' || direction===SD_BS){
     var missingCat=diffRowsMissingCategory();
     if(missingCat.length){
       toast((missingCat.length===1?'Ред ':'Редове ')+missingCat.join(', ')+': избери категория','#dc2626');
       return;
+    }
+  }
+  if(direction===SD_BS){
+    for(var bi=0; bi<items.length; bi++){
+      var catDeny=sdBsLineCheck(items[bi].category);
+      if(catDeny){ toast('Ред '+(bi+1)+': '+catDeny.msg,'#dc2626'); return; }
     }
   }
   /* Номер на документ в количеството спира подаването ПРЕДИ качването на
@@ -7315,6 +7795,10 @@ function submitDiffReport(){
         }
         /* Етап 5а: насочените редове (ЦО / регионалният) — известие след
            успешния запис, само за ТАЗИ бланка (без задна дата). */
+        /* МО1б: известие до изпращача (manager + sklad) — push + имейл. */
+        if(direction===SD_BS){
+          sdBsNotify('submit', { rep: Object.assign({ direction:SD_BS, store_name:store, counterpart:counterpart, created_at:new Date().toISOString() }, report), lines: lines });
+        }
         if(direction==='interstore'){
           var routed=lines.filter(function(x){ return sdLineRoute(x,{direction:'interstore'})!=='warehouse'; });
           if(routed.length) sdRouteNotify({ store:store, counterpart:counterpart, lines:routed });

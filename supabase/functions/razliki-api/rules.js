@@ -103,7 +103,8 @@ function rzStoreMayCorrect(u, rep, names) {
 }
 /* Бутонът ✏️ „Коригирай количество/SAP код“ (stock-differences.js, correctBtn). */
 function rzCanCorrectLine(u, line, rep, names) {
-  return !!line && !!rep && !!u && rzCanEditSD(u, line, rep) && !line.type && u.store_name === rep.store_name && rzStoreMayCorrect(u, rep, names);
+  return !!line && !!rep && !!u && rzCanEditSD(u, line, rep) && !line.type && u.store_name === rep.store_name && rzStoreMayCorrect(u, rep, names) &&
+    !rzBsStoreLocked(line, rep);
 }
 function rzLineTouchedByOthers(l) {
   if (!l) return false;
@@ -142,6 +143,7 @@ function rzStoreReportDeletable(u, rep, lines, swaps, notes, forFile, nowMs, nam
   if (rep.reviewed || rep.email_skipped_at) return false;
   if ((rep.direction || 'supplier') === 'supplier' && rep.email_sent_at) return false;
   if ((notes || []).some(function (n) { return String(n.report_id) === String(rep.id); })) return false;
+  if ((lines || []).some(function (l) { return rzBsStoreLocked(l, rep); })) return false;
   return (lines || []).every(function (l) { return rzCanEditSD(u, l, rep) && rzLineUntouchedForStoreReport(l, swaps); });
 }
 function rzIsStokova(p) { return !!p && p.kind === 'stokova'; }
@@ -315,7 +317,7 @@ function rzLineSave(u, orig, origRep, f, ctx) {
 function rzLineCorrect(u, line, rep, names, f, ctx) {
   if (rzIsWrongReceiptReadOnly(u, line, rep)) return rzErr(403, 'Редът е от „Сторна по грешен прием" — количествата се коригират само от централния офис');
   if (line.type) return rzErr(409, '⚠️ Контролингът вече е дал решение по този запис - корекция вече не е възможна.');
-  if (!rzCanCorrectLine(u, line, rep, names)) return rzErr(403, RZ_NO_RIGHTS);
+  if (!rzCanCorrectLine(u, line, rep, names)) return rzErr(403, rzBsStoreLocked(line, rep) ? RZ_BS_LOCKED_MSG : RZ_NO_RIGHTS);
   var name = String(f.material_name == null ? '' : f.material_name).trim();
   if (!name) return rzErr(400, 'Наименованието не може да е празно');
   var data = {
@@ -599,6 +601,7 @@ function rzCanStoreDeleteLine(u, l, rep, names, swaps, siblings) {
   if (rzLineTouchedByOthers(l)) return false;
   if (rzSwapsForLine(l, swaps).length) return false;
   if ((rep.direction || 'supplier') === 'supplier' && rep.email_sent_at) return false;
+  if (rzBsStoreLocked(l, rep)) return false;
   if (siblings <= 1) return false;
   return true;
 }
@@ -625,9 +628,8 @@ function rzReportFileUrls(rep, lines) {
 
 /* ══ МО1а (сесия razliki-mo1a, 16.12.2026) — Разлики между обекти ══
    claude/razliki-mezhdu-obekti-dizajn.md т.8 + решенията на Тенчо 16.12.
-   БРАУЗЪРНА СТРАНА ОЩЕ НЯМА (МО1б) — затова тези правила не са в
-   razliki-rules-sync; заковани са в handler-mo1a.test.ts. Когато МО1б добави
-   бутоните в stock-differences.js, копията им влизат в синхрона.
+   Браузърната страна — блокът sdBs* в stock-differences.js (МО1б); синхронът —
+   tests/razliki-rules-sync.test.js, секция 7; сървърът — handler-mo1a.test.ts.
    Посоката 'between_stores': store_name = получателят (подава бланката),
    counterpart = изпращачът. Отговаря изпращачът (manager / sklad на
    counterpart — НЕ регионалният му, решение 4), потвърждава получателят
@@ -695,6 +697,12 @@ function rzBsTransferCheck(store, counterpart, transferId, cargoId, cargo, trans
   }
   return { transfer_id: null, transfer_cargo_id: null };
 }
+/* МО1б: след отговора на изпращача (или ескалация / затваряне) обектът-
+   получател не коригира (D3) и не трие ред (D23) / бланка (D24) — = sdBsLocked /
+   sdBsStoreLocked в stock-differences.js. Офисът не минава оттук. */
+var RZ_BS_LOCKED_MSG = 'Изпращачът вече е отговорил — редът не се коригира и не се трие';
+function rzBsLocked(l) { return !!l && (!!l.sender_response || !!l.escalated_at || l.status === 'received'); }
+function rzBsStoreLocked(l, rep) { return !!rep && rzDirection(rep) === RZ_BS && rzBsLocked(l); }
 function rzBsStoreSide(u, store) { return !!u && !!store && RZ_BS_STORE_ROLES.indexOf(u.role) >= 0 && u.store_name === store; }
 function rzBsIsSender(u, rep) { return !!rep && rzDirection(rep) === RZ_BS && rzBsStoreSide(u, rep.counterpart); }
 function rzBsIsReceiver(u, rep) { return !!rep && rzDirection(rep) === RZ_BS && rzBsStoreSide(u, rep.store_name); }
@@ -742,6 +750,7 @@ function rzBsClosePatch(u, comment, ctx) {
 }
 
 export {
+  RZ_BS_LOCKED_MSG, rzBsLocked, rzBsStoreLocked,
   RZ_BS, RZ_BS_CATS, RZ_BS_SENDER_BY_CAT, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_FOR, RZ_BS_CONFIRM_VALUES, RZ_BS_KEY,
   rzListOf, rzBsIsStore, rzBsSubmitCheck, rzBsLineCheck, rzBsTransferCheck, rzBsStoreSide, rzBsIsSender, rzBsIsReceiver,
   rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,

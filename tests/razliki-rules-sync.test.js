@@ -22,6 +22,11 @@
         бутони от рендера на клетката „Отговор на склада“ / „Решени редове“
         (каквото потребителят реално може да натисне), коментарите на склада,
         константите. Изрично затягане: D9 само по междускладова бланка.
+     7. МО1б (razliki-mo1b, 16.12.2026): rzBs* — sdBs* И самите бутони от
+        клетката sdBsCellHtml (изпращач / получател / „Приключи“), подаването
+        (sdBsSubmitCheck, sdBsLineCheck), задължителните коментари,
+        константите; изпращачът Враца е ИЗВЪН ключа. Плюс: bs_* в handler.ts
+        не четат ключа (решение на Тенчо 16.12).
    Пада ли — синхронизирай rules.js ПРЕДИ деплоя на razliki-api.
 
    Пускане:  node tests/razliki-rules-sync.test.js .
@@ -123,7 +128,7 @@ USERS.forEach(u => {
     same(tag + ' sdLineTouchedByOthers(' + l.id + ')', B(w.sdLineTouchedByOthers(l)), R.rzLineTouchedByOthers(l));
     if (rep) {
       /* Бутонът ✏️ — изразът correctBtn от рендера на бланката. */
-      const btnBrowser = B(w.canEditSD(l) && !l.type && w.currentUser.store_name === rep.store_name && w.sdStoreMayCorrect(rep));
+      const btnBrowser = B(w.canEditSD(l) && !l.type && w.currentUser.store_name === rep.store_name && w.sdStoreMayCorrect(rep) && !w.sdBsStoreLocked(l, rep));
       same(tag + ' ✏️(' + l.id + ')', btnBrowser, R.rzCanCorrectLine(u, l, rep, names));
     }
   });
@@ -172,7 +177,7 @@ const lsfArr = lsf.split(',').map(s => s.trim().replace(/"/g, '')).filter(Boolea
 ok('SD_SAVE_KEYS = LINE_SAVE_FIELDS', JSON.stringify(w.SD_SAVE_KEYS.slice().sort()) === JSON.stringify(lsfArr.slice().sort()), lsfArr.join(','));
 ok('handler.ts импортира от ./rules.js', /from "\.\/rules\.js";/.test(HANDLER));
 ok('correctBtn в stock-differences.js е изразът, който rzCanCorrectLine копира',
-  SD.indexOf("var correctBtn = (canEditSD(l)&&!l.type&&currentUser.store_name===rep.store_name&&sdStoreMayCorrect(rep))") >= 0);
+  SD.indexOf("var correctBtn = (canEditSD(l)&&!l.type&&currentUser.store_name===rep.store_name&&sdStoreMayCorrect(rep)&&!sdBsStoreLocked(l,rep))") >= 0);
 
 /* ══ Етап Р2 (сесия razliki-r2, 16.12.2026): D4–D11, D23 ══
    Освен sdCan* тук се сверява и САМИЯТ БУТОН: клетката „Отговор на склада“ се
@@ -351,6 +356,168 @@ ok('RZ_CLOSED_STATUSES = SD_CLOSED_STATUSES', JSON.stringify(w.SD_CLOSED_STATUSE
 const FR = { photos: [{ url: 'a' }, { url: 'b' }, null] };
 const FL = [{ attachments: [{ url: 'b' }, { url: 'c' }] }, { attachments: JSON.stringify([{ url: 'd' }]) }, { attachments: null }];
 ok('rzReportFileUrls = sdReportFileUrls (вкл. attachments като JSON низ)', JSON.stringify(w.sdReportFileUrls(FR, FL)) === JSON.stringify(R.rzReportFileUrls(FR, FL)), JSON.stringify(R.rzReportFileUrls(FR, FL)));
+
+/* ══ МО1б (сесия razliki-mo1b, 16.12.2026): sdBs* срещу rzBs* ══
+   Правилата на „Между обекти“ и САМИТЕ БУТОНИ от клетката sdBsCellHtml
+   (каквото потребителят реално може да натисне) срещу rules.js. Изпращачът
+   (Враца) е ИЗВЪН ключа — решение на Тенчо 16.12: отговаря. */
+section('7. МО1б — между обекти: браузър (sdBs* и бутоните) срещу rules.js');
+const BS_KEY = 'Търговище,Сливен,Кърджали';
+const BS_ALL = ['Враца', 'Търговище', 'Сливен', 'Кърджали', 'Габрово', WH, 'Централен офис'];
+const BSU = [
+  { email: 'mt@x', display_name: 'Упр Търговище', role: 'manager', store_name: 'Търговище', assigned_stores: null },
+  { email: 'st@x', display_name: 'Склад Търговище', role: 'sklad', store_name: 'Търговище', assigned_stores: null },
+  { email: 'it@x', display_name: 'Инфо Търговище', role: 'info', store_name: 'Търговище', assigned_stores: null },
+  { email: 'ms@x', display_name: 'Упр Сливен', role: 'manager', store_name: 'Сливен', assigned_stores: null },
+  { email: 'mv@x', display_name: 'Упр Враца', role: 'manager', store_name: 'Враца', assigned_stores: null },
+  { email: 'sv@x', display_name: 'Склад Враца', role: 'sklad', store_name: 'Враца', assigned_stores: null },
+  { email: 'uv@x', display_name: 'Каса Враца', role: 'user', store_name: 'Враца', assigned_stores: null },
+  { email: 'rg@x', display_name: 'Рег Сливен', role: 'accounting', store_name: 'Централен офис', assigned_stores: ['Сливен', 'Шумен'], is_regional: true },
+  { email: 'rgv@x', display_name: 'Рег Враца', role: 'accounting', store_name: 'Централен офис', assigned_stores: '{"Враца","Монтана"}', is_regional: true },
+  { email: 'rgx@x', display_name: 'Не-рег с обекти', role: 'accounting', store_name: 'Централен офис', assigned_stores: ['Враца'], is_regional: false },
+  { email: 'ct@x', display_name: 'Контролинг', role: 'admin', store_name: 'Централен офис', assigned_stores: [], notify_groups: ['controlling'] },
+  { email: 'ct2@x', display_name: 'Контролинг 2', role: 'admin', store_name: 'Централен офис', assigned_stores: null, notify_groups: '{razliki_co,controlling}' },
+  { email: 'ad@x', display_name: 'Админ без група', role: 'admin', store_name: 'Централен офис', assigned_stores: null, notify_groups: ['razliki_co'] },
+  { email: 'wh@x', display_name: 'Склад лог', role: 'sklad', store_name: WH, assigned_stores: null }
+];
+const BSREPS = [
+  { id: 'b1', direction: 'between_stores', store_name: 'Търговище', counterpart: 'Враца', created_at: '2026-12-14T08:00:00Z' },
+  { id: 'b2', direction: 'between_stores', store_name: 'Сливен', counterpart: 'Търговище', created_at: '2026-12-15T08:00:00Z' },
+  { id: 'b3', direction: 'interstore', store_name: 'Търговище', counterpart: 'Враца' },
+  { id: 'b4', direction: 'supplier', store_name: 'Търговище', counterpart: 'Враца' }
+];
+const BSLINES = [];
+let bsn = 0;
+['undelivered', 'excess', 'damaged', 'wrong_item', ''].forEach(cat =>
+  [null, 'send_next', 'accept_by_doc', 'return_next', 'keep', 'disagree'].forEach(sr =>
+    [null, 'accepted', 'written_off'].forEach(rc =>
+      [false, true].forEach(esc8 => ['new', 'received'].forEach(st => BSREPS.forEach(rp => {
+        bsn++;
+        BSLINES.push({ id: 'bs' + bsn, report_id: rp.id, store_name: rp.store_name, difference_category: cat || null, status: st, type: null,
+          sender_response: sr, receiver_confirm: rc, escalated_at: esc8 ? '2026-12-16T08:00:00Z' : null, escalation_reason: esc8 ? (sr === 'disagree' ? 'disagree' : 'deadline') : null });
+      }))))));
+w.diffReports = BSREPS; w.sdData = BSLINES; w.sdSwaps = [];
+const bsRep = l => BSREPS.find(r => r.id === l.report_id);
+const bsBtns = (html, cls) => {
+  const out = [];
+  (html.match(new RegExp('<button class="' + cls + '"[^>]*>', 'g')) || []).forEach(tag => { const m = /data-val="([^"]*)"/.exec(tag); out.push(m ? m[1] : 'x'); });
+  return out.sort();
+};
+const bsBefore = diffs.length;
+let bsChecks = 0;
+const bsSeen = { send: 0, confirm: 0, close: 0, outsideKeySend: 0, submitOk: 0 };
+const bsSame = (label, a, b) => { bsChecks++; same(label, a, b); };
+const uWith = u => Object.assign({ is_regional: false, notify_groups: [] }, u);
+[...USERS, ...BSU].forEach(u0 => {
+  const u = uWith(u0);
+  asUser(u);
+  w.sdMe = { groups: w.sdParseArr(u.notify_groups), is_regional: u.is_regional === true, stores: w.sdParseArr(u.assigned_stores) };
+  const tag = u.role + '@' + u.store_name.trim() + '/' + u.email;
+  BSREPS.forEach(rp => {
+    bsSame(tag + ' isSender ' + rp.id, B(w.sdBsIsSender(rp)), R.rzBsIsSender(u, rp));
+    bsSame(tag + ' isReceiver ' + rp.id, B(w.sdBsIsReceiver(rp)), R.rzBsIsReceiver(u, rp));
+    bsSame(tag + ' isCloser ' + rp.id, B(w.sdBsIsCloser(rp)), R.rzBsIsCloser(u, rp));
+  });
+  BSLINES.forEach(l => {
+    const rp = bsRep(l), t = tag + ' ' + l.id;
+    bsSame(t + ' senderValues', w.sdBsSenderValues(l, rp).slice().sort(), R.rzBsSenderValues(u, l, rp).slice().sort());
+    bsSame(t + ' confirmValues', w.sdBsConfirmValues(l, rp).slice().sort(), R.rzBsConfirmValues(u, l, rp).slice().sort());
+    const closeSrv = R.rzBsIsCloser(u, rp) && !!l.escalated_at && l.status !== 'received';
+    bsSame(t + ' canClose', B(w.sdBsCanClose(l, rp)), closeSrv);
+    if (rp.direction !== 'between_stores') return;
+    /* Бутоните — от HTML-а на клетката (както в рендера на картата). */
+    const html = w.sdBsCellHtml(l, rp);
+    bsSame(t + ' бутони изпращач', bsBtns(html, 'sd-bs-send'), R.rzBsSenderValues(u, l, rp).slice().sort());
+    bsSame(t + ' бутони получател', bsBtns(html, 'sd-bs-confirm'), R.rzBsConfirmValues(u, l, rp).slice().sort());
+    bsSame(t + ' бутон Приключи', bsBtns(html, 'sd-bs-close').length === 1, closeSrv);
+    if (R.rzBsSenderValues(u, l, rp).length) { bsSeen.send++; if (rp.counterpart === 'Враца') bsSeen.outsideKeySend++; }
+    if (R.rzBsConfirmValues(u, l, rp).length) bsSeen.confirm++;
+    if (closeSrv) bsSeen.close++;
+  });
+  /* Подаването: получател × изпращач × ключ. */
+  [BS_KEY, '', 'Търговище'].forEach(key => ['Търговище', 'Сливен', 'Враца', WH, 'Централен офис', ''].forEach(st =>
+    ['Враца', 'Търговище', WH, 'Централен офис', '', 'Непознат'].forEach(cp => {
+      const a = w.sdBsSubmitCheck(st, cp, key, BS_ALL), b = R.rzBsSubmitCheck(u, st, cp, key, BS_ALL);
+      bsSame(tag + ' submit ' + st + '←' + cp + ' [' + key + ']', a, b);
+      if (!b) bsSeen.submitOk++;
+    })));
+});
+['undelivered', 'excess', 'damaged', 'wrong_item', 'pack_mismatch', '', null, undefined].forEach(c =>
+  bsSame('lineCheck ' + c, w.sdBsLineCheck(c), R.rzBsLineCheck(c)));
+SD_BS_VALS: {
+  const ctx = { nowIso: '2026-12-16T10:00:00Z' };
+  ['send_next', 'keep', 'disagree'].forEach(v => ['', '  ', 'защото', null].forEach(c => {
+    const srv = R.rzBsSenderPatch(USERS[8], v, c, ctx);
+    bsSame('sender comment ' + v + '/' + JSON.stringify(c), w.sdBsSenderCommentError(v, c), srv.error ? srv.error.msg : null);
+  }));
+  ['', '  ', 'уредено', null].forEach(c => {
+    const srv = R.rzBsClosePatch(USERS[0], c, ctx);
+    bsSame('close comment ' + JSON.stringify(c), w.sdBsCloseCommentError(c), srv.error ? srv.error.msg : null);
+  });
+}
+['Враца', 'Търговище', WH, 'Централен офис', ' централен офис ', '', 'Габрово'].forEach(n => bsSame('isStore ' + n, B(w.sdBsIsStore(n, BS_ALL)), R.rzBsIsStore(n, BS_ALL)));
+[BS_KEY, '{"Търговище","Сливен"}', ['Сливен', ' Кърджали '], '', null, 5].forEach(v => bsSame('listOf ' + JSON.stringify(v), w.sdBsListOf(v), R.rzListOf(v)));
+ok('МО1б: еднакъв резултат на ' + bsChecks + ' проверки (sdBs* + бутоните)', diffs.length === bsBefore, diffs.slice(bsBefore, bsBefore + 12).join('\n'));
+ok('МО1б: матрицата е реална (≥ 50 000 проверки)', bsChecks >= 50000, String(bsChecks));
+ok('МО1б: всяко действие има „да“ в матрицата (вкл. изпращач ИЗВЪН ключа)', Object.keys(bsSeen).every(k => bsSeen[k] > 0), JSON.stringify(bsSeen));
+ok('МО1б: константите = rules.js', JSON.stringify(w.SD_BS_SENDER_BY_CAT) === JSON.stringify(R.RZ_BS_SENDER_BY_CAT) &&
+  JSON.stringify(w.SD_BS_CATS) === JSON.stringify(R.RZ_BS_CATS) && JSON.stringify(w.SD_BS_SENDER_VALUES) === JSON.stringify(R.RZ_BS_SENDER_VALUES) &&
+  JSON.stringify(w.SD_BS_CONFIRM_FOR) === JSON.stringify(R.RZ_BS_CONFIRM_FOR) && JSON.stringify(w.SD_BS_CONFIRM_VALUES) === JSON.stringify(R.RZ_BS_CONFIRM_VALUES) &&
+  w.SD_BS_KEY === R.RZ_BS_KEY && w.SD_BS === R.RZ_BS);
+ok('МО1б: всеки бутон на изпращача има надпис за вида си', Object.keys(w.SD_BS_SENDER_BY_CAT).every(c => w.SD_BS_SENDER_BY_CAT[c].every(v => !!(w.SD_BS_SENDER_LABELS[c] || {})[v])));
+/* МО1б — ключалката след отговора на изпращача: ✏️ (D3), 🗑 ред (D23), 🗑 бланка и
+   махане на файл (D24, с и без forFile) — браузърът срещу rules.js, на редове
+   с и без отговор, при подателя на бланката (там „да“ е възможно). */
+const LK = { d3: [0, 0], d23: [0, 0], d24: [0, 0] };
+const lkBefore = diffs.length;
+const nowLk = Date.now();
+const LKREPS = [
+  { id: 'k1', direction: 'between_stores', store_name: 'Търговище', counterpart: 'Враца', submitted_by: 'Упр Търговище', created_at: new Date(nowLk - 3600e3).toISOString(), reviewed: false, photos: [] },
+  { id: 'k2', direction: 'supplier', store_name: 'Търговище', counterpart: 'ДОСТ', submitted_by: 'Упр Търговище', created_at: new Date(nowLk - 3600e3).toISOString(), reviewed: false, photos: [] },
+  { id: 'k3', direction: 'between_stores', store_name: 'Търговище', counterpart: 'Враца', submitted_by: 'Упр Търговище', created_at: new Date(nowLk - 3600e3).toISOString(), reviewed: false, photos: [] }
+];
+const LKLINES = [];
+[['k1', [null, null]], ['k2', [null, 'send_next']], ['k3', ['send_next', null]]].forEach(([rid, srs]) => srs.forEach((sr, i) =>
+  [null, '2026-12-16T08:00:00Z'].forEach(esc8 => ['new', 'received'].forEach(st => LKLINES.push({ id: rid + '-' + i + '-' + (esc8 ? 'e' : 'n') + '-' + st, report_id: rid, store_name: 'Търговище',
+    status: st, type: null, created_by: 'Упр Търговище', sender_response: sr, escalated_at: esc8, difference_category: 'undelivered' })))));
+w.diffReports = LKREPS; w.sdData = LKLINES; w.sdSwaps = []; w.sdNotes = [];
+[...BSU, USERS[0], USERS[8]].forEach(u0 => {
+  const u = uWith(u0);
+  w.currentUser = JSON.parse(JSON.stringify(u));
+  const names = w.sdIsStoreViewer() ? (() => { const n = {}; BSU.filter(x => x.store_name === u.store_name).forEach(x => { n[x.display_name] = 1; n[x.email] = 1; }); return n; })() : null;
+  w.sdStoreSubmitters = names ? { store: u.store_name, names } : { store: null, names: null };
+  const tag = u.role + '@' + u.store_name + '/' + u.email;
+  LKLINES.forEach(l => {
+    const rp = LKREPS.find(r => r.id === l.report_id);
+    const sib = LKLINES.filter(x => x.report_id === l.report_id).length;
+    const d3b = B(w.canEditSD(l) && !l.type && w.currentUser.store_name === rp.store_name && w.sdStoreMayCorrect(rp) && !w.sdBsStoreLocked(l, rp));
+    const d3s = R.rzCanCorrectLine(u, l, rp, names);
+    bsSame(tag + ' D3 ' + l.id, d3b, d3s); LK.d3[d3s ? 0 : 1]++;
+    const d23s = R.rzCanStoreDeleteLine(u, l, rp, names, [], sib);
+    bsSame(tag + ' D23 ' + l.id, B(w.sdCanStoreDeleteLine(l, rp)), d23s); LK.d23[d23s ? 0 : 1]++;
+    bsSame(tag + ' locked ' + l.id, B(w.sdBsStoreLocked(l, rp)), R.rzBsStoreLocked(l, rp));
+    bsSame('bsLocked ' + l.id, B(w.sdBsLocked(l)), R.rzBsLocked(l));
+  });
+  LKREPS.forEach(rp => [true, false].forEach(ff => {
+    const ls = LKLINES.filter(x => x.report_id === rp.id && x.status === 'new' && !x.escalated_at);
+    [ls, ls.filter(x => !x.sender_response)].forEach((set, j) => {
+      const d24s = R.rzStoreReportDeletable(u, rp, set, [], [], ff, nowLk, names);
+      bsSame(tag + ' D24 ' + rp.id + '/' + ff + '/' + j, B(w.sdStoreReportDeletable(rp, set, [], [], ff)), d24s); LK.d24[d24s ? 0 : 1]++;
+    });
+  }));
+});
+ok('МО1б ключалка: D3 / D23 / D24 браузър = rules.js', diffs.length === lkBefore, diffs.slice(lkBefore, lkBefore + 10).join('\n'));
+ok('МО1б ключалка: матрицата има и „да“, и „не“ за D3, D23, D24', ['d3', 'd23', 'd24'].every(k => LK[k][0] > 0 && LK[k][1] > 0), JSON.stringify(LK));
+ok('МО1б ключалка: ред с отговор на изпращача — нито ✏️, нито 🗑 (сървърът)', (() => {
+  const u = uWith(BSU[0]); const l = LKLINES.find(x => x.id === 'k3-0-n-new'); const rp = LKREPS[2];
+  const names = { 'Упр Търговище': 1 };
+  return R.rzCanCorrectLine(u, l, rp, names) === false && R.rzCanStoreDeleteLine(u, l, rp, names, [], 4) === false &&
+    R.rzStoreReportDeletable(u, rp, [l], [], [], false, nowLk, names) === false &&
+    R.rzCanCorrectLine(u, Object.assign({}, l, { sender_response: null }), rp, names) === true;
+})());
+ok('МО1б ключалка: съобщението = rules.js', w.SD_BS_LOCKED_MSG === R.RZ_BS_LOCKED_MSG);
+ok('МО1б: bs_* в handler.ts не четат ключа (изпращач извън ключа отговаря)',
+  (() => { const m = HANDLER.match(/case "bs_sender_respond":[\s\S]*?case "bs_close":[\s\S]*?\n    \}/); return !!m && m[0].indexOf('RZ_BS_KEY') < 0 && m[0].indexOf('setting(') < 0; })());
 
 h.close();
 report();
