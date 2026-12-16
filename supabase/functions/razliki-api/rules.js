@@ -1,6 +1,8 @@
 // supabase/functions/razliki-api/rules.js
 // Правилата на Разлики за сървъра — етап Р1 (сесия razliki-r1, 14.12.2026);
-// етап Р2 (сесия razliki-r2, 16.12.2026) — действията на обекта и склада, най-долу.
+// етап Р2 (сесия razliki-r2, 16.12.2026) — действията на обекта и склада;
+// МО1а (сесия razliki-mo1a, 16.12.2026) — Разлики между обекти, най-долу (без
+// браузърна страна засега — тестът е handler-mo1a.test.ts, не синхронът).
 // КОПИЕ 1:1 на предикатите от stock-differences.js / shared.js / stock-returns.js
 // (решение 7 от 09.12: без стесняване). Разликата е само във формата: в
 // браузъра правилата четат глобалните currentUser / diffReports / sdData, тук
@@ -621,7 +623,128 @@ function rzReportFileUrls(rep, lines) {
   return urls;
 }
 
+/* ══ МО1а (сесия razliki-mo1a, 16.12.2026) — Разлики между обекти ══
+   claude/razliki-mezhdu-obekti-dizajn.md т.8 + решенията на Тенчо 16.12.
+   БРАУЗЪРНА СТРАНА ОЩЕ НЯМА (МО1б) — затова тези правила не са в
+   razliki-rules-sync; заковани са в handler-mo1a.test.ts. Когато МО1б добави
+   бутоните в stock-differences.js, копията им влизат в синхрона.
+   Посоката 'between_stores': store_name = получателят (подава бланката),
+   counterpart = изпращачът. Отговаря изпращачът (manager / sklad на
+   counterpart — НЕ регионалният му, решение 4), потвърждава получателят
+   (manager / sklad на store_name), ескалираното приключва регионален на един от
+   двата обекта или група `controlling` (решение 2). */
+var RZ_BS = 'between_stores';
+/* „Друг артикул“ = два реда: липса + излишък (решение 1) — wrong_item не влиза. */
+var RZ_BS_CATS = ['undelivered', 'excess', 'damaged'];
+var RZ_BS_SENDER_BY_CAT = {
+  undelivered: ['send_next', 'accept_by_doc', 'disagree'],   /* Изпращам със следващия превоз / Приемете по документ / Не съм съгласен */
+  excess: ['return_next', 'keep', 'disagree'],                /* Върнете със следващия превоз / Задръжте го / Не съм съгласен */
+  damaged: ['send_next', 'accept_by_doc', 'disagree']         /* Изпращам замяна … / Приемете, правя корекция в SAP / Не съм съгласен */
+};
+var RZ_BS_SENDER_VALUES = ['send_next', 'accept_by_doc', 'return_next', 'keep', 'disagree'];   /* = CHECK в razliki-mo1a-schema.sql */
+var RZ_BS_CONFIRM_FOR = { accepted: ['send_next', 'return_next'], written_off: ['accept_by_doc', 'keep'] };
+var RZ_BS_CONFIRM_VALUES = ['accepted', 'written_off'];                                       /* = CHECK */
+var RZ_BS_STORE_ROLES = ['manager', 'sklad'];
+var RZ_BS_CONTROLLING = 'controlling';                                                         /* users.notify_groups */
+var RZ_BS_KEY = 'between_stores_stores';                                                       /* app_settings */
+
+/* „Име1,Име2“ (като minus_stores) или масив → списък без празни. */
+function rzListOf(v) {
+  if (Array.isArray(v)) return v.map(function (s) { return String(s).trim(); }).filter(Boolean);
+  if (typeof v !== 'string') return [];
+  return v.replace(/^{|}$/g, '').split(',').map(function (s) { return s.trim().replace(/^"|"$/g, ''); }).filter(Boolean);
+}
+/* Обект, а не склад / ЦО; allStores — имената от stores. */
+function rzBsIsStore(name, allStores) {
+  return !!name && (allStores || []).indexOf(name) >= 0 && RZ_LOGISTICS_WAREHOUSES.indexOf(name) < 0 && !rzIsCentralOffice(name);
+}
+/* Подаване (получателят; офисът — за обект от обхвата си). null = позволено. */
+function rzBsSubmitCheck(u, store, counterpart, keyStores, allStores) {
+  if (rzIsWarehouse(u) || !rzCanSubmitDiff(u)) return { status: 403, msg: RZ_NO_RIGHTS };
+  if (!store) return { status: 400, msg: 'Избери магазин' };
+  var mine = rzAssigned(u);
+  if (mine && mine.indexOf(store) < 0) return { status: 403, msg: 'Бланка се подава само за обект от твоя обхват (' + store + ')' };
+  if (!rzBsIsStore(store, allStores)) return { status: 400, msg: 'Получателят трябва да е обект (не склад и не ЦО)' };
+  if (rzListOf(keyStores).indexOf(store) < 0) return { status: 403, msg: '„Между обекти“ още не е пуснато за ' + store };
+  if (!counterpart) return { status: 400, msg: 'Избери обект изпращач' };
+  if (counterpart === store) return { status: 400, msg: 'Изпращачът и получателят са един и същ обект' };
+  if (!rzBsIsStore(counterpart, allStores)) return { status: 400, msg: 'Изпращачът трябва да е обект (не склад и не ЦО)' };
+  return null;
+}
+/* Категорията на ред от бланката. null = позволено. */
+function rzBsLineCheck(cat) {
+  if (cat === 'wrong_item') return { status: 400, msg: '„Друг артикул“ се подава като два реда: липса на поръчания и излишък на дошлия' };
+  if (RZ_BS_CATS.indexOf(cat) < 0) return { status: 400, msg: 'Избери вид на разликата: липса, излишък или повредено' };
+  return null;
+}
+/* Товарът от Трансфери (по избор). cargo / transfer — прочетени от сървъра
+   (null = няма такъв). Връща {transfer_id, transfer_cargo_id} или {error}. */
+function rzBsTransferCheck(store, counterpart, transferId, cargoId, cargo, transfer) {
+  if (cargoId) {
+    if (!cargo) return rzErr(400, 'Товарът не е намерен в Трансфери');
+    if (transferId && String(transferId) !== String(cargo.transfer_id)) return rzErr(400, 'Товарът не е от този превоз');
+    if (!transfer) return rzErr(400, 'Превозът не е намерен в Трансфери');
+    if (cargo.recipient_store !== store) return rzErr(400, 'Товарът не е за ' + store);
+    var sender = cargo.loaded_at_store || transfer.from_store;
+    if (sender !== counterpart) return rzErr(400, 'Изпращачът на товара е ' + (sender || '—') + ', не ' + counterpart);
+    return { transfer_id: String(cargo.transfer_id), transfer_cargo_id: String(cargoId) };
+  }
+  if (transferId) {
+    if (!transfer) return rzErr(400, 'Превозът не е намерен в Трансфери');
+    return { transfer_id: String(transferId), transfer_cargo_id: null };
+  }
+  return { transfer_id: null, transfer_cargo_id: null };
+}
+function rzBsStoreSide(u, store) { return !!u && !!store && RZ_BS_STORE_ROLES.indexOf(u.role) >= 0 && u.store_name === store; }
+function rzBsIsSender(u, rep) { return !!rep && rzDirection(rep) === RZ_BS && rzBsStoreSide(u, rep.counterpart); }
+function rzBsIsReceiver(u, rep) { return !!rep && rzDirection(rep) === RZ_BS && rzBsStoreSide(u, rep.store_name); }
+/* Отговор на изпращача — позволените стойности ([] = няма бутони). */
+function rzBsSenderValues(u, l, rep) {
+  if (!l || !rzBsIsSender(u, rep)) return [];
+  if (l.status === 'received' || l.sender_response || l.escalated_at) return [];
+  return (RZ_BS_SENDER_BY_CAT[String(l.difference_category || '')] || []).slice();
+}
+function rzBsSenderPatch(u, val, comment, ctx) {
+  var c = String(comment == null ? '' : comment).trim();
+  if (val === 'disagree' && !c) return rzErr(400, 'Впиши защо не си съгласен');
+  var data = { sender_response: val, sender_response_by: rzActor(u), sender_response_at: ctx.nowIso, sender_response_comment: c || null };
+  /* „Не съм съгласен“ ескалира веднага (т.5) — не чака срока. */
+  if (val === 'disagree') { data.escalated_at = ctx.nowIso; data.escalation_reason = 'disagree'; }
+  return { patch: data };
+}
+/* Потвърждение на получателя — позволените стойности. */
+function rzBsConfirmValues(u, l, rep) {
+  if (!l || !rzBsIsReceiver(u, rep)) return [];
+  if (l.status === 'received' || l.escalated_at || l.receiver_confirm) return [];
+  var s = String(l.sender_response || '');
+  if (!s || s === 'disagree') return [];
+  return RZ_BS_CONFIRM_VALUES.filter(function (k) { return RZ_BS_CONFIRM_FOR[k].indexOf(s) >= 0; });
+}
+function rzBsConfirmPatch(u, val, ctx) {
+  var by = rzActor(u);
+  return { patch: { status: 'received', receiver_confirm: val, receiver_confirm_by: by, receiver_confirm_at: ctx.nowIso,
+    completed_by: by, completed_at: ctx.nowIso } };
+}
+/* Кой приключва ескалиран ред: група controlling или регионален
+   (is_regional) на получателя или на изпращача (решения 2–4). */
+function rzBsIsCloser(u, rep) {
+  if (!u || !rep || rzDirection(rep) !== RZ_BS) return false;
+  if (rzListOf(u.notify_groups).indexOf(RZ_BS_CONTROLLING) >= 0) return true;
+  if (u.is_regional !== true) return false;
+  var mine = rzListOf(u.assigned_stores);
+  return mine.indexOf(rep.store_name) >= 0 || mine.indexOf(rep.counterpart) >= 0;
+}
+function rzBsClosePatch(u, comment, ctx) {
+  var c = String(comment == null ? '' : comment).trim();
+  if (!c) return rzErr(400, 'Впиши как е приключено');
+  var by = rzActor(u);
+  return { patch: { status: 'received', completed_by: by, completed_at: ctx.nowIso, resolution_comment: c, resolved_by: by, resolved_at: ctx.nowIso } };
+}
+
 export {
+  RZ_BS, RZ_BS_CATS, RZ_BS_SENDER_BY_CAT, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_FOR, RZ_BS_CONFIRM_VALUES, RZ_BS_KEY,
+  rzListOf, rzBsIsStore, rzBsSubmitCheck, rzBsLineCheck, rzBsTransferCheck, rzBsStoreSide, rzBsIsSender, rzBsIsReceiver,
+  rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
   RZ_LATE_PREFIX, RZ_WH_BY_CAT, RZ_WH_PLAIN, RZ_WH_VALUES, RZ_CLOSED_STATUSES,
   rzFmtDate, rzIsLateReceive, rzLineToCO, rzSwapsForLine, rzLineHasOpenSwap, rzLineRoute, rzLineRoutedHere, rzRespCat,
   rzTurnWho, rzIsInterstoreStoreSide, rzIsMyWarehouse, rzWhCellOpen, rzCanStoreResponse, rzNeedsZstr, rzStoreResponsePatch,

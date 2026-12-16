@@ -1,17 +1,19 @@
 // supabase/functions/razliki-api/repo.ts
 // Repo на razliki-api върху supabase-js със service ключа (етап Р1; Р2 — receiveLine,
-// deleteLine, deleteReport, 16.12.2026). Отделно от
+// deleteLine, deleteReport, 16.12.2026; МО1а — setting, storeNameList, getCargo,
+// getTransfer, updateLineIfNull, closeBsLine, 16.12.2026). Отделно от
 // index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
-export const USER_COLS = "id,email,display_name,role,store_name,assigned_stores,active";
+export const USER_COLS = "id,email,display_name,role,store_name,assigned_stores,active,is_regional,notify_groups";
 export const REPORTS = "differences_reports";
 export const LINES = "stock_differences";
 export const SUBMIT_RPC = "razliki_report_submit";
 export const RECEIVE_RPC = "razliki_line_receive";   // Р2: D6, D7
 export const DELETE_REPORT_RPC = "razliki_report_delete";   // Р2: D24 (обектът)
+export const BS_CLOSE_RPC = "razliki_bs_line_close";         // МО1а: bs_receiver_confirm, bs_close
 
 function guardId(id: unknown) {
   // Запис без конкретен id би бил „поправи всичко“ — не тръгва.
@@ -116,6 +118,44 @@ export function makeRepo(): Repo {
       const d = r.data as { report?: Row; lines?: Row[] };
       if (!d.report || !Array.isArray(d.lines)) throw new Error(DELETE_REPORT_RPC + ": неочакван отговор");
       return { report: d.report, lines: d.lines };
+    },
+    async setting(key) {
+      const r = await db.from("app_settings").select("value").eq("key", key).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      const d = r.data as { value?: unknown } | null;
+      return d && d.value !== null && d.value !== undefined ? String(d.value) : null;
+    },
+    async storeNameList() {
+      return rows(await db.from("stores").select("name").limit(1000)).map((x) => String(x.name || "")).filter(Boolean);
+    },
+    async getCargo(id) {
+      guardId(id);
+      const r = await db.from("transfer_cargo").select("id,transfer_id,recipient_store,loaded_at_store").eq("id", id).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return (r.data as Row | null) || null;
+    },
+    async getTransfer(id) {
+      guardId(id);
+      const r = await db.from("transfers").select("id,from_store").eq("id", id).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return (r.data as Row | null) || null;
+    },
+    async updateLineIfNull(id, patch, cols) {
+      guardId(id);
+      let q = db.from(LINES).update(patch).eq("id", id);
+      for (const c of cols) q = q.is(c, null);
+      const r = await q.select("*").maybeSingle();
+      if (r.error) return failOf(r.error);
+      return (r.data as Row | null) || null;
+    },
+    async closeBsLine(id, patch) {
+      guardId(id);
+      const r = await db.rpc(BS_CLOSE_RPC, { p_line_id: id, p_patch: patch });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const d = r.data as { line?: Row; report?: Row | null };
+      if (!d.line) throw new Error(BS_CLOSE_RPC + ": неочакван отговор");
+      return { line: d.line, report: d.report || null };
     },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });

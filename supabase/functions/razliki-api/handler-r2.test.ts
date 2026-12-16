@@ -109,6 +109,12 @@ class MemRepo implements Repo {
   async updateLine(lid: string, patch: Row) { this.calls.push("updateLine"); const r = this.lines.find((x) => x.id === lid); if (!r) return null; Object.assign(r, this.clone(patch)); return this.clone(r); }
   async updateReport(rid: string, patch: Row) { this.calls.push("updateReport"); const r = this.reports.find((x) => x.id === rid); if (!r) return null; Object.assign(r, this.clone(patch)); return this.clone(r); }
   async audit(e: AuditEntry) { this.audits.push(e); }
+  async setting(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
+  async storeNameList(): Promise<string[]> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
+  async getCargo(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
+  async getTransfer(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
+  async updateLineIfNull(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
+  async closeBsLine(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
   // rpc razliki_line_receive — снимка преди и връщане при провал на втория запис.
   async receiveLine(lid: string, patch: Row) {
     this.calls.push("receiveLine");

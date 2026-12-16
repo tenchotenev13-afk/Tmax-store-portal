@@ -20,6 +20,19 @@
 //   line_to_co            D11 — „➡️ Към Контролинг“
 //   line_delete_own       D23 — обектът трие свой ред от прясна бланка
 //   report_delete_own     D24 — обектът трие своя прясна бланка (≤ 72 ч; rpc)
+// МО1а (сесия razliki-mo1a, 16.12.2026) — Разлики между обекти (посока
+// 'between_stores', claude/razliki-mezhdu-obekti-dizajn.md т.8):
+//   report_submit         + between_stores: получателят (офисът — за обект от
+//                               обхвата), изпращач ≠ получател, двата в stores, не
+//                               склад / ЦО, получателят — в app_settings
+//                               between_stores_stores; товар / превоз по избор,
+//                               сверени с Трансфери
+//   bs_sender_respond     — отговорът на изпращача (manager / sklad на counterpart);
+//                               „Не съм съгласен“ — с коментар, ескалира веднага
+//   bs_receiver_confirm   — „Прието“ / „Изписано“ на получателя (ред + бланка, rpc)
+//   bs_close              — регионален на един от двата / група controlling,
+//                               само ескалиран ред (ред + бланка, rpc)
+// Без бутони в портала (МО1б) и без известия (МО1б / МО1г).
 // Офисът (D12–D17, D22, D24-admin) — Р3; замените (D25–D29) — Р4. Правата на
 // anon върху трите таблици НЕ се отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
 // Самите файлове в bucket bulletin-files — с публичния ключ (решение 9,
@@ -32,12 +45,16 @@
 // tests/razliki-rules-sync.test.js.
 // audit_log (решение 6): смяна на статус (line_save, D6–D8) — diff_line_status;
 // отговор на обекта / склада, „към ЦО“ (D4, D5, D9–D11) — diff_line_response;
-// триене — diff_line_delete (D23), diff_report_delete (D24).
+// триене — diff_line_delete (D23), diff_report_delete (D24). МО1а: отговорът на
+// изпращача — diff_line_response (field sender_response); „Прието“ / „Изписано“
+// и „Приключи“ — diff_line_status (to 'received').
 import { verifySession } from "../_shared/session.ts";
 import {
   rzCanMarkTaken, rzCanSentBack, rzCanStoreDeleteLine, rzCanStoreResponse, rzCanToCO, rzConfirmAs, rzConfirmPatch,
   rzLateReceiveAllowed, rzLateReceivePatch, rzReportFileUrls, rzSentBackPatch, rzStockFixedAllowed, rzStockFixedPatch,
   rzStoreDeleteLineOwner, rzStoreReportOwner, rzStoreResponsePatch, rzToCOPatch, rzWhResponsePatch, rzWhResponseValues,
+  RZ_BS, RZ_BS_KEY, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_VALUES, rzBsSubmitCheck, rzBsLineCheck, rzBsTransferCheck,
+  rzBsIsSender, rzBsIsReceiver, rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
   RZ_WH_VALUES, rzCanEditSD, rzIsInterstoreStoreSide, rzIsMyWarehouse,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
   rzLineCorrect, rzLineSave, rzReportFileRequired, rzReportRows, rzStoreReportDeletable, rzSubmitCheck,
@@ -47,6 +64,7 @@ import {
 export type User = {
   id: string; email: string; display_name: string | null; role: string; store_name: string | null;
   assigned_stores: string[] | string | null; active: boolean | null;
+  is_regional?: boolean | null; notify_groups?: string[] | string | null;   // МО1а — bs_close
 };
 export type Row = Record<string, unknown>;
 export type AuditEntry = { event: string; user_email: string; user_role: string; store_name: string | null; details: Record<string, unknown> };
@@ -77,6 +95,18 @@ export interface Repo {
   deleteLine(id: string): Promise<number | WriteFail>;
   // rpc razliki_report_delete — редовете + бланката в една транзакция; null = няма бланка.
   deleteReport(id: string): Promise<{ report: Row; lines: Row[] } | null | WriteFail>;
+  // ── МО1а ──
+  // app_settings[key].value (null = няма ключ).
+  setting(key: string): Promise<string | null>;
+  // Имената от stores.
+  storeNameList(): Promise<string[]>;
+  getCargo(id: string): Promise<Row | null>;      // transfer_cargo
+  getTransfer(id: string): Promise<Row | null>;   // transfers
+  // update … where id = $1 and <всяка от cols> is null; null = нищо не е обновено.
+  updateLineIfNull(id: string, patch: Row, cols: string[]): Promise<Row | null | WriteFail>;
+  // rpc razliki_bs_line_close — ред 'received' + бланката (reviewed), една
+  // транзакция; null = редът вече е 'received', го няма или не е between_stores.
+  closeBsLine(id: string, patch: Row): Promise<{ line: Row; report: Row | null } | null | WriteFail>;
 }
 
 export class HttpError extends Error {
@@ -86,7 +116,8 @@ export class HttpError extends Error {
 // ── Константи ─────────────────────────────────────────────────────────────
 export const ACTIONS = ["report_submit", "line_save", "line_correct", "line_attachments_set", "report_photos_set",
   "line_store_response", "line_sent_back", "line_late_receive", "line_confirm", "line_mark_taken", "line_wh_response",
-  "line_stock_fixed", "line_to_co", "line_delete_own", "report_delete_own"];
+  "line_stock_fixed", "line_to_co", "line_delete_own", "report_delete_own",
+  "bs_sender_respond", "bs_receiver_confirm", "bs_close"];
 export const BODY_KEYS: Record<string, string[]> = {
   report_submit: ["report", "lines"],
   line_save: ["id", "fields"],
@@ -103,9 +134,12 @@ export const BODY_KEYS: Record<string, string[]> = {
   line_to_co: ["id", "comment"],
   line_delete_own: ["id"],
   report_delete_own: ["id"],
+  bs_sender_respond: ["id", "value", "comment"],
+  bs_receiver_confirm: ["id", "value"],
+  bs_close: ["id", "comment"],
 };
 export const REPORT_FIELDS = ["direction", "store_name", "counterpart", "document_number", "outbound_doc", "doc_date",
-  "general_comment", "photos", "no_document", "no_inbound"];
+  "general_comment", "photos", "no_document", "no_inbound", "transfer_id", "transfer_cargo_id"];
 export const LINE_ITEM_FIELDS = ["material_code", "material_name", "quantity", "quantity_supplier_doc", "quantity_received",
   "difference_category", "reads_as_code", "unit", "comment", "order_number"];
 export const LINE_SAVE_FIELDS = ["store_name", "supplier", "material_code", "material_name", "quantity", "order_number",
@@ -127,6 +161,7 @@ export const LINE_STATE_MSG = "Редът вече е променен — сп�
 export const LAST_LINE_MSG = "Това е последният ред на бланката — за да махнете бланката, обадете се на офиса";
 export const LINE_DEL_MSG = "Този ред вече не може да се изтрие — списъкът е опреснен";
 export const REPORT_DEL_MSG = "Някой вече е действал по бланката — не може да се изтрие";
+export const BS_STATE_MSG = "Някой вече е отговорил по реда — списъкът е опреснен";
 
 // ── Часът на обекта (Europe/Sofia): днешната дата, обядът на ден, дд.мм ──
 const SOFIA = "Europe/Sofia";
@@ -303,6 +338,15 @@ async function receive(repo: Repo, u: User, line: Row, patch: Row, via: string):
   return { row: res.line, report_closed: !!res.report };
 }
 
+// МО1а — ред 'received' + бланката (reviewed) в една транзакция (rpc razliki_bs_line_close).
+async function bsClose(repo: Repo, u: User, line: Row, patch: Row, via: string, extra: Row): Promise<Row> {
+  const res = await repo.closeBsLine(String(line.id), patch);
+  if (isFail(res)) failOf(res);
+  if (!res) throw new HttpError(409, "conflict", LINE_STATE_MSG);
+  await auditStatus(repo, u, line, via, "received", { ...extra, report_closed: !!res.report });
+  return { row: res.line, report_closed: !!res.report };
+}
+
 // ── Действия ──────────────────────────────────────────────────────────────
 export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Promise<Row> {
   const action = String(b.action || "");
@@ -316,9 +360,25 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const r = pick(b.report, REPORT_FIELDS);
       const store = (text(r.store_name, "store_name") || "").trim();
       const direction = String(r.direction || "");
-      const deny = rzSubmitCheck(u, store, direction);
-      if (deny) ruleErr(deny);
       const counterpart = (text(r.counterpart, "counterpart") || "").trim();
+      const isBs = direction === RZ_BS;
+      const transferIn = r.transfer_id === undefined || r.transfer_id === null || r.transfer_id === "" ? null : needUuid(r.transfer_id);
+      const cargoIn = r.transfer_cargo_id === undefined || r.transfer_cargo_id === null || r.transfer_cargo_id === "" ? null : needUuid(r.transfer_cargo_id);
+      let bsLink: Row | null = null;
+      if (isBs) {
+        const deny = rzBsSubmitCheck(u, store, counterpart, await repo.setting(RZ_BS_KEY), await repo.storeNameList());
+        if (deny) ruleErr(deny);
+        const cargo = cargoIn ? await repo.getCargo(cargoIn) : null;
+        const tid = cargo ? String(cargo.transfer_id || "") : transferIn;
+        const transfer = tid ? await repo.getTransfer(tid) : null;
+        const link = rzBsTransferCheck(store, counterpart, transferIn, cargoIn, cargo, transfer) as Row & { error?: { status: number; msg: string } };
+        if (link.error) ruleErr(link.error);
+        bsLink = link;
+      } else {
+        const deny = rzSubmitCheck(u, store, direction);
+        if (deny) ruleErr(deny);
+        if (transferIn || cargoIn) throw bad("Превоз / товар се посочва само при „Между обекти“.");
+      }
       if (!counterpart) throw bad(direction === "interstore" ? "Избери склад изпращач" : "Избери доставчик");
       const outbound = text(r.outbound_doc, "outbound_doc");
       if (direction === "interstore" && !/^\d+$/.test(String(outbound || ""))) throw bad("ИД №: само цифри (изходящата доставка на склада, 80…)");
@@ -340,6 +400,10 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
         const it = pick(x, LINE_ITEM_FIELDS);
         const name = (text(it.material_name, "material_name") || "").trim();
         if (!name) throw bad("Ред без наименование на артикула.");
+        if (isBs) {
+          const catDeny = rzBsLineCheck(it.difference_category);
+          if (catDeny) ruleErr(catDeny);
+        }
         return {
           material_code: text(it.material_code, "material_code"), material_name: name,
           quantity: qty(it.quantity, "quantity") ?? null, quantity_supplier_doc: qty(it.quantity_supplier_doc, "quantity_supplier_doc") ?? null,
@@ -350,6 +414,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
         };
       });
       const rows = rzReportRows(u, rep, items) as { report: Row; lines: Row[] };
+      if (bsLink) { rows.report.transfer_id = bsLink.transfer_id; rows.report.transfer_cargo_id = bsLink.transfer_cargo_id; }
       const res = await repo.submitReport(rows.report, rows.lines);
       if (isFail(res)) failOf(res);
       return { report: res.report, lines: res.lines };
@@ -616,6 +681,54 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
           document_number: res.report.document_number ?? null, submitted_by: res.report.submitted_by ?? null,
           created_at: res.report.created_at ?? null, lines: res.lines.length, files: files.length, via: action } });
       return { lines: res.lines.length, files };
+    }
+
+    // ── МО1а: отговорът на изпращача ──
+    case "bs_sender_respond": {
+      const id = needUuid(b.id);
+      const val = String(b.value ?? "");
+      if (RZ_BS_SENDER_VALUES.indexOf(val) < 0) throw bad("Невалиден отговор.");
+      const comment = text(b.comment, "comment");
+      const { line, rep } = await lineCtx(repo, id);
+      const allowed = rzBsSenderValues(u, line, rep) as string[];
+      if (!allowed.length) refuse(rzBsIsSender(u, rep), BS_STATE_MSG);
+      if (allowed.indexOf(val) < 0) throw bad("Този отговор не е за този вид разлика.");
+      const out = rzBsSenderPatch(u, val, comment, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      // Условен запис: двама от обекта едновременно — вторият получава 409.
+      const row = await repo.updateLineIfNull(id, out.patch as Row, ["sender_response", "escalated_at", "receiver_confirm"]);
+      if (isFail(row)) failOf(row);
+      if (!row) throw new HttpError(409, "conflict", BS_STATE_MSG);
+      await auditResponse(repo, u, line, action, "sender_response", val);
+      return { row };
+    }
+
+    // ── МО1а: „Прието“ / „Изписано“ на получателя ──
+    case "bs_receiver_confirm": {
+      const id = needUuid(b.id);
+      const val = String(b.value ?? "");
+      if (RZ_BS_CONFIRM_VALUES.indexOf(val) < 0) throw bad("Невалидно потвърждение.");
+      const { line, rep } = await lineCtx(repo, id);
+      const allowed = rzBsConfirmValues(u, line, rep) as string[];
+      if (allowed.indexOf(val) < 0) {
+        if (allowed.length) throw bad("Потвърждението не отговаря на отговора на изпращача.");
+        refuse(rzBsIsReceiver(u, rep), BS_STATE_MSG);
+      }
+      const out = rzBsConfirmPatch(u, val, { nowIso }) as { patch: Row };
+      return await bsClose(repo, u, line, out.patch, action + ":" + val, { receiver_confirm: val });
+    }
+
+    // ── МО1а: „Приключи“ на ескалиран ред ──
+    case "bs_close": {
+      const id = needUuid(b.id);
+      const comment = text(b.comment, "comment");
+      const { line, rep } = await lineCtx(repo, id);
+      // Само ескалиран ред и само регионален / Контролинг — иначе 403 (няма бутон).
+      if (!rzBsIsCloser(u, rep) || !line.escalated_at) throw forbidden(NO_RIGHTS);
+      if (line.status === "received") throw new HttpError(409, "conflict", LINE_STATE_MSG);
+      const out = rzBsClosePatch(u, comment, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      return await bsClose(repo, u, line, out.patch as Row, action, { escalation_reason: line.escalation_reason ?? null });
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

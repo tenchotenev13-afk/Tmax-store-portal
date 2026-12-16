@@ -678,6 +678,7 @@ const TESTS = [
   'razliki-r1.test.js',
   'razliki-r2.test.js',
   'razliki-r2-schema.test.js',
+  'razliki-mo1a-schema.test.js',
   'audit-o6-truncate-schema.test.js',
   'razliki-zatvori-5-data.test.js'
 ];
