@@ -20,7 +20,7 @@
 - 16.12 · grafik_staff.under_norm_set_by — text, NULL, без default
 - 16.12 · grafik_staff.under_norm_set_at — timestamptz, NULL, без default
 
-(razliki-mo1a-schema.sql — Разлики между обекти, МО1а; миграцията ОЩЕ НЕ Е приложена — не се праща, докато колоните не са в базата; сесия razliki-mo1a)
+(razliki-mo1a-schema.sql — Разлики между обекти, МО1а; миграция razliki_mo1a, версия 20261216140236, приложена 16.12.2026 — колоните са в базата; сесия razliki-mo1a)
 - 16.12 · differences_reports.direction — нова стойност 'between_stores'
 - 16.12 · differences_reports.transfer_id — uuid, NULL, без default
 - 16.12 · differences_reports.transfer_cargo_id — uuid, NULL, без default
