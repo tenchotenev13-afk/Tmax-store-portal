@@ -94,6 +94,10 @@ class MemRepo implements Repo {
   async updateLine(id: string, patch: Row) { const r = this.lines.find((x) => x.id === id); if (!r) return null; Object.assign(r, this.clone(patch)); return this.clone(r); }
   async updateReport(id: string, patch: Row) { const r = this.reports.find((x) => x.id === id); if (!r) return null; Object.assign(r, this.clone(patch)); return this.clone(r); }
   async audit(e: AuditEntry) { this.audits.push(e); }
+  // Р2 — покрити в handler-r2.test.ts.
+  async receiveLine(): Promise<null> { throw new Error("Р2: виж handler-r2.test.ts"); }
+  async deleteLine(): Promise<number> { throw new Error("Р2: виж handler-r2.test.ts"); }
+  async deleteReport(): Promise<null> { throw new Error("Р2: виж handler-r2.test.ts"); }
 }
 
 async function call(repo: MemRepo, user: User | null, body: Row, sessionOverride?: unknown) {

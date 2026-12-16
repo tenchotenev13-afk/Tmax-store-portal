@@ -200,7 +200,7 @@ async function openAndFill(h, date, doc, note) {
     const p = sdPatches(h);
     if (ok('един PATCH към stock_differences', p.length === 1, JSON.stringify(h.calls.patch.map(x => x.url)))) {
       const b = p[0].body;
-      ok('URL сочи реда', /id=eq\.l-1$/.test(p[0].url), p[0].url);
+      ok('URL сочи реда (via razliki-api, Р2)', /id=eq\.l-1&via=razliki-api$/.test(p[0].url), p[0].url);
       ok('status=received', b.status === 'received');
       ok('store_response=accepted', b.store_response === 'accepted');
       ok('store_response_by = completed_by = sdActor()', b.store_response_by === 'Управител Петрич' && b.completed_by === 'Управител Петрич');
@@ -261,9 +261,10 @@ async function openAndFill(h, date, doc, note) {
       ok('заглавие "📦 Разлика закрита от Петрич"', b.title === '📦 Разлика закрита от Петрич', b.title);
       ok('текст "ЩУЦЕР МЕТАЛЕН — получено на <дата>"', b.message === 'ЩУЦЕР МЕТАЛЕН — получено на ' + h.w.fmtDate(d), b.message);
     }
-    const iPatch = seq.findIndex(s => /^PATCH .*stock_differences/.test(s));
+    /* От Р2 (razliki-r2, 16.12.2026) записът е заявка към razliki-api. */
+    const iPatch = seq.findIndex(s => /^(PATCH .*stock_differences|POST .*functions\/v1\/razliki-api)/.test(s));
     const iPush = seq.findIndex(s => /^POST .*portal-push/.test(s));
-    ok('PATCH е ПРЕДИ push-а', iPatch >= 0 && iPush > iPatch, JSON.stringify(seq.filter(s => !/^GET/.test(s))));
+    ok('записът е ПРЕДИ push-а', iPatch >= 0 && iPush > iPatch, JSON.stringify(seq.filter(s => !/^GET/.test(s))));
   }
   {
     const h = env(STORE, [line({}), OTHER], { fail: { PATCH: /stock_differences/ } });

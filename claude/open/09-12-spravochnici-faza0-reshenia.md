@@ -57,3 +57,10 @@
   `claude/log/2026-12-14-razliki-r1.md`, на живо —
   `claude/open/14-12-razliki-r1-live.md`. anon правата върху трите таблици
   остават (3д — след Р4). **Следва Р2.**
+- **Р2 — направено (16.12, сесия razliki-r2):** действията на обекта и
+  склада (D4–D11, D23, D24 на обекта) само през `razliki-api`; D6 / D7 / D24 —
+  ред + бланка в една транзакция (rpc `razliki_line_receive` /
+  `razliki_report_delete`, `razliki-r2-schema.sql`). Лог
+  `claude/log/2026-12-16-razliki-r2.md`, на живо —
+  `claude/open/16-12-razliki-r2-live.md`. anon правата върху трите таблици
+  остават (3д — след Р4). **Следват МО1 (между обекти) / Р3 (офисът).**

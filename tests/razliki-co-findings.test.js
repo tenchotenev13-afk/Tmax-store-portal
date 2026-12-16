@@ -261,7 +261,9 @@ const toasts = h => h.calls.toast.join(' | ');
     realClick(h.w, b); await settle();
     realClick(h.w, h.doc.getElementById('sdsd-go')); await settle();
     ok('0 DELETE', h.calls.del.length === 0, h.calls.del.join(' | '));
-    ok('червен toast „Някой вече е действал …“', h.calls.toast.some(t => t.indexOf('не може да се изтрие') >= 0), toasts(h));
+    /* От Р2 (razliki-r2, 16.12.2026) проверката е в razliki-api: бланка с чужд
+       подател не е на този потребител → 403 „Нямаш права“ (не 409 „действал“). */
+    ok('червен toast „НЕ е изтрита: Нямаш права …“', h.calls.toast.some(t => t.indexOf('Бланката НЕ е изтрита') >= 0 && t.indexOf('Нямаш права') >= 0), toasts(h));
     h.close();
   }
   section('3г. Складът и офисът — без бутона на обекта (без промяна)');

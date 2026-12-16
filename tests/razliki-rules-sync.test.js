@@ -18,6 +18,10 @@
      3. константи: снимките по категория (DIFF_CATEGORIES[k][3]),
         LOGISTICS_WAREHOUSES, SD_NULLABLE, 72 ч, SD_FILE_KEEP_MSG,
         SD_SAVE_KEYS = LINE_SAVE_FIELDS на handler.ts.
+     4–6. Р2 (razliki-r2, 16.12.2026): D4–D11, D23, D24 — sdCan* И самите
+        бутони от рендера на клетката „Отговор на склада“ / „Решени редове“
+        (каквото потребителят реално може да натисне), коментарите на склада,
+        константите. Изрично затягане: D9 само по междускладова бланка.
    Пада ли — синхронизирай rules.js ПРЕДИ деплоя на razliki-api.
 
    Пускане:  node tests/razliki-rules-sync.test.js .
@@ -169,6 +173,184 @@ ok('SD_SAVE_KEYS = LINE_SAVE_FIELDS', JSON.stringify(w.SD_SAVE_KEYS.slice().sort
 ok('handler.ts импортира от ./rules.js', /from "\.\/rules\.js";/.test(HANDLER));
 ok('correctBtn в stock-differences.js е изразът, който rzCanCorrectLine копира',
   SD.indexOf("var correctBtn = (canEditSD(l)&&!l.type&&currentUser.store_name===rep.store_name&&sdStoreMayCorrect(rep))") >= 0);
+
+/* ══ Етап Р2 (сесия razliki-r2, 16.12.2026): D4–D11, D23 ══
+   Освен sdCan* тук се сверява и САМИЯТ БУТОН: клетката „Отговор на склада“ се
+   рисува с браузърните функции (както в рендера на бланката —
+   sdRoutedCellHtml / diffWarehouseResolveButtons + sdInterstoreConfirmButton +
+   sdLateReceiveButton + sdToCOBtnHtml, само при sdWhColumnInCard) и от HTML-а
+   се вадят действията, които потребителят реално може да натисне. Сървърът
+   трябва да позволи ТОЧНО тях. */
+section('4. Р2 — междускладовите действия: браузър (sdCan* и бутоните) срещу rules.js');
+const WH2 = 'Логистичен склад Търговище';
+const R2REPS = [
+  { id: 'i1', direction: 'interstore', store_name: 'Враца', counterpart: WH, doc_date: '2026-12-10', submitted_by: 'Управител Враца' },
+  { id: 'i2', direction: 'interstore', store_name: 'Габрово', counterpart: WH2, doc_date: null, submitted_by: 'Инфо Габрово' },
+  { id: 'i3', direction: 'supplier', store_name: 'Враца', counterpart: WH, submitted_by: 'Управител Враца' }
+];
+const R2LINES = [];
+let r2n = 0;
+['undelivered', 'excess', 'damaged', 'wrong_barcode', ''].forEach(cat => {
+  [null, 'sent', 'sent_sap', 'will_send', 'return', 'send_back'].forEach(wr => {
+    [null, 'accepted', 'sap_done', 'no_stock', 'sent_back', 'sap_accepted'].forEach(sr => R2REPS.forEach(rr => {
+      /* Всяка комбинация на ВСЯКА бланка — с цикъл през бланките (r2n % 3)
+         return + sap_done падаше винаги на доставчиковата и мутантът М2
+         („Прието обратно“ без „моят склад“) оцеляваше. */
+      const rid = rr.id; r2n++;
+      R2LINES.push({ id: 'x' + r2n, report_id: rid, store_name: R2REPS.find(r => r.id === rid).store_name, difference_category: cat || null,
+        warehouse_response: wr, store_response: sr, status: 'new', type: null, store_response_at: sr ? '2026-12-14T08:00:00Z' : null,
+        store_response_comment: sr === 'no_stock' ? 'нула' : null, warehouse_comment: r2n % 4 ? null : 'стар' });
+    }));
+  });
+});
+/* Особените състояния — по един на всяка бланка. */
+['i1', 'i2', 'i3'].forEach(rid => {
+  const st = R2REPS.find(r => r.id === rid).store_name;
+  const base = { report_id: rid, store_name: st, type: null, status: 'new' };
+  R2LINES.push(Object.assign({ id: 'rc-' + rid, difference_category: 'undelivered', warehouse_response: 'sent', status: 'received' }, base, { status: 'received' }));
+  R2LINES.push(Object.assign({ id: 'co-' + rid, difference_category: 'undelivered', warehouse_response: 'return', to_co_at: '2026-12-15T08:00:00Z' }, base));
+  R2LINES.push(Object.assign({ id: 'co2-' + rid, difference_category: 'excess', warehouse_response: 'return', store_response: 'no_stock', to_co_at: '2026-12-15T08:00:00Z' }, base));
+  R2LINES.push(Object.assign({ id: 'lt-' + rid, difference_category: 'undelivered', store_response: 'accepted', store_response_comment: 'Получено междувременно на 12.12.2026' }, base, { status: 'received' }));
+  R2LINES.push(Object.assign({ id: 'sw-' + rid, difference_category: 'undelivered', warehouse_response: 'return' }, base));
+  R2LINES.push(Object.assign({ id: 'swc-' + rid, difference_category: 'excess', warehouse_response: 'return', store_response: 'no_stock' }, base));
+});
+const R2SWAPS = [
+  { id: 'o1', from_line_id: 'sw-i1', to_line_id: 'zz', status: 'linked' }, { id: 'o2', from_line_id: 'sw-i2', to_line_id: 'zz', status: 'sent' },
+  { id: 'o3', from_line_id: 'zz', to_line_id: 'sw-i3', status: 'linked' },
+  { id: 'c1', from_line_id: 'swc-i1', to_line_id: 'zz', status: 'closed', qty: 1 }, { id: 'c2', from_line_id: 'swc-i2', to_line_id: 'zz', status: 'closed', qty: 1 }
+];
+w.diffReports = R2REPS; w.sdData = R2LINES; w.sdSwaps = R2SWAPS;
+const r2rep = l => R2REPS.find(r => r.id === l.report_id) || null;
+const r2swaps = l => R2SWAPS.filter(s => s.from_line_id === l.id || s.to_line_id === l.id);
+const linesOfR2 = r => R2LINES.filter(l => l.report_id === r.id);
+const cellHtml = (l, rep) => {
+  if (!w.sdWhColumnInCard(rep, linesOfR2(rep))) return '';
+  return w.sdLineRoutedHere(l, rep) ? w.sdRoutedCellHtml(l, rep)
+    : w.diffWarehouseResolveButtons(l, rep) + w.sdInterstoreConfirmButton(l, rep) + w.sdLateReceiveButton(l, rep) + w.sdToCOBtnHtml(l, rep);
+};
+const attrs = (html, fn, attr) => {
+  const out = [];
+  const re = new RegExp('<button[^>]*onclick="' + fn + '\\(this\\.dataset\\.lid,this\\.dataset\\.' + attr + '\\)"[^>]*>', 'g');
+  (html.match(re) || []).forEach(tag => { const m = new RegExp('data-' + attr + '="([^"]*)"').exec(tag); if (m && out.indexOf(m[1]) < 0) out.push(m[1]); });
+  return out.sort();
+};
+const fmtDM = v => w.sdFmtDayMonth(v);
+let r2checks = 0;
+const r2before = diffs.length;
+const r2same = (label, a, b) => { r2checks++; same(label, a, b); };
+const seen = { d4: 0, d5: 0, d6: 0, d7: 0, d9: 0, d10: 0, d11: 0 };
+USERS.forEach(u => {
+  asUser(u);
+  const tag = u.role + '@' + u.store_name.trim();
+  R2LINES.forEach(l => {
+    const rep = r2rep(l), sw = r2swaps(l), t = tag + ' ' + l.id;
+    r2same(t + ' sdIsLateReceive', B(w.sdIsLateReceive(l)), R.rzIsLateReceive(l));
+    r2same(t + ' sdLineToCO', B(w.sdLineToCO(l)), R.rzLineToCO(l));
+    r2same(t + ' sdRespCat', w.sdRespCat(l, rep), R.rzRespCat(l, rep));
+    r2same(t + ' sdLineRoutedHere', B(w.sdLineRoutedHere(l, rep)), R.rzLineRoutedHere(l, rep));
+    r2same(t + ' sdLineHasOpenSwap', B(w.sdLineHasOpenSwap(l)), R.rzLineHasOpenSwap(l, sw));
+    const turn = w.sdInterstoreTurn(l, rep);
+    r2same(t + ' sdInterstoreTurn.who', turn ? turn.who : null, R.rzTurnWho(l, rep, sw));
+    r2same(t + ' sdIsInterstoreStoreSide', B(w.sdIsInterstoreStoreSide(l, rep)), R.rzIsInterstoreStoreSide(u, l, rep));
+    r2same(t + ' sdCanSentBack', B(w.sdCanSentBack(l, rep)), R.rzCanSentBack(u, l, rep, sw));
+    r2same(t + ' sdLateReceiveAllowed', B(w.sdLateReceiveAllowed(l, rep)), R.rzLateReceiveAllowed(u, l, rep, sw));
+    r2same(t + ' sdCanStockFixed', B(w.sdCanStockFixed(l, rep)), R.rzCanStockFixed(u, l, rep, sw));
+    r2same(t + ' sdCanSendBackFromNoStock', B(w.sdCanSendBackFromNoStock(l, rep)), R.rzCanSendBackFromNoStock(u, l, rep, sw));
+    r2same(t + ' sdCanToCO', B(w.sdCanToCO(l, rep)), R.rzCanToCO(u, l, rep, sw));
+    /* Бутоните — от HTML-а на клетката. */
+    const html = cellHtml(l, rep);
+    const d4 = /onclick="(sdSetStoreResponse\(this\.dataset\.lid,'sap_done'\)|openStoreZstrModal\(this\.dataset\.lid\))"/.test(html) && /onclick="openStoreNoStockModal\(/.test(html);
+    r2same(t + ' D4 бутони', d4, R.rzCanStoreResponse(u, l, rep, sw));
+    r2same(t + ' D5 бутон', /onclick="openStoreSentBackModal\(/.test(html), R.rzCanSentBack(u, l, rep, sw));
+    r2same(t + ' D6 бутон', /onclick="openStoreLateReceiveModal\(/.test(html), R.rzLateReceiveAllowed(u, l, rep, sw));
+    r2same(t + ' D7 бутони (as)', attrs(html, 'sdConfirmInterstore', 'as'), R.rzConfirmAs(u, l, rep, sw).slice().sort());
+    /* Изрично затягане (D9): отговорът на склада е само по междускладова бланка.
+       Браузърът рисува бутоните и на доставчикова бланка с насрещна страна =
+       склад, ако колоната се вижда — в базата такава няма (16.12.2026: 883
+       бланки със склад за насрещна страна, всичките interstore). */
+    const d9browser = rep.direction === 'interstore' ? attrs(html, 'openWarehouseResponseModal', 'val') : [];
+    r2same(t + ' D9 бутони (val)', d9browser, R.rzWhResponseValues(u, l, rep, sw).slice().sort());
+    if (rep.direction !== 'interstore' && attrs(html, 'openWarehouseResponseModal', 'val').length) seen.d9tight = (seen.d9tight || 0) + 1;
+    r2same(t + ' D10 бутон', /onclick="openSDStockFixedModal\(/.test(html), R.rzStockFixedAllowed(u, l, rep, sw));
+    r2same(t + ' D11 бутон', /onclick="openSDToCOModal\(/.test(html), R.rzCanToCO(u, l, rep, sw));
+    if (d4) seen.d4++; if (R.rzCanSentBack(u, l, rep, sw)) seen.d5++; if (R.rzLateReceiveAllowed(u, l, rep, sw)) seen.d6++;
+    if (R.rzConfirmAs(u, l, rep, sw).length) seen.d7++; if (R.rzWhResponseValues(u, l, rep, sw).length) seen.d9++;
+    if (R.rzStockFixedAllowed(u, l, rep, sw)) seen.d10++; if (R.rzCanToCO(u, l, rep, sw)) seen.d11++;
+    /* Записите, които сървърът смята вместо браузъра. */
+    if (l.store_response && R.rzSrCompatible) r2same(t + ' sdStoreResponseCompatible', B(w.sdStoreResponseCompatible(l.warehouse_response, l.store_response)), R.rzSrCompatible(l.warehouse_response, l.store_response));
+  });
+  r2same(tag + ' sdSendBackComment', w.sdSendBackComment(R2LINES[3], 'Аз', '2026-12-16T10:00:00Z', 'к'), R.rzSendBackComment(R2LINES[3], 'Аз', '2026-12-16T10:00:00Z', 'к', fmtDM));
+});
+ok('Р2: еднакъв резултат на ' + r2checks + ' проверки (sdCan* + бутоните)', diffs.length === r2before, diffs.slice(r2before, r2before + 12).join('\n'));
+ok('Р2: матрицата е реална (≥ 20 000 проверки)', r2checks >= 20000, String(r2checks));
+ok('Р2: всяко действие има „да“ в матрицата (D4 D5 D6 D7 D9 D10 D11)', Object.keys(seen).every(k => seen[k] > 0), JSON.stringify(seen));
+R2LINES.slice(0, 40).forEach(l => {
+  same('sdStockFixedComment ' + l.id, w.sdStockFixedComment(l, 'Склад', '2026-12-16T10:00:00Z', 'к'), R.rzStockFixedComment(l, 'Склад', '2026-12-16T10:00:00Z', 'к', fmtDM));
+  same('sdSendBackComment ' + l.id, w.sdSendBackComment(l, 'Склад', '2026-12-16T10:00:00Z', ''), R.rzSendBackComment(l, 'Склад', '2026-12-16T10:00:00Z', '', fmtDM));
+});
+R2REPS.concat([{ doc_date: '2026-12-10T00:00:00+00:00' }, { doc_date: 'x' }, null]).forEach((r, i) =>
+  same('sdLateReceiveMinDate ' + i, w.sdLateReceiveMinDate(r), R.rzLateReceiveMinDate(r)));
+['2026-12-15', '', null, '—', 'x'].forEach(d => same('fmtDate ' + d, w.fmtDate(d), R.rzFmtDate(d)));
+ok('Р2: коментарите на склада, минималната дата, fmtDate', diffs.length === r2before, diffs.slice(r2before, r2before + 6).join('\n'));
+
+section('5. Р2 — D8 „Взета“ и D23 🗑 на ред');
+/* D8: бутонът sdCanMarkTaken(r) на ред от „Решени редове“ (с тип), от
+   заредените — обхватът assignedStores() (затягане на сървъра — същото, което
+   браузърът зарежда). */
+const R8REPS = [
+  { id: 's1', direction: 'supplier', store_name: 'Враца', counterpart: 'ДОСТ', submitted_by: 'Управител Враца', created_at: new Date(Date.now() - 3600e3).toISOString() },
+  { id: 's2', direction: 'wrong_receipt', store_name: 'Враца', counterpart: 'ДОСТ', submitted_by: 'Счетоводител' },
+  { id: 's3', direction: 'supplier', store_name: 'Габрово', counterpart: 'ДОСТ', submitted_by: 'Инфо Габрово', email_sent_at: '2026-12-01T00:00:00Z' },
+  { id: 's4', direction: 'interstore', store_name: 'Троян', counterpart: WH, submitted_by: 'Потребител' }
+];
+const R8LINES = [];
+let r8n = 0;
+R8REPS.forEach(r => [null, 'writein', 'return', 'missing', 'not_invoiced', 'storno'].forEach(type =>
+  ['new', 'pending', 'taken', 'capitalized', 'completed', 'received'].forEach(status => {
+    r8n++;
+    R8LINES.push({ id: 'y' + r8n, report_id: r.id, store_name: r.store_name, type, status,
+      created_by: r8n % 3 ? r.submitted_by : 'Друг', warehouse_response: r8n % 7 ? null : 'sent', resolution_comment: r8n % 5 ? null : 'к' });
+  })));
+/* Бланка с ЕДИН ред (нов, от обекта) — „последният ред“ не се трие (D23). */
+R8REPS.push({ id: 's5', direction: 'supplier', store_name: 'Враца', counterpart: 'ДОСТ', submitted_by: 'Управител Враца' });
+R8LINES.push({ id: 'y-one', report_id: 's5', store_name: 'Враца', type: null, status: 'new', created_by: 'Управител Враца' });
+w.diffReports = R8REPS; w.sdData = R8LINES; w.sdSwaps = [{ id: 'q', from_line_id: 'y3', to_line_id: 'zz', status: 'closed' }];
+const LINKED = {}; R8LINES.filter((l, i) => l.type === 'return' && i % 2).forEach(l => { LINKED[l.id] = true; });
+w.sdReturnLinked = LINKED;
+const r8before = diffs.length;
+let r8checks = 0, r8yes = 0, r23yes = 0;
+USERS.forEach(u => {
+  const names = asUser(u);
+  const tag = u.role + '@' + u.store_name.trim();
+  const mine = w.assignedStores();
+  R8LINES.forEach(l => {
+    const rep = R8REPS.find(r => r.id === l.report_id);
+    const inScope = !mine || mine.indexOf(l.store_name) >= 0;
+    const btn = B(w.sdCanMarkTaken(l) && !!l.type && inScope);
+    const srv = R.rzCanMarkTaken(u, l, rep, !!LINKED[l.id]);
+    r8checks++; same(tag + ' D8 ' + l.id, btn, srv); if (srv) r8yes++;
+    const sw = w.sdSwaps.filter(s => s.from_line_id === l.id || s.to_line_id === l.id);
+    const sib = R8LINES.filter(x => x.report_id === l.report_id).length;
+    const d23 = R.rzCanStoreDeleteLine(u, l, rep, names, sw, sib);
+    r8checks++; same(tag + ' D23 ' + l.id, B(w.sdCanStoreDeleteLine(l, rep)), d23); if (d23) r23yes++;
+  });
+});
+ok('Р2: D8 / D23 — еднакъв резултат на ' + r8checks + ' проверки', diffs.length === r8before, diffs.slice(r8before, r8before + 12).join('\n'));
+ok('Р2: D8 и D23 имат „да“ в матрицата', r8yes > 0 && r23yes > 0, r8yes + ' / ' + r23yes);
+/* Последният ред: обектът, който иначе би могъл да го трие, не може. */
+asUser(USERS[8]);
+ok('Р2: D23 последният ред — нито бутон, нито сървър', !w.sdCanStoreDeleteLine(R8LINES[R8LINES.length - 1], R8REPS[4]) &&
+  R.rzCanStoreDeleteLine(USERS[8], R8LINES[R8LINES.length - 1], R8REPS[4], namesFor(USERS[8]), [], 1) === false &&
+  R.rzCanStoreDeleteLine(USERS[8], R8LINES[R8LINES.length - 1], R8REPS[4], namesFor(USERS[8]), [], 2) === true);
+ok('Р2: рендерът на „Взета“ ползва sdCanMarkTaken', SD.indexOf('} else if (sdCanMarkTaken(r)) {') >= 0);
+
+section('6. Р2 — константи и D24 (файловете)');
+ok('RZ_LATE_PREFIX = SD_LATE_PREFIX', R.RZ_LATE_PREFIX === w.SD_LATE_PREFIX);
+ok('RZ_WH_BY_CAT = ключовете на SD_WH_BY_CAT', JSON.stringify(Object.keys(w.SD_WH_BY_CAT).reduce((o, k) => { o[k] = Object.keys(w.SD_WH_BY_CAT[k]); return o; }, {})) === JSON.stringify(R.RZ_WH_BY_CAT));
+ok('RZ_CLOSED_STATUSES = SD_CLOSED_STATUSES', JSON.stringify(w.SD_CLOSED_STATUSES) === JSON.stringify(R.RZ_CLOSED_STATUSES));
+const FR = { photos: [{ url: 'a' }, { url: 'b' }, null] };
+const FL = [{ attachments: [{ url: 'b' }, { url: 'c' }] }, { attachments: JSON.stringify([{ url: 'd' }]) }, { attachments: null }];
+ok('rzReportFileUrls = sdReportFileUrls (вкл. attachments като JSON низ)', JSON.stringify(w.sdReportFileUrls(FR, FL)) === JSON.stringify(R.rzReportFileUrls(FR, FL)), JSON.stringify(R.rzReportFileUrls(FR, FL)));
 
 h.close();
 report();

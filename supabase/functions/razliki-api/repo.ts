@@ -1,5 +1,6 @@
 // supabase/functions/razliki-api/repo.ts
-// Repo на razliki-api върху supabase-js със service ключа (етап Р1). Отделно от
+// Repo на razliki-api върху supabase-js със service ключа (етап Р1; Р2 — receiveLine,
+// deleteLine, deleteReport, 16.12.2026). Отделно от
 // index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
@@ -9,6 +10,8 @@ export const USER_COLS = "id,email,display_name,role,store_name,assigned_stores,
 export const REPORTS = "differences_reports";
 export const LINES = "stock_differences";
 export const SUBMIT_RPC = "razliki_report_submit";
+export const RECEIVE_RPC = "razliki_line_receive";   // Р2: D6, D7
+export const DELETE_REPORT_RPC = "razliki_report_delete";   // Р2: D24 (обектът)
 
 function guardId(id: unknown) {
   // Запис без конкретен id би бил „поправи всичко“ — не тръгва.
@@ -89,6 +92,30 @@ export function makeRepo(): Repo {
       const r = await db.from(REPORTS).update(patch).eq("id", id).select("*").maybeSingle();
       if (r.error) return failOf(r.error);
       return (r.data as Row | null) || null;
+    },
+    async receiveLine(id, patch) {
+      guardId(id);
+      const r = await db.rpc(RECEIVE_RPC, { p_line_id: id, p_patch: patch });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const d = r.data as { line?: Row; report?: Row | null };
+      if (!d.line) throw new Error(RECEIVE_RPC + ": неочакван отговор");
+      return { line: d.line, report: d.report || null };
+    },
+    async deleteLine(id) {
+      guardId(id);
+      const r = await db.from(LINES).delete().eq("id", id).select("id");
+      if (r.error) return failOf(r.error);
+      return ((r.data as Row[]) || []).length;
+    },
+    async deleteReport(id) {
+      guardId(id);
+      const r = await db.rpc(DELETE_REPORT_RPC, { p_report_id: id });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const d = r.data as { report?: Row; lines?: Row[] };
+      if (!d.report || !Array.isArray(d.lines)) throw new Error(DELETE_REPORT_RPC + ": неочакван отговор");
+      return { report: d.report, lines: d.lines };
     },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });

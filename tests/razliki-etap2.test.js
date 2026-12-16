@@ -194,7 +194,7 @@ const statusChips = doc => Array.from(doc.querySelectorAll('#mod-stock-diff butt
     for (let i = 0; i < 8; i++) await ticks();
     const p = h.calls.patch.filter(x => x.table === 'stock_differences');
     ok('точно един PATCH', p.length === 1, JSON.stringify(p));
-    ok('PATCH към id=eq.w-p', p[0] && /stock_differences\?id=eq\.w-p$/.test(p[0].url), p[0] && p[0].url);
+    ok('PATCH към id=eq.w-p', p[0] && /stock_differences\?id=eq\.w-p&via=razliki-api$/.test(p[0].url), p[0] && p[0].url);
     ok('status = taken', p[0] && p[0].body.status === 'taken', p[0] && JSON.stringify(p[0].body));
     /* loadStockDiff() след PATCH — ако в този пакет не е прерисувало, рендер на ръка. */
     if (h.w.sdData.find(x => x.id === 'w-p').status !== 'taken') {

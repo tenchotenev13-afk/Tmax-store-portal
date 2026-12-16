@@ -163,7 +163,12 @@ async function sapDone(h) {
       await sapDone(h);
       ok(who + ': нула редове в task_completions', compPosts(h).length === 0, 'брой: ' + compPosts(h).length);
       ok(who + ': дори не пита за задачите', recGets(h).length === 0, recGets(h).join(' | '));
-      ok(who + ': действието по бланката пак минава', h.calls.patch.some(x => x.table === 'stock_differences'));
+      /* От Р2 (razliki-r2, 16.12.2026) razliki-api пуска „ПУСНАТО В SAP“ само на
+         обекта на бланката (свой или зачислен): складът и офисът без обекта —
+         отказ 403 с червен toast; регионалният с обекта в обхвата — минава. */
+      if (user === REGIONAL) ok(who + ': действието по бланката пак минава', h.calls.patch.some(x => x.table === 'stock_differences'));
+      else ok(who + ': действието е отказано от сървъра (0 PATCH, червен toast)', !h.calls.patch.some(x => x.table === 'stock_differences') &&
+        h.calls.toast.some(t => String(t).indexOf('Нямаш права') >= 0), JSON.stringify(h.calls.toast));
     }
     const h = env();
     ok('КОНТРОЛА — магазинът отмята', (await sapDone(h), compPosts(h).length === 1));
@@ -332,7 +337,9 @@ async function sapDone(h) {
       for (let i = 0; i < 8; i++) await ticks();
       ok('клонът „warehouse" не отмята, дори когато го вика магазин',
         compPosts(h2).length === 0, 'брой: ' + compPosts(h2).length);
-      ok('а самото действие е записано', h2.calls.patch.some(x => x.table === 'stock_differences'));
+      /* Р2: „📬 Прието обратно“ е бутон на СКЛАДА — от магазин сървърът отказва. */
+      ok('а самото действие е отказано от сървъра (магазинът не е складът)', !h2.calls.patch.some(x => x.table === 'stock_differences') &&
+        h2.calls.toast.some(t => String(t).indexOf('Нямаш права') >= 0), JSON.stringify(h2.calls.toast));
     }
   }
 

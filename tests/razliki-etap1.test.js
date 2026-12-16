@@ -314,7 +314,7 @@ const chipKeys = doc => typeChips(doc).map(b => b.dataset.f);
     await ticks(); await ticks();
     ok('потвърждението носи името на артикула', h.calls.confirm.length === 1 && h.calls.confirm[0].indexOf('ПЛАНКА ЪГЛОВА') >= 0, h.calls.confirm.join(' | '));
     ok('точно един DELETE', h.calls.del.length === 1, h.calls.del.join(' | '));
-    ok('DELETE към stock_differences?id=eq.l-1', /\/stock_differences\?id=eq\.l-1$/.test(h.calls.del[0] || ''), h.calls.del[0]);
+    ok('DELETE към stock_differences?id=eq.l-1', /\/stock_differences\?id=eq\.l-1&via=razliki-api$/.test(h.calls.del[0] || ''), h.calls.del[0]);
     ok('нищо по differences_reports', !h.calls.del.some(u => /differences_reports/.test(u)) && !h.calls.patch.some(p => p.table === 'differences_reports'));
     h.close();
   }

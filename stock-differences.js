@@ -400,8 +400,15 @@ var DIFF_BKT = 'bulletin-files'; /* преизползваме съществу�
    синхрон в tests/razliki-rules-sync.test.js). Проверките тук остават като
    първа (по-ранен тост). Не добавяй sbPost/sbPatch към тези пътища —
    заковано в tests/razliki-r1.test.js. Самите файлове в bulletin-files — с
-   публичния ключ (решение 9, отделна точка). Останалите записи (D4–D29) —
-   етапи Р2–Р4.
+   публичния ключ (решение 9, отделна точка).
+   Етап Р2 (16.12.2026, сесия razliki-r2): и действията на обекта и склада —
+   D4 sdSetStoreResponse, D5 submitStoreSentBack, D6 submitStoreLateReceive,
+   D7 sdConfirmInterstore, D8 sdMarkTaken, D9 submitWarehouseResponse,
+   D10 submitSDStockFixed, D11 submitSDToCO, D23 sdStoreDeleteLine, D24
+   submitSDStoreDeleteReport (обектът). Кой / кога и самите стойности смята
+   сървърът; затварянето на бланката при последен ред (D6, D7) и триенето на
+   бланка с редовете (D24) — в една транзакция там. Останалите (D12–D17, D22,
+   D24-admin, D25–D29) — етапи Р3–Р4.
    Връща {ok, status, data}. 401 session_expired → модалът за повторен вход
    (kasaReauth) и една повторна заявка; формата остава отворена и попълнена.
    Двоен клик: докато заявка със същото действие + id тече, второто
@@ -789,7 +796,7 @@ function renderStockDiff() {
            тук го следва сам (тригер razliki-return-sync, 26.11.2026). */
         if (canEdit && sdRowAwaitsMark(r) && sdReturnMarkElsewhere(r)) {
           h += '<button data-id="'+r.id+'" data-return-link="1" onclick="sdOpenReturnFor(this.dataset.id)" title="Връщането се отбелязва в „За връщане → По разлики“ — редът тук се обновява сам" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#7c3aed;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;white-space:nowrap;">↪ Отбележете във „За връщане“</button>';
-        } else if (canEdit && sdRowAwaitsMark(r) && !sdStoreLockedMissing(r)) {
+        } else if (sdCanMarkTaken(r)) {
           var takenLabel = sdMarkTakenLabel(r.type);
           h += '<button data-id="'+r.id+'" onclick="sdMarkTaken(this.dataset.id)" style="border:1px solid #bbf7d0;background:#f0fdf4;color:#16a34a;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">'+takenLabel+'</button>';
         }
@@ -1737,13 +1744,10 @@ function submitStoreSentBack(lineId){
   if(!num){ toast('Впиши номера на документа','#dc2626'); if(nEl) nEl.focus(); return Promise.resolve(false); }
   var comment = cEl ? String(cEl.value || '').trim() : '';
   sdKeepScroll(line.report_id);
-  var at = new Date().toISOString(), by = sdActor();
-  var data = { store_response: 'sent_back', store_response_by: by, store_response_at: at,
-    store_response_comment: comment || null, return_order_number: num, zstr_number: null };
-  return sbPatch('stock_differences', 'id=eq.' + line.id, data).then(function(res){
-    if(!res.ok){ toast('Грешка при запис','#dc2626'); return false; }
+  return razlikiApi('line_sent_back', { id: line.id, number: num, comment: comment }).then(function(res){
+    if(!res.ok){ razlikiFail('Грешка при запис', res); return false; }
     var ov = document.getElementById('sdsentback-ov'); if(ov) ov.remove();
-    Object.assign(line, data);
+    Object.assign(line, res.data.row || {});
     toast('✅ Записано — складът ще потвърди „📬 Прието обратно“');
     sdMarkDiffTask(line.store_name || rep.store_name);
     sdNotifyInterstore(rep.counterpart, '↩️ Разлика: изписано към склада в '+(rep.store_name||'')+' · документ № '+num,
@@ -1803,13 +1807,11 @@ function submitSDStockFixed(lineId){
   var el = document.getElementById('sdfix-comment');
   var comment = el ? String(el.value || '').trim() : '';
   sdKeepScroll(line.report_id);
-  var at = new Date().toISOString(), by = sdActor();
-  var data = { store_response: null, store_response_by: null, store_response_at: null, store_response_comment: null,
-    zstr_number: null, warehouse_comment: sdStockFixedComment(line, by, at, comment) };
-  return sbPatch('stock_differences', 'id=eq.' + line.id, data).then(function(res){
-    if(!res.ok){ toast('Грешка при запис','#dc2626'); return false; }
+  /* Историята в warehouse_comment (sdStockFixedComment) я пише сървърът. */
+  return razlikiApi('line_stock_fixed', { id: line.id, comment: comment }).then(function(res){
+    if(!res.ok){ razlikiFail('Грешка при запис', res); return false; }
     var ov = document.getElementById('sdfix-ov'); if(ov) ov.remove();
-    Object.assign(line, data);
+    Object.assign(line, res.data.row || {});
     toast('✅ Записано — ходът е при обекта');
     var msg = 'Наличността е оправена — пуснете заявката пак: '+(line.material_code||'')+' '+(line.material_name||'');
     var p;
@@ -2172,11 +2174,10 @@ function submitSDToCO(lineId){
   var comment = el ? String(el.value || '').trim() : '';
   if(!comment){ toast('Впиши коментар — защо го предавате','#dc2626'); if(el) el.focus(); return Promise.resolve(false); }
   sdKeepScroll(line.report_id);
-  var data = { to_co_at: new Date().toISOString(), to_co_by: sdActor(), to_co_comment: comment };
-  return sbPatch('stock_differences', 'id=eq.' + line.id, data).then(function(res){
-    if(!res.ok){ toast('Грешка при запис','#dc2626'); return false; }
+  return razlikiApi('line_to_co', { id: line.id, comment: comment }).then(function(res){
+    if(!res.ok){ razlikiFail('Грешка при запис', res); return false; }
     var ov = document.getElementById('sdtoco-ov'); if(ov) ov.remove();
-    Object.assign(line, data);
+    Object.assign(line, res.data.row || {});
     toast('✅ Предаден на Контролинг');
     loadStockDiff();
     return sdToCONotify(line, rep, comment).then(function(){ return true; });
@@ -2388,28 +2389,18 @@ function submitStoreLateReceive(lineId){
   if(isNaN(when.getTime())){ toast('Невалидна дата на получаване','#dc2626'); return; }
   var docEl = document.getElementById('sdlate-doc'), noteEl = document.getElementById('sdlate-note');
   var doc = String(docEl ? docEl.value : '').trim(), note = String(noteEl ? noteEl.value : '').trim();
-  var comment = SD_LATE_PREFIX+fmtDate(d)+(doc?' · док. '+doc:'')+(note?' · '+note:'');
-  var by = sdActor(), at = new Date().toISOString(), doneAt = when.toISOString();
-  var data = {status:'received', store_response:'accepted', store_response_by:by, store_response_at:at,
-              store_response_comment:comment, completed_by:by, completed_at:doneAt};
   sdKeepScroll(line.report_id);
-  sbPatch('stock_differences','id=eq.'+lineId,data).then(function(res){
-    if(!res.ok){ toast('Грешка при запис: '+sbErrMsg(res),'#dc2626'); return; }
-    Object.keys(data).forEach(function(k){ line[k]=data[k]; });
+  /* Редът и (при последен отворен ред) бланката — в една транзакция на
+     сървъра (rpc razliki_line_receive); коментарът и обядът на датата — там. */
+  return razlikiApi('line_late_receive', {id: line.id, date: d, doc: doc, note: note}).then(function(res){
+    if(!res.ok){ razlikiFail('Грешка при запис', res); return; }
+    Object.assign(line, res.data.row || {});
     var ov = document.getElementById('sdlate-ov'); if(ov) ov.remove();
     sdMarkDiffTask(line.store_name||rep.store_name);
     sdNotifyInterstore(rep.counterpart, '📦 Разлика закрита от '+(rep.store_name||''),
       (line.material_name||'')+' — получено на '+fmtDate(d));
-    var siblings = sdData.filter(function(x){return x.report_id===line.report_id;});
-    if(siblings.length && siblings.every(function(x){return x.status==='received';})){
-      sbPatch('differences_reports','id=eq.'+line.report_id,sdReviewedPatch(line.report_id)).then(function(){
-        toast('✅ Бланката е приключена');
-        loadStockDiff();
-      });
-    } else {
-      toast('✅ Записано');
-      loadStockDiff();
-    }
+    toast(res.data.report_closed ? '✅ Бланката е приключена' : '✅ Записано');
+    loadStockDiff();
   });
 }
 function openStoreNoStockModal(lineId){
@@ -2476,13 +2467,9 @@ function sdSetStoreResponse(lineId,val,comment,zstr){
     }
   }
   sdKeepScroll(line.report_id);
-  var at = new Date().toISOString(), by = sdActor();
-  var data = {store_response:val,store_response_by:by,store_response_at:at,zstr_number:zNum||null};
-  if(val==='no_stock') data.store_response_comment = String(comment||'').trim() || null;
-  sbPatch('stock_differences','id=eq.'+lineId,data).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-    line.store_response=val; line.store_response_by=by; line.store_response_at=at; line.zstr_number=data.zstr_number;
-    if(val==='no_stock') line.store_response_comment=data.store_response_comment;
+  return razlikiApi('line_store_response',{id:line.id, value:val, comment:val==='no_stock'?String(comment||''):undefined, zstr:zNum||undefined}).then(function(res){
+    if(!res.ok){razlikiFail('Грешка при запис', res);return;}
+    Object.assign(line, res.data.row || {});
     var ov=document.getElementById('sdnostock-ov'); if(ov) ov.remove();
     var zov=document.getElementById('sdzstr-ov'); if(zov) zov.remove();
     toast('✅ Записано');
@@ -2534,27 +2521,14 @@ function submitWarehouseResponse(lineId,val){
   var whRep0 = whLine ? (diffReports.find(function(x){return x.id===whLine.report_id;}) || null) : null;
   /* „↩️ Върнете към склада“ — само при излишък (02.12.2026). */
   if(val==='send_back' && (!whLine || sdRespCat(whLine, whRep0)!=='excess')) return;
-  var fromNs = val==='send_back' && sdCanSendBackFromNoStock(whLine, whRep0);
   sdKeepScroll(whLine?whLine.report_id:null);
-  var whData = {warehouse_response:val,warehouse_comment:commentEl?commentEl.value:''};
-  if(fromNs) whData.warehouse_comment = sdSendBackComment(whLine, sdActor(), new Date().toISOString(), String(whData.warehouse_comment||'').trim());
-  /* Смяна на отговора на склада не бива да оставя store_response от старата
-     посока - иначе никой няма бутон за приключване. Съвместимата двойка се
-     пази (Троян: sent -> return при sap_done). Приключени и "получено
-     междувременно" редове не се пипат. */
-  var resetSr = !!whLine && whLine.status!=='received' && !sdIsLateReceive(whLine) &&
-    !!whLine.store_response && !sdStoreResponseCompatible(val, whLine.store_response);
-  if(resetSr){ whData.store_response=null; whData.store_response_by=null; whData.store_response_at=null; whData.store_response_comment=null; whData.zstr_number=null; }
-  /* Номерът на документа (return_order_number) е част от отговора „изписано
-     към склада“ — пада заедно с него. */
-  if(resetSr && whLine.store_response==='sent_back') whData.return_order_number=null;
-  sbPatch('stock_differences','id=eq.'+lineId,whData).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-    if(whLine){
-      whLine.warehouse_response=val; whLine.warehouse_comment=whData.warehouse_comment;
-      if(resetSr){ whLine.store_response=null; whLine.store_response_by=null; whLine.store_response_at=null; whLine.store_response_comment=null; whLine.zstr_number=null; }
-      if(whData.hasOwnProperty('return_order_number')) whLine.return_order_number=null;
-    }
+  /* Записът — на сървъра (rzWhResponsePatch, копие 1:1 на досегашния): историята
+     при „от Няма наличност“ (sdSendBackComment), нулирането на несъвместимия
+     отговор на магазина (sdStoreResponseCompatible) и на номера на документа
+     „изписано към склада“. Приключени и „получено междувременно“ не се пипат. */
+  return razlikiApi('line_wh_response',{id:lineId, value:val, comment:commentEl?commentEl.value:''}).then(function(res){
+    if(!res.ok){razlikiFail('Грешка при запис', res);return;}
+    if(whLine) Object.assign(whLine, res.data.row || {});
     var el=document.getElementById('whr-ov'); if(el)el.remove();
     toast('✅ Отговорът е запазен!');
     /* И "Ще се изпрати" е отговор - магазинът научава и за него. */
@@ -2904,13 +2878,18 @@ var SD_MARK_TAKEN_WORDS = {
 function sdMarkTakenWord(type){ return SD_MARK_TAKEN_WORDS[type] || ['✅', 'Приета']; }
 function sdMarkTakenLabel(type){ var w = sdMarkTakenWord(type); return w[0] + ' ' + w[1]; }
 function sdMarkTakenQuestion(type){ return 'Маркирай стоката като ' + sdMarkTakenWord(type)[1].toLowerCase() + '?'; }
+/* Бутонът в „Решени редове“ — ЕДНО правило за рендера и за сървъра
+   (rzCanMarkTaken в razliki-api, там и обхватът и „ред с тип“). */
+function sdCanMarkTaken(r){
+  return !!r && canEditSD(r) && sdRowAwaitsMark(r) && !sdStoreLockedMissing(r) && !sdReturnMarkElsewhere(r);
+}
 function sdMarkTaken(id) {
   var line=sdData.find(function(x){return String(x.id)===String(id);});
   if (sdStoreLockedMissing(line)) { toast('Липсите се изписват от Контролинга','#dc2626'); return; }
   if (sdReturnMarkElsewhere(line)) { toast('Отбележете връщането във „За връщане → По разлики“ — редът тук се обновява сам','#d97706'); return; }
   if (!confirm(sdMarkTakenQuestion(line && line.type))) return;
-  sbPatch('stock_differences','id=eq.'+id,{status:'taken',completed_by:sdActor(),completed_at:new Date().toISOString()}).then(function(r){
-    if(!r.ok){toast('Грешка','#dc2626');return;}
+  return razlikiApi('line_mark_taken',{id:id}).then(function(r){
+    if(!r.ok){razlikiFail('Грешка', r);return;}
     toast('✅ Маркирана като '+sdMarkTakenWord(line && line.type)[1].toLowerCase()+'!'); loadStockDiff();
   });
 }
@@ -2929,35 +2908,21 @@ function sdConfirmInterstore(lineId, as){
   if(!confirm('Потвърди, че стоката е получена и заприходена?')) return;
   /* Котва към бланката - иначе пре-рендирането връща потребителя най-отгоре. */
   sdKeepScroll(line.report_id);
-  var at = new Date().toISOString(), by = sdActor();
-  var data = {status:'received',completed_by:by,completed_at:at};
-  /* ✅ ПРИЕТО на магазина е и неговият отговор по реда. "Прието обратно" на
-     склада НЕ пише store_response - там отговорът вече е sap_done. */
+  /* ✅ ПРИЕТО на магазина е и неговият отговор по реда (store_response);
+     "Прието обратно" на склада НЕ пише store_response - там отговорът вече е
+     sap_done. Редът и (при последен отворен ред) бланката — в една
+     транзакция на сървъра (rpc razliki_line_receive). */
   var asStore = (as==='store' || as==='store_sap');
-  if(asStore){ data.store_response=(as==='store_sap'?'sap_accepted':'accepted'); data.store_response_by=by; data.store_response_at=at; }
-  sbPatch('stock_differences','id=eq.'+lineId,data).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-    /* Локално ПРЕДИ проверката за останалите редове - точно както прави
-       resolveDiffLine(). Иначе последният ред се брои по стария си статус и
-       бланката никога не се затваря от самата себе си. */
-    line.status='received'; line.completed_by=by; line.completed_at=at;
-    if(asStore){ line.store_response=data.store_response; line.store_response_by=by; line.store_response_at=at; }
+  return razlikiApi('line_confirm',{id:line.id, as:as}).then(function(res){
+    if(!res.ok){razlikiFail('Грешка при запис', res);return;}
+    Object.assign(line, res.data.row || {});
     var cRep = diffReports.find(function(x){return x.id===line.report_id;}) || {};
     if(asStore) sdMarkDiffTask(line.store_name||cRep.store_name);
     if(as==='store') sdNotifyInterstore(cRep.counterpart, '✅ Разлика: прието в '+(cRep.store_name||''), line.material_name||'');
     else if(as==='store_sap') sdNotifyInterstore(cRep.counterpart, '📄 Разлика: прието в SAP в '+(cRep.store_name||''), line.material_name||'');
     else if(as==='warehouse') sdNotifyInterstore(cRep.store_name, '📬 Разлика: прието обратно в '+(cRep.counterpart||''), line.material_name||'');
-    var siblings = sdData.filter(function(x){return x.report_id===line.report_id;});
-    var allReceived = siblings.length>0 && siblings.every(function(x){return x.status==='received';});
-    if(allReceived && line.report_id){
-      sbPatch('differences_reports','id=eq.'+line.report_id,sdReviewedPatch(line.report_id)).then(function(){
-        toast('✅ Бланката е приключена');
-        loadStockDiff();
-      });
-    } else {
-      toast('✅ Записано');
-      loadStockDiff();
-    }
+    toast(res.data.report_closed ? '✅ Бланката е приключена' : '✅ Записано');
+    loadStockDiff();
   });
 }
 
@@ -3070,13 +3035,11 @@ function sdStoreDeleteLine(lineId){
   if(!sdCanStoreDeleteLine(l, rep)){ toast('Този ред вече не може да се изтрие — списъкът е опреснен','#dc2626'); loadStockDiff(); return; }
   if(!confirm('Изтрий реда „'+(l.material_name||'')+'“ от бланката?')) return;
   sdKeepScroll(rep.id);
-  sbDelete('stock_differences','id=eq.'+l.id).then(function(res){
+  return razlikiApi('line_delete_own',{id:l.id}).then(function(res){
     if(!res.ok){
-      console.error('sdStoreDeleteLine: редът НЕ беше изтрит',l.id,res.error);
-      toast('⚠️ Редът НЕ беше изтрит: '+sbErrMsg(res),'#dc2626');
+      razlikiFail('⚠️ Редът НЕ беше изтрит', res);
       loadStockDiff(); return;
     }
-    if(res.count===0){ toast('Нямаше какво да се изтрие — списъкът е опреснен','#64748b'); loadStockDiff(); return; }
     toast('✓ Редът е изтрит'); loadStockDiff();
   });
 }
@@ -3152,12 +3115,13 @@ function sdDeleteReport(reportId){
   });
 }
 /* (а)-(в) от sdDeleteReport - само след успешното (0). */
-function sdDeleteReportFiles(reportId, urls){
-  /* (а) Файловете. Провал по един файл НЕ спира процеса — файл-сирак в
-     Storage е безобиден, докато редове-сираци в базата не са. Броим ги и ги
-     казваме накрая, вместо да мълчим. */
+/* Триене на файловете от Storage с публичния ключ (решение 9 — отделна
+   точка). Провал по един файл НЕ спира нищо — файл-сирак в Storage е
+   безобиден. → Promise<брой неизтрити>. Общо за admin (sdDeleteReportFiles,
+   ПРЕДИ редовете) и за обекта (submitSDStoreDeleteReport, СЛЕД записа). */
+function sdDeleteStorageFiles(urls){
   var failedFiles = 0;
-  var fileJobs = urls.map(function(u){
+  var fileJobs = (urls||[]).map(function(u){
     var p = sdStoragePathFromUrl(u);
     if(!p){
       failedFiles++;
@@ -3177,8 +3141,15 @@ function sdDeleteReportFiles(reportId, urls){
       try{ console.error('sdDeleteReport: файлът НЕ беше изтрит: '+p+' → '+((e&&e.message)||e)); }catch(e2){}
     });
   });
-
-  return Promise.all(fileJobs).then(function(){
+  return Promise.all(fileJobs).then(function(){ return failedFiles; });
+}
+function sdDeleteReportFiles(reportId, urls){
+  /* (а) Файловете. Провал по един файл НЕ спира процеса — файл-сирак в
+     Storage е безобиден, докато редове-сираци в базата не са. Броим ги и ги
+     казваме накрая, вместо да мълчим. */
+  var failedFiles = 0;
+  return sdDeleteStorageFiles(urls).then(function(n){
+    failedFiles = n;
     /* (б) Редовете. count===0 е законен изход — бланка без редове. */
     return sbDelete('stock_differences','report_id=eq.'+reportId);
   }).then(function(res){
@@ -3275,46 +3246,28 @@ function sdStoreDeleteReport(reportId){
   document.body.insertAdjacentHTML('beforeend', h);
 }
 function closeSDStoreDelModal(){ var el=document.getElementById('sdsd-ov'); if(el) el.remove(); }
-/* Свежа проверка в базата точно преди триенето: складът/офисът може да е
-   отговорил, докато модалът е бил отворен. Провал при четенето → нищо не се
-   трие. Пътят на самото триене е общият с admin (sdDeleteReportFiles). */
+/* Свежата проверка (sdStoreReportDeletable срещу базата точно преди
+   триенето) и самото триене — редовете и бланката в ЕДНА транзакция — са на
+   сървъра (razliki-api report_delete_own, Р2 16.12.2026). Файловете се трият
+   от Storage СЛЕД успешния запис (сървърът връща адресите им): отказ от
+   сървъра не оставя бланка без снимки. */
 function submitSDStoreDeleteReport(reportId){
   var btn = document.getElementById('sdsd-go');
   if(btn){ if(btn.disabled) return; btn.disabled = true; }
-  var rid = encodeURIComponent(reportId);
-  var fresh = {};
-  return Promise.all([
-    sbGetOk('differences_reports', 'id=eq.'+rid),
-    sbGetOk('stock_differences', 'report_id=eq.'+rid)
-  ]).then(function(res){
-    if(!res[0].ok || !res[1].ok){ return { err: (!res[0].ok ? res[0] : res[1]) }; }
-    fresh.rep = res[0].rows[0] || null;
-    fresh.lines = res[1].rows;
-    if(!fresh.rep) return { gone: true };
-    var ids = fresh.lines.map(function(l){ return l.id; }).join(',');
-    return Promise.all([
-      ids ? sbGetOk('stock_diff_swaps', 'or=(from_line_id.in.('+ids+'),to_line_id.in.('+ids+'))') : Promise.resolve({ ok:true, rows:[] }),
-      sbGetOk('storno_notes', 'select=id,report_id&report_id=eq.'+rid)
-    ]).then(function(r2){
-      if(!r2[0].ok || !r2[1].ok) return { err: (!r2[0].ok ? r2[0] : r2[1]) };
-      fresh.swaps = r2[0].rows; fresh.notes = r2[1].rows;
-      return {};
-    });
-  }).then(function(st){
-    if(st.err){
-      closeSDStoreDelModal();
-      toast('⚠️ Бланката НЕ е изтрита — проверката не се зареди: '+sbErrMsg(st.err),'#dc2626');
-      return;
-    }
-    if(st.gone){ closeSDStoreDelModal(); toast('Бланката вече я няма — списъкът е опреснен','#64748b'); loadStockDiff(); return; }
-    if(!sdStoreReportDeletable(fresh.rep, fresh.lines, fresh.swaps, fresh.notes)){
-      closeSDStoreDelModal();
-      toast('Някой вече е действал по бланката — не може да се изтрие','#dc2626');
+  return razlikiApi('report_delete_own', {id: reportId}).then(function(res){
+    closeSDStoreDelModal();
+    if(!res.ok){
+      razlikiFail('⚠️ Бланката НЕ е изтрита', res);
       loadStockDiff();
       return;
     }
-    closeSDStoreDelModal();
-    return sdDeleteReportFiles(fresh.rep.id, sdReportFileUrls(fresh.rep, fresh.lines));
+    return sdDeleteStorageFiles(res.data.files || []).then(function(failedFiles){
+      var tail = failedFiles
+        ? ' — '+(failedFiles===1 ? '1 файл не беше изтрит' : failedFiles+' файла не бяха изтрити')
+        : '';
+      toast('✓ Бланката е изтрита'+tail, failedFiles ? '#d97706' : '#16a34a');
+      loadStockDiff();
+    });
   });
 }
 

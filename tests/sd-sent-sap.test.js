@@ -202,7 +202,11 @@ const whClick = async (h, cell, val, label) => {
     h2.w.openWarehouseResponseModal('l-1', 'sent_sap'); await ticks();
     realClick(h2.w, h2.doc.getElementById('whr-ov').querySelector('button[data-val="sent_sap"][onclick^="submitWarehouseResponse"]'));
     await ticks(); await ticks();
-    ok('no_stock -> sent_sap нулира', sdPatches(h2)[0].body.store_response === null);
+    /* От Р2 (razliki-r2, 16.12.2026) razliki-api пуска отговор на склада само
+       по бутон, който складът вижда — тук бутон няма („Ход: ЦО“), затова
+       записът е отказан (409) с червен toast, нищо не се пише. */
+    ok('no_stock -> sent_sap без бутон: 0 PATCH', sdPatches(h2).length === 0);
+    ok('… и червен toast с причината', h2.calls.toast.some(t => t.indexOf('Редът вече е променен') >= 0), h2.calls.toast.join(' | '));
     const h3 = env(WAREHOUSE, [line({ id: 'l-1', warehouse_response: 'sent', store_response: null })]);
     h3.w.renderStockDiff();
     await whClick(h3, respCell(card(h3.doc)), 'return');

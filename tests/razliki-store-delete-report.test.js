@@ -154,7 +154,7 @@ section('3. складът и офисът — без бутона; admin паз
 }
 
 (async () => {
-  section('4. клик → модал → „🗑 Изтрий" → свеж GET → DELETE файлове/редове/бланка');
+  section('4. клик → модал → „🗑 Изтрий" → razliki-api (свеж прочит, редове + бланка) → файлове');
   {
     const h = env('store', rep(), [L1(), L2()]);
     guard('рендер', () => h.w.renderStockDiff());
@@ -180,7 +180,12 @@ section('3. складът и офисът — без бутона; admin паз
     const li = dels.findIndex(u => u.indexOf('stock_differences?report_id=eq.rep-k') >= 0);
     const ri = dels.findIndex(u => u.indexOf('differences_reports?id=eq.rep-k') >= 0);
     ok('2 файла (снимка на бланката + прикачен на реда)', st.length === 2, st.join(' | '));
-    ok('ред: файлове → редове → бланка', st.length === 2 && li === 2 && ri === 3, dels.join(' | '));
+    /* От Р2 (razliki-r2, 16.12.2026): редовете и бланката — на сървъра в ЕДНА
+       транзакция (rpc razliki_report_delete), файловете от Storage — СЛЕД
+       успешния запис (отказ не оставя бланка без снимки). */
+    ok('ред: редове → бланка (razliki-api) → файлове', st.length === 2 && li === 0 && ri === 1 &&
+      dels.slice(0, 2).every(u => u.indexOf('via=razliki-api') >= 0) && dels.slice(2).every(u => u.indexOf('/storage/v1/object/') >= 0), dels.join(' | '));
+    ok('една заявка към razliki-api report_delete_own', h.calls.razliki.filter(b => b.action === 'report_delete_own').length === 1);
     ok('зелен toast', h.calls.toast.some(t => t.indexOf('Бланката е изтрита') >= 0), h.calls.toast.join(' | '));
     ok('няма PATCH/POST (без известие, без маркиране)', h.calls.patch.length === 0 && h.calls.post.length === 0);
     ok('списъкът е презареден (loadStockDiff)', h.calls.get.some(u => u.indexOf('differences_reports?order=') >= 0));
@@ -207,7 +212,7 @@ section('3. складът и офисът — без бутона; admin паз
     h.close();
   }
 
-  section('6. провален DELETE на редовете → toast, бланката НЕ се трие');
+  section('6. провален запис на сървъра → нищо не е изтрито (една транзакция), файловете остават');
   {
     const h = env('store', rep(), [L1(), L2()], {
       fail: { DELETE: { status: 409, body: { message: 'отказ от базата' }, url: /rest\/v1\/stock_differences/ } }
@@ -218,10 +223,11 @@ section('3. складът и офисът — без бутона; admin паз
     guard('Изтрий', () => realClick(h.w, h.doc.getElementById('sdsd-go')));
     await ticks();
     const dels = h.calls.del;
-    ok('DELETE на редовете е опитан', dels.some(u => u.indexOf('stock_differences?report_id=eq.rep-k') >= 0));
+    ok('редовете не са изтрити', !dels.some(u => u.indexOf('stock_differences') >= 0), dels.join(' | '));
+    ok('файловете не са пипнати', !dels.some(u => u.indexOf('/storage/v1/object/') >= 0), dels.join(' | '));
     ok('DELETE на бланката НЕ е изпратен', !dels.some(u => u.indexOf('differences_reports') >= 0), dels.join(' | '));
     const t = h.calls.toast.join(' | ');
-    ok('червен toast с причината', t.indexOf('Редовете НЕ бяха изтрити') >= 0 && t.indexOf('отказ от базата') >= 0, t);
+    ok('червен toast с причината', t.indexOf('Бланката НЕ е изтрита') >= 0 && t.indexOf('отказ от базата') >= 0, t);
     ok('без фалшив успех', t.indexOf('Бланката е изтрита') < 0, t);
     h.close();
   }

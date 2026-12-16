@@ -197,7 +197,7 @@ const rep0 = h => h.w.diffReports[0];
     ok('точно един PATCH към stock_differences', ps.length === 1, JSON.stringify(h.calls.patch));
     ok('без PATCH към други таблици', h.calls.patch.length === 1);
     const b = (ps[0] || {}).body || {};
-    ok('PATCH по id=eq.c3', ps[0] && /id=eq\.c3$/.test(ps[0].url));
+    ok('PATCH по id=eq.c3', ps[0] && /id=eq\.c3&via=razliki-api$/.test(ps[0].url));
     ok('тяло: точно to_co_at / to_co_by / to_co_comment', JSON.stringify(Object.keys(b).sort()) === JSON.stringify(['to_co_at', 'to_co_by', 'to_co_comment']), JSON.stringify(b));
     ok('to_co_by = складът, коментарът — trim', b.to_co_by === 'Склад Търговище' && b.to_co_comment === 'Не е при нас, проверете ревизията', JSON.stringify(b));
     ok('to_co_at — валидна дата', !isNaN(Date.parse(b.to_co_at)));

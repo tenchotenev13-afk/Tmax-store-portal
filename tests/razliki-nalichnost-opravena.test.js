@@ -168,7 +168,7 @@ const sdPatches = h => h.calls.patch.filter(x => x.table === 'stock_differences'
     ok('точно един PATCH към stock_differences', ps.length === 1, JSON.stringify(h.calls.patch));
     ok('без PATCH към други таблици', h.calls.patch.length === 1);
     const p = ps[0] || { body: {}, url: '' };
-    ok('PATCH по id=eq.f1', /id=eq\.f1$/.test(p.url), p.url);
+    ok('PATCH по id=eq.f1', /id=eq\.f1&via=razliki-api$/.test(p.url), p.url);
     const b = p.body;
     ok('тяло: точно шестте полета (+ zstr_number, razliki-dovarshvane 25.11)', JSON.stringify(Object.keys(b).sort()) === JSON.stringify(['store_response', 'store_response_at', 'store_response_by', 'store_response_comment', 'warehouse_comment', 'zstr_number']), JSON.stringify(b));
     ok('zstr_number → null', b.zstr_number === null);

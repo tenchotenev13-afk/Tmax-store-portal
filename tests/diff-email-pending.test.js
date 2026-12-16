@@ -57,7 +57,7 @@ function env(reports, lines, opts) {
   };
   h = boot({
     modules: ['transport.js', 'stock-returns.js', 'stock-differences.js', 'email.js'],
-    user: CVETI, confirm: true,
+    user: opts.user || CVETI, confirm: true,
     data: {
       differences_reports: () => { apply(); return JSON.parse(JSON.stringify(DB.reps)); },
       stock_differences: () => { apply(); return JSON.parse(JSON.stringify(DB.lines)); },
@@ -192,9 +192,11 @@ const cardBtn = (h, id, label) => card(h, id) ? btn(card(h, id), label) : null;
         h.w.diffReports[0].direction = 'interstore'; return s === '{"reviewed":true}'; })());
     ok('непозната бланка = само reviewed', JSON.stringify(h.w.sdReviewedPatch('няма')) === '{"reviewed":true}');
     /* Истинският път на междускладовия поток: магазинът потвърждава
-       „Прието" по последния ред (sdConfirmInterstore) — оттам идва reviewed. */
+       „Прието" по последния ред (sdConfirmInterstore) — оттам идва reviewed.
+       От Р2 (razliki-r2, 16.12.2026) правото се проверява в razliki-api: „ПРИЕТО“
+       натиска ОБЕКТЪТ на бланката (бутонът на Цвети го няма), затова — от Раднево. */
     const h2 = env([R], [line({ id: 'l-9', status: 'pending', warehouse_response: 'sent' })],
-      { tab: 'interstore' });
+      { tab: 'interstore', user: { email: 'rd@temax.bg', display_name: 'Управител Раднево', role: 'manager', store_name: 'Раднево' } });
     h2.w.sdConfirmInterstore('l-9', 'store');
     await settle();
     const rp = repPatches(h2);

@@ -1,5 +1,6 @@
 // supabase/functions/razliki-api/rules.js
-// Правилата на Разлики за сървъра — етап Р1 (сесия razliki-r1, 14.12.2026).
+// Правилата на Разлики за сървъра — етап Р1 (сесия razliki-r1, 14.12.2026);
+// етап Р2 (сесия razliki-r2, 16.12.2026) — действията на обекта и склада, най-долу.
 // КОПИЕ 1:1 на предикатите от stock-differences.js / shared.js / stock-returns.js
 // (решение 7 от 09.12: без стесняване). Разликата е само във формата: в
 // браузъра правилата четат глобалните currentUser / diffReports / sdData, тук
@@ -323,7 +324,311 @@ function rzLineCorrect(u, line, rep, names, f, ctx) {
   return { patch: rzClean(data) };
 }
 
+/* ══ Етап Р2 (сесия razliki-r2, 16.12.2026) — действията на обекта и склада ══
+   D4–D11, D23, D24 (обектът). Копия 1:1 на sdCan* / условията на бутоните в
+   stock-differences.js; swaps = размените по реда (stock_diff_swaps, отворени и
+   затворени). Където функцията в браузъра не проверява вътре, тук стои
+   правилото на БУТОНА (клетката „Отговор на склада“ на бланката:
+   sdRoutedCellHtml / diffWarehouseResolveButtons + sdInterstoreConfirmButton +
+   sdLateReceiveButton + sdToCOBtnHtml; бутонът „Взета“ в „Решени редове“). */
+var RZ_LATE_PREFIX = 'Получено междувременно на ';                                    /* = SD_LATE_PREFIX */
+/* Ключовете на SD_WH_BY_CAT — кои отговори на склада са бутони при категория. */
+var RZ_WH_BY_CAT = { undelivered: ['sent', 'will_send', 'return'], excess: ['return', 'sent_sap', 'send_back'] };
+var RZ_WH_PLAIN = ['sent', 'sent_sap', 'will_send', 'return'];                          /* без/друга категория */
+var RZ_WH_VALUES = ['sent', 'sent_sap', 'will_send', 'return', 'send_back'];
+var RZ_CLOSED_STATUSES = ['received', 'taken', 'capitalized', 'completed'];              /* = SD_CLOSED_STATUSES */
+
+/* fmtDate (shared.js): 'гггг-мм-дд' → 'дд.мм.гггг'. */
+function rzFmtDate(d) { if (!d || d === '—') return '—'; var p = String(d).split('-'); return p.length === 3 ? p[2] + '.' + p[1] + '.' + p[0] : d; }
+function rzIsLateReceive(l) {
+  return !!l && l.store_response === 'accepted' && String(l.store_response_comment || '').indexOf(RZ_LATE_PREFIX) === 0;
+}
+function rzLineToCO(l) { return !!l && !!l.to_co_at && l.status !== 'received' && !rzIsLateReceive(l); }
+function rzSwapsForLine(l, swaps) {
+  if (!l) return [];
+  var id = String(l.id);
+  return (swaps || []).filter(function (s) { return String(s.from_line_id) === id || String(s.to_line_id) === id; });
+}
+function rzLineHasOpenSwap(l, swaps) { return rzSwapsForLine(l, swaps).some(function (s) { return s.status !== 'closed'; }); }
+/* sdLineRoute / sdLineRoutedHere — rep е бланката на реда. */
+function rzLineRoute(l, rep) {
+  if (!l) return 'warehouse';
+  if (rzDirection(rep) !== 'interstore') return 'warehouse';
+  var c = String(l.difference_category || '');
+  if (c === 'wrong_barcode') return 'co_barcode';
+  if (c === 'pack_mismatch' || c === 'similar_item') return 'co';
+  if (c === 'damaged') return 'regional';
+  return 'warehouse';
+}
+function rzLineRoutedHere(l, rep) { return rzLineRoute(l, rep) !== 'warehouse' && !l.warehouse_response && !l.store_response; }
+function rzRespCat(l, rep) {
+  if (!l || rzDirection(rep) !== 'interstore') return '';
+  var c = String(l.difference_category || '');
+  return RZ_WH_BY_CAT[c] ? c : '';
+}
+/* sdInterstoreTurn(l, rep).who — само „чий е ходът“ (текстът е за екрана). */
+function rzTurnWho(l, rep, swaps) {
+  if (!l || !rep || rep.direction !== 'interstore' || l.status === 'received' || rzIsLateReceive(l)) return null;
+  if (rzLineRoutedHere(l, rep)) return rzLineRoute(l, rep) === 'regional' ? 'regional' : 'co';
+  if (l.to_co_at) return 'co';
+  if (rzLineHasOpenSwap(l, swaps)) return 'swap';
+  var w = String(l.warehouse_response || ''), s = String(l.store_response || '');
+  if (!w) return 'warehouse';
+  if (w === 'will_send' && !s) return 'warehouse';
+  if (w === 'sent' && !s) return 'store';
+  if (w === 'sent_sap' && !s) return 'store';
+  if (w === 'return') {
+    if (!s) return 'store';
+    if (s === 'sap_done') return 'warehouse';
+    if (s === 'no_stock') return 'co';
+  }
+  if (w === 'send_back') {
+    if (!s) return 'store';
+    if (s === 'sent_back') return 'warehouse';
+  }
+  return null;
+}
+/* sdIsInterstoreStoreSide — обектът на бланката (свой или зачислен). */
+function rzIsInterstoreStoreSide(u, l, rep) {
+  if (!u || !rep) return false;
+  var mine = rzAssigned(u) || [];
+  return rzCanEditSD(u, l, rep) && !rzIsWarehouse(u) && (u.store_name === rep.store_name || mine.indexOf(rep.store_name) >= 0);
+}
+/* „Моят склад“: isLogisticsWarehouseUser() && rep.counterpart === store_name. */
+function rzIsMyWarehouse(u, rep) { return rzIsWarehouse(u) && !!rep && rep.counterpart === u.store_name; }
+/* Клетката на склада се рисува без бутони за насочен ред (sdRoutedCellHtml). */
+function rzWhCellOpen(l, rep) { return !!l && !!rep && !rzLineRoutedHere(l, rep); }
+
+/* ── D4: „ПУСНАТО В SAP“ / „НЯМА НАЛИЧНОСТ“ на обекта (sdSetStoreResponse) —
+   бутоните в sdInterstoreConfirmButton, клон warehouse_response 'return'. */
+function rzCanStoreResponse(u, l, rep, swaps) {
+  if (!u || !l || !rep || rep.direction !== 'interstore' || !rzWhCellOpen(l, rep)) return false;
+  if (l.status === 'received' || rzLineHasOpenSwap(l, swaps) || rzLineToCO(l)) return false;
+  if (l.warehouse_response !== 'return') return false;
+  return rzIsInterstoreStoreSide(u, l, rep);
+}
+/* sdNeedsZstr */
+function rzNeedsZstr(l, rep) { return rzRespCat(l, rep) === 'excess'; }
+function rzStoreResponsePatch(u, l, rep, val, comment, zstr, ctx) {
+  var zNum = null;
+  if (val === 'sap_done' && rzNeedsZstr(l, rep)) {
+    zNum = String(zstr == null ? '' : zstr).trim();
+    if (!zNum) return rzErr(400, 'Впиши номера на заявката');
+  }
+  var data = { store_response: val, store_response_by: rzActor(u), store_response_at: ctx.nowIso, zstr_number: zNum || null };
+  if (val === 'no_stock') data.store_response_comment = String(comment || '').trim() || null;
+  return { patch: data };
+}
+
+/* ── D5: „📄 ИЗПИСАНО КЪМ СКЛАДА“ (sdCanSentBack / submitStoreSentBack) ── */
+function rzCanSentBack(u, l, rep, swaps) {
+  if (!u || !l || !rep || rep.direction !== 'interstore' || l.status === 'received' || rzIsLateReceive(l)) return false;
+  if (l.warehouse_response !== 'send_back' || rzLineToCO(l) || rzLineHasOpenSwap(l, swaps)) return false;
+  return rzIsInterstoreStoreSide(u, l, rep);
+}
+function rzSentBackPatch(u, number, comment, ctx) {
+  var num = String(number == null ? '' : number).trim();
+  if (!num) return rzErr(400, 'Впиши номера на документа');
+  var c = String(comment == null ? '' : comment).trim();
+  return { patch: { store_response: 'sent_back', store_response_by: rzActor(u), store_response_at: ctx.nowIso,
+    store_response_comment: c || null, return_order_number: num, zstr_number: null } };
+}
+
+/* ── D6: „📦 Получено междувременно“ (sdLateReceiveAllowed / submitStoreLateReceive) ── */
+function rzLateReceiveAllowed(u, l, rep, swaps) {
+  if (!l || !rep || rep.direction !== 'interstore') return false;
+  if (l.difference_category !== 'undelivered' || l.status === 'received' || l.to_co_at) return false;
+  if (rzLineHasOpenSwap(l, swaps)) return false;
+  return rzIsInterstoreStoreSide(u, l, rep);
+}
+function rzLateReceiveMinDate(rep) {
+  var s = String((rep && rep.doc_date) || '').slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : '';
+}
+/* f = {date, doc, note}; ctx = {nowIso, today (гггг-мм-дд по София), doneIso(d) → обяд на деня}. */
+function rzLateReceivePatch(u, rep, f, ctx) {
+  var d = String(f.date == null ? '' : f.date).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return rzErr(400, 'Изберете дата на получаване');
+  if (d > ctx.today) return rzErr(400, 'Датата на получаване не може да е в бъдещето');
+  var minD = rzLateReceiveMinDate(rep);
+  if (minD && d < minD) return rzErr(400, 'Датата не може да е преди документа (' + rzFmtDate(minD) + ')');
+  var doneAt = ctx.doneIso(d);
+  if (!doneAt) return rzErr(400, 'Невалидна дата на получаване');
+  var doc = String(f.doc == null ? '' : f.doc).trim(), note = String(f.note == null ? '' : f.note).trim();
+  var by = rzActor(u);
+  return { patch: { status: 'received', store_response: 'accepted', store_response_by: by, store_response_at: ctx.nowIso,
+    store_response_comment: RZ_LATE_PREFIX + rzFmtDate(d) + (doc ? ' · док. ' + doc : '') + (note ? ' · ' + note : ''),
+    completed_by: by, completed_at: doneAt } };
+}
+
+/* ── D7: потвърждение „✅ ПРИЕТО“ / „📄 ПРИЕТО В SAP“ (обектът) и „📬 Прието
+   обратно“ (складът) — бутоните на sdInterstoreConfirmButton. Връща
+   позволените стойности на `as`. ── */
+function rzConfirmAs(u, l, rep, swaps) {
+  if (!u || !l || !rep || rep.direction !== 'interstore' || !rzWhCellOpen(l, rep)) return [];
+  if (l.status === 'received' || rzLineHasOpenSwap(l, swaps) || rzLineToCO(l)) return [];
+  var w = l.warehouse_response, s = l.store_response;
+  if (w === 'will_send') return [];
+  var side = rzIsInterstoreStoreSide(u, l, rep), myWh = rzIsMyWarehouse(u, rep);
+  if (w === 'sent') return side ? ['store'] : [];
+  if (w === 'sent_sap') return side ? ['store_sap'] : [];
+  if (w === 'return') return !side && myWh && s === 'sap_done' ? ['warehouse'] : [];
+  if (w === 'send_back') return !side && myWh && s === 'sent_back' ? ['warehouse'] : [];
+  return [];
+}
+function rzConfirmPatch(u, as, ctx) {
+  var by = rzActor(u), at = ctx.nowIso;
+  var data = { status: 'received', completed_by: by, completed_at: at };
+  if (as === 'store' || as === 'store_sap') {
+    data.store_response = as === 'store_sap' ? 'sap_accepted' : 'accepted';
+    data.store_response_by = by; data.store_response_at = at;
+  }
+  return { patch: data };
+}
+
+/* ── D8: „✅ Взета / Върната / 📥 Заприходена …“ (sdMarkTaken) — бутонът в
+   „Решени редове“: canEditSD(r) && sdRowAwaitsMark(r) && !sdStoreLockedMissing(r)
+   && !sdReturnMarkElsewhere(r) (sdCanMarkTaken в браузъра), на ред от
+   таблицата (с тип) и от заредените — обхватът assignedStores(). ── */
+function rzCanMarkTaken(u, l, rep, returnLinked) {
+  if (!u || !l || !l.type) return false;
+  if (!rzCanEditSD(u, l, rep)) return false;
+  if (RZ_CLOSED_STATUSES.indexOf(l.status) >= 0 || l.type === 'not_invoiced') return false;
+  if (l.type === 'missing' && !rzCanReviewDiff(u)) return false;
+  if (l.type === 'return' && rzStoreHintsOn(u) && !!returnLinked) return false;
+  var mine = rzAssigned(u);
+  return !mine || mine.indexOf(l.store_name) >= 0;
+}
+
+/* ── D9: отговорът на склада (submitWarehouseResponse) — бутоните на
+   diffWarehouseResolveButtons + „↩️ Върнете към склада“ от „Няма наличност“
+   (sdSendBackBtnHtml). Връща позволените стойности. ── */
+function rzCanStockFixed(u, l, rep, swaps) {
+  if (!u || !l || !rep || rep.direction !== 'interstore' || l.status === 'received' || rzIsLateReceive(l)) return false;
+  if (rzLineRoutedHere(l, rep) || rzLineHasOpenSwap(l, swaps)) return false;
+  if (l.warehouse_response !== 'return' || l.store_response !== 'no_stock') return false;
+  return rzIsMyWarehouse(u, rep);
+}
+/* Бутонът стои в sdInterstoreConfirmButton СЛЕД изхода за „предаден на ЦО“ —
+   затова на сървъра и !rzLineToCO (sdCanStockFixed сам не го проверява). */
+function rzStockFixedAllowed(u, l, rep, swaps) { return rzCanStockFixed(u, l, rep, swaps) && !rzLineToCO(l); }
+function rzCanSendBackFromNoStock(u, l, rep, swaps) { return rzCanStockFixed(u, l, rep, swaps) && rzRespCat(l, rep) === 'excess'; }
+function rzWhResponseValues(u, l, rep, swaps) {
+  /* Само междускладов ред („Решение на ЛОГИСТИЧНИЯ СКЛАД … само за
+     междускладови разлики“, коментарът над diffWarehouseResolveButtons). */
+  if (!u || !l || !rep || rep.direction !== 'interstore' || !rzWhCellOpen(l, rep) || rzIsLateReceive(l)) return [];
+  var out = [];
+  var who = rzTurnWho(l, rep, swaps);
+  if (rzIsMyWarehouse(u, rep) && l.status !== 'received' && who !== 'co') {
+    var cat = rzRespCat(l, rep);
+    out = (cat ? RZ_WH_BY_CAT[cat] : RZ_WH_PLAIN).slice();
+  }
+  if (out.indexOf('send_back') < 0 && rzCanSendBackFromNoStock(u, l, rep, swaps) && !rzLineToCO(l)) out.push('send_back');
+  return out;
+}
+/* sdStoreResponseCompatible */
+function rzSrCompatible(wr, sr) {
+  if (wr === 'sent') return sr === 'accepted';
+  if (wr === 'return') return sr === 'sap_done' || sr === 'no_stock';
+  if (wr === 'sent_sap') return sr === 'sap_accepted';
+  if (wr === 'send_back') return sr === 'sent_back';
+  return false;
+}
+/* sdSendBackComment / sdStockFixedComment — fmtDM = sdFmtDayMonth (дд.мм по
+   часа на обекта; сървърът го подава за Europe/Sofia). */
+function rzSendBackComment(l, by, at, comment, fmtDM) {
+  var line = '↩️ Върнете към склада по документ ' + fmtDM(at) + ' (' + by + ') — обектът беше отговорил „Няма наличност“' +
+    (l.store_response_at ? ' ' + fmtDM(l.store_response_at) : '') +
+    (String(l.store_response_comment || '').trim() ? ': ' + String(l.store_response_comment).trim() : '') +
+    (comment ? ' · ' + comment : '');
+  var prev = String(l.warehouse_comment || '').trim();
+  return prev ? prev + '\n' + line : line;
+}
+function rzStockFixedComment(l, by, at, comment, fmtDM) {
+  var line = '✅ Наличността е оправена ' + fmtDM(at) + ' (' + by + ') — обектът беше отговорил „Няма наличност“' +
+    (l.store_response_at ? ' ' + fmtDM(l.store_response_at) : '') +
+    (String(l.store_response_comment || '').trim() ? ': ' + String(l.store_response_comment).trim() : '') +
+    (comment ? ' · ' + comment : '');
+  var prev = String(l.warehouse_comment || '').trim();
+  return prev ? prev + '\n' + line : line;
+}
+/* comment — суровата стойност на полето (браузърът не я реже, освен при „от
+   Няма наличност“); ctx = {nowIso, fmtDM}. */
+function rzWhResponsePatch(u, l, rep, swaps, val, comment, ctx) {
+  var fromNs = val === 'send_back' && rzCanSendBackFromNoStock(u, l, rep, swaps);
+  var data = { warehouse_response: val, warehouse_comment: comment == null ? '' : String(comment) };
+  if (fromNs) data.warehouse_comment = rzSendBackComment(l, rzActor(u), ctx.nowIso, String(data.warehouse_comment || '').trim(), ctx.fmtDM);
+  var resetSr = l.status !== 'received' && !rzIsLateReceive(l) && !!l.store_response && !rzSrCompatible(val, l.store_response);
+  if (resetSr) { data.store_response = null; data.store_response_by = null; data.store_response_at = null; data.store_response_comment = null; data.zstr_number = null; }
+  if (resetSr && l.store_response === 'sent_back') data.return_order_number = null;
+  return { patch: data };
+}
+
+/* ── D10: „✅ Наличността е оправена“ (submitSDStockFixed) ── */
+function rzStockFixedPatch(u, l, comment, ctx) {
+  var c = String(comment == null ? '' : comment).trim();
+  return { patch: { store_response: null, store_response_by: null, store_response_at: null, store_response_comment: null,
+    zstr_number: null, warehouse_comment: rzStockFixedComment(l, rzActor(u), ctx.nowIso, c, ctx.fmtDM) } };
+}
+
+/* ── D11: „➡️ Към Контролинг“ (sdCanToCO / submitSDToCO) ── */
+function rzCanToCO(u, l, rep, swaps) {
+  if (!u || !l || !rep || rep.direction !== 'interstore' || l.to_co_at) return false;
+  if (!rzIsMyWarehouse(u, rep)) return false;
+  return rzTurnWho(l, rep, swaps) === 'warehouse';
+}
+function rzToCOPatch(u, comment, ctx) {
+  var c = String(comment == null ? '' : comment).trim();
+  if (!c) return rzErr(400, 'Впиши коментар — защо го предавате');
+  return { patch: { to_co_at: ctx.nowIso, to_co_by: rzActor(u), to_co_comment: c } };
+}
+
+/* ── D23: обектът трие свой ред от прясна бланка (sdCanStoreDeleteLine) ──
+   siblings — колко реда има бланката (вкл. този). */
+function rzStoreDeleteLineOwner(u, l, rep, names) {
+  if (!l || !rep || !u) return false;
+  return rzCanEditSD(u, l, rep) && u.store_name === rep.store_name && rzIsStoreSubmitter(u, names, l.created_by, rep.store_name);
+}
+function rzCanStoreDeleteLine(u, l, rep, names, swaps, siblings) {
+  if (!l || !rep || !u) return false;
+  if (!(rzCanEditSD(u, l, rep) && !l.type && u.store_name === rep.store_name)) return false;
+  if (!rzIsStoreSubmitter(u, names, l.created_by, rep.store_name)) return false;
+  if (l.warehouse_response || l.store_response || l.status !== 'new') return false;
+  if (rzLineTouchedByOthers(l)) return false;
+  if (rzSwapsForLine(l, swaps).length) return false;
+  if ((rep.direction || 'supplier') === 'supplier' && rep.email_sent_at) return false;
+  if (siblings <= 1) return false;
+  return true;
+}
+
+/* ── D24 (обектът): кой изобщо може да трие бланката — без състоянието ──
+   (за 403 вместо 409; самото правило е rzStoreReportDeletable). */
+function rzStoreReportOwner(u, rep, names) {
+  if (!rep || !u || u.role === 'admin') return false;
+  if (!rzCanEditSD(u) || rzIsCOViewer(u) || rzIsCOUser(u) || rzIsWarehouse(u)) return false;
+  return u.store_name === rep.store_name && rzIsStoreSubmitter(u, names, rep.submitted_by, rep.store_name);
+}
+/* sdReportFileUrls: снимките на бланката + файловете на редовете, без повторения. */
+function rzReportFileUrls(rep, lines) {
+  var urls = [], seen = {};
+  function add(u) { if (u && !seen[u]) { seen[u] = true; urls.push(u); } }
+  function arrOf(v) {
+    if (typeof v === 'string') { try { v = JSON.parse(v); } catch (e) { v = []; } }
+    return Array.isArray(v) ? v : [];
+  }
+  arrOf(rep && rep.photos).forEach(function (p) { if (p) add(p.url); });
+  (lines || []).forEach(function (l) { arrOf(l.attachments).forEach(function (a) { if (a) add(a.url); }); });
+  return urls;
+}
+
 export {
+  RZ_LATE_PREFIX, RZ_WH_BY_CAT, RZ_WH_PLAIN, RZ_WH_VALUES, RZ_CLOSED_STATUSES,
+  rzFmtDate, rzIsLateReceive, rzLineToCO, rzSwapsForLine, rzLineHasOpenSwap, rzLineRoute, rzLineRoutedHere, rzRespCat,
+  rzTurnWho, rzIsInterstoreStoreSide, rzIsMyWarehouse, rzWhCellOpen, rzCanStoreResponse, rzNeedsZstr, rzStoreResponsePatch,
+  rzCanSentBack, rzSentBackPatch, rzLateReceiveAllowed, rzLateReceiveMinDate, rzLateReceivePatch, rzConfirmAs, rzConfirmPatch,
+  rzCanMarkTaken, rzCanStockFixed, rzStockFixedAllowed, rzCanSendBackFromNoStock, rzWhResponseValues, rzSrCompatible,
+  rzSendBackComment, rzStockFixedComment, rzWhResponsePatch, rzStockFixedPatch, rzCanToCO, rzToCOPatch,
+  rzStoreDeleteLineOwner, rzCanStoreDeleteLine, rzStoreReportOwner, rzReportFileUrls,
   RZ_LOGISTICS_WAREHOUSES, RZ_PHOTO_CATS, RZ_DIRECTIONS, RZ_TYPES, RZ_STATUSES, RZ_NO_RIGHTS,
   rzIsGlobal, rzIsCOUser, rzIsWarehouse, rzAssigned, rzIsCOViewer, rzDirection, rzCanReviewDiff,
   rzIsWrongReceiptReadOnly, rzCanEditSD, rzCanAddSD, rzCanSubmitDiff, rzCanSubmitWrongReceipt,

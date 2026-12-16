@@ -9,8 +9,19 @@
 //   line_correct          D3  — корекция от обекта (бутонът ✏️)
 //   line_attachments_set  D18, D20, D21 — attachments на реда (add / remove)
 //   report_photos_set     D19, D21 — photos на бланката (add / remove)
-// Останалите D4–D29 — етапи Р2–Р4. Правата на anon върху трите таблици НЕ се
-// отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
+// Етап Р2 (сесия razliki-r2, 16.12.2026) — действията на обекта и склада:
+//   line_store_response   D4  — „ПУСНАТО В SAP“ / „НЯМА НАЛИЧНОСТ“ (+ № ZSTR)
+//   line_sent_back        D5  — „📄 ИЗПИСАНО КЪМ СКЛАДА“ с № на документ
+//   line_late_receive     D6  — „📦 Получено междувременно“ (ред + бланка, rpc)
+//   line_confirm          D7  — ПРИЕТО / ПРИЕТО В SAP / Прието обратно (ред + бланка, rpc)
+//   line_mark_taken       D8  — „✅ Взета / Върната / 📥 Заприходена …“
+//   line_wh_response      D9  — отговорът на склада
+//   line_stock_fixed      D10 — „✅ Наличността е оправена“
+//   line_to_co            D11 — „➡️ Към Контролинг“
+//   line_delete_own       D23 — обектът трие свой ред от прясна бланка
+//   report_delete_own     D24 — обектът трие своя прясна бланка (≤ 72 ч; rpc)
+// Офисът (D12–D17, D22, D24-admin) — Р3; замените (D25–D29) — Р4. Правата на
+// anon върху трите таблици НЕ се отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
 // Самите файлове в bucket bulletin-files — с публичния ключ (решение 9,
 // отделна точка); тук се пише само JSON-ът на колоната.
 //
@@ -19,9 +30,15 @@
 // бял списък на полетата → запис. Кой / кога — от сървъра.
 // Правилата са в ./rules.js — копие 1:1 на браузърните (решение 7), синхрон в
 // tests/razliki-rules-sync.test.js.
-// audit_log (решение 6): смяна на статус през line_save — ред diff_line_status.
+// audit_log (решение 6): смяна на статус (line_save, D6–D8) — diff_line_status;
+// отговор на обекта / склада, „към ЦО“ (D4, D5, D9–D11) — diff_line_response;
+// триене — diff_line_delete (D23), diff_report_delete (D24).
 import { verifySession } from "../_shared/session.ts";
 import {
+  rzCanMarkTaken, rzCanSentBack, rzCanStoreDeleteLine, rzCanStoreResponse, rzCanToCO, rzConfirmAs, rzConfirmPatch,
+  rzLateReceiveAllowed, rzLateReceivePatch, rzReportFileUrls, rzSentBackPatch, rzStockFixedAllowed, rzStockFixedPatch,
+  rzStoreDeleteLineOwner, rzStoreReportOwner, rzStoreResponsePatch, rzToCOPatch, rzWhResponsePatch, rzWhResponseValues,
+  RZ_WH_VALUES, rzCanEditSD, rzIsInterstoreStoreSide, rzIsMyWarehouse,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
   rzLineCorrect, rzLineSave, rzReportFileRequired, rzReportRows, rzStoreReportDeletable, rzSubmitCheck,
 } from "./rules.js";
@@ -52,6 +69,14 @@ export interface Repo {
   updateLine(id: string, patch: Row): Promise<Row | null | WriteFail>;
   updateReport(id: string, patch: Row): Promise<Row | null | WriteFail>;
   audit(e: AuditEntry): Promise<void>;
+  // ── Р2 ──
+  // rpc razliki_line_receive — ред 'received' + бланката, ако е последният (една
+  // транзакция). null = редът вече е 'received' или го няма.
+  receiveLine(id: string, patch: Row): Promise<{ line: Row; report: Row | null } | null | WriteFail>;
+  // Брой изтрити (0 = няма такъв ред).
+  deleteLine(id: string): Promise<number | WriteFail>;
+  // rpc razliki_report_delete — редовете + бланката в една транзакция; null = няма бланка.
+  deleteReport(id: string): Promise<{ report: Row; lines: Row[] } | null | WriteFail>;
 }
 
 export class HttpError extends Error {
@@ -59,13 +84,25 @@ export class HttpError extends Error {
 }
 
 // ── Константи ─────────────────────────────────────────────────────────────
-export const ACTIONS = ["report_submit", "line_save", "line_correct", "line_attachments_set", "report_photos_set"];
+export const ACTIONS = ["report_submit", "line_save", "line_correct", "line_attachments_set", "report_photos_set",
+  "line_store_response", "line_sent_back", "line_late_receive", "line_confirm", "line_mark_taken", "line_wh_response",
+  "line_stock_fixed", "line_to_co", "line_delete_own", "report_delete_own"];
 export const BODY_KEYS: Record<string, string[]> = {
   report_submit: ["report", "lines"],
   line_save: ["id", "fields"],
   line_correct: ["id", "fields"],
   line_attachments_set: ["id", "op", "file", "url"],
   report_photos_set: ["id", "op", "file", "url"],
+  line_store_response: ["id", "value", "comment", "zstr"],
+  line_sent_back: ["id", "number", "comment"],
+  line_late_receive: ["id", "date", "doc", "note"],
+  line_confirm: ["id", "as"],
+  line_mark_taken: ["id"],
+  line_wh_response: ["id", "value", "comment"],
+  line_stock_fixed: ["id", "comment"],
+  line_to_co: ["id", "comment"],
+  line_delete_own: ["id"],
+  report_delete_own: ["id"],
 };
 export const REPORT_FIELDS = ["direction", "store_name", "counterpart", "document_number", "outbound_doc", "doc_date",
   "general_comment", "photos", "no_document", "no_inbound"];
@@ -86,6 +123,42 @@ export const SESSION_MSG = "Сесията е изтекла — влез отн
 export const FILE_KEEP_MSG = "Първо качете верния файл, после махнете грешния";   // = SD_FILE_KEEP_MSG
 export const ACTED_MSG = "Някой вече е действал по бланката — файлът не може да се махне";
 export const NO_RIGHTS = "Нямаш права за това действие";
+export const LINE_STATE_MSG = "Редът вече е променен — списъкът е опреснен";
+export const LAST_LINE_MSG = "Това е последният ред на бланката — за да махнете бланката, обадете се на офиса";
+export const LINE_DEL_MSG = "Този ред вече не може да се изтрие — списъкът е опреснен";
+export const REPORT_DEL_MSG = "Някой вече е действал по бланката — не може да се изтрие";
+
+// ── Часът на обекта (Europe/Sofia): днешната дата, обядът на ден, дд.мм ──
+const SOFIA = "Europe/Sofia";
+function sofiaParts(ms: number): Record<string, string> {
+  const o: Record<string, string> = {};
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: SOFIA, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", hourCycle: "h23" });
+  for (const p of f.formatToParts(new Date(ms))) o[p.type] = p.value;
+  return o;
+}
+export function sofiaToday(nowMs: number): string {
+  const p = sofiaParts(nowMs);
+  return p.year + "-" + p.month + "-" + p.day;
+}
+// Обяд по София на деня d — като new Date(d+'T12:00:00') в браузъра на обекта.
+// "" — невалиден ден (напр. 2026-02-31).
+export function sofiaNoonIso(d: string): string {
+  const base = Date.parse(d + "T00:00:00Z");
+  if (isNaN(base) || new Date(base).toISOString().slice(0, 10) !== d) return "";
+  for (const h of [10, 9]) {
+    const t = base + h * 3600e3;
+    const p = sofiaParts(t);
+    if (p.hour === "12" && p.year + "-" + p.month + "-" + p.day === d) return new Date(t).toISOString();
+  }
+  return "";
+}
+// sdFmtDayMonth по София.
+export function sofiaDayMonth(v: unknown): string {
+  const ms = v ? Date.parse(String(v)) : NaN;
+  if (isNaN(ms)) return "";
+  const p = sofiaParts(ms);
+  return p.day + "." + p.month;
+}
 
 // ── Проверки на входа ─────────────────────────────────────────────────────
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -187,6 +260,47 @@ async function freshReport(repo: Repo, reportId: string) {
   const swaps = ids.length ? await repo.swapsForLines(ids) : [];
   const notes = await repo.notesForReport(reportId);
   return { rep, lines, swaps, notes };
+}
+
+// ── Р2: общи стъпки ────────────────────────────────────────────────────────
+// Редът, бланката му и размените по него — винаги прочетени наново от базата.
+async function lineCtx(repo: Repo, id: string): Promise<{ line: Row; rep: Row | null; swaps: Row[] }> {
+  const line = await repo.getLine(id);
+  if (!line) notFound("Редът не е намерен — списъкът е опреснен");
+  const rep = line.report_id ? await repo.getReport(String(line.report_id)) : null;
+  const swaps = await repo.swapsForLines([id]);
+  return { line, rep, swaps };
+}
+// Отказ: owner = потребителят изобщо е страната по реда → 409 (състоянието се
+// е сменило, бутонът вече го няма); иначе 403 (никога не е бил негов).
+function refuse(owner: boolean, stateMsg = LINE_STATE_MSG): never {
+  if (owner) throw new HttpError(409, "conflict", stateMsg);
+  throw forbidden(NO_RIGHTS);
+}
+async function patchLine(repo: Repo, id: string, patch: Row): Promise<Row> {
+  const row = await repo.updateLine(id, patch);
+  if (isFail(row)) failOf(row);
+  if (!row) notFound();
+  return row;
+}
+function lineDetails(line: Row, via: string): Row {
+  return { line_id: line.id, report_id: line.report_id || null, material_code: line.material_code ?? null, via };
+}
+async function auditResponse(repo: Repo, u: User, line: Row, via: string, field: string, to: unknown) {
+  await auditSafe(repo, { event: "diff_line_response", user_email: u.email, user_role: u.role, store_name: String(line.store_name || "") || null,
+    details: { ...lineDetails(line, via), field, from: line[field] ?? null, to: to ?? null } });
+}
+async function auditStatus(repo: Repo, u: User, line: Row, via: string, to: string, extra: Row = {}) {
+  await auditSafe(repo, { event: "diff_line_status", user_email: u.email, user_role: u.role, store_name: String(line.store_name || "") || null,
+    details: { ...lineDetails(line, via), from: line.status || null, to, type: line.type ?? null, ...extra } });
+}
+// D6 / D7 — ред 'received' + бланката в една транзакция (rpc).
+async function receive(repo: Repo, u: User, line: Row, patch: Row, via: string): Promise<Row> {
+  const res = await repo.receiveLine(String(line.id), patch);
+  if (isFail(res)) failOf(res);
+  if (!res) throw new HttpError(409, "conflict", LINE_STATE_MSG);
+  await auditStatus(repo, u, line, via, "received", { report_closed: !!res.report });
+  return { row: res.line, report_closed: !!res.report };
 }
 
 // ── Действия ──────────────────────────────────────────────────────────────
@@ -361,6 +475,147 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
         return { photos: next };
       }
       throw bad("Невалидна операция (op: add | remove).");
+    }
+
+    // ── D4 ──
+    case "line_store_response": {
+      const id = needUuid(b.id);
+      const val = String(b.value ?? "");
+      if (val !== "sap_done" && val !== "no_stock") throw bad("Невалиден отговор.");
+      const comment = text(b.comment, "comment"), zstr = text(b.zstr, "zstr");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (!rzCanStoreResponse(u, line, rep, swaps)) refuse(rzIsInterstoreStoreSide(u, line, rep));
+      const out = rzStoreResponsePatch(u, line, rep, val, comment, zstr, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      const row = await patchLine(repo, id, out.patch as Row);
+      await auditResponse(repo, u, line, action, "store_response", val);
+      return { row };
+    }
+
+    // ── D5 ──
+    case "line_sent_back": {
+      const id = needUuid(b.id);
+      const number = text(b.number, "number"), comment = text(b.comment, "comment");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (!rzCanSentBack(u, line, rep, swaps)) refuse(rzIsInterstoreStoreSide(u, line, rep));
+      const out = rzSentBackPatch(u, number, comment, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      const row = await patchLine(repo, id, out.patch as Row);
+      await auditResponse(repo, u, line, action, "store_response", "sent_back");
+      return { row };
+    }
+
+    // ── D6 ──
+    case "line_late_receive": {
+      const id = needUuid(b.id);
+      const f = { date: text(b.date, "date"), doc: text(b.doc, "doc"), note: text(b.note, "note") };
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (!rzLateReceiveAllowed(u, line, rep, swaps)) refuse(rzIsInterstoreStoreSide(u, line, rep));
+      const out = rzLateReceivePatch(u, rep, f, { nowIso, today: sofiaToday(nowMs), doneIso: sofiaNoonIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      return await receive(repo, u, line, out.patch as Row, action);
+    }
+
+    // ── D7 ──
+    case "line_confirm": {
+      const id = needUuid(b.id);
+      const as = String(b.as ?? "");
+      if (["store", "store_sap", "warehouse"].indexOf(as) < 0) throw bad("Невалидна страна (as).");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (rzConfirmAs(u, line, rep, swaps).indexOf(as) < 0) {
+        refuse(as === "warehouse" ? rzIsMyWarehouse(u, rep) : rzIsInterstoreStoreSide(u, line, rep));
+      }
+      const out = rzConfirmPatch(u, as, { nowIso }) as { patch: Row };
+      return await receive(repo, u, line, out.patch, action + ":" + as);
+    }
+
+    // ── D8 ──
+    case "line_mark_taken": {
+      const id = needUuid(b.id);
+      const { line, rep } = await lineCtx(repo, id);
+      const linked = line.type === "return" ? await repo.returnLinked(id) : false;
+      if (!rzCanMarkTaken(u, line, rep, linked)) {
+        const mine = rzAssigned(u);
+        refuse(rzCanEditSD(u, line, rep) && (!mine || mine.indexOf(String(line.store_name)) >= 0));
+      }
+      const by = rzActor(u);
+      const row = await patchLine(repo, id, { status: "taken", completed_by: by, completed_at: nowIso });
+      await auditStatus(repo, u, line, action, "taken");
+      return { row };
+    }
+
+    // ── D9 ──
+    case "line_wh_response": {
+      const id = needUuid(b.id);
+      const val = String(b.value ?? "");
+      if (RZ_WH_VALUES.indexOf(val) < 0) throw bad("Невалиден отговор.");
+      const comment = text(b.comment, "comment");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (rzWhResponseValues(u, line, rep, swaps).indexOf(val) < 0) refuse(rzIsMyWarehouse(u, rep));
+      const out = rzWhResponsePatch(u, line, rep, swaps, val, comment, { nowIso, fmtDM: sofiaDayMonth }) as { patch: Row };
+      const row = await patchLine(repo, id, out.patch);
+      await auditResponse(repo, u, line, action, "warehouse_response", val);
+      return { row };
+    }
+
+    // ── D10 ──
+    case "line_stock_fixed": {
+      const id = needUuid(b.id);
+      const comment = text(b.comment, "comment");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (!rzStockFixedAllowed(u, line, rep, swaps)) refuse(rzIsMyWarehouse(u, rep));
+      const out = rzStockFixedPatch(u, line, comment, { nowIso, fmtDM: sofiaDayMonth }) as { patch: Row };
+      const row = await patchLine(repo, id, out.patch);
+      await auditResponse(repo, u, line, action, "store_response", null);
+      return { row };
+    }
+
+    // ── D11 ──
+    case "line_to_co": {
+      const id = needUuid(b.id);
+      const comment = text(b.comment, "comment");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (!rzCanToCO(u, line, rep, swaps)) refuse(rzIsMyWarehouse(u, rep));
+      const out = rzToCOPatch(u, comment, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      const row = await patchLine(repo, id, out.patch as Row);
+      await auditResponse(repo, u, line, action, "to_co_at", nowIso);
+      return { row };
+    }
+
+    // ── D23 ──
+    case "line_delete_own": {
+      const id = needUuid(b.id);
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      const names = await storeNames(repo, u);
+      if (!rzStoreDeleteLineOwner(u, line, rep, names)) throw forbidden(NO_RIGHTS);
+      const siblings = (await repo.linesOfReport(String(line.report_id))).length;
+      if (siblings <= 1) throw new HttpError(409, "last_line", LAST_LINE_MSG);
+      if (!rzCanStoreDeleteLine(u, line, rep, names, swaps, siblings)) throw new HttpError(409, "conflict", LINE_DEL_MSG);
+      const n = await repo.deleteLine(id);
+      if (isFail(n)) failOf(n);
+      if (!n) notFound("Нямаше какво да се изтрие — списъкът е опреснен");
+      await auditSafe(repo, { event: "diff_line_delete", user_email: u.email, user_role: u.role, store_name: String(line.store_name || "") || null,
+        details: { ...lineDetails(line, action), material_name: line.material_name ?? null, quantity: line.quantity ?? null } });
+      return { deleted: n };
+    }
+
+    // ── D24 (обектът) ──
+    case "report_delete_own": {
+      const id = needUuid(b.id);
+      const fr = await freshReport(repo, id);
+      const names = await storeNames(repo, u);
+      if (!rzStoreReportOwner(u, fr.rep, names)) throw forbidden(NO_RIGHTS);
+      if (!rzStoreReportDeletable(u, fr.rep, fr.lines, fr.swaps, fr.notes, false, nowMs, names)) throw new HttpError(409, "acted", REPORT_DEL_MSG);
+      const res = await repo.deleteReport(id);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound("Бланката вече я няма — списъкът е опреснен");
+      const files = rzReportFileUrls(res.report, res.lines) as string[];
+      await auditSafe(repo, { event: "diff_report_delete", user_email: u.email, user_role: u.role, store_name: String(res.report.store_name || "") || null,
+        details: { report_id: id, direction: res.report.direction ?? null, counterpart: res.report.counterpart ?? null,
+          document_number: res.report.document_number ?? null, submitted_by: res.report.submitted_by ?? null,
+          created_at: res.report.created_at ?? null, lines: res.lines.length, files: files.length, via: action } });
+      return { lines: res.lines.length, files };
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

@@ -206,7 +206,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     h.doc.getElementById('whr-comment').value = 'к';
     realClick(h.w, save); await settle();
     const p = h.calls.patch.find(x => x.table === 'stock_differences');
-    ok(cat + ' ' + val + ': PATCH id=eq.' + id + ', warehouse_response = ' + val, !!p && p.body.warehouse_response === val && p.url.endsWith('id=eq.' + id), p && (p.url + ' ' + JSON.stringify(p.body)));
+    ok(cat + ' ' + val + ': PATCH id=eq.' + id + ', warehouse_response = ' + val, !!p && p.body.warehouse_response === val && p.url.endsWith('id=eq.' + id + '&via=razliki-api'), p && (p.url + ' ' + JSON.stringify(p.body)));
     ok(cat + ' ' + val + ': без нови полета в записа', !!p && same(Object.keys(p.body).sort(), ['warehouse_comment', 'warehouse_response']), p && JSON.stringify(p.body));
     const ps = h.push.find(x => x.target === STORE);
     ok(cat + ' ' + val + ': push до обекта с надписа', !!ps && ps.msg === WH + ': ' + label + ' · АРТ ' + id, ps && ps.msg);
