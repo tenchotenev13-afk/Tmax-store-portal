@@ -1,0 +1,51 @@
+-- backup-search-path-schema.sql
+-- Одит 12.2026, етап О1: фиксиран search_path на public.perform_daily_backup(text,text).
+-- Находка на Supabase Advisor (security): function_search_path_mutable, 15.12.2026.
+-- Миграция: 20261215222322_backup_search_path (приложена през MCP apply_migration,
+-- 15.12.2026 22:23 UTC = 16.12 00:23 София).
+-- След прилагането: proconfig = {search_path=public, pg_temp}; ACL непроменен;
+-- Advisor (security) вече няма function_search_path_mutable; cron.job 7
+-- 'temax-daily-backup' непроменен.
+--
+-- ЗАЩО
+-- Функцията е SECURITY DEFINER (собственик postgres) и чете/пише таблици с
+-- НЕквалифицирани имена. Без собствен search_path тя наследява пътя на
+-- извикващия — тоест кой обект ще бъде намерен под име „users“ решава този,
+-- който я вика, а изпълнението е с правата на postgres. Днес това не е
+-- експлоатируемо (EXECUTE имат само postgres и service_role — виж
+-- security-advisor-fixes-2026-09-23-schema.sql), но е точно класът капан,
+-- който Advisor-ът хваща, и затваря последната отворена бележка оттам
+-- („search_path на perform_daily_backup също не е пипан — отделна задача“).
+--
+-- КАКВО Е ПРОВЕРЕНО (16.12.2026, само четене, pg_get_functiondef + каталог)
+--   · prosecdef = true, proconfig = NULL, собственик postgres,
+--     ACL {postgres=X/postgres, service_role=X/postgres}.
+--   · Неквалифицирани таблици в тялото — 12, ВСИЧКИ в public:
+--       четене:  users, kasa_reports, transport_orders, client_orders,
+--                goods_transit, stores, kasa_glavna, kasa_zoborot,
+--                contacts, bulletins
+--       запис:   backup_snapshots, backup_log
+--     users има и auth.users — с public на първо място (и без auth в пътя)
+--     се намира public.users, както и досега (пътят на postgres е
+--     "$user", public, extensions; схема "postgres" няма такива таблици).
+--   · Неквалифицирани функции — само count() и jsonb_agg() от pg_catalog,
+--     който Postgres търси винаги, независимо от search_path.
+--   · backup_snapshots и backup_log: тригери няма; стойностите по
+--     подразбиране са gen_random_uuid(), now(), CURRENT_DATE и текстови
+--     константи — всички от pg_catalog (а и се пазят по OID, не по име).
+--   · Нищо от extensions / storage / net / cron в тялото.
+--   · cron.job 7 'temax-daily-backup': '0 0 * * *', postgres, active,
+--     SELECT perform_daily_backup('daily', 'system') — името на самата
+--     функция се търси в пътя на крона, не в този на функцията; не се засяга.
+--
+-- ИЗБОР: public, pg_temp — pg_temp последна, за да не може временна таблица
+-- със същото име да засенчи public (без нея pg_temp се търси ПЪРВА).
+-- Тялото на функцията не се променя.
+--
+-- ОГЛЕДАЛО (Живко): не е засегнато — промяна по функция, не по таблица /
+-- колона / статус; ред в zhivko-opashka.md не се добавя.
+
+alter function public.perform_daily_backup(text, text) set search_path = public, pg_temp;
+
+-- ROLLBACK
+-- alter function public.perform_daily_backup(text, text) reset search_path;
