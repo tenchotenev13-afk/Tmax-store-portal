@@ -6,3 +6,4 @@
 - Без схема, без миграция; опашката на Живко — без нов ред.
 - Тестове: нов `grafik-raboten-svoboden.test.js` (32); пренаписани по новото правило (с бележка 16.12) — `grafik-hours-codes`, `grafik-engine`, `grafik-preduprezhdenia`, `grafik-ui`; Deno `handler.test.ts` + `repo.chunk` 185/185. Мутации: 11 в браузъра + 6 в grafik-api — всички 17 убити.
 - Код: `1d4adc1a`. Деплой grafik-api — версия 45 през CLI от `1d4adc1a` (живата преди това — 7/7 = `origin/main`), обратно четене 7/7 байт в байт (`ezbr_sha256` `62cf6243…63fb`, `verify_jwt` true), без пропуск → 401 `session_expired`.
+- portal_version 2026-12-16T20:09:03Z (push ae327033, CI success).

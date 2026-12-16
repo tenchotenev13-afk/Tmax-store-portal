@@ -2218,6 +2218,17 @@ Deno.test("т.6 „К“ — изисква код за договора (не �
   eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 5, actual: "К", reason: "x", trip_store: "Шумен" })).body.reason, "letter_contract", "без К в настройката — 400");
 });
 
+// 16.12.2026 (grafik-raboten-dopalnenia, решение на Тенчо): „К“ при договор без ред за „К“ (4 ч.) — приема се с общия ред
+// (в официалния остава „К“); без общ ред за „К“ — пак 400 (тестът горе).
+Deno.test("„К“ при 4 ч. без ред за „К“ за договора → приема се (общият ред), 16.12.2026", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[1].hours_per_day = 4;
+  eq(r.admin.grafik_letter_map.some((l) => l.letter === "К" && +(l.hours_per_day as number) === 4), false, "в настройката няма „К“ за 4 ч.");
+  const x = await chg(r, U.mgrK, { staff_id: ids[1], day: 5, actual: "К", reason: "x", trip_store: "Шумен" });
+  eq(x.status, 200, "4 ч., „К“ → може: " + JSON.stringify(x.body));
+});
+
 Deno.test("т.4 activeInMonth: целият месец Б / НО / майчинство → не; частично, отпуск, празен → да", () => {
   const S = "2026-11-01", D = 30, none = {};
   const fill = (v: string, n = 30) => new Array(n).fill(v);
@@ -2981,24 +2992,24 @@ Deno.test("т.3 ЗД/1: името — с „/“ + 1–2 знака; letter_sav
   eq([bad.status, String(bad.body.message).indexOf("ЗД/1") >= 0], [400, true], "твърде дълго след „/“ — текстът дава пример");
 });
 
-Deno.test("т.3 ЗД/1 save_rows: Зима 1 — да; Зима 2 — отказ с ясен текст (и в неделя)", async () => {
+/* 16.12.2026 (сесия grafik-raboten-dopalnenia, решение на Тенчо): буква без смяна за сезона се приема като всяка друга —
+   заменя „Зима 2 — отказ с ясен текст“ (т.3, 03.12.2026). */
+Deno.test("т.3 ЗД/1 save_rows: Зима 1 — да; Зима 2 — от 16.12.2026 също да (и в неделя)", async () => {
   const r = ZD1(new MemRepo());
   const ids = kStaff(r);
   const nov = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["ЗД/1", "ЗД/1"]) }] });
   eq(nov.status, 200, "ноември (З1): " + JSON.stringify(nov.body));
-  // януари 2027: 03.01 е неделя (ред „Н“ има) — пак отказ: буквата е за Зима 1.
   const jan = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2027-01", rows: [{ staff_id: ids[0], letters: L30(["", "", "ЗД/1", "ЗД/1"]) }] });
-  eq([jan.status, jan.body.reason], [400, "bad_cells"], "януари (З2) — отказ");
-  const cells = (jan.body.errors as { cells: string[] }[])[0].cells;
-  eq(cells, ["3: „ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1", "4: „ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1"], "по клетка, с текста");
-  eq(r.rows.filter((x) => x.staff_id === ids[0]).length, 1, "януари не е записан");
+  eq(jan.status, 200, "януари (З2) — приема се: " + JSON.stringify(jan.body));
+  eq(r.rows.filter((x) => x.staff_id === ids[0]).length, 2, "и двата месеца са записани");
 });
 
 Deno.test("т.3 letterSeasonMsg: едно правило за мрежата и „Промени“ / „Днес“", () => {
   const lm = [{ letter: "ЗД/1", day_kind: "З1" }, { letter: "ЗД/1", day_kind: "Н" }, { letter: "ЗД", day_kind: "З2" }];
+  // 16.12.2026 (grafik-raboten-dopalnenia): проверката е отменена — винаги null (заменя „Зима 2 / лято — отказ“).
   eq(letterSeasonMsg({ season: "З1", letter_map: lm }, "ЗД/1"), null, "Зима 1 — може");
-  eq(letterSeasonMsg({ season: "З2", season_label: "Зима 2 (до 19:00)", letter_map: lm }, "ЗД/1"), "„ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1", "Зима 2 — отказ (неделният ред не спасява)");
-  eq(letterSeasonMsg({ season: "Л", letter_map: lm }, "ЗД/1"), "„ЗД/1“ няма смяна за Лято — само за Зима 1", "лято");
+  eq(letterSeasonMsg({ season: "З2", season_label: "Зима 2 (до 19:00)", letter_map: lm }, "ЗД/1"), null, "Зима 2 — може (16.12.2026)");
+  eq(letterSeasonMsg({ season: "Л", letter_map: lm }, "ЗД/1"), null, "лято — може (16.12.2026)");
   eq([letterSeasonMsg({ season: "З2", letter_map: lm }, "ЗД"), letterSeasonMsg({ season: "З2", letter_map: lm }, "Б"), letterSeasonMsg({ season: "З2", letter_map: lm }, "8"), letterSeasonMsg({ season: null, letter_map: lm }, "ЗД/1")],
     [null, null, null, null], "с ред / без редове (почивка, Б) / часове / без сезон — без отказ");
 });

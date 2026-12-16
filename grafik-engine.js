@@ -153,6 +153,17 @@
     // Подсказката 💡: старите букви без изключените (in_hint = false) + новите с in_hint = true.
     var hint = E.HINT_LETTERS.filter(function (L) { return hintOf[L] !== false; });
     Object.keys(hintOf).sort().forEach(function (L) { if (hintOf[L] === true && hint.indexOf(L) < 0) hint.push(L); });
+    /* 16.12.2026 (grafik-raboten-dopalnenia, решение на Тенчо): буква без ред за сезона на месеца (ЗД/1 в Зима 2) —
+       вътрешните ѝ от общ ред в ДРУГ сезон (делник — от делничен вид ден, неделя — от „Н“): internal_hours, иначе
+       часовете на кода. anySeason[буква] = {wd: {ih, code}, su: {ih, code}} — първият ред по реда на letter_map. */
+    var anySeason = {};
+    (setup.letter_map || []).forEach(function (r) {
+      if (!(r.hours_per_day === null || r.hours_per_day === undefined)) return;
+      var side = r.day_kind === 'Н' ? 'su' : 'wd', o = (anySeason[r.letter] = anySeason[r.letter] || {});
+      var cur = o[side] = o[side] || {};
+      if (cur.ih === undefined && r.internal_hours !== null && r.internal_hours !== undefined) cur.ih = +r.internal_hours;
+      if (cur.code === undefined && r.code) cur.code = r.code;
+    });
     var dayCodes = {};                                  // само кодове, които настройката има (иначе — по сезона)
     (setup.day_codes || []).forEach(function (d) { if (d && d.day && d.code && codes[d.code]) dayCodes[d.day] = d.code; });
     var season = setup.season;
@@ -174,7 +185,7 @@
       season: season, map: map, byHpd: byHpd, codes: codes, full: full, first: first, fullHours: fullH,
       mid: mid, extra: extra, fullFlex: flexOf['ЛД|' + season] !== false,
       sunFull: map['ЛД|Н'] || null, sunFirst: map['П|Н'] || null,
-      dayCodes: dayCodes, ih: ih, extraWork: extraWork, hint: hint, hoursCodes: hoursCodes
+      dayCodes: dayCodes, ih: ih, extraWork: extraWork, hint: hint, hoursCodes: hoursCodes, anySeason: anySeason
     };
   };
   /* Празнични смени по дата (01.12.2026, setup.day_codes от grafik-api ← app_settings.grafik_day_codes):
@@ -226,8 +237,8 @@
      буквата „П“ за договора и вида ден (8 ч.: делник Д1/З, неделя Д6/2; 4 ч.: Д5/1 — без ред за неделя → този за
      сезона); на дата с празнична смяна при 8 ч. — А1 / А2 / А3, както досега. После — изравняване, правила 1–3,
      „разрешено под нормата“ — без промяна. Договор без букви (lettersFor → null) → '' (както досега).
-     „К“ и новите букви-командировки ('trip') — НЕ: командировката не става тихо работен ден в официалния (без ред за
-     договора — както досега, грешка; въпрос към Тенчо, claude/open/16-12-grafik-k-obiknovena-smyana.md).
+     „К“ и новите букви-командировки ('trip') — НЕ стават обикновена смяна: без ред за договора (напр. 4 ч.) остават
+     командировка — кодът им от общия (8 ч.) ред за вида ден (решение на Тенчо 16.12.2026, grafik-raboten-dopalnenia).
      Същото като ordinaryCode в grafik-api. */
   E.ordinaryCode = function (P, hpd, w, date) {
     var dc = E.dayCode(P, 'П', date, hpd);
@@ -237,7 +248,8 @@
   };
   E.officialCode = function (P, letter, w, hpd, date) {
     var c = E.translate(P, letter, w, hpd, date);
-    if (c || !letter || !(E.isHours(letter) || E.isWork(P, letter)) || letter === 'К' || (P.extraWork && P.extraWork[letter] === 'trip')) return c;
+    if (c || !letter || !(E.isHours(letter) || E.isWork(P, letter))) return c;
+    if (letter === 'К' || (P.extraWork && P.extraWork[letter] === 'trip')) return P.map[letter + '|' + E.dayKind(P.season, w)] || '';
     return E.ordinaryCode(P, hpd, w, date);
   };
 
@@ -266,7 +278,8 @@
   E.internalHours = function (P, letter, hpd, w) {
     if (!letter) return 0;
     if (E.isHours(letter)) return E.hoursVal(letter);
-    if (letter === 'К') return 11;
+    // „К“ — internal_hours на „К“ за договора, иначе на общия ред (както при 8 ч.), иначе 11 (16.12.2026).
+    if (letter === 'К') { var vk = E.internalSet(P, 'К', hpd, w); if (vk === undefined) vk = E.internalSet(P, 'К', 8, w); return vk !== undefined ? vk : 11; }
     if (letter === 'О4') return 4;
     var v0 = E.internalSet(P, letter, hpd, w);
     if (v0 !== undefined) return v0;
@@ -277,6 +290,12 @@
     if (w && hpd && +hpd !== 8 && letter !== 'П' && letter !== 'В' && letter !== 'М' && E.isWork(P, letter) && !(mH && mH[letter + '|' + dkH])) {
       var v8 = E.internalHours(P, letter, 8, w), c8 = P.map[letter + '|' + dkH];
       return v8 || (c8 ? E.codeHours(P, c8) : 0);
+    }
+    // 16.12.2026 (grafik-raboten-dopalnenia): буква без ред за сезона (ЗД/1 в Зима 2) — от общ ред в друг сезон.
+    var asn = w && P.anySeason && P.anySeason[letter] && P.anySeason[letter][w === 7 ? 'su' : 'wd'];
+    if (asn && letter !== 'П' && letter !== 'В' && letter !== 'М' && E.isWork(P, letter) && !P.map[letter + '|' + dkH]) {
+      if (asn.ih !== undefined) return asn.ih;
+      if (asn.code && E.codeHours(P, asn.code) > 0) return E.codeHours(P, asn.code);
     }
     switch (letter) {
       case 'ЛД': return 11;
@@ -807,7 +826,13 @@
   function hm(min) { var m = ((min % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
   function hrsTxt(min) { return String(Math.round(min / 30) / 2).replace('.', ','); }
   function ddmm(s) { return s.slice(8, 10) + '.' + s.slice(5, 7); }
-  // days: [{date, worked, hours, shift, own}] — own = денят е от текущия месец.
+  /* Вътрешните часове на един ден — същото като сбора в computeRow (буквата; заключен код без буква — кодът;
+     майчинство — 0). За проверките на работния график (16.12.2026, grafik-raboten-dopalnenia). */
+  E.dayInternal = function (P, hpd, L, lockedCode, w) {
+    if (lockedCode === E.MATERNITY) return 0;
+    return L ? E.internalHours(P, L, hpd, w) : lockedCode ? E.codeHours(P, lockedCode) : 0;
+  };
+  // days: [{date, worked, hours, shift, own, ih}] — own = денят е от текущия месец; ih — вътрешните часове на деня.
   // known: дали дните преди месеца са известни (иначе първата седмица е „непълна“).
   E.restWarnings = function (days, M, knownBefore) {
     var warn = [], i, first = null;   // first — индексът на първия ден от месеца в days
@@ -894,6 +919,28 @@
     days.forEach(function (x) {
       if (x.own && x.shift > 12 + 1e-9) warn.push({ day: +x.date.slice(8, 10), type: 'shift_over_12', text: 'смяна ' + x.shift + ' ч. — над 12 ч.' });
     });
+    /* 4) Работният график (решение на Тенчо 16.12.2026, grafik-raboten-dopalnenia): същите граници по ВЪТРЕШНИТЕ часове
+       (числото / internal_hours на буквата) — над 12 ч. на ден, над 56 ч. в седмица пон–нед. Само предупреждение, НЕ
+       спира „Подай“; официалните (1–3) — без промяна. Само ако официалната проверка за същия ден / седмица мълчи. */
+    days.forEach(function (x) {
+      if (x.own && typeof x.ih === 'number' && x.ih > 12 + 1e-9 && !(x.shift > 12 + 1e-9))
+        warn.push({ day: +x.date.slice(8, 10), type: 'int_shift_over_12', text: 'работен график: ' + String(x.ih).replace('.', ',') + ' ч. на ' + ddmm(x.date) + ' — над 12 ч.' });
+    });
+    if (days.some(function (x) { return typeof x.ih === 'number'; })) {
+      for (var wk2 = d0; wk2 <= M.end; wk2 = addDays(wk2, 7)) {
+        var isum = 0, osum = 0, miss2 = false;
+        for (var k2 = 0; k2 < 7; k2++) {
+          var dd2 = addDays(wk2, k2), x2 = byDate[dd2];
+          if (x2) { isum += typeof x2.ih === 'number' ? x2.ih : 0; osum += x2.hours; }
+          else if (dd2 < M.start ? !knownBefore : true) miss2 = true;
+        }
+        if (isum > 56 + 1e-9 && !(osum > 56 + 1e-9)) {
+          var dIn2 = wk2 < M.start ? M.start : wk2;
+          warn.push({ day: +dIn2.slice(8, 10), type: 'int_week_over_56',
+            text: 'работен график: ' + String(Math.round(isum * 2) / 2).replace('.', ',') + ' ч. в седмицата ' + ddmm(wk2) + '–' + ddmm(addDays(wk2, 6)) + ' (пон–нед) — над 56 ч.' + (miss2 ? ' (непълна седмица)' : '') });
+        }
+      }
+    }
     return warn;
   };
 
@@ -1008,18 +1055,20 @@
       if (part === 1) (r.letters || []).forEach(function (L, i) {
         if (L && !E.pairOk(L)) x.warnings.push({ day: i + 1, type: 'pair_letter', text: '„' + L + '“ не става за човек с 2 договора (само П, О, Б, НО)' });
       });
-      var days = [];
+      var days = [], hpdR = r.staff && r.staff.hours_per_day ? +r.staff.hours_per_day : 8, lkR = E.withMaternity(M, r.staff, r.locked);
       if (PP) {
         var pr = (prev.rows && r.staff && prev.rows[r.staff.id]) || { letters: [], locked: {} };
-        var px = E.computeRow(PP, PM, r.staff, pr.letters, pr.locked);
+        var px = E.computeRow(PP, PM, r.staff, pr.letters, pr.locked), plk = E.withMaternity(PM, r.staff, pr.locked);
         for (var p = 0; p < PM.days; p++) {
           var pi = dayInfo(PP, E.workedCode(px, p), (pr.letters || [])[p] || '');
-          days.push({ date: PM.dates[p], worked: pi.worked, hours: pi.hours, shift: pi.shift, start: pi.start, end: pi.end, own: false });
+          days.push({ date: PM.dates[p], worked: pi.worked, hours: pi.hours, shift: pi.shift, start: pi.start, end: pi.end, own: false,
+            ih: E.dayInternal(PP, hpdR, (pr.letters || [])[p] || '', plk[p + 1], PM.dow[p]) });
         }
       }
       for (var d = 0; d < M.days; d++) {
         var di = dayInfo(P, E.workedCode(x, d), (r.letters || [])[d] || '');
-        days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true });
+        days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true,
+          ih: E.dayInternal(P, hpdR, (r.letters || [])[d] || '', lkR[d + 1], M.dow[d]) });
       }
       if (part) (pairDays[r.staff.pair_id] = pairDays[r.staff.pair_id] || {})[part] = { x: x, days: days };
       else E.restWarnings(days, M, !!PP).forEach(function (w) { x.warnings.push(w); });
@@ -1052,7 +1101,8 @@
         st = Math.min(a.worked ? a.start : Infinity, b.worked ? b.start : Infinity);
         en = Math.max(a.worked ? a.end : -Infinity, b.worked ? b.end : -Infinity);
       }
-      return { date: a.date, worked: w, hours: a.hours + b.hours, shift: a.shift + b.shift, start: st, end: en, own: a.own };
+      return { date: a.date, worked: w, hours: a.hours + b.hours, shift: a.shift + b.shift, start: st, end: en, own: a.own,
+        ih: typeof a.ih === 'number' || typeof b.ih === 'number' ? (a.ih || 0) + (b.ih || 0) : undefined };
     });
   };
 

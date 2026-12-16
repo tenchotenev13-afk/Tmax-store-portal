@@ -46,18 +46,11 @@ function grExtraWorkList(setup, kind){
   var x = grExtraWork(setup);
   return Object.keys(x).filter(function(k){ return !kind || x[k] === kind; }).sort();
 }
-/* Буквата има ли смяна за сезона на месеца (ЗД/1 — само Зима 1; решение на Тенчо 03.12.2026).
-   Без сезон (обект без дружество) — не се проверява. */
-var GR_SEASON_NAMES = { 'З1': 'Зима 1', 'З2': 'Зима 2', 'Л': 'Лято' };
-function grLetterSeasonMsg(L, st){
-  var setup = st || (grData && grData.setup) || {}, lm = setup.letter_map || [], s = setup.season;
-  if(!s || !L) return '';
-  var mine = lm.filter(function(l){ return l.letter === L; });
-  if(!mine.length || mine.some(function(l){ return l.day_kind === s; })) return '';
-  var kinds = [];
-  mine.forEach(function(l){ if(l.day_kind !== 'Н' && kinds.indexOf(l.day_kind) < 0) kinds.push(l.day_kind); });
-  return '„' + L + '“ няма смяна за ' + (setup.season_label || GR_SEASON_NAMES[s] || s) + (kinds.length ? ' — само за ' + kinds.map(function(k){ return GR_SEASON_NAMES[k] || k; }).join(', ') : '') + '.';
-}
+/* Буквата има ли смяна за сезона на месеца (ЗД/1 — само Зима 1; решение на Тенчо 03.12.2026) — ОТМЕНЕНО 16.12.2026
+   (решение на Тенчо, сесия grafik-raboten-dopalnenia): буква без ред за сезона се приема в работния като всяка друга
+   (вътрешните — от друг сезон), в официалния — обикновената смяна по договора. Функцията остава (извикванията — клетката,
+   списъците, „Промени“, „Днес“, пренасянето от миналия месец), но винаги връща '' — както grafik-api letterSeasonMsg. */
+function grLetterSeasonMsg(L, st){ return ''; }
 /* Заглавията на легендата — дословно от бланката v70 (ГРАФИК ЗА ЯВЯВАНЕ, A82 и A94; ВТР от 01.11.2026). */
 var GR_LEGEND_TITLE = {
   'Л': 'Работните смени при лятно работно време (май–октомври) са:',
@@ -1854,8 +1847,9 @@ function grRowHtml(ci, r, ctx){
   /* Правило 2 (решение на Тенчо 11.12.2026, както ТРЗ): денят, махнат от официалния, защото е над нормата. */
   var removedDay = {};
   (x.removed || []).forEach(function(d){ removedDay[d] = 1; });
-  var warnDays = {}, sunLd = {};
-  x.warnings.forEach(function(w){ (warnDays[w.day] = warnDays[w.day] || []).push(w.text); if(w.type === 'sunday_ld') sunLd[w.day] = 1; });
+  var warnDays = {}, sunLd = {}, intDays = {};
+  // 16.12.2026 (grafik-raboten-dopalnenia): предупрежденията по работния график (int_*) — жълто, не червено като ВТР.
+  x.warnings.forEach(function(w){ if(/^int_/.test(w.type)){ (intDays[w.day] = intDays[w.day] || []).push(w.text); return; } (warnDays[w.day] = warnDays[w.day] || []).push(w.text); if(w.type === 'sunday_ld') sunLd[w.day] = 1; });
   /* Етап В: О извън фирмената политика — червено (същото като ЛД в неделя), текстът — в подсказката. */
   var leaveBad = {};
   (x.leave || []).forEach(function(w){ (w.days || []).forEach(function(dd){ leaveBad[dd] = 1; (warnDays[dd] = warnDays[dd] || []).push(w.text); }); });
@@ -1883,7 +1877,7 @@ function grRowHtml(ci, r, ctx){
     var dev = chMap[s.id + '|' + (d + 1)];
     var bg = dev ? GR_CH_FILL : ch ? '#fde68a' : sunLd[d + 1] || leaveBad[d + 1] ? GR_GRID_FILL.bad : L === 'О' ? GR_GRID_FILL.o : L === 'Б' ? GR_GRID_FILL.b :
       mat ? GR_GRID_FILL.maternity : outside ? GR_GRID_FILL.outside : (hol ? '#fee2e2' : (w >= 6 ? '#f1f5f9' : ''));
-    var title = M.dates[d] + (code ? ' · ' + code : '') + (dev ? ' · промяна: ' + (dev.planned_letter || 'почивка') + ' → ' + dev.actual + ' (' + dev.reason + ')' : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '');
+    var title = M.dates[d] + (code ? ' · ' + code : '') + (dev ? ' · промяна: ' + (dev.planned_letter || 'почивка') + ' → ' + dev.actual + ' (' + dev.reason + ')' : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '') + (intDays[d + 1] ? ' · ' + intDays[d + 1].join('; ') : '');
     var sel = (grSel.r === r && grSel.d === d);
     var inR = rg.multi && r >= rg.r0 && r <= rg.r1 && d >= rg.d0 && d <= rg.d1;
     var corner = edit && r === rg.r1 && d === rg.d1, btnDrop = edit && sel && !grEdit;
@@ -1894,7 +1888,7 @@ function grRowHtml(ci, r, ctx){
     out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="grSelect(' + r + ',' + d + ',event)" ondblclick="grDropOpen(' + r + ',' + d + ')" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
       (gap ? 'border-left:2px solid #dc2626;border-right:2px solid #dc2626;' : '') +
       (bg ? 'background:' + bg + ';' : '') + (sel ? 'outline:2px solid #2563eb;outline-offset:-2px;' : '') + (inR ? 'box-shadow:inset 0 0 0 1000px rgba(37,99,235,.15);' : '') +
-      (sel || corner ? 'position:relative;' : '') + (warnDays[d + 1] ? 'color:#dc2626;font-weight:700;' : '') + (off ? 'font-size:10px;white-space:nowrap;' : '') + '">' +
+      (sel || corner ? 'position:relative;' : '') + (warnDays[d + 1] ? 'color:#dc2626;font-weight:700;' : intDays[d + 1] && !off ? 'color:#b45309;font-weight:700;' : '') + (off ? 'font-size:10px;white-space:nowrap;' : '') + '">' +
       escVal(shown) + (lk ? '<span style="font-size:9px;">🔒</span>' : '') +
       (rmd && !off ? '<span class="gr-rm-mark" title="' + escAttrVal(GR_REMOVED_WORK) + '" style="font-size:8px;color:#b45309;vertical-align:super;">✂</span>' : '') +
       (btnDrop ? '<span class="gr-drop-btn" onclick="event.stopPropagation();grDropOpen(' + r + ',' + d + ')" title="Списък с буквите (Alt+↓)" style="position:absolute;top:0;right:1px;font-size:9px;line-height:9px;color:#2563eb;cursor:pointer;">▾</span>' : '') +
@@ -2008,7 +2002,8 @@ function grDailyExtra(){
   var setup = (grData && grData.setup) || {}, list = grExtraWorkList(setup), E = GrafikEngine, P = E.prepare(setup);
   var mo = [], ev = [];
   list.forEach(function(L){
-    var c = P.codes[E.translate(P, L, 1, 8)];
+    // 16.12.2026: буква без ред за сезона (ЗД/1 в Зима 2) — по кода ѝ в друг сезон (делник).
+    var c = P.codes[E.translate(P, L, 1, 8) || (((P.anySeason || {})[L] || {}).wd || {}).code || ''];
     if(!c || typeof c.start !== 'number' || typeof c.end !== 'number') return;
     if(c.start <= 9 * 60) mo.push(L);
     if(c.end >= 19 * 60) ev.push(L);
@@ -2102,10 +2097,13 @@ function grHintAction(h, w){
    Категория „Отпуски“ — за етап В (фирмената политика); празна категория не се показва. */
 var GR_WARN_CATS = [['over', 'Над нормата'], ['under', 'Под нормата'], ['leave', 'Отпуски'], ['missing', 'Липсват данни'], ['rest', 'Почивки и празници']];
 var GR_WARN_CAT = { week_over_56: 'over', shift_over_12: 'over', daily_rest: 'rest', no_weekly_rest: 'rest', sunday_ld: 'rest', holiday: 'rest',
-  before_hire: 'missing', after_leave: 'missing', unknown: 'missing', no_contract: 'missing', maternity: 'missing', pair_letter: 'missing', hours_nocode: 'missing' };
+  before_hire: 'missing', after_leave: 'missing', unknown: 'missing', no_contract: 'missing', maternity: 'missing', pair_letter: 'missing', hours_nocode: 'missing',
+  int_shift_over_12: 'over', int_week_over_56: 'over' };   // 16.12.2026: по работния график (вътрешните часове) — не спират
 var GR_WARN_TODO = {
   week_over_56: 'махни смяна или сложи по-кратка в тази седмица',
   shift_over_12: 'избери по-кратка смяна',
+  int_shift_over_12: 'по работния график (вътрешните часове) — провери; не спира „Подай“',
+  int_week_over_56: 'по работния график (вътрешните часове) — провери седмицата; не спира „Подай“',
   daily_rest: 'смени едната смяна — между двете трябват поне 12 ч. почивка',
   no_weekly_rest: 'сложи почивни дни — поне 36 ч. почивка подред в седмицата',
   sunday_ld: 'смени ЛД със ЗД',

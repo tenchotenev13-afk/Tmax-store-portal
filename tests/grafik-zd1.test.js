@@ -2,6 +2,8 @@
    Д5/З (08:00–19:30, 10,5 ч.) само в Зима 1, неделя → Д6/1 (както ЗД). Проверява, че буква, добавена
    в настройката (без код), работи навсякъде в екрана: клетката (и с „/“), кодът, „На смяна“,
    сборовете по буква и сутрин / вечер, ▾ списъкът, „Промени“, „✅ Днес“ — и отказа в Зима 2.
+   16.12.2026 (сесия grafik-raboten-dopalnenia, решение на Тенчо): отказът в Зима 2 е ОТМЕНЕН — ЗД/1 се приема като всяка
+   буква; в официалния — обикновената смяна по договора, вътрешните — от реда за Зима 1 (10,5). Секции 2 и 3 — по новото.
    grafik-api е фалшив сървър в паметта; правилата на сървъра — в handler.test.ts („т.3 ЗД/1“).
    node tests/grafik-zd1.test.js . */
 'use strict';
@@ -111,32 +113,35 @@ const cellsOf = (h, id) => Array.from(h.doc.querySelectorAll('#' + id + ' td')).
     const st = h.w.grAttServerState({ planned_letter: 'П', on_shift: true, mark: null, change: { actual: 'ЗД/1' } });
     ok('промяна „ЗД/1“ → друга смяна (не „отсъствие“)', st.state === 'other_shift' && st.actual === 'ЗД/1', JSON.stringify(st));
     h.w.grAtt = { norm_ctx: { setup: setupFor('З2') } };
-    ok('„Днес“ в Зима 2 — без ЗД/1 в „Друга смяна“', h.w.grAttWork().indexOf('ЗД/1') < 0, h.w.grAttWork().join());
+    ok('16.12: „Днес“ в Зима 2 — ЗД/1 и тук в „Друга смяна“', h.w.grAttWork().indexOf('ЗД/1') >= 0, h.w.grAttWork().join());
     h.w.grAtt = { norm_ctx: null };
     ok('без настройка — старите 5', h.w.grAttWork().join() === 'ЛД,ЗД,П,В,М');
   }
 
-  section('3. Зима 2 (януари): ЗД/1 се отказва с ясен текст');
+  section('3. Зима 2 (януари): 16.12.2026 — ЗД/1 се приема (официален — обикновената смяна, вътрешно 10,5)');
   {
     const h = env({ season: 'З2', month: '2027-01' });
     await load(h);
     await typeAt(h, 0, 4, 'ЗД/1');
-    ok('отказ: „„ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1.“', lastToast(h) === '„ЗД/1“ няма смяна за Зима 2 (до 19:00) — само за Зима 1.', lastToast(h));
-    ok('нищо не е записано', saves(h).length === 0 && !((h.w.grRows['st-1'] || {}).letters || [])[4]);
+    ok('без отказ за сезона', !/няма смяна за Зима 2/.test(lastToast(h) || ''), lastToast(h));
+    ok('записано: ЗД/1 на 05.01', saves(h).length > 0 && ((h.w.grRows['st-1'] || {}).letters || [])[4] === 'ЗД/1', JSON.stringify(((h.w.grRows['st-1'] || {}).letters || []).slice(0, 6)));
+    const xr = h.w.grCalc.rows.filter(x => x.staff.id === 'st-1')[0];
+    ok('официален: обикновената смяна по договора (П за Зима 2), вътрешно 10,5', !!xr && xr.before[4] === h.w.GrafikEngine.ordinaryCode(h.w.GrafikEngine.prepare(h.w.grData.setup), 8, 2, '2027-01-05') && !!xr.before[4] && xr.intHours === 10.5 && !xr.warnings.some(w => w.type === 'unknown'), xr && JSON.stringify([xr.before[4], xr.intHours]));
     h.w.grDropOpen(0, 4); await ticks(1);
     const opts = Array.from(h.doc.querySelectorAll('#gr-drop-sel option')).map(o => o.value);
-    ok('▾ списъкът — без ЗД/1, със ЗД', opts.indexOf('ЗД/1') < 0 && opts.indexOf('ЗД') >= 0, opts.join());
+    ok('16.12: ▾ списъкът — и ЗД/1, и ЗД', opts.indexOf('ЗД/1') >= 0 && opts.indexOf('ЗД') >= 0, opts.join());
     h.w.grDrop = false;
-    ok('„Промени“ в Зима 2 — без ЗД/1 в „Реално“', h.w.grChActuals().every(z => z[0] !== 'ЗД/1'));
+    ok('16.12: „Промени“ в Зима 2 — ЗД/1 и в „Реално“', h.w.grChActuals().some(z => z[0] === 'ЗД/1'));
     h.w.grChSnapRows = () => [{ staff_id: 'st-1', hours_per_day: 8, codes: [] }];
-    ok('grChLetterOk(ЗД/1) в неделя 03.01 — не (както в мрежата)', h.w.grChLetterOk('st-1', 3, 'ЗД/1') === false);
+    ok('16.12: grChLetterOk(ЗД/1) в неделя 03.01 и в делник 05.01 — да', h.w.grChLetterOk('st-1', 3, 'ЗД/1') === true && h.w.grChLetterOk('st-1', 5, 'ЗД/1') === true);
     ok('grChLetterOk(ЗД) в неделя — да', h.w.grChLetterOk('st-1', 3, 'ЗД') === true);
     ok('клетката: „ЗД/10“ не става „ЗД/1“ (махането на края „0“ — само без „/“)', h.w.grNormalize('зд/10') === null && h.w.grNormalizeLast === 'ЗД/10');
-    // „Пренеси ритъма“: декември (Зима 1) с ЗД/1 → януари (Зима 2): ЗД/1 не се пренася, ЗД — да.
+    // „Пренеси ритъма“: декември (Зима 1) с ЗД/1 → януари (Зима 2): 16.12.2026 — пренасят се и двете.
+    h.w.grRows['st-1'] = { letters: [], locked: {} };
     h.w.grData.prev_rows = [{ staff_id: 'st-1', letters: new Array(31).fill('ЗД/1') }, { staff_id: 'st-2', letters: new Array(31).fill('ЗД') }];
     h.w.grCopyRhythm(); await ticks(2);
     const r1 = (h.w.grRows['st-1'] || {}).letters || [], r2 = (h.w.grRows['st-2'] || {}).letters || [];
-    ok('пренасяне: ЗД/1 — не, ЗД — да', r1.indexOf('ЗД/1') < 0 && r2.filter(Boolean).length > 0 && r2.filter(Boolean).every(x => x === 'ЗД'), JSON.stringify([r1.slice(0, 5), r2.slice(0, 5)]));
+    ok('16.12: пренасяне: ЗД/1 — да, ЗД — да', r1.filter(Boolean).length > 0 && r1.filter(Boolean).every(x => x === 'ЗД/1') && r2.filter(Boolean).length > 0 && r2.filter(Boolean).every(x => x === 'ЗД'), JSON.stringify([r1.slice(0, 5), r2.slice(0, 5)]));
     h.w.grRows['st-1'] = { letters: [], locked: {} }; h.w.grRows['st-2'] = { letters: [], locked: {} };
     const n1 = saves(h).length;
     await typeAt(h, 0, 4, 'ЗД');

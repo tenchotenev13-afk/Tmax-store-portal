@@ -904,7 +904,8 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   // Работната буква трябва да има код за договора на човека (П3: присъствената я превежда по договора;
   // напр. ЛД при 4 ч. няма код). Буквите — от grafik_letter_map за ВТР на месеца. От 16.12.2026 (работният —
   // свободен): без такъв ред — обикновената смяна по договора (ordinaryCode); отказ само при договор без букви.
-  // „К“ (командировка) — не: без ред за договора пак отказ (както GrafikEngine.officialCode).
+  // „К“ (командировка) — не става обикновена смяна; без ред за договора (напр. 4 ч.) се приема с общия (8 ч.) ред за вида
+  // ден — в официалния остава „К“ (решение на Тенчо 16.12.2026, grafik-raboten-dopalnenia; както GrafikEngine.officialCode).
   const sm = letterSeasonMsg(setup, actual);
   if (sm) throw new HttpError(400, "letter_season", sm + ".");
   if (["ЛД", "ЗД", "П", "В", "М", "К"].indexOf(actual) >= 0 || extra[actual] === "work") {
@@ -912,7 +913,8 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
     const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (st && st.hours_per_day ? +st.hours_per_day : 8);
     const kind = new Date(date + "T00:00:00Z").getUTCDay() === 0 ? "Н" : setup.season;
     const okL = setup.letter_map.some((l) => l.letter === actual && l.day_kind === kind && (hpd === 8 ? (l.hours_per_day === null || l.hours_per_day === undefined) : +(l.hours_per_day as number) === hpd));
-    if (!okL && (actual === "К" || !ordinaryCode(setup, hpd, kind === "Н", date))) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
+    const okK = actual === "К" && setup.letter_map.some((l) => l.letter === "К" && l.day_kind === kind && (l.hours_per_day === null || l.hours_per_day === undefined));
+    if (!okL && (actual === "К" ? !okK : !ordinaryCode(setup, hpd, kind === "Н", date))) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
   }
   const row = (await repo.listRows(month.id)).filter((r) => r.staff_id === sid)[0];
   const plannedLetter = row && Array.isArray(row.letters) && typeof row.letters[day - 1] === "string" ? row.letters[day - 1] : "";
@@ -1505,16 +1507,12 @@ const seasonOf = (dk: string) => dk.charAt(0); // З1 / З2 → З (сезонъ
 // Кодът е за друг сезон от вида ден (неделя — без сезон). Т.4 (02.12.2026): такъв ред на магазин се записва
 // само като изключение „извън сезона“ (admin, с причина) — виж letter_save; екранът го смята по същото правило.
 export const SEASON_NAMES: Record<string, string> = { "З1": "Зима 1", "З2": "Зима 2", "Л": "Лято" };
-// Т.3 (решение на Тенчо 03.12.2026): буква без ред за сезона на месеца (ЗД/1 — само Зима 1) — текстът на
-// отказа; null — може. Неделята не я спасява (ЗД/1 има ред „Н“). Без сезон (обект без дружество) — null.
-// Едно правило за мрежата (save_rows) и „Промени“ / „Днес“ (checkChange).
-export function letterSeasonMsg(setup: { season: string | null; season_label?: string | null; letter_map: { letter: string; day_kind: string }[] }, v: string): string | null {
-  if (!setup.season || !v || HOURS_RE.test(v)) return null;
-  const mine = setup.letter_map.filter((l) => l.letter === v);
-  if (!mine.length || mine.some((l) => l.day_kind === setup.season)) return null;
-  const kinds = Array.from(new Set(mine.map((l) => l.day_kind).filter((k) => k !== "Н")));
-  const nm = (k: string) => SEASON_NAMES[k] || k;
-  return "„" + v + "“ няма смяна за " + (setup.season_label || nm(setup.season)) + (kinds.length ? " — само за " + kinds.map(nm).join(", ") : "");
+// Т.3 (решение на Тенчо 03.12.2026): буква без ред за сезона на месеца (ЗД/1 — само Зима 1) — отказ. ОТМЕНЕНО 16.12.2026
+// (решение на Тенчо, сесия grafik-raboten-dopalnenia): такава буква се приема в мрежата (save_rows) и в „Промени“ / „Днес“
+// (checkChange) като всяка друга; в официалния — обикновената смяна по договора (браузърът). Функцията остава (извикванията),
+// но винаги връща null — както grLetterSeasonMsg в grafik.js.
+export function letterSeasonMsg(_setup: { season: string | null; season_label?: string | null; letter_map: { letter: string; day_kind: string }[] }, _v: string): string | null {
+  return null;
 }
 export function offSeason(dayKind: string, code: { seasons: string[] | null } | null): boolean {
   return !!code && !!code.seasons && code.seasons.length > 0 && dayKind !== "Н" && code.seasons.indexOf(seasonOf(dayKind)) < 0;
@@ -1860,8 +1858,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         throw new HttpError(400, "bad_request", "Служител не е от този обект.");
       }
       const allowed = await repo.letterSet(store);
-      // Т.3 (решение на Тенчо 03.12.2026): буква без смяна за сезона на месеца (ЗД/1 — само Зима 1) — отказ
-      // с ясен текст. Неделята не я спасява (ЗД/1 има ред „Н“). Без сезон (обект без дружество) — без проверка.
+      // Т.3 (решение на Тенчо 03.12.2026): буква без смяна за сезона на месеца — отказ. ОТМЕНЕНО 16.12.2026
+      // (grafik-raboten-dopalnenia): letterSeasonMsg връща null — проверката остава само като извикване.
       const sSetup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
       const seasonMsg = (v: string) => letterSeasonMsg(sSetup, v);
       const errors: { staff_id: string; cells: string[] }[] = [];
