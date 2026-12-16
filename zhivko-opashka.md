@@ -13,6 +13,11 @@
 отбелязва.
 
 ## Чака изпращане
+
+## Потвърдено 16.12.2026
+
+Живко, потвърждение 16.12: pallet_pickups и pallet_pickup_lines са в огледалото и се теглят (засега без редове); двата изтрити тестови реда (09.12) никога не са стигали до огледалото — няма какво да се маха; таблиците са 96; графикът (grafik_*) и portal_version не изискват промяна при него.
+
 (grafik-dve-odobrenia-schema.sql — миграция grafik_dve_odobrenia, версия 20261216054009, приложена 16.12.2026, две одобрения на месечния график; таблицата е без anon и без mirror_reader — виж бележката при grafik_schema)
 - 16.12 · grafik_months.status — нова стойност на статус 'approved_regional' (одобрен от регионалния, чака ТРЗ)
 - 16.12 · grafik_months.regional_approved_at — timestamptz, NULL, без default
@@ -30,18 +35,22 @@
 (grafik-egn-schema.sql — миграция grafik_staff_egn, версия 20261209065035, приложена 09.12.2026, т.5 ЕГН; таблицата НЕ се огледава — решение на Тенчо 07.12, няма grant за mirror_reader; редът е само за записа)
 - 09.12 · нова таблица grafik_staff_egn — staff_id uuid NOT NULL (→ grafik_staff.id), enc text NOT NULL (само шифър), key_ver smallint NOT NULL default 1, updated_at timestamptz NOT NULL default now(), updated_by text NULL
 
-(grafik-positions-schema.sql — миграция grafik_positions, версия 20261203215401, приложена 03.12.2026, т.1 общ списък с длъжности; „Работен график“ не е в огледалото — редовете са само за записа)
-- 03.12 · нова таблица grafik_positions — id uuid NOT NULL default gen_random_uuid(), name text NOT NULL, sort_order integer NOT NULL default 500, daily_group_id uuid NULL (→ grafik_positions.id), active boolean NOT NULL default true, created_at timestamptz NOT NULL default now(), created_by text NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL
-- 03.12 · нова таблица grafik_position_store — position_id uuid NOT NULL (→ grafik_positions.id), store_name text NOT NULL, hidden boolean NOT NULL default false, updated_at timestamptz NOT NULL default now(), updated_by text NULL
+(portal-version-data.sql — данни, миграция portal_version_data, версия 20261208203127, приложена 08.12.2026; стойността се сменя при всеки push на портала)
+- 08.12 · app_settings — промяна само в данни (нов ред portal_version), без промяна за огледалото
+
+## Потвърдено 09.12.2026
+
+Живко, имейл 09.12, 09:21: online_turnover е в огледалото (476 реда), таблиците са 94; графикът (grafik_*) не е в огледалото — редовете за него са само за записа.
 
 (online-oborot-schema.sql — миграция online_turnover, версия 20261203213710, приложена 03.12.2026; огледалото чете с mirror_reader — grant select + политика в същата миграция, ред в mirror-tables.txt)
 - 03.12 · нова таблица online_turnover — id uuid NOT NULL default gen_random_uuid(), date date NOT NULL, currency text NOT NULL default 'EUR' ('EUR' | 'BGN'), turnover numeric(14,2) NULL, invoices integer NULL, ki_returns_cod integer NULL, refused_cod integer NULL, unconfirmed integer NULL, complaints integer NULL, note text NULL, created_by text NOT NULL, created_at timestamptz NOT NULL default now(), updated_by text NULL, updated_at timestamptz NULL; PK (id), уникално (date)
 
+(grafik-positions-schema.sql — миграция grafik_positions, версия 20261203215401, приложена 03.12.2026, т.1 общ списък с длъжности; „Работен график“ не е в огледалото — редовете са само за записа)
+- 03.12 · нова таблица grafik_positions — id uuid NOT NULL default gen_random_uuid(), name text NOT NULL, sort_order integer NOT NULL default 500, daily_group_id uuid NULL (→ grafik_positions.id), active boolean NOT NULL default true, created_at timestamptz NOT NULL default now(), created_by text NULL, updated_at timestamptz NOT NULL default now(), updated_by text NULL
+- 03.12 · нова таблица grafik_position_store — position_id uuid NOT NULL (→ grafik_positions.id), store_name text NOT NULL, hidden boolean NOT NULL default false, updated_at timestamptz NOT NULL default now(), updated_by text NULL
+
 (grafik-staff-official-schema.sql — миграция grafik_staff_official, версия 20261204063406, приложена 04.12.2026; т.2 официално на обект; „Работен график“ не е в огледалото — редът е само за записа)
 - 04.12 · grafik_staff.official_store — text, NULL, без default (NULL = официално в същия обект)
-
-(portal-version-data.sql — данни, миграция portal_version_data, версия 20261208203127, приложена 08.12.2026; стойността се сменя при всеки push на портала)
-- 08.12 · app_settings — промяна само в данни (нов ред portal_version), без промяна за огледалото
 
 ## Потвърдено 05.12.2026
 

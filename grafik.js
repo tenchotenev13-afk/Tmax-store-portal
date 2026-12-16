@@ -2124,7 +2124,7 @@ function grWarnItems(){
     x.warnings.forEach(function(w){
       var key = w.type + ':' + w.day;
       if(seen[key]) return; seen[key] = 1;
-      list.push({ cat: GR_WARN_CAT[w.type] || 'missing', t: w.type === 'hours_nocode' ? 'hours' : w.type, name: name, day: dm(w.day), what: w.text, todo: GR_WARN_TODO[w.type] || '', block: w.type === 'sunday_ld' || w.type === 'maternity' || w.type === 'pair_letter' || w.type === 'hours_nocode' });
+      list.push({ cat: GR_WARN_CAT[w.type] || 'missing', t: w.type === 'hours_nocode' ? 'hours' : w.type, name: name, d: w.day, day: dm(w.day), what: w.text, todo: GR_WARN_TODO[w.type] || '', block: w.type === 'sunday_ld' || w.type === 'maternity' || w.type === 'pair_letter' || w.type === 'hours_nocode' });
     });
     /* Етап В — отпуските по фирмената политика: само предупреждение (без 🚫). */
     (x.leave || []).forEach(function(w){
@@ -2138,24 +2138,83 @@ function grWarnItems(){
   (grCalc.notes || []).forEach(function(n){ list.push({ cat: 'missing', t: 'month', name: '—', day: '—', what: n, todo: 'нищо — само за сведение' }); });
   return list;
 }
-function grWarningsHtml(){
+/* Групиране (решение на Тенчо 16.12.2026, сесия grafik-preduprezhdenia — само показване, правилата
+   за „Подай“ са в grSubmitIssues и не се пипат): едно и също предупреждение на един човек в много
+   дни → ЕДИН ред с броя и списъка на дните; различни причини → отделни редове. Горе — само 🚫
+   (обобщение по ХОРА), под тях — категориите, които не спират „Подай“, свити по подразбиране;
+   отворено/свито се помни в grWarnOpen (паметта на страницата, не localStorage). */
+var grWarnOpen = {};
+function grWarnGroups(list){
+  var out = [], by = {};
+  list.forEach(function(x){
+    var key = [x.name, x.t, x.cat, x.block ? 1 : 0, x.todo, x.d ? '' : x.what].join('\u0001');
+    var g = by[key];
+    if(!g){ g = by[key] = { cat: x.cat, t: x.t, name: x.name, block: !!x.block, todo: x.todo, items: [] }; out.push(g); }
+    g.items.push(x);
+  });
+  out.forEach(function(g){
+    var one = g.items.length === 1;
+    g.days = g.items.filter(function(x){ return x.d; }).map(function(x){ return x.d; });
+    g.day = one ? g.items[0].day : g.days.length + ' дни: ' + g.days.map(grPad).join(', ');
+    g.what = one ? g.items[0].what : grWarnMergeText(g.items.map(function(x){ return x.what; }));
+  });
+  return out;
+}
+/* Текстът на сгрупирания ред: еднаквите — веднъж; датата вътре („6 ч. на 03.11 — …“) пада, защото
+   дните са в колоната; различаващото се в „…“ или водещото число — изброено („„9“, „7“ не стават …“). */
+function grWarnMergeText(texts){
+  var uniq = function(a){ var s = {}; return a.filter(function(t){ if(s[t]) return false; s[t] = 1; return true; }); };
+  var u = uniq(texts.map(function(t){ return t.replace(/ на \d\d\.\d\d/g, ''); }));
+  if(u.length === 1) return u[0];
+  var pats = [   // [регекс с една група, как се пише изброеното]
+    [/„([^“]*)“/, function(v){ return v.map(function(x){ return '„' + x + '“'; }).join(', '); }],
+    [/^([\d,]+) ч\./, function(v){ return v.join(', ') + ' ч.'; }]
+  ];
+  for(var i = 0; i < pats.length; i++){
+    var re = pats[i][0], vals = [], shape = null, same = true;
+    u.forEach(function(t){
+      var m = t.match(re), sh = m ? t.replace(re, '\u0002') : null;
+      if(!m || (shape !== null && sh !== shape)) same = false;
+      if(m){ shape = sh; vals.push(m[1]); }
+    });
+    if(same) return shape.replace('\u0002', pats[i][1](uniq(vals))).replace(' не става ', ' не стават ');
+  }
+  return u.join('; ');
+}
+function grWarnToggle(sec){
+  grWarnOpen[sec] = !grWarnOpen[sec];
+  var wb = document.getElementById('gr-warn-box');
+  if(wb) wb.innerHTML = grWarningsHtml(true);
+}
+function grWarnPeople(groups){
+  var s = {}, n = 0;
+  groups.forEach(function(g){ if(g.block && !s[g.name]){ s[g.name] = 1; n++; } });
+  return n;
+}
+function grWarningsHtml(forceOpen){
   var list = grWarnItems();
   if(!list.length) return '';
-  var nb = list.filter(function(x){ return x.block; }).length;
+  var groups = grWarnGroups(list), blk = groups.filter(function(g){ return g.block; }), np = grWarnPeople(groups);
+  var npTxt = np === 1 ? '1 човек спира „Подай“' : np + ' души спират „Подай“';
   var td = 'style="padding:3px 6px;border-bottom:1px solid #e2e8f0;vertical-align:top;"';
-  var h = '<details class="card" id="gr-warnings" style="border-left:4px solid #f59e0b;"' + (list.length <= 12 ? ' open' : '') + '><summary style="cursor:pointer;font-weight:600;">⚠ Предупреждения (' + list.length + ')' +
-    (nb ? ' <span style="color:#dc2626;">· 🚫 ' + nb + ' спират „Подай“</span>' : '') + '</summary>' +
+  var rowHtml = function(g, sec, hide){
+    return '<tr class="gr-warn gr-warn-' + escAttrVal(g.t) + '" data-cat="' + g.cat + '" data-sec="' + sec + '"' + (g.block ? ' data-block="1"' : '') + ' data-n="' + g.items.length + '"' + (hide ? ' style="display:none;"' : '') + '><td ' + td + '>' + (g.block ? '<span title="Спира „Подай“">🚫</span> ' : '') + escVal(g.name) + '</td><td ' + td + ' class="gr-w-day">' + escVal(g.day) + '</td>' +
+      '<td ' + td + ' class="gr-w-what">' + escVal(g.what) + '</td><td ' + td + ' class="gr-w-todo">' + escVal(g.todo) + '</td></tr>';
+  };
+  var h = '<details class="card" id="gr-warnings" style="border-left:4px solid #f59e0b;"' + (forceOpen || blk.length || groups.length <= 12 ? ' open' : '') + '><summary style="cursor:pointer;font-weight:600;">⚠ Предупреждения (' + groups.length + ')' +
+    (np ? ' <span class="gr-w-np" style="color:#dc2626;">· 🚫 ' + npTxt + '</span>' : '') + '</summary>' +
     '<div class="tbl-wrap"><table id="gr-warn-tbl" style="border-collapse:collapse;font-size:12px;margin-top:6px;width:100%;"><thead><tr><th ' + td + '>Служител</th><th ' + td + '>Ден</th><th ' + td + '>Какво</th><th ' + td + '>Какво да направиш</th></tr></thead><tbody>';
+  if(blk.length){
+    h += '<tr class="gr-wcat gr-wcat-block" data-cat="block" data-sec="block"><td colspan="4" style="padding:6px 6px 3px;background:#fee2e2;color:#991b1b;font-weight:700;">🚫 ' + escVal(npTxt) + ' — оправи тези, за да подадеш</td></tr>';
+    blk.forEach(function(g){ h += rowHtml(g, 'block', false); });
+  }
   GR_WARN_CATS.forEach(function(c){
-    var items = list.filter(function(x){ return x.cat === c[0]; });
+    var items = groups.filter(function(g){ return !g.block && g.cat === c[0]; });
     if(!items.length) return;
-    var cb = items.filter(function(x){ return x.block; }).length;
-    h += '<tr class="gr-wcat" data-cat="' + c[0] + '"><td colspan="4" style="padding:6px 6px 3px;background:#f1f5f9;font-weight:700;">' + escVal(c[1]) + ' (' + items.length + ')' +
-      (cb ? ' <span style="color:#dc2626;font-weight:600;">🚫 ' + cb + '</span>' : '') + '</td></tr>';
-    items.forEach(function(x){
-      h += '<tr class="gr-warn gr-warn-' + escAttrVal(x.t) + '" data-cat="' + c[0] + '"' + (x.block ? ' data-block="1"' : '') + '><td ' + td + '>' + (x.block ? '<span title="Спира „Подай“">🚫</span> ' : '') + escVal(x.name) + '</td><td ' + td + ' class="gr-w-day">' + escVal(x.day) + '</td>' +
-        '<td ' + td + ' class="gr-w-what">' + escVal(x.what) + '</td><td ' + td + ' class="gr-w-todo">' + escVal(x.todo) + '</td></tr>';
-    });
+    var open = !!grWarnOpen[c[0]];
+    h += '<tr class="gr-wcat" data-cat="' + c[0] + '" data-sec="' + c[0] + '" data-open="' + (open ? 1 : 0) + '" onclick="grWarnToggle(\'' + c[0] + '\')" style="cursor:pointer;" title="Не спира „Подай“ — клик: покажи / скрий"><td colspan="4" style="padding:6px 6px 3px;background:#f1f5f9;font-weight:700;">' + escVal(c[1]) + ' (' + items.length + ')' +
+      ' <span class="gr-wcat-tog" style="color:#64748b;font-weight:400;">· ' + (open ? '▾ скрий' : '▸ покажи') + '</span></td></tr>';
+    items.forEach(function(g){ h += rowHtml(g, c[0], !open); });
   });
   return h + '</tbody></table></div></details>';
 }

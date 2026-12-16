@@ -2490,14 +2490,16 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
 
     // А3 — категориите и 🚫.
     const cats = Array.from(d.querySelectorAll('#gr-warn-tbl tr.gr-wcat')).map(tr => tr.getAttribute('data-cat'));
-    ok('А3: категориите — в реда „Над / Под нормата, Отпуски, Липсват данни, Почивки и празници“, празните ги няма', cats.join() === 'under,missing,rest', cats.join());
+    // 16.12.2026 (grafik-preduprezhdenia): 🚫 са в отделна група най-горе; категориите държат само неспиращите.
+    ok('А3: първо „🚫“, после категориите в реда „Над / Под нормата, Отпуски, Липсват данни, Почивки и празници“, празните ги няма', cats.join() === 'block,missing', cats.join());
     const blocks = d.querySelectorAll('#gr-warn-tbl tr.gr-warn[data-block="1"]').length;
-    ok('А3: заглавието брои 🚫 = редовете, които спират „Подай“', new RegExp('🚫 ' + blocks + ' спират „Подай“').test(d.querySelector('#gr-warnings summary').textContent) && blocks > 0, d.querySelector('#gr-warnings summary').textContent);
+    const bPeople = new Set(Array.from(d.querySelectorAll('#gr-warn-tbl tr.gr-warn[data-block="1"]')).map(wName)).size;
+    ok('А3: заглавието брои 🚫 по ХОРА (16.12.2026)', new RegExp('🚫 ' + bPeople + ' души спират „Подай“').test(d.querySelector('#gr-warnings summary').textContent) && bPeople > 1, d.querySelector('#gr-warnings summary').textContent);
     ok('А3: 🚫 ⇔ grSubmitIssues — същият брой (за тези данни)', blocks === W.grSubmitIssues().length, blocks + ' / ' + W.grSubmitIssues().length);
     const hr = d.querySelector('#gr-warn-tbl tr.gr-warn-hours');
     ok('А3: „05.11: 6 ч. на 05.11 — няма смяна с толкова часа“ (10.12.2026)', !!hr && hr.querySelector('.gr-w-day').textContent === '05.11' && hr.querySelector('.gr-w-what').textContent === '6 ч. на 05.11 — няма смяна с толкова часа' && /^смени числото/.test(hr.querySelector('.gr-w-todo').textContent));
-    const hcat = Array.from(d.querySelectorAll('#gr-warn-tbl tr')).map(tr => tr.getAttribute('data-cat'));
-    ok('А3: всеки ред стои под заглавието на своята категория (непрекъснато)', hcat.every((c, i) => i < 2 || !c || c === hcat[i - 1] || d.querySelectorAll('#gr-warn-tbl tr')[i].classList.contains('gr-wcat')));
+    const hcat = Array.from(d.querySelectorAll('#gr-warn-tbl tr')).map(tr => tr.getAttribute('data-sec'));
+    ok('А3: всеки ред стои под заглавието на своята група (непрекъснато)', hcat.every((c, i) => i < 2 || !c || c === hcat[i - 1] || d.querySelectorAll('#gr-warn-tbl tr')[i].classList.contains('gr-wcat')));
 
     // А4 — колоните.
     ok('А4: след дните — само „Часове“ и „До нормата“', heads().slice(-2).join() === 'Часове,До нормата' && heads().indexOf('Офиц.') < 0 && heads().indexOf('Цел') < 0, heads().slice(-4).join());
