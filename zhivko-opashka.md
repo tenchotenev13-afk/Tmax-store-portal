@@ -14,6 +14,12 @@
 
 ## Чака изпращане
 
+(grafik-under-norm-schema.sql — миграция grafik_under_norm, версия 20261216104923, приложена 16.12.2026; изключение „разрешено под нормата“ в графика. САМО ЗА СВЕДЕНИЕ — grafik_staff не е в огледалото, без anon и без mirror_reader)
+- 16.12 · grafik_staff.under_norm_ok — boolean, NULL, без default
+- 16.12 · grafik_staff.under_norm_reason — text, NULL, без default
+- 16.12 · grafik_staff.under_norm_set_by — text, NULL, без default
+- 16.12 · grafik_staff.under_norm_set_at — timestamptz, NULL, без default
+
 ## Потвърдено 16.12.2026
 
 Живко, потвърждение 16.12: pallet_pickups и pallet_pickup_lines са в огледалото и се теглят (засега без редове); двата изтрити тестови реда (09.12) никога не са стигали до огледалото — няма какво да се маха; таблиците са 96; графикът (grafik_*) и portal_version не изискват промяна при него.

@@ -9,7 +9,7 @@ import {
   letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
-  storePositions, parseHoursCodes, hoursCode, submitIssues, normOkDiff, type HoursCode,
+  storePositions, parseHoursCodes, hoursCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
@@ -3632,4 +3632,78 @@ Deno.test("Д submit: official_store се щампова в редовете н�
   const r0 = new MemRepo(); const i0 = await filled(r0);
   eq((await call(r0, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(i0) })).status, 200, "без колоната — подаден");
   eq("official_store" in (r0.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[0], false, "без колоната — без ключа");
+});
+
+// ── „Разрешено под нормата“ (решение на Тенчо 16.12.2026): staff_under_norm — права, причина, одит; „Подай“ и снимката.
+const UN = (id: string, ok: boolean, reason: unknown = "по молба на служителя", store = "Кърджали") => ({ action: "staff_under_norm", store, id, ok, reason });
+const regU = (email: string, stores: string[]): User => ({ id: nid(), email, display_name: "Рег " + email, store_name: "Централен офис", role: "accounting", is_regional: true, assigned_stores: stores, active: true });
+
+Deno.test("под нормата: underNormAllows — само под нормата и само с изключение; canUnderNorm — admin / ТРЗ / регионален на своя", () => {
+  eq([underNormAllows({ under_norm_ok: true }, -26), underNormAllows({ under_norm_ok: true }, 4), underNormAllows({ under_norm_ok: true }, 0),
+    underNormAllows({ under_norm_ok: false }, -26), underNormAllows({ under_norm_ok: null }, -26), underNormAllows(null, -26), underNormAllows({ under_norm_ok: true }, null)],
+    [true, false, false, false, false, false, false], "граници");
+});
+
+Deno.test("под нормата: staff_under_norm — кой може, причина ≥ 5, чужд обект, одит, двойка", async () => {
+  const r = new MemRepo();
+  const [a] = kStaff(r);
+  const regK = regU("reg.k@temax.bg", ["Кърджали"]), regSh = regU("reg.sh@temax.bg", ["Шумен"]);
+  r.users.push(regK, regSh);
+  [regK, regSh].forEach((u) => r.access.push({ id: nid(), list: "edit", email: u.email, note: null } as AccessRow));
+  const st = () => r.staff.filter((s) => s.id === a)[0] as Record<string, unknown>;
+  eq((await call(r, U.mgrK, UN(a, true))).status, 403, "управителят — не");
+  eq(st().under_norm_ok, undefined, "нищо не е записано");
+  eq((await call(r, regSh, UN(a, true))).status, 403, "регионален на чужд обект — не");
+  eq((await call(r, regK, UN(a, true, "abc "))).body.reason, "under_norm_reason", "причина под 5 знака — отказ");
+  eq((await call(r, regK, UN(a, true, ""))).body.reason, "under_norm_reason", "без причина — отказ");
+  eq((await call(r, regK, UN(a, true, null))).body.reason, "under_norm_reason", "причина null — отказ");
+  eq((await call(r, regK, { action: "staff_under_norm", store: "Кърджали", id: a, ok: "да", reason: "по молба" })).status, 400, "ok не е boolean");
+  eq(st().under_norm_ok, undefined, "след отказите — нищо");
+  const x = await call(r, regK, UN(a, true, "  по молба на служителя  "));
+  eq(x.status, 200, "регионалният на обекта — да: " + JSON.stringify(x.body));
+  eq([st().under_norm_ok, st().under_norm_reason, st().under_norm_set_by], [true, "по молба на служителя", "reg.k@temax.bg"], "записано, причината без интервалите");
+  const au = r.gaudits.filter((e) => e.event === "grafik_staff_under_norm").pop()!;
+  eq([au.store_name, (au.details as Record<string, unknown>).ok, (au.details as Record<string, unknown>).reason], ["Кърджали", true, "по молба на служителя"], "одит с причината");
+  eq((await call(r, U.trz, UN(a, false, "вече работи на пълно"))).status, 200, "ТРЗ маха");
+  eq([st().under_norm_ok, st().under_norm_reason, st().under_norm_set_by], [false, null, "trz@temax.bg"], "махнато");
+  eq((r.gaudits.filter((e) => e.event === "grafik_staff_under_norm").pop()!.details as Record<string, unknown>).reason, "вече работи на пълно", "причината за махането — в одита");
+  eq((await call(r, U.admin, UN(a, true))).status, 200, "admin слага");
+  eq((await call(r, U.admReg, UN(a, true))).status, 403, "регионален admin на чужд обект — не");
+  eq((await call(r, U.admin, UN(a, true, "по молба", "Шумен"))).status, 404, "служителят не е от обекта");
+  // двойка — и двата реда
+  const r2 = new MemRepo();
+  const p = await paired(r2);
+  eq((await call(r2, U.admin, UN(p.a, true))).status, 200, "двойка");
+  eq(r2.staff.filter((s) => s.id === p.a || s.id === p.b).map((s) => (s as Record<string, unknown>).under_norm_ok), [true, true], "и двата договора");
+});
+
+Deno.test("под нормата: „Подай“ — с изключение под нормата минава, без него спира; над нормата — спира и с изключение; снимката носи причината от сървъра", async () => {
+  const r = new MemRepo();
+  const ids = await filled(r);
+  const s = snap(ids);
+  s.rows.forEach((x) => { (x.codes as string[])[1] = "Д5/1"; });
+  Object.assign(s.rows[0], { official: 54, target: 80, diff: -26, under_norm: "ФАЛШИВО" });
+  eq((await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: s })).body.reason, "off_norm", "без изключение — спира (и с under_norm от браузъра)");
+  await call(r, U.admin, UN(ids[0], true, "намалено работно време"));
+  Object.assign(s.rows[0], { official: 92, target: 80, diff: 12 });
+  eq((await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: s })).body.reason, "off_norm", "над нормата — спира и с изключение");
+  Object.assign(s.rows[0], { official: 54, target: 80, diff: -26 });
+  (s.rows[1] as Record<string, unknown>).under_norm = "ФАЛШИВО";
+  const x = await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: s });
+  eq(x.status, 200, "с изключение, 54 / 80 — подаден: " + JSON.stringify(x.body));
+  const rows = (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows;
+  eq([rows[0].under_norm, "under_norm" in rows[1]], ["намалено работно време", false], "причината — от живия персонал; чуждото от браузъра — махнато");
+  eq(snapshotOffNorm(r.months[0].snapshot), [], "обзорът — не е извън нормата");
+  eq(snapshotOffNorm({ rows: [{ full_name: "А", codes: ["Д5/1"], official: 92, target: 80, diff: 12, under_norm: "x" }] }), ["А: 92 ч. вместо 80 ч."], "над нормата — и с изключение");
+});
+
+Deno.test("под нормата: „➕ Втори договор“ след изключението — новият ред го наследява (16.12.2026)", async () => {
+  const r = new MemRepo();
+  const [a] = kStaff(r);
+  Object.assign(r.staff.filter((s) => s.id === a)[0], { full_name: "Иван Петров Иванов", contract_title: "Работник склад", hours_per_day: 8, hired_on: "2026-01-10", sector_id: null, position: "Склад" });
+  eq((await call(r, U.admin, UN(a, true, "намалено работно време"))).status, 200, "изключението на първия");
+  const x = await second(r, U.mgrK, a);
+  eq(x.status, 200, "staff_second: " + JSON.stringify(x.body));
+  const B = (x.body.staff as Staff[])[1] as Record<string, unknown>;
+  eq([B.under_norm_ok, B.under_norm_reason], [true, "намалено работно време"], "вторият — със същото изключение");
 });

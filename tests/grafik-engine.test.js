@@ -620,8 +620,9 @@ var r22 = E.computeRow(P11, M12, h22, L22, {}), n22 = E.normHint(P11, M12, h22, 
 check('12б В: назначен на 22.12, П на 22, 23, 29–31 — законово 40/40; вътрешно 5 П = 40 срещу 8 делника = 64 → −24; 💡 добави три П на празниците 24, 25 и 28.12 — другите делници са заети',
   r22.diff === 0 && r22.intTarget === 64 && r22.intDiff === -24 && n22 && n22.kind === 'add' && n22.count === 3 && n22.days.join() === '24,25,28' && E.normHint(P11, M12, h22, L22, {}) === null, JSON.stringify([r22.diff, r22.intTarget, r22.intDiff, n22]));
 var r4 = E.computeRow(P11, M12, { hours_per_day: 4 }, allP, {});
-check('12б (10.12): договор 4 ч. — цел 20 × 4 = 80, по график 23 × 4 = 92 (вкл. 12 ч. празник) → +12, без изравняване (под 8 ч.) — предупреждение; вътрешна цел 23 × 4 = 92',
-  r4.target === 80 && r4.official === 92 && r4.diff === 12 && r4.reachable === false && r4.holidayHours === 12 && r4.normInternal === 92 && r4.internalNorm === 92, JSON.stringify([r4.target, r4.official, r4.holidayHours, r4.internal, r4.internalNorm]));
+// 16.12.2026 (решение на Тенчо, Враца 12.2026): договор под 8 ч. над нормата — правило 2 (махане на цели дни) и тук.
+check('12б (16.12): договор 4 ч. — цел 20 × 4 = 80, по график 23 × 4 = 92 (вкл. 12 ч. празник) → правило 2 маха 31, 30, 29 → 80 / 80; вътрешна цел 23 × 4 = 92 (работният не се пипа)',
+  r4.target === 80 && r4.official === 80 && r4.diff === 0 && r4.reachable === true && r4.removed.join() === '29,30,31' && r4.holidayHours === 12 && r4.internal === 92 && r4.normInternal === 92 && r4.internalNorm === 92, JSON.stringify([r4.target, r4.official, r4.removed, r4.holidayHours, r4.internal, r4.internalNorm]));
 check('12б: 1 ден по-малко → изравняването стига (П / ЛД нагоре до 10,5 ч.) → без обяснение',
   E.normExplain(P11, M12, HS, with1(KL, 31, ''), {}) === null && E.normExplain(P11, M12, HS, with1(KA, 31, ''), {}) === null);
 var k4 = wkLetters(M12, 1, 31); k4[30] = '';
@@ -992,7 +993,10 @@ check('В: без нито едно О в месеца — нищо (и без �
   check('т.5 💡 на първия: „добави 1 П“ (и двата стигат 84)', !!h && h.kind === 'add' && h.letter === 'П' && h.count === 1, JSON.stringify(h));
   var Lx = La.concat([]); Lx[6] = 'П'; Lx[13] = 'П';                 // + 2 съботи П (7 и 14.11) → 92 ч.
   var hx = E.normHint(P11, M11, A, Lx, {}, B);
-  check('т.5 💡 при „над нормата“: „махни 2 П“', !!hx && hx.kind === 'remove' && hx.from === 'П' && hx.count === 2, JSON.stringify(hx));
+  // 16.12.2026: двойка 4 + 4 над нормата → правило 2 маха едни и същи дни и в двата договора (съботите 14, 7) → без 💡.
+  var rx = E.computeMonth(S11, '2026-11', [{ staff: A, letters: Lx, locked: {} }, { staff: B, letters: [], locked: {} }]).rows;
+  check('т.5 „над нормата“ (16.12): правило 2 — и двата договора 84 / 84, махнати 7 и 14 и в двата; 💡 няма',
+    hx === null && rx.length === 2 && rx.every(function (x) { return x.official === 84 && x.diff === 0 && x.removed.join() === '7,14'; }), JSON.stringify([hx, rx.map(function (x) { return [x.official, x.removed]; })]));
   check('т.5 💡 на втория — няма (той следва първия)', E.normHint(P11, M11, B, Lh, {}, A) === null);
   check('т.5 💡 когато и двата са в нормата — няма', E.normHint(P11, M11, A, La, {}, B) === null);
   var Pz = E.prepare(S11); Pz.hint = ['ЛД', 'ЗД', 'П'];

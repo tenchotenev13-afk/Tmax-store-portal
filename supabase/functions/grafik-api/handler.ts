@@ -670,6 +670,17 @@ export function pairIssues(staff: Staff[], rows: RowRec[], days: number): string
 export function normOkDiff(d: unknown): boolean {
   return d === 0 || (typeof d === "number" && d < 0 && d >= -1);
 }
+// Изключение „разрешено под нормата“ (решение на Тенчо 16.12.2026, grafik_staff.under_norm_ok): ПОД нормата (с колкото
+// и да е часове) не спира „Подай“; над нормата — както за всички. Решава ЖИВИЯТ персонал (не снимката от браузъра).
+export const UNDER_NORM_MIN = 5;
+export function underNormOk(s: Record<string, unknown> | null | undefined): boolean { return !!s && s.under_norm_ok === true; }
+export function underNormAllows(s: Record<string, unknown> | null | undefined, d: unknown): boolean {
+  return underNormOk(s) && typeof d === "number" && d < 0;
+}
+// Кой слага / маха изключението: admin, ТРЗ и регионалният — само за своите обекти (canEdit). Управителят — не.
+export function canUnderNorm(a: Access, store: string): boolean {
+  return a.kind === "admin" || a.kind === "trz" || (a.kind === "regional" && canEdit(a, store));
+}
 
 export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<string, unknown>[], days: number, start: string,
   setup: HoursSetup = { season: null }): string[] {
@@ -696,7 +707,7 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
     }
     if (!any) {
       if (norm !== 0 && !(workDays > 0 && matDays === workDays)) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
-    } else if (!normOkDiff(sr.diff)) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
+    } else if (!normOkDiff(sr.diff) && !underNormAllows(s, sr.diff)) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
     letters.forEach((v, i) => {
       // 10.12.2026: число без код за деня (🔒 заключеният код и майчинството го покриват) — като grSubmitIssues в grafik.js
       if (typeof v === "string" && HOURS_RE.test(v)) {
@@ -1178,7 +1189,8 @@ export function snapshotOffNorm(snap: unknown): string[] {
     const empty = !(Array.isArray(r.codes) && r.codes.some((c) => !!c));
     const norm = typeof r.norm === "number" ? r.norm : null;
     if (empty && norm !== 0) out.push(name + ": " + (norm ? "няма ред в графика за месеца (0 ч. вместо " + hrs(norm) + " ч.)" : "няма нито един ден"));
-    else if (!empty && typeof r.diff === "number" && !normOkDiff(r.diff)) out.push(name + ": " + hrs(Number(r.official)) + " ч. вместо " + hrs(Number(r.target)) + " ч.");
+    // under_norm — причината, записана от сървъра при „Подай“ от живия персонал (16.12.2026).
+    else if (!empty && typeof r.diff === "number" && !normOkDiff(r.diff) && !(typeof r.under_norm === "string" && r.diff < 0)) out.push(name + ": " + hrs(Number(r.official)) + " ч. вместо " + hrs(Number(r.target)) + " ч.");
   }
   return out;
 }
@@ -1676,6 +1688,26 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       return { staff: s };
     }
 
+    // „Разрешено под нормата“ (решение на Тенчо 16.12.2026): слага / маха admin, ТРЗ и регионалният (своите обекти);
+    // причината — задължителна, ≥ 5 знака (и при махане — тя остава в одита). При човек с 2 договора — и за двата реда.
+    case "staff_under_norm": {
+      const store = await needStore(repo, acc, b.store, "read");
+      if (!canUnderNorm(acc, store)) throw new HttpError(403, "forbidden", "„Разрешено под нормата“ слагат и махат регионалният (за своите обекти), ТРЗ и admin.");
+      if (typeof b.ok !== "boolean") throw new HttpError(400, "bad_request", "ok трябва да е да / не.");
+      const reason = typeof b.reason === "string" ? b.reason.trim() : "";
+      if (reason.length < UNDER_NORM_MIN) throw new HttpError(400, "under_norm_reason", "Напиши причина (поне " + UNDER_NORM_MIN + " знака).");
+      const id = uuid(b.id, "id");
+      const cur = (await repo.getStaff([id]))[0];
+      if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
+      const at = new Date().toISOString();
+      const fields = { under_norm_ok: b.ok, under_norm_reason: b.ok ? reason : null, under_norm_set_by: acc.email, under_norm_set_at: at };
+      const s = await repo.updateStaff(id, { ...fields, updated_by: acc.email, updated_at: at });
+      const mate = isPaired(cur) ? (await repo.listStaff(store)).filter((x) => x.id !== id && x.pair_id === cur.pair_id)[0] || null : null;
+      if (mate) await repo.updateStaff(mate.id, { ...fields, updated_by: acc.email, updated_at: at });
+      await audit(repo, acc, "grafik_staff_under_norm", store, { id, ok: b.ok, reason, prev_ok: cur.under_norm_ok === true, prev_reason: cur.under_norm_reason ?? null, ...(mate ? { pair_mate: mate.id } : {}) });
+      return { staff: s, mate: mate ? mate.id : null };
+    }
+
     // Т.5: „➕ Втори договор“ — нов ред за същия човек (три имена, дата на назначаване, сектор — от първия),
     // своя длъжност по договор и часове; първият става сутрешният (част 1), новият — следобедният (част 2).
     case "staff_second": {
@@ -1701,7 +1733,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (dup) throw new HttpError(409, "duplicate", "„" + short + "“ вече е в графика на обекта — сложи различно име в графика.");
       const pid = crypto.randomUUID(), at = new Date().toISOString();
       const copy: Record<string, unknown> = {};
-      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours", "official_store"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
+      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours", "official_store", "under_norm_ok", "under_norm_reason", "under_norm_set_by", "under_norm_set_at"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
       if (typeof f.position === "string" && f.position.trim()) {
         await checkPosition(repo, f.position, store, typeof A.position === "string" ? A.position : null);
         copy.position = f.position.trim();
@@ -1874,6 +1906,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       // Д (04.12.2026): official_store — в редовете на снимката, от живия персонал (не от браузъра): подаденият
       // месец пази тогавашния официален обект (officialOf). Преди миграцията (без колоната) — без ключа.
       const offOf: Record<string, unknown> = {};
+      const unOf: Record<string, string> = {};
+      monthStaff.forEach((s) => { if (underNormOk(s)) unOf[s.id] = String(s.under_norm_reason || "").trim() || "—"; });
       monthStaff.forEach((s) => { if ("official_store" in s) offOf[s.id] = typeof s.official_store === "string" && s.official_store && s.official_store !== store ? s.official_store : null; });
       const snapIn = b.snapshot as { rows: Record<string, unknown>[] };
       const snapshot = {
@@ -1882,6 +1916,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           const x: Record<string, unknown> = { ...r };
           delete x.official_store;
           if (String(r.staff_id) in offOf) x.official_store = offOf[String(r.staff_id)];
+          // 16.12.2026: „разрешено под нормата“ — причината от живия персонал, не от браузъра.
+          delete x.under_norm;
+          if (unOf[String(r.staff_id)]) x.under_norm = unOf[String(r.staff_id)];
           return x;
         }),
         header: {
@@ -2528,7 +2565,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const byStore: Record<string, MonthRow> = {};
       months.forEach((r) => { byStore[r.store_name] = r; });
       const SF = ["id", "short_name", "full_name", "contract_title", "hours_per_day", "hired_on", "left_on", "maternity_from", "maternity_to",
-        "pair_id", "pair_part", "official_store", "sort_order", "not_in_store_hours"];
+        "pair_id", "pair_part", "official_store", "sort_order", "not_in_store_hours", "under_norm_ok", "under_norm_reason"];
       const slim = (x: Staff) => { const o: Record<string, unknown> = {}; SF.forEach((k) => { if (k in x) o[k] = (x as Record<string, unknown>)[k]; }); return o; };
       const stores = await Promise.all(visible.map(async (n) => {
         const mo = byStore[n] || null;
