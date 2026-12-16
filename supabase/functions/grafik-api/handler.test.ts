@@ -9,7 +9,7 @@ import {
   letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
-  storePositions, parseHoursCodes, hoursCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
+  storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
@@ -415,33 +415,52 @@ Deno.test("числа → код (10.12.2026): parseHoursCodes, resolveSetup.hou
     ["А1", "А3", "Д8", "", ""], "7 на 24.12 → А1; 6 на 31.12 → А3 (не Д8); 6 на 30.12 → Д8; 8 на 24.12 → таблицата (тук няма 8); 7 в обикновен ден → няма");
 });
 
-Deno.test("submit: число с код минава, без код → „N ч. на дд.мм — няма смяна с толкова часа“; 🔒 го покрива (10.12.2026)", async () => {
+/* 16.12.2026 (сесия grafik-raboten-svoboden, решение на Тенчо — работният график е свободен): заменя проверката от
+   10.12.2026 „число без код → „N ч. на дд.мм — няма смяна с толкова часа“, спира „Подай““. Числото без код влиза в
+   официалния с обикновената смяна по договора (ordinaryCode) и НЕ спира; спира само договор без букви. 🔒 — както досега. */
+Deno.test("submit: число без код → обикновената смяна по договора, не спира; спира само договор без букви; 🔒 го покрива (16.12.2026)", async () => {
   const r = new MemRepo();
   r.hoursCodes = [{ hours: 8, code: "Д1/З", days: ["З1", "З2"] }];
   const ids = await filled(r);
   // Ноември 2026: 01.11 — неделя, 02.11 — понеделник, 05.11 — четвъртък.
   await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [
     { staff_id: ids[0], letters: L30(["8", "8", "", "", "9"]) },
-    { staff_id: ids[1], letters: L30(["", "", "", "", "9"]), locked: { "5": "Д1/З" } },
+    { staff_id: ids[1], letters: L30(["", "0,5", "", "", "24"]) },
   ] });
   const x = await sub(r, snap(ids));
-  eq([x.status, x.body.reason], [409, "off_norm"], "отказ");
-  eq(x.body.issues, [nm(r, ids[0]) + ": 8 ч. на 01.11 — няма смяна с толкова часа", nm(r, ids[0]) + ": 9 ч. на 05.11 — няма смяна с толкова часа"],
-    "неделята (8 е само за делник) и 9 — да; 8 в понеделник — не; заключеният код на втория — не");
-  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "8", "", "", "10,5"]) }] });
-  const bad = await sub(r, snap(ids));
-  eq(bad.body.issues, [nm(r, ids[0]) + ": 10,5 ч. на 05.11 — няма смяна с толкова часа"], "„10,5“ се приема като клетка; без ред в таблицата — грешка");
-  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "8"]) }] });
-  const ok = await sub(r, snap(ids));
-  eq([ok.status, ok.body.status], [200, "submitted"], "8 в делник → кодът Д1/З → подаден");
+  eq([x.status, x.body.status], [200, "submitted"], "8 в неделя, 9, 0,5, 24 — без код в таблицата, но с обикновената смяна → подаден");
+  // Договор без букви (6 ч. — в настройката няма ред за него): числото няма никаква смяна → спира.
+  const r2 = new MemRepo();
+  const j = await filled(r2);
+  r2.staff.filter((q) => q.id === j[0])[0].hours_per_day = 6;
+  await call(r2, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: j[0], letters: L30(["", "9", "", "", "10,5"]) }] });
+  const bad = await sub(r2, snap(j));
+  eq([bad.status, bad.body.reason], [409, "off_norm"], "договор 6 ч. без букви → отказ");
+  eq(bad.body.issues, [nm(r2, j[0]) + ": 9 ч. на 02.11 — няма смяна с толкова часа", nm(r2, j[0]) + ": 10,5 ч. на 05.11 — няма смяна с толкова часа"], "кой и кой ден");
+  await call(r2, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: j[0], letters: L30(["", "9", "", "", "10,5"]), locked: { "2": "Д1/З", "5": "Д1/З" } }] });
+  eq((await sub(r2, snap(j))).status, 200, "🔒 заключеният код покрива числото");
   eq(submitIssues([], [], [], 30, "2026-11-01"), [], "без setup (стар извикващ) — нищо не гърми");
 });
 
-Deno.test("badCells: букви, свободни часове 1–12, извън месеца", () => {
+Deno.test("ordinaryCode: обикновената смяна по договора и вида ден (16.12.2026)", () => {
+  const lm = [
+    { letter: "П", day_kind: "З1", code: "Д1/З", hours_per_day: null }, { letter: "П", day_kind: "Н", code: "Д6/2", hours_per_day: null },
+    { letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4 }, { letter: "ЛД", day_kind: "З1", code: "Д5/З", hours_per_day: null },
+  ];
+  const st = { season: "З1", letter_map: lm, day_codes: [{ day: "2026-12-24", code: "А1" }] };
+  eq([ordinaryCode(st, 8, false), ordinaryCode(st, 8, true), ordinaryCode(st, 4, false), ordinaryCode(st, 4, true), ordinaryCode(st, 6, false)],
+    ["Д1/З", "Д6/2", "Д5/1", "Д5/1", ""], "8 ч.: делник Д1/З, неделя Д6/2; 4 ч.: Д5/1 (и в неделя — няма П|Н); 6 ч. без букви → ''");
+  eq([ordinaryCode(st, 8, false, "2026-12-24"), ordinaryCode(st, 4, false, "2026-12-24"), ordinaryCode(st, 8, false, "2026-12-23")],
+    ["А1", "Д5/1", "Д1/З"], "празничната смяна — само при 8 ч. на датата ѝ");
+  eq(ordinaryCode({ season: "З1" }, 8, false), "", "без букви в setup → ''");
+});
+
+// 16.12.2026 (grafik-raboten-svoboden): числата са 0,5 … 24 през 0,5 (дотогава 1–12 и до 11,5).
+Deno.test("badCells: букви, свободни часове 0,5–24, извън месеца", () => {
   const ok = ["П", "ЛД"];
-  eq(badCells(["П", "", "ЛД", "9", "12", "1"], 30, ok), [], "валидни");
-  eq(badCells(["П", "0", "13", "1.5", "Х", 5], 30, ok), ["2: „0“", "3: „13“", "4: „1.5“", "5: „Х“", "6: не е текст"], "невалидни поотделно");
-  eq(badCells(["10,5", "1,5", "11,5", "12,5", "0,5", "10,4"], 30, ok), ["4: „12,5“", "5: „0,5“", "6: „10,4“"], "половинки (10.12.2026): 1,5 … 11,5 — да; 12,5 / 0,5 / 10,4 — не");
+  eq(badCells(["П", "", "ЛД", "9", "12", "1", "13", "24", "20"], 30, ok), [], "валидни (вкл. 13, 20, 24)");
+  eq(badCells(["П", "0", "25", "1.5", "Х", 5, "024", "100"], 30, ok), ["2: „0“", "3: „25“", "4: „1.5“", "5: „Х“", "6: не е текст", "7: „024“", "8: „100“"], "невалидни поотделно (0 и 25 — не)");
+  eq(badCells(["10,5", "1,5", "11,5", "12,5", "0,5", "10,4", "23,5", "24,5", "0,0"], 30, ok), ["6: „10,4“", "8: „24,5“", "9: „0,0“"], "половинки: 0,5 … 23,5 — да; 24,5 / 10,4 — не");
   const a = new Array(31).fill(""); a[30] = "П";
   eq(badCells(a, 30, ok), ["31: денят не е в месеца"], "31-ви при 30 дни");
   a[30] = ""; eq(badCells(a, 30, ok), [], "празен 31-ви е позволен");
@@ -534,10 +553,10 @@ Deno.test("save_rows: клетки — изрична грешка, нищо н�
   const [a, b] = kStaff(r);
   const x = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [
     { staff_id: a, letters: L30(["П", "9", "ЛД"]) },
-    { staff_id: b, letters: L30(["Х", "", "13"]) },
+    { staff_id: b, letters: L30(["Х", "", "25"]) },
   ] });
   eq([x.status, x.body.reason], [400, "bad_cells"], "отказ");
-  eq(x.body.errors, [{ staff_id: b, cells: ["1: „Х“", "3: „13“"] }], "по клетка");
+  eq(x.body.errors, [{ staff_id: b, cells: ["1: „Х“", "3: „25“"] }], "по клетка (16.12.2026: 25 — над 24)");
   eq([r.rows.length, r.months.length], [0, 0], "нищо не е записано, месец не е създаден");
   const y = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П", "9", "ЛД"]), locked: { "3": "Д4/З" } }] });
   eq(y.body.saved, 1, "свободни часове „9“ се приемат");
@@ -608,7 +627,8 @@ Deno.test("submit: извън нормата → 409 off_norm със списъ�
   eq((await sub(r, s)).body.issues, [nm(r, ids[0]) + ": 168,5 ч. вместо 168 ч."], "и над нормата, с десетична запетая");
 });
 
-Deno.test("submit: празен ред, липсващ ред и свободни часове → 409; норма 0 → минава", async () => {
+// 16.12.2026: „9“ без код вече НЕ спира (обикновената смяна по договора) — остават празният и липсващият ред.
+Deno.test("submit: празен ред и липсващ ред → 409, свободни часове без код — не; норма 0 → минава", async () => {
   const r = new MemRepo();
   const ids = await filled(r);
   // Празен ред (записан, без букви) у първия; свободни часове „9“ на 05.11 у втория.
@@ -622,9 +642,8 @@ Deno.test("submit: празен ред, липсващ ред и свободн�
   eq([x.status, x.body.reason], [409, "off_norm"], "отказ");
   eq(x.body.issues, [
     nm(r, ids[0]) + ": редът в графика е празен (0 ч. вместо 168 ч.)",
-    nm(r, ids[1]) + ": 9 ч. на 05.11 — няма смяна с толкова часа",   // 10.12.2026: без настройка числото няма код
     "Нов Новев: няма ред в графика за месеца (0 ч. вместо 88 ч.)",
-  ], "трите — с имената");
+  ], "двата — с имената; „9“ на втория — не");
   eq((await sub(r, snap(ids))).body.reason, "bad_snapshot", "човек без ред не може просто да изпадне от снимката");
   // Норма 0 (назначен след последния работен ден) — празен ред не спира; поправените — минава.
   await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["П"]) }, { staff_id: ids[1], letters: L30(["П"]) }] });
@@ -1132,13 +1151,16 @@ Deno.test("changes_save: работната буква трябва да има 
   (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[0].hours_per_day = 8;
   r.staff.filter((s) => s.id === ids[0])[0].hours_per_day = 4;
   eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 9, actual: "ЗД", reason: "x" })).status, 200, "снимката е 8 ч. — общите букви, не днешните 4 ч.");
-  // Видът ден: 8.11.2026 е неделя. Като базата: при 4 ч. П има ред за сезона, но не и за „Н“.
+  /* 16.12.2026 (grafik-raboten-svoboden): работна буква без ред за договора / вида ден → обикновената смяна по
+     договора (ordinaryCode) — приема се. Заменя „4 ч., П в неделя без ред П|Н → отказ“. Отказът остава само за
+     договор без букви. 8.11.2026 е неделя. */
   (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[1].hours_per_day = 4;
-  const n = await chg(r, U.mgrK, { staff_id: ids[1], day: 8, actual: "П", reason: "извикана" });
-  eq([n.status, n.body.reason], [400, "letter_contract"], "4 ч., П в неделя без ред П|Н → отказ");
-  assert(/няма код за договор 4 ч. в неделя./.test(String(n.body.message)), "съобщението казва „в неделя“: " + n.body.message);
-  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "Н", code: "x", hours_per_day: 4, valid_from: null, valid_to: null });
-  eq((await chg(r, U.mgrK, { staff_id: ids[1], day: 8, actual: "П", reason: "извикана" })).status, 200, "с ред П|Н за 4 ч. — може");
+  eq((await chg(r, U.mgrK, { staff_id: ids[1], day: 8, actual: "П", reason: "извикана" })).status, 200, "4 ч., П в неделя без ред П|Н → обикновената (Д5/1) — може");
+  eq((await chg(r, U.mgrK, { staff_id: ids[1], day: 10, actual: "ЛД", reason: "x" })).status, 200, "4 ч., ЛД (няма ред за 4 ч.) → може");
+  (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[1].hours_per_day = 6;
+  const n = await chg(r, U.mgrK, { staff_id: ids[1], day: 11, actual: "П", reason: "x" });
+  eq([n.status, n.body.reason], [400, "letter_contract"], "договор 6 ч. без букви → отказ");
+  assert(/Буквата „П“ няма код за договор 6 ч./.test(String(n.body.message)), "съобщението: " + n.body.message);
 });
 
 Deno.test("overview: за подадените — брой промени и неотразени (П3)", async () => {
@@ -2187,7 +2209,9 @@ Deno.test("т.6 „К“ в „Промени“: обектът е задълж
   eq([upd.status, upd.body.row.actual, upd.body.row.trip_store], [200, "Б", null], "Б с подаден обект → обектът е null");
 });
 
-Deno.test("т.6 „К“ — изисква код за договора, както работните букви", async () => {
+// 16.12.2026 (grafik-raboten-svoboden): „К“ НЕ минава към обикновената смяна (командировката не става тихо работен ден) —
+// без К в настройката пак 400, а другите работни букви минават.
+Deno.test("т.6 „К“ — изисква код за договора (не става обикновената смяна, 16.12.2026)", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   r.admin.grafik_letter_map = r.admin.grafik_letter_map.filter((l) => l.letter !== "К");

@@ -164,8 +164,10 @@ var r4o4 = E.computeRow(P11, M11, four, lO4, {});
 check('4 ч. договор: О4 → Д5/1 (къс ден), целта не се намалява', r4o4.codes[1] === 'Д5/1' && r4o4.target === 84 && r4o4.diff === 0, r4o4.codes[1] + ' ' + r4o4.target);
 var lSun = workdayLetters('П'); lSun[0] = 'П';                                   // 1.11 — неделя
 var r4sun = E.computeRow(P11, M11, four, lSun, {});
-check('4 ч. договор: П в неделя → без код + предупреждение (няма 4-часов неделен код)', r4sun.codes[0] === '' &&
-  r4sun.warnings.some(function (w) { return w.day === 1 && w.type === 'unknown'; }) && r4sun.official === 84, r4sun.codes[0] + ' ' + r4sun.official);
+// 16.12.2026 (grafik-raboten-svoboden): без 4-часов неделен код → обикновената смяна по договора (Д5/1), без
+// предупреждение; над нормата (88 / 84) → правило 2 маха неделята (кратки договори, 16.12). Дотогава — празно + 'unknown'.
+check('4 ч. договор: П в неделя → обикновената смяна Д5/1 (без „няма код“); над нормата → махната по правило 2', r4sun.before[0] === 'Д5/1' &&
+  !r4sun.warnings.some(function (w) { return w.type === 'unknown'; }) && r4sun.official === 84 && r4sun.removed.join() === '1', r4sun.before[0] + ' ' + r4sun.official);
 var lB = workdayLetters('П'); lB[0] = 'Б';
 check('4 ч. договор: Б в неделя → Б (отсъствията са вписани и за неделя)', E.computeRow(P11, M11, four, lB, {}).codes[0] === 'Б');
 var r4short = E.computeRow(P11, M11, four, workdayLetters('П', [3]), {});
@@ -198,16 +200,18 @@ check('К е човекоден, не е отсъствие', rk.manDays === 2 &
 var Pl = E.prepare(ET.setups['2026-10']), Ml = E.monthInfo('2026-10', []), kl = new Array(31).fill(''); kl[0] = 'К';
 check('К през лятото (Л) = 11 ч.', E.computeRow(Pl, Ml, { hours_per_day: 8 }, kl, {}).official === 11);
 
-/* ── 4. „Свободни часове“ 1–12 ────────────────────────────────────────── */
+/* ── 4. „Свободни часове“ (0,5–24) ─────────────────────────────────────
+   16.12.2026 (grafik-raboten-svoboden, решение на Тенчо): числото без код за деня влиза в официалния с
+   обикновената смяна по договора (тук 8 ч., делник → Д1/З). Дотогава: без код, бележка „ръчен код“, не е човекоден. */
 var base = new Array(30).fill('');
 var withNum = base.slice(); withNum[1] = 'П'; withNum[2] = '9';
 var onlyP = base.slice(); onlyP[1] = 'П';
 var rn = E.computeRow(P11, M11, { hours_per_day: 8 }, withNum, {});
 var rp = E.computeRow(P11, M11, { hours_per_day: 8 }, onlyP, {});
 check('числото 9 → +9 вътрешни часа', rn.internal === rp.internal + 9, rn.internal + ' / ' + rp.internal);
-check('числото 9 → официалните часове и целта не се променят', rn.target === rp.target && rn.before.join() === rp.before.join() && rn.codes[2] === '', rn.target + '/' + rp.target);
-check('числото 9 → бележка „ръчен код“', rn.notes.some(function (n) { return n.day === 3 && n.type === 'hours'; }));
-check('числото не се брои като човекоден', rn.manDays === rp.manDays);
+check('числото 9 (без код в таблицата) → официален Д1/З (+8), целта — същата', rn.target === rp.target && rn.before[2] === 'Д1/З' && rn.official === rp.official + 8, rn.before[2] + ' ' + rn.official + '/' + rp.official);
+check('числото 9 → без бележка „ръчен код“ и без „няма смяна“', !rn.notes.length && !rn.warnings.some(function (w) { return w.type === 'hours_nocode'; }));
+check('числото е човекоден', rn.manDays === rp.manDays + 1);
 
 /* ── 5. Изравняването ─────────────────────────────────────────────────── */
 // Синтетичен месец 11.2026 (З1): делниците П (Д1/З, 8 ч.), неделите П (Д6/2).
@@ -241,7 +245,7 @@ var c5 = E.computeRow(P11, M11, { hours_per_day: 8 }, L2, lk);
 check('заключен ден не се пипа — изравнява се на следващите (без 4-ти)', c5.codes[3] === 'Д1/З' && c5.diff === 0 && c5.changed.length === 4 && !c5.changed.some(function (x) { return x.day === 4; }) && c5.changed[0].day === 5, JSON.stringify(c5.changed));
 var L6 = L1.slice(); L6[3] = '9';                                              // празно с 9 свободни часа: −8 официално
 var r6 = E.computeRow(P11, M11, { hours_per_day: 8 }, L6, {});
-check('ден със „свободни часове“ не се изравнява като Д-код', r6.codes[3] === '' && !r6.changed.some(function (x) { return x.day === 4; }));
+check('ден със „свободни часове“ (9) → Д1/З в официалния, нормата — точно, вътрешните +1 (16.12.2026)', r6.before[3] === 'Д1/З' && r6.diff === 0 && r6.internal === a.internal + 1, r6.before[3] + ' ' + r6.diff);
 // Непостижимо: +0.5 с само 8-часови делници и без Д4/З / Д5/З → няма точна комбинация.
 var L7 = L1.slice();
 var P7 = E.prepare(S11); P7.mid = null;                                        // без междинната — само +2.5
@@ -277,8 +281,9 @@ check('отсъствие (О) по средата = почивка → няма
 var wB = warnsOf(L30(Object.assign(onDays(2, 11, 'П'), { 5: 'Б', 9: 'НО' })));
 check('Б и НО също са почивка', !only(wB, 'no_weekly_rest').length);
 var wH = warnsOf(L30(Object.assign(onDays(2, 7, 'П'), { 8: '6' })));              // 6 смени + 6 свободни часа в неделя
-check('„свободни часове“ (без начало/край) в 7-те дни → проверка ПО ДНИ: „7 поредни работни дни“', only(wH, 'no_weekly_rest').length === 1 &&
-  /^7 поредни работни дни \(02\.11–08\.11\) — няма 36 ч\. седмична почивка$/.test(only(wH, 'no_weekly_rest')[0].text), JSON.stringify(only(wH, 'no_weekly_rest')));
+// 16.12.2026: „6“ в неделя → обикновената смяна (Д6/2, с начало и край) → проверката по часовник, не по дни.
+check('„свободни часове“ в 7-те дни → по часовника на обикновената смяна: „няма непрекъсната почивка ≥ 36 ч.“', only(wH, 'no_weekly_rest').length === 1 &&
+  /^няма непрекъсната почивка ≥ 36 ч\. в 7 поредни дни \(02\.11–08\.11\)/.test(only(wH, 'no_weekly_rest')[0].text), JSON.stringify(only(wH, 'no_weekly_rest')));
 var wK = warnsOf(L30(Object.assign(onDays(2, 7, 'П'), { 8: 'К' })));
 check('„К“ (без часове) в 7-те дни → също по дни', only(wK, 'no_weekly_rest').length === 1 && /^7 поредни работни дни/.test(only(wK, 'no_weekly_rest')[0].text));
 
@@ -335,7 +340,8 @@ check('52.5 ч. → без предупреждение', !only(w56, 'week_over_
 var w56b = warnsOf(L30({ 2: 'П', 3: 'П', 4: 'П', 5: 'П', 6: 'П', 7: 'П', 8: '8' }));   // 6 × 8 + 8 свободни = 56
 check('точно 56 ч. (6 × 8 + 8 свободни часа) → НЕ е над 56', !only(w56b, 'week_over_56').length);
 var w57 = warnsOf(L30({ 2: 'П', 3: 'П', 4: 'П', 5: 'П', 6: 'П', 7: 'П', 8: '9' }));   // 57
-check('57 ч. (свободните часове влизат в сбора) → над 56', only(w57, 'week_over_56').length === 1 && /^57 ч\./.test(only(w57, 'week_over_56')[0].text));
+// 16.12.2026: „9“ в неделя → Д6/2 (8 ч.) в официалния — проверките на ВТР чл. 19 са по официалния → 56, не 57.
+check('„9“ в неделя (6 × 8 + обикновената смяна 8) → 56 ч., НЕ е над 56 (16.12.2026)', !only(w57, 'week_over_56').length);
 
 // Седмица през границата на месеца: 26.10–1.11.
 var nov1 = L30({ 1: 'ЗД' });                                                     // нд 1.11 ЗД → Д6/1 = 9 ч.
@@ -467,10 +473,12 @@ check('О, М, Б, Д, А, С, Н — броят на буквите', pi['О'] 
 check('AR = AJ + договор × (О + Б + Н)', pi.total === pi.hours + 8 * 3 && pp.total === pp.hours + 4 * (pp['О'] + pp['Б'] + pp['Н']), pi.total);
 check('реално − норма = AJ − (норма − договор × (О + Б + Н))', pi.realDiff === Math.round((pi.hours - (168 - 8 * 3)) * 2) / 2, pi.realDiff);
 check('договор 4 ч.: В като промяна → по договора Д5/2 = 4 (не 8)', cv(pp, 2) === 4 && pp.cells[1].code === 'Д5/2', cv(pp, 2));
-check('договор 4 ч.: ЛД няма код за договора → „ЛД?“ и проблем (сървърът я отказва)', cv(pp, 3) === 'ЛД?' && pp.issues.length === 1 && pp.issues[0] === '03.11: „ЛД“ няма код за договор 4 ч.', JSON.stringify(pp.issues));
-// Работната буква М (смяна) без код за договора НЕ е майчинство: „М?“, не влиза в колоната М.
+// 16.12.2026 (grafik-raboten-svoboden): ЛД без ред за 4 ч. → обикновената смяна по договора (Д5/1 = 4), без проблем.
+check('договор 4 ч.: ЛД без код за договора → обикновената смяна Д5/1 = 4, без проблем (сървърът я приема)', cv(pp, 3) === 4 && pp.cells[2].code === 'Д5/1' && !pp.issues.length, JSON.stringify(pp.issues));
+// Работната буква М (смяна) без код за договора НЕ е майчинство. 16.12.2026 (grafik-raboten-svoboden): вече не „М?“ —
+// обикновената смяна по договора (Д5/1 = 4), без проблем; колоната М — само майчинството.
 var mx = E.presence(S11, '2026-11', [{ staff_id: 'q', hours_per_day: 4, codes: p4R.codes, norm: 84 }], [{ staff_id: 'q', day: 2, actual: 'М' }, { staff_id: 'q', day: 3, actual: 'Майч' }]).rows[0];
-check('смяна М без код при 4 ч. → „М?“ и проблем; майчинството (3.11) → „М“; колоната М = 1', mx.cells[1].v === 'М?' && mx.cells[2].v === 'М' && mx['М'] === 1 && mx.issues.length === 1, mx['М'] + ' ' + JSON.stringify(mx.issues));
+check('смяна М без код при 4 ч. → обикновената Д5/1 = 4, без проблем; майчинството (3.11) → „М“; колоната М = 1', mx.cells[1].v === 4 && mx.cells[1].code === 'Д5/1' && mx.cells[2].v === 'М' && mx['М'] === 1 && mx.issues.length === 0, mx['М'] + ' ' + JSON.stringify(mx.issues));
 check('без проблем → issues е празен', E.presence(S11, '2026-11', [{ staff_id: 'q', hours_per_day: 4, codes: p4R.codes, norm: 84 }], []).rows[0].issues.length === 0);
 check('сборът „ВСИЧКО“', PR.totals.days === pi.days + pp.days && PR.totals.hours === pi.hours + pp.hours && PR.totals.total === pi.total + pp.total && PR.totals['О'] === pi['О'] + pp['О']);
 // Макс. дни в 7 и ВТР върху реалните дни: 7 поредни дни с часове → 7 и предупреждение.
@@ -1190,7 +1198,8 @@ check('В: без нито едно О в месеца — нищо (и без �
   var Sz = withIh(SA, [{ letter: 'ЗД', day_kind: 'Н', code: 'Д6/1', hours_per_day: null, internal_hours: 9 }]);
   var z1 = E.computeRow(E.prepare(Sz), Md, st, KL, {});
   check('12ж: ЗД|Н internal 9 (= Д6/1) — без промяна (181,5)', z1.intHours === r0.intHours && z1.intDiff === r0.intDiff, z1.intHours);
-  // Договор 4 ч.: стойността на общите (8 ч.) редове не важи за него.
+  // Договор 4 ч.: стойността на общите (8 ч.) редове не важи за буква С ред за 4 ч. От 16.12.2026 (grafik-raboten-svoboden)
+  // ЛД при 4 ч. няма ред → вътрешните ѝ както при 8 ч. (тук 11 и със стойността, и по константата) — затова пак равни.
   var f4 = E.computeRow(E.prepare(SK), Md, { hours_per_day: 4 }, KL, {}), f40 = E.computeRow(PA, Md, { hours_per_day: 4 }, KL, {});
   check('12ж: договор 4 ч. — без промяна (стойността е за 8 ч.)', f4.intHours === f40.intHours, JSON.stringify([f40.intHours, f4.intHours]));
   // „Вътр.“ (колоната BE) — без промяна в правилото: 13 ЛД × 11 + А1 / А2 на 24 / 25.12 (7 + 7) + 2 ЗД в неделя

@@ -466,12 +466,13 @@ export function letterRows(rows: SetupRaw["letterMap"], vtr: string, start: stri
   });
 }
 
-// Клетка в графика: буква от grafik_letter_map, число (цяло 1–12 или половинка до 11,5 — „10,5“;
+// Клетка в графика: буква от grafik_letter_map, число (от 16.12.2026 — 0,5 … 24 през 0,5, „10,5“; дотогава 1–12;
 // колона BD в бланката) или празно. Всичко друго → изрична грешка, не тихо. Същото като GrafikEngine.HOURS_RE.
-export const HOURS_RE = /^(?:[1-9]|1[0-2]|[1-9],5|1[01],5)$/;
+export const HOURS_RE = /^(?:[1-9]|1\d|2[0-4]|\d,5|1\d,5|2[0-3],5)$/;
 // Число → код (решение на Тенчо 10.12.2026 след ТРЗ): в работния график числото е толкова часа, в официалния —
 // първият ред от app_settings.grafik_hours_codes с тези часове за вида ден (Л / З1 / З2 / Н; без days — всеки).
-// Няма такъв → „N ч. на дд.мм — няма смяна с толкова часа“, спира „Подай“. Същото като GrafikEngine.hoursCode.
+// Няма такъв → от 16.12.2026 обикновената смяна по договора (ordinaryCode); „N ч. на дд.мм — няма смяна с толкова
+// часа“ спира „Подай“ само ако и нея я няма (договор без букви). Същото като GrafikEngine.hoursCode / officialCode.
 export type HoursCode = { hours: number; code: string; days: string[] | null };
 export function parseHoursCodes(arr: unknown): HoursCode[] {
   if (!Array.isArray(arr)) return [];
@@ -482,7 +483,8 @@ export function parseHoursCodes(arr: unknown): HoursCode[] {
 // Празничната смяна първа (решение на Тенчо 10.12.2026): на дата от day_codes число със същите часове като
 // кода на деня → този код (7 на 24.12 → А1, 6 на 31.12 → А3); иначе — таблицата.
 export type HoursSetup = { season: string | null; hours_codes?: HoursCode[]; day_codes?: { day: string; code: string }[];
-  codes?: { code: string; hours: number | string | null; kind: string }[] };
+  codes?: { code: string; hours: number | string | null; kind: string }[];
+  letter_map?: { letter: string; day_kind: string; code: string; hours_per_day?: number | null }[] };
 export function hoursCode(setup: HoursSetup, v: string, sunday: boolean, date?: string): string {
   if (!HOURS_RE.test(v)) return "";
   const h = +v.replace(",", "."), dk = sunday ? "Н" : (setup.season || "");
@@ -490,6 +492,21 @@ export function hoursCode(setup: HoursSetup, v: string, sunday: boolean, date?: 
   const dck = dc ? (setup.codes || []).filter((c) => c.code === dc.code)[0] : undefined;
   if (dc && dck && dck.kind === "work" && dck.hours !== null && +dck.hours === h) return dc.code;
   const r = (setup.hours_codes || []).filter((x) => x.hours === h && (!x.days || x.days.indexOf(dk) >= 0))[0];
+  return r ? r.code : "";
+}
+/* Работният график е свободен (решение на Тенчо 16.12.2026; отменя grafik-chisla от 11.12): работен ден без законов
+   код за договора и вида ден влиза в официалния с обикновената смяна по договора — буквата „П“ за договора и вида
+   ден (8 ч.: делник Д1/З, неделя Д6/2; 4 ч.: Д5/1 — без ред за неделя → този за сезона); при 8 ч. на дата с празнична
+   смяна — А1 / А2 / А3. '' — договорът няма букви. Същото като GrafikEngine.ordinaryCode. */
+export function ordinaryCode(setup: HoursSetup, hpd: number, sunday: boolean, date?: string): string {
+  const h8 = !hpd || +hpd === 8;
+  if (h8 && date) {
+    const dc = (setup.day_codes || []).filter((d) => d.day === date)[0];
+    if (dc) return dc.code;
+  }
+  const mine = (setup.letter_map || []).filter((l) => l.letter === "П" && (h8 ? (l.hours_per_day === null || l.hours_per_day === undefined) : +(l.hours_per_day as number) === +hpd));
+  const at = (k: string | null) => mine.filter((l) => l.day_kind === k)[0];
+  const r = (sunday ? at("Н") : undefined) || at(setup.season);
   return r ? r.code : "";
 }
 export function hoursMsg(v: string, date: string): string {
@@ -613,7 +630,8 @@ export function checkSnapshot(s: unknown, days: number, staffIds: string[]): str
 // „Подай" спира (решение на Тенчо 04.11.2026, вариант а) — същото като grSubmitIssues в grafik.js:
 //   - служител в месеца без ред / с празен ред (без букви и без заключени кодове) — по grafik_rows;
 //     норма 0 в снимката (назначен след последния работен ден) → не се иска нищо;
-//   - число без код за деня (hoursCode, 10.12.2026) — по grafik_rows;
+//   - число без код за деня (hoursCode, 10.12.2026) — по grafik_rows; от 16.12.2026 само ако няма и обикновената
+//     смяна по договора (ordinaryCode — договор без букви);
 //   - извън нормата — по diff от снимката (целта е сметната в браузъра: празниците и нормата
 //     още не са на сървъра — общото ядро е отворена точка).
 export const SUBMIT_HINT = "Сложи кодове за дните или О/Б/Н; ако човекът не работи този месец — сложи му „Назначен на“ / „Напуснал на“ в 👥 Персонал.";
@@ -709,10 +727,12 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
       if (norm !== 0 && !(workDays > 0 && matDays === workDays)) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
     } else if (!normOkDiff(sr.diff) && !underNormAllows(s, sr.diff)) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
     letters.forEach((v, i) => {
-      // 10.12.2026: число без код за деня (🔒 заключеният код и майчинството го покриват) — като grSubmitIssues в grafik.js
+      // 10.12.2026: число без код за деня (🔒 заключеният код и майчинството го покриват) — като grSubmitIssues в grafik.js;
+      // 16.12.2026: без код → обикновената смяна по договора, спира само договор без букви.
       if (typeof v === "string" && HOURS_RE.test(v)) {
-        const date = addDay(start, i + 1);
-        if (!(r && r.locked && r.locked[String(i + 1)]) && !inMaternity(s, date) && !hoursCode(setup, v, (dow0 + i) % 7 === 0, date)) out.push(name + ": " + hoursMsg(v, date));
+        const date = addDay(start, i + 1), sun = (dow0 + i) % 7 === 0;
+        const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (s.hours_per_day ? +(s.hours_per_day as number) : 8);
+        if (!(r && r.locked && r.locked[String(i + 1)]) && !inMaternity(s, date) && !hoursCode(setup, v, sun, date) && !ordinaryCode(setup, hpd, sun, date)) out.push(name + ": " + hoursMsg(v, date));
       }
       else if (v === "ЛД" && (dow0 + i) % 7 === 0) out.push(name + ": ЛД в неделя на " + p2(i + 1) + "." + p2(month) + " — ползвай ЗД");
     });
@@ -882,7 +902,9 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   // Решение в: ЛД в неделя — както в графика.
   if (actual === "ЛД" && new Date(date + "T00:00:00Z").getUTCDay() === 0) throw new HttpError(400, "sunday_ld", "ЛД в неделя — ползвай ЗД.");
   // Работната буква трябва да има код за договора на човека (П3: присъствената я превежда по договора;
-  // напр. ЛД при 4 ч. няма код). Буквите — от grafik_letter_map за ВТР на месеца.
+  // напр. ЛД при 4 ч. няма код). Буквите — от grafik_letter_map за ВТР на месеца. От 16.12.2026 (работният —
+  // свободен): без такъв ред — обикновената смяна по договора (ordinaryCode); отказ само при договор без букви.
+  // „К“ (командировка) — не: без ред за договора пак отказ (както GrafikEngine.officialCode).
   const sm = letterSeasonMsg(setup, actual);
   if (sm) throw new HttpError(400, "letter_season", sm + ".");
   if (["ЛД", "ЗД", "П", "В", "М", "К"].indexOf(actual) >= 0 || extra[actual] === "work") {
@@ -890,7 +912,7 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
     const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (st && st.hours_per_day ? +st.hours_per_day : 8);
     const kind = new Date(date + "T00:00:00Z").getUTCDay() === 0 ? "Н" : setup.season;
     const okL = setup.letter_map.some((l) => l.letter === actual && l.day_kind === kind && (hpd === 8 ? (l.hours_per_day === null || l.hours_per_day === undefined) : +(l.hours_per_day as number) === hpd));
-    if (!okL) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
+    if (!okL && (actual === "К" || !ordinaryCode(setup, hpd, kind === "Н", date))) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
   }
   const row = (await repo.listRows(month.id)).filter((r) => r.staff_id === sid)[0];
   const plannedLetter = row && Array.isArray(row.letters) && typeof row.letters[day - 1] === "string" ? row.letters[day - 1] : "";
@@ -958,7 +980,7 @@ export function changesOpen(date: string, today: string): boolean { return date 
 export function changesMessage(today: string): string {
   return "Обектът променя „Промени“ от " + ddmm(shiftDate(today, -STORE_BACK_DAYS)) + " нататък (днес и " + STORE_BACK_DAYS + " дни назад, и бъдещите дни). По-старите дни — регионалният или admin.";
 }
-// Смяна по график: работна буква (вкл. К — командировка) или число (1–12, и 10,5).
+// Смяна по график: работна буква (вкл. К — командировка) или число (0,5–24 през 0,5; от 16.12.2026).
 export const DAILY_ON_SHIFT = ["ЛД", "ЗД", "П", "В", "М", "К"];
 export const DAILY_WORK = ["ЛД", "ЗД", "П", "В", "М"];
 export const DAILY_ABSENT = ["Б", "О", "Н", "Д", "А", "С", "Майч", "почивка"];

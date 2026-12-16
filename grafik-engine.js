@@ -106,9 +106,10 @@
   E.pairLetters = function (letters) {
     return (letters || []).map(function (L) { return E.pairOk(L) ? E.PAIR_SPLIT[L || ''] : ''; });
   };
-  // Число в клетката (колона BD): цели 1–12 и половинки до 11,5 („10,5“). От 10.12.2026 (решение на Тенчо след ТРЗ)
-  // числото е толкова часа в работния график, а в официалния става код със същите часове — E.hoursCode.
-  E.HOURS_RE = /^(?:[1-9]|1[0-2]|[1-9],5|1[01],5)$/;
+  // Число в клетката (колона BD): толкова часа в работния график. От 16.12.2026 (решение на Тенчо — работният
+  // график е свободен) — всяко число 0,5 … 24 със стъпка 0,5 (0 и над 24 — не). В официалния: кодът със същите
+  // часове (E.hoursCode), иначе обикновената смяна по договора (E.ordinaryCode). Дотогава — 1–12 и до 11,5.
+  E.HOURS_RE = /^(?:[1-9]|1\d|2[0-4]|\d,5|1\d,5|2[0-3],5)$/;
   E.isHours = function (v) { return typeof v === 'string' && E.HOURS_RE.test(v); };
   E.hoursVal = function (v) { return E.isHours(v) ? +v.replace(',', '.') : 0; };
   E.dayKind = function (season, w) { return w === 7 ? 'Н' : season; };
@@ -209,6 +210,8 @@
   };
   // „N ч. на дд.мм — няма смяна с толкова часа“ — един текст за мрежата, „Подай“ и grafik-api.
   E.hoursMsg = function (v, date) { return v + ' ч. на ' + date.slice(8, 10) + '.' + date.slice(5, 7) + ' — няма смяна с толкова часа'; };
+  // Законовият код на буквата / числото за договора и деня (strict) — '' няма. Подсказката 💡 и проверките на
+  // „Смени“ ползват него; официалният — E.officialCode (с обикновената смяна по договора).
   E.translate = function (P, letter, w, hpd, date) {
     if (!letter) return '';
     if (E.isHours(letter)) return E.hoursCode(P, letter, w, date);
@@ -216,6 +219,26 @@
     if (dc) return dc;
     var m = E.lettersFor(P, hpd);
     return m ? (m[letter + '|' + E.dayKind(P.season, w)] || '') : '';
+  };
+  /* Работният график е свободен (решение на Тенчо 16.12.2026; отменя grafik-chisla от 11.12 — „число без код →
+     грешка, „Подай“ спира“ — и „буквата няма код за този ден“ за работна буква). Работен ден (число или работна
+     буква), за който няма законов код за договора и вида ден, влиза в ОФИЦИАЛНИЯ с обикновената смяна по договора:
+     буквата „П“ за договора и вида ден (8 ч.: делник Д1/З, неделя Д6/2; 4 ч.: Д5/1 — без ред за неделя → този за
+     сезона); на дата с празнична смяна при 8 ч. — А1 / А2 / А3, както досега. После — изравняване, правила 1–3,
+     „разрешено под нормата“ — без промяна. Договор без букви (lettersFor → null) → '' (както досега).
+     „К“ и новите букви-командировки ('trip') — НЕ: командировката не става тихо работен ден в официалния (без ред за
+     договора — както досега, грешка; въпрос към Тенчо, claude/open/16-12-grafik-k-obiknovena-smyana.md).
+     Същото като ordinaryCode в grafik-api. */
+  E.ordinaryCode = function (P, hpd, w, date) {
+    var dc = E.dayCode(P, 'П', date, hpd);
+    if (dc) return dc;
+    var m = E.lettersFor(P, hpd);
+    return m ? (m['П|' + E.dayKind(P.season, w)] || m['П|' + P.season] || '') : '';
+  };
+  E.officialCode = function (P, letter, w, hpd, date) {
+    var c = E.translate(P, letter, w, hpd, date);
+    if (c || !letter || !(E.isHours(letter) || E.isWork(P, letter)) || letter === 'К' || (P.extraWork && P.extraWork[letter] === 'trip')) return c;
+    return E.ordinaryCode(P, hpd, w, date);
   };
 
   // Официалните часове на код. К (командировка) = пълната смяна на сезона,
@@ -247,6 +270,14 @@
     if (letter === 'О4') return 4;
     var v0 = E.internalSet(P, letter, hpd, w);
     if (v0 !== undefined) return v0;
+    /* 16.12.2026 (работният — свободен): работна буква без ред за договора (ЗД/1, ЛД при 4 ч.) — вътрешните ѝ както
+       при 8 ч. (internal_hours от общите редове, иначе константите долу), иначе часовете на кода ѝ в общите редове
+       (ЗД/1 → 10,5; в неделя 9). П / В / М — пак договорът. */
+    var mH = E.lettersFor(P, hpd), dkH = E.dayKind(P.season, w);
+    if (w && hpd && +hpd !== 8 && letter !== 'П' && letter !== 'В' && letter !== 'М' && E.isWork(P, letter) && !(mH && mH[letter + '|' + dkH])) {
+      var v8 = E.internalHours(P, letter, 8, w), c8 = P.map[letter + '|' + dkH];
+      return v8 || (c8 ? E.codeHours(P, c8) : 0);
+    }
     switch (letter) {
       case 'ЛД': return 11;
       case 'ЗД': case 'ЗД/1': return w === 7 ? 9 : 10;
@@ -513,7 +544,7 @@
       var dc = sunLd ? '' : E.dayCode(P, L, M.dates[i], hpd);           // празнична смяна (А1 / А2 / А3)
       // Вътрешните (работният график, 09.12.2026) — по буквата, вкл. на празник; заключен код без буква — по кода.
       internal += L ? E.internalHours(P, L, hpd, M.dow[i]) : locked[i + 1] ? E.codeHours(P, locked[i + 1]) : 0;
-      var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.translate(P, L, M.dow[i], hpd, M.dates[i]);
+      var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : E.officialCode(P, L, M.dow[i], hpd, M.dates[i]);   // 16.12.2026: + обикновената смяна
       codes.push(c);
       if (M.holiday[i]) hasHol = true;
       var emp = M.dates[i] >= lo && M.dates[i] <= hi;
@@ -524,7 +555,7 @@
       if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5) { if (M.holiday[i]) absHolWd++; else absIn++; } }
       if (emp && M.dow[i] <= 5 && (L === 'Б' || L === 'НО')) unpaidIn++;
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
-      // Число без код за деня (10.12.2026) — грешка, спира „Подай“; бележката 'hours' остава за файла на ТРЗ.
+      // Число без код (10.12.2026) — от 16.12.2026 само ако и обикновената смяна по договора липсва (договор без букви).
       if (E.isHours(L) && !c) {
         notes.push({ day: i + 1, type: 'hours', text: L + ' ч. — няма смяна с толкова часа' });
         warn.push({ day: i + 1, type: 'hours_nocode', text: E.hoursMsg(L, M.dates[i]) });
@@ -858,7 +889,8 @@
           text: (Math.round(sum * 2) / 2) + ' ч. в седмицата ' + ddmm(wk) + '–' + ddmm(addDays(wk, 6)) + ' (пон–нед) — над 56 ч.' + (missing ? ' (непълна седмица)' : '') });
       }
     }
-    // 3) Смяна над 12 ч. — по часовете на кода (свободните часове 1–12 никога не са над 12).
+    // 3) Смяна над 12 ч. — по часовете на ОФИЦИАЛНИЯ код. От 16.12.2026 числото в работния може да е до 24, но без
+    // законов код то влиза с обикновената смяна по договора — тук се проверява тя (claude/open/16-12-grafik-k-obiknovena-smyana.md).
     days.forEach(function (x) {
       if (x.own && x.shift > 12 + 1e-9) warn.push({ day: +x.date.slice(8, 10), type: 'shift_over_12', text: 'смяна ' + x.shift + ' ч. — над 12 ч.' });
     });
@@ -1056,7 +1088,7 @@
           if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = ch.actual === 'О' || ch.actual === 'Б' || ch.actual === 'Н' ? ch.actual : ''; }
           else {
             // Без код (напр. М при договор, за който буквата няма код): „М?“ — да не се брои като майчинство.
-            code = E.translate(P, ch.actual, M.dow[d], hpd, M.dates[d]);
+            code = E.officialCode(P, ch.actual, M.dow[d], hpd, M.dates[d]);   // 16.12.2026: + обикновената смяна по договора
             if (code && P.codes[code]) v = E.codeHours(P, code);
             else { v = ch.actual + '?'; issues.push(dd(d) + ': „' + ch.actual + '“ няма код за договор ' + hpd + ' ч.'); }
           }

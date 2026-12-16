@@ -369,10 +369,16 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
   ok('„1“ чака (10–12)', h.w.grSel.d === 4 && h.w.grEdit === '1');
   typeIn(h, 'П');
   ok('„1“ и после „П“ → 1 на 5.11, П на 6.11, курсорът на 7.11', cellText(h, 1, 4) === '1' && cellText(h, 1, 5) === 'П' && h.w.grSel.d === 6);
+  // 16.12.2026 (grafik-raboten-svoboden): числата са 0,5 … 24 през 0,5 — всяко число чака „,5“ (както „1“ чака „0“); Tab го записва.
   typeIn(h, '9');
-  ok('число 9 (свободни часове) се приема и мести надясно', cellText(h, 1, 6) === '9' && h.w.grSel.d === 7);
-  h.w.grSelect(1, 8); typeIn(h, '12');
-  ok('„12“ → надясно', cellText(h, 1, 8) === '12' && h.w.grSel.d === 9);
+  ok('число 9 — чака „,5“ (16.12.2026)', h.w.grSel.d === 6 && h.w.grEdit === '9');
+  key(h, 'Tab');
+  ok('число 9 (свободни часове) + Tab — прието, надясно', cellText(h, 1, 6) === '9' && h.w.grSel.d === 7);
+  h.w.grSelect(1, 8); typeIn(h, '12'); key(h, 'Tab');
+  ok('„12“ + Tab → надясно', cellText(h, 1, 8) === '12' && h.w.grSel.d === 9);
+  h.w.grSelect(1, 9); typeIn(h, '24');
+  ok('„24“ — най-голямото, не чака → надясно (16.12.2026)', cellText(h, 1, 9) === '24' && h.w.grSel.d === 10);
+  h.w.grSelect(1, 9); key(h, 'Delete');
   h.w.grSelect(1, 10); typeIn(h, 'о'); key(h, 'Tab');
   ok('„о“ + Tab → „О“ и надясно', cellText(h, 1, 10) === 'О' && h.w.grSel.d === 11);
   typeIn(h, 'х'); key(h, 'Enter');
@@ -461,11 +467,11 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
   h.w.grPaste({ clipboardData: { getData: () => [line, line, line].join('\n') }, preventDefault() {} });
   ok('попълнени до нормата → 0 извън нормата', h.w.grOffCount() === 0, h.w.grOffCount());
   h.w.grSelect(2, 0); typeIn(h, '9'); key(h, 'Enter');               // 1.11 (нд) — 9 свободни ч.
-  realClick(h.w, btn(M, 'Подай')); await ticks(8);
-  const bl2 = Array.from(h.doc.querySelectorAll('#gr-submit-issues li')).map(li => li.textContent);
-  ok('число без смяна (10.12.2026; без grafik_hours_codes) → спира: „Петя Петрова: 9 ч. на 01.11 — няма смяна с толкова часа“',
-    bl2.indexOf('Петя Петрова: 9 ч. на 01.11 — няма смяна с толкова часа') >= 0 && !h.S.calls.some(c => c.action === 'submit'), bl2.join(' | '));
-  realClick(h.w, btn(h.doc.getElementById('gr-submit-modal'), 'Затвори'));
+  // 16.12.2026 (grafik-raboten-svoboden): числото без код → обикновената смяна по договора, НЕ спира (до 16.12 — спираше).
+  // Проверено през grSubmitIssues (без клик „Подай“ — иначе месецът се подава и тестът долу губи черновата).
+  const bl2 = h.w.grSubmitIssues();
+  ok('число без смяна (без grafik_hours_codes) → НЕ спира: няма „Петя Петрова: 9 ч. на 01.11 — няма смяна …“ (16.12.2026)',
+    !bl2.some(t => /няма смяна с толкова часа/.test(t)), bl2.join(' | '));
   h.w.grSelect(2, 0); key(h, 'Delete');
   await wait(1000); await ticks();
   // Ноември — без празници: вътрешната = законовата; всички на нормата → „всички ≥ 168“, зелено, без прозореца за вътрешната.
@@ -791,9 +797,10 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       ok('Мария: 21 дни, 168 ч. (резултатът е записан до формулата)', v('AH13') === 21 && v('AI13') === 168);
       ok('ВСИЧКО за обекта: SUM по колоната', f('AH15') === 'SUM(AH12:AH14)' && f('AI15') === 'SUM(AI12:AI14)');
       const c4 = ws.getCell('G12');
-      ok('число без код в черновата: клетката е празна, червена, с бележка „9 ч. — няма смяна с толкова часа“', c4.value === null &&
-        c4.fill && c4.fill.fgColor.argb === 'FFFCA5A5' && /^9 ч\. — няма смяна с толкова часа$/.test(String(c4.note && (c4.note.texts ? c4.note.texts.map(t => t.text).join('') : c4.note))),
-        JSON.stringify(c4.note));
+      // 16.12.2026 (grafik-raboten-svoboden): „9“ без код → обикновената смяна по договора (Д1/З), без червена клетка.
+      ok('число без код в черновата (16.12.2026) → кодът на обикновената смяна Д1/З, без червено и без бележка „няма смяна“', c4.value === 'Д1/З' &&
+        !(c4.fill && c4.fill.fgColor && c4.fill.fgColor.argb === 'FFFCA5A5') && !/няма смяна/.test(JSON.stringify(c4.note || '')),
+        JSON.stringify([c4.value, c4.note]));
       const c6 = ws.getCell('I12');
       ok('„К“ — оранжево, бележка за часовете на пълната смяна', c6.value === 'К' && c6.fill.fgColor.argb === 'FFFED7AA' && /командировка — 10,5 ч\./.test(JSON.stringify(c6.note)));
       const nm = ws.getCell('B12');
@@ -1422,10 +1429,12 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       d.getElementById('gr-ch-staff').value = 'st-3'; d.getElementById('gr-ch-day').value = '8';
       d.getElementById('gr-ch-actual').value = 'П'; d.getElementById('gr-ch-reason').value = 'извикана';
       realClick(x.w, btn(d.getElementById('gr-ch-modal'), 'Запиши')); await ticks(4);
-      ok('формуляр: Петя (4 ч.), П в неделя 8.11 — няма код П|Н → съобщение, без заявка', nSave() === 0 && x.calls.toast.some(t => /^Буквата „П“ няма код за договора на служителя в този ден/.test(t)), x.calls.toast.slice(-1)[0]);
+      // 16.12.2026 (grafik-raboten-svoboden): без ред П|Н за 4 ч. → обикновената смяна по договора — заявката тръгва (както сървърът).
+      ok('формуляр: Петя (4 ч.), П в неделя 8.11 — без ред П|Н → обикновената смяна, заявката тръгва (16.12.2026)', nSave() === 1 && !x.calls.toast.some(t => /^Буквата „П“ няма код/.test(t)), x.calls.toast.slice(-1)[0]);
+      if (!d.getElementById('gr-ch-modal')) { realClick(x.w, btn(mod(x), '➕ Промяна')); await ticks(4); d.getElementById('gr-ch-staff').value = 'st-3'; d.getElementById('gr-ch-reason').value = 'извикана'; }
       d.getElementById('gr-ch-day').value = '9'; d.getElementById('gr-ch-actual').value = 'В';
       realClick(x.w, btn(d.getElementById('gr-ch-modal'), 'Запиши')); await ticks(8);
-      ok('формуляр: Петя, В в понеделник 9.11 (Д5/2) — заявката тръгва', nSave() === 1 && x.S.calls.filter(c => c.action === 'changes_save')[0].actual === 'В');
+      ok('формуляр: Петя, В в понеделник 9.11 (Д5/2) — заявката тръгва', nSave() === 2 && x.S.calls.filter(c => c.action === 'changes_save')[1].actual === 'В');
       d.getElementById('gr-ch-modal') && x.w.closeModal('gr-ch-modal');
     }
     // Промяна с буква без код (заварена) → проверката я показва, печатът и Excel-ът спират с обяснение.
@@ -1433,19 +1442,20 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       x.w.grChanges = x.w.grChanges.concat([{ id: 'c9', month_id: 'm-p', staff_id: 'st-3', day: 2, actual: 'ЛД', reason: 'стара', planned_letter: 'П', planned_code: 'Д5/1', trz_done: false }]);
       x.w.grRender(); await ticks(2);
       const iss = d.querySelector('#gr-real-tbl .gr-real-issue');
-      ok('проверката: „02.11: „ЛД“ няма код за договор 4 ч.“ — червено', iss && iss.textContent === '02.11: „ЛД“ няма код за договор 4 ч.', iss && iss.textContent);
+      // 16.12.2026: ЛД при 4 ч. → обикновената смяна Д5/1 (4 ч.) — вече не е проблем; печатът и Excel-ът минават.
+      ok('проверката: ЛД при 4 ч. — без „няма код за договор“ (16.12.2026)', !iss, iss && iss.textContent);
       const before = d.getElementById('mod-print').innerHTML, got2 = [];
       x.w.grDownload = (buf, name) => got2.push(name);
       realClick(x.w, btn(mod(x), '🖨 Присъствена')); await ticks(4);
       realClick(x.w, btn(mod(x), 'Присъствена Excel')); await wait(200); await ticks(4);
       const blocked = x.calls.toast.filter(t => /^Присъствената не се прави: Петя Петрова — 02\.11: „ЛД“ няма код за договор 4 ч\.\.$/.test(t)).length;
-      ok('печат и Excel: спират със съобщение (2 пъти), без печат и без файл', blocked === 2 && d.getElementById('mod-print').innerHTML === before && got2.length === 0, blocked + ' ' + got2.length);
+      ok('печат и Excel: не спират (16.12.2026) — печатът е в #mod-print, файлът е свален', blocked === 0 && d.getElementById('mod-print').innerHTML !== before && got2.length === 1, blocked + ' ' + got2.length);
     }
     // Обзорът — „Промени: N · неотразени M“.
     const a = env(ADM, { server: S }); await load(a);
     realClick(a.w, btn(mod(a), 'Обекти')); await ticks(8);
     const kr = Array.from(a.doc.querySelectorAll('#gr-ov-tbl tbody tr')).filter(tr => /Кърджали/.test(tr.textContent))[0];
-    ok('обзор: „Промени“ — „4 · неотразени 3“ (3 + записаната от формуляра; червено)', kr && kr.querySelector('.gr-ov-ch').textContent === '4 · неотразени 3' && /dc2626/.test(kr.querySelector('.gr-ov-ch').innerHTML), kr && kr.querySelector('.gr-ov-ch').textContent);
+    ok('обзор: „Промени“ — „5 · неотразени 4“ (3 + двете записани от формуляра; 16.12.2026 — и П в неделя; червено)', kr && kr.querySelector('.gr-ov-ch').textContent === '5 · неотразени 4' && /dc2626/.test(kr.querySelector('.gr-ov-ch').innerHTML), kr && kr.querySelector('.gr-ov-ch').textContent);
     const shr = Array.from(a.doc.querySelectorAll('#gr-ov-tbl tbody tr')).filter(tr => /Шумен/.test(tr.textContent))[0];
     ok('обзор: неподаден — „—“', shr && shr.querySelector('.gr-ov-ch').textContent === '—');
   }
@@ -2340,12 +2350,10 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       // А3 (23.11.2026): в предупрежденията — с прости думи („03.11: написано е число 6 — избери смяна (П, ЛД…)“), в „Липсват данни“, с 🚫.
       const tr = Array.from(x.doc.querySelectorAll('#gr-warnings tr.gr-warn-hours'));
       // 10.12.2026: число без код за деня (тук няма grafik_hours_codes) — „6 ч. на 03.11 — няма смяна с толкова часа“.
-      ok('1: „ИВАН · 03.11 · 6 ч. на 03.11 — няма смяна с толкова часа“ в предупрежденията', tr.length === 1 && wName(tr[0]) === 'ИВАН' &&
-        tr[0].querySelector('.gr-w-day').textContent === '03.11' && tr[0].querySelector('.gr-w-what').textContent === '6 ч. на 03.11 — няма смяна с толкова часа' &&
-        /^смени числото/.test(tr[0].querySelector('.gr-w-todo').textContent) && tr[0].getAttribute('data-cat') === 'missing' && tr[0].getAttribute('data-block') === '1', tr.map(e => e.textContent).join(' | '));
-      // При „Подай“ — същият прост текст, дословно като отказа на сървъра (grafik-api submitIssues, етап Б 24.11.2026).
+      // 16.12.2026 (grafik-raboten-svoboden): „6“ без код → обикновената смяна по договора — нито предупреждение, нито спиране.
+      ok('1: „6“ без код (16.12.2026) — без ред „hours“ в предупрежденията', tr.length === 0, tr.map(e => e.textContent).join(' | '));
       const iss = x.w.grSubmitIssues().filter(t => /няма смяна с толкова часа/.test(t));
-      ok('1: при „Подай“ — „Иван Иванов Иванов: 6 ч. на 03.11 — няма смяна с толкова часа“ (като сървъра)', iss.length === 1 && iss[0] === 'Иван Иванов Иванов: 6 ч. на 03.11 — няма смяна с толкова часа', JSON.stringify(iss));
+      ok('1: при „Подай“ — без „няма смяна с толкова часа“ (като сървъра, 16.12.2026)', iss.length === 0, JSON.stringify(iss));
       ok('1: …и без стария текст „свободни ч. … сложи код“', !x.w.grSubmitIssues().some(t => /свободни ч\..*сложи код/.test(t)));
     }
     // 3 — ТРЗ: „📆 График“ отваря подаден обект, не обекта по подразбиране; няма подаден → съобщение.
@@ -2497,7 +2505,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('А3: заглавието брои 🚫 по ХОРА (16.12.2026)', new RegExp('🚫 ' + bPeople + ' души спират „Подай“').test(d.querySelector('#gr-warnings summary').textContent) && bPeople > 1, d.querySelector('#gr-warnings summary').textContent);
     ok('А3: 🚫 ⇔ grSubmitIssues — същият брой (за тези данни)', blocks === W.grSubmitIssues().length, blocks + ' / ' + W.grSubmitIssues().length);
     const hr = d.querySelector('#gr-warn-tbl tr.gr-warn-hours');
-    ok('А3: „05.11: 6 ч. на 05.11 — няма смяна с толкова часа“ (10.12.2026)', !!hr && hr.querySelector('.gr-w-day').textContent === '05.11' && hr.querySelector('.gr-w-what').textContent === '6 ч. на 05.11 — няма смяна с толкова часа' && /^смени числото/.test(hr.querySelector('.gr-w-todo').textContent));
+    ok('А3: „6“ на 05.11 без код — без ред „hours“ (16.12.2026: обикновената смяна по договора)', !hr, hr && hr.textContent);
     const hcat = Array.from(d.querySelectorAll('#gr-warn-tbl tr')).map(tr => tr.getAttribute('data-sec'));
     ok('А3: всеки ред стои под заглавието на своята група (непрекъснато)', hcat.every((c, i) => i < 2 || !c || c === hcat[i - 1] || d.querySelectorAll('#gr-warn-tbl tr')[i].classList.contains('gr-wcat')));
 
@@ -2520,7 +2528,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('А4: официален — кодът в клетката не се пренася (white-space:nowrap във всяка клетка на деня)', Array.from(d.querySelectorAll('#gr-grid td.gr-c')).every(c => /white-space:nowrap/.test(c.getAttribute('style'))));
     const iv = W.grCalc.rows.filter(z => z.staff.id === 'st-2')[0];
     ok('А4: официален — в клетката е кодът (Д1/З), не буквата', mCell(1).textContent.trim() === iv.codes[1] && iv.codes[1] === 'Д1/З', mCell(1).textContent);
-    ok('А4: официален — денят със свободни часове без код остава с числото', d.getElementById('gr-row-st-3').querySelectorAll('td.gr-c')[4].textContent.trim() === '6');
+    ok('А4: официален — денят със свободни часове без код → кодът на обикновената смяна (16.12.2026)', d.getElementById('gr-row-st-3').querySelectorAll('td.gr-c')[4].textContent.trim() === 'Д5/1', d.getElementById('gr-row-st-3').querySelectorAll('td.gr-c')[4].textContent);
     const before = JSON.stringify(W.grRows);
     W.grSelect(0, 3); typeIn(x, 'П'); key(x, 'Delete');
     ok('А4: официален — само за четене (писане и Delete не пипат реда)', JSON.stringify(W.grRows) === before && !x.S.calls.some(c => c.action === 'save_rows'));

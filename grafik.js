@@ -5,7 +5,7 @@
    само през grafik-api (таблиците grafik_* са без права за anon) и само след личния ПИН.
    Изчисленията — в grafik-engine.js (GrafikEngine), общи с файла за ТРЗ (1д).
 
-   Въвеждане: само клавиатура — буква / число 1–12, стрелки, Tab, Enter, Delete;
+   Въвеждане: само клавиатура — буква / число 0,5–24 (през 0,5; от 16.12.2026), стрелки, Tab, Enter, Delete;
    поставяне от Excel (Ctrl+V); Ctrl+L — заключва/отключва официалния код на
    клетката. Автозапис по ред (grSaveSoon). */
 
@@ -1719,7 +1719,7 @@ function grLegendHtml(){
   return h + '</tbody></table></div>' + grDayCodesHtml(P) + grHoursCodesHtml(P);
 }
 /* Числата в клетката (10.12.2026, app_settings.grafik_hours_codes): часовете → кодът за месеца (делник / неделя).
-   Само числата, които имат код в този месец; другите са грешка в мрежата. */
+   Само числата, които имат код в този месец; другите (от 16.12.2026) → обикновената смяна по договора. */
 function grHoursCodesHtml(P){
   var hs = [];
   (P.hoursCodes || []).forEach(function(r){ if(hs.indexOf(r.hours) < 0) hs.push(r.hours); });
@@ -1732,7 +1732,7 @@ function grHoursCodesHtml(P){
     parts.push('<span style="white-space:nowrap;"><b>' + escVal(v) + '</b> → ' + t + '</span>');
   });
   if(!parts.length) return '';
-  return '<div id="gr-hourscodes" style="font-size:11px;margin:-2px 0 4px;">🔢 Число в клетката → код в официалния: ' + parts.join(' · ') + '</div>';
+  return '<div id="gr-hourscodes" style="font-size:11px;margin:-2px 0 4px;">🔢 Число в клетката → код в официалния: ' + parts.join(' · ') + ' · друго число → обикновената смяна по договора</div>';
 }
 /* Празничните смени на месеца (01.12.2026, setup.day_codes): на тези дати ЛД / ЗД / П / В / М → кодът
    (договор 8 ч.; по-късите — своя код). Показва се само ако месецът има такива. */
@@ -1747,7 +1747,7 @@ function grHowtoToggle(el){ try { localStorage.setItem('gr-howto', el.open ? '1'
 function grHowtoHtml(){
   return '<details id="gr-howto"' + (grHowtoOpen() ? ' open' : '') + ' ontoggle="grHowtoToggle(this)"><summary style="cursor:pointer;color:#2563eb;">ⓘ Как се работи</summary>' +
     '<ul style="margin:4px 0 0 18px;">' +
-    '<li>Пиши буквата в клетката (' + escVal(grAllowedLetters().join(', ')) + '); число (4, 6, 8, 10, 10,5 …) = толкова часа; в официалния то става кодът със същите часове (🔢 под легендата), а ако за деня няма такъв — грешка.</li>' +
+    '<li>Пиши буквата в клетката (' + escVal(grAllowedLetters().join(', ')) + '); число (4, 6, 8, 10, 10,5 …) = толкова часа; в официалния то става кодът със същите часове (🔢 под легендата), а ако за деня няма такъв — обикновената смяна по договора. Буква без смяна за договора — също обикновената смяна.</li>' +
     '<li>Стрелки / Tab / Enter — движение; Shift+клик или Shift+стрелки — избор на няколко клетки.</li>' +
     '<li>Ctrl+C / Ctrl+V — копиране (и от / към Excel); Delete изтрива избраното.</li>' +
     '<li>▾, двоен клик или Alt+↓ — списък с буквите; квадратчето долу вдясно — дръпни надясно, повтаря избраното.</li>' +
@@ -2115,7 +2115,7 @@ var GR_WARN_TODO = {
   unknown: 'избери буква от списъка (▾)',
   no_contract: 'админ: букви за този договор (Администрация → 📆 График)',
   maternity: 'махни буквата (Delete) — денят е в майчинство; или поправи периода в 👥 Персонал',
-  hours_nocode: 'смени числото (🔢 под легендата — кои часове имат смяна) или сложи буква'
+  hours_nocode: 'админ: букви за този договор (Администрация → 📆 График) — без тях числото няма смяна в официалния'
 };
 function grWarnItems(){
   var list = [], M = grCalc.month, dm = function(d){ return grPad(d) + '.' + grPad(M.month); };
@@ -2134,8 +2134,8 @@ function grWarnItems(){
         what: grOffHrs(x.official, x.holidayHours) + ' по график, целта е ' + grHrsTxt(x.target) + ' ч. (' + (x.diff > 0 ? '+' : '') + grHrsTxt(x.diff) + ')',
         todo: (ht ? '💡 ' + ht : x.diff > 0 ? 'махни смени' : 'добави смени') + (x.reachable ? '' : ' (изравняването не намира точна комбинация — смени буквите ръчно)'), block: true });
     }
-    /* Число в клетката (10.12.2026): с код за деня — наред; без код — предупреждение 'hours_nocode' от
-       GrafikEngine.computeRow (долу), спира „Подай“. */
+    /* Число в клетката (10.12.2026): с код за деня — наред; от 16.12.2026 без код → обикновената смяна по договора
+       (GrafikEngine.officialCode); 'hours_nocode' (спира „Подай“) остава само за договор без букви. */
     var seen = {};
     x.warnings.forEach(function(w){
       var key = w.type + ':' + w.day;
@@ -2393,7 +2393,7 @@ function grCommitEdit(){
   if(!grEdit) return true;
   var v = grNormalize(grEdit);
   grEdit = '';
-  if(v === null){ toast(grLetterSeasonMsg(grNormalizeLast) || ('Непозната стойност. Позволени: ' + grAllowedLetters().join(', ') + ' или число 1–12 (може и с ,5 — 10,5).'), '#dc2626'); return false; }
+  if(v === null){ toast(grLetterSeasonMsg(grNormalizeLast) || ('Непозната стойност. Позволени: ' + grAllowedLetters().join(', ') + ' или число от 0,5 до 24 (през 0,5 — 10,5).'), '#dc2626'); return false; }
   if(grSetCell(grSel.r, grSel.d, v)){ grRecalc(); grSaveSoon(); }
   return true;
 }
@@ -2465,12 +2465,13 @@ function grPartial(t){
    (ЗД/1 в Зима 2): иначе „ЗД“ се записва веднага и „/1“ отива в следващия ден, без текста за сезона. */
 function grCandidates(){
   var all = ((grData && grData.setup && grData.setup.letter_map) || []).map(function(l){ return l.letter; });
-  return grAllowedLetters().concat(all, ['1','2','3','4','5','6','7','8','9','10','11','12'], grHalfCands());
+  return grAllowedLetters().concat(all, grHoursCands());
 }
-/* 10.12.2026: половинките от таблицата „число → код“ (10,5) — само те чакат „,5“; другите числа минават надясно веднага. */
-function grHalfCands(){
+/* 16.12.2026 (работният — свободен): всички числа 0,5 … 24 през 0,5 — така „9“ чака „,5“ (или следващия клавиш /
+   Enter / Tab), както „1“ чака „0“. Дотогава — 1–12 и само половинките от таблицата „число → код“. */
+function grHoursCands(){
   var out = [];
-  ((grData && grData.setup && grData.setup.hours_codes) || []).forEach(function(r){ var h = +(r && r.hours); if(h > 0 && h % 1 !== 0){ var v = grHrsTxt(h); if(GrafikEngine.isHours(v) && out.indexOf(v) < 0) out.push(v); } });
+  for(var h = 0.5; h <= 24; h += 0.5){ var v = grHrsTxt(h); if(GrafikEngine.isHours(v)) out.push(v); }
   return out;
 }
 function grEditMax(){ return grCandidates().reduce(function(n, c){ return Math.max(n, c.length); }, 3); }
@@ -2705,7 +2706,7 @@ function grSubmitGo(){
   });
 }
 /* „Подай“ спира (решение на Тенчо 04.11.2026, вариант а): служител извън нормата, число без смяна
-   с толкова часа (от 10.12.2026; дотогава всяко число) и служител без ред / с празен ред; от 05.11.2026 и ЛД в неделя. Същото проверява
+   с толкова часа (от 10.12.2026; дотогава всяко число; от 16.12.2026 — само при договор без букви) и служител без ред / с празен ред; от 05.11.2026 и ЛД в неделя. Същото проверява
    и grafik-api (submit → 409 off_norm със същия списък) — браузърът е само първата преграда. */
 var GR_SUBMIT_HINT = 'Сложи кодове за дните или О/Б/Н; ако човекът не работи този месец — сложи му „Назначен на“ / „Напуснал на“ в 👥 Персонал.';
 function grSubmitIssues(){
@@ -2718,7 +2719,7 @@ function grSubmitIssues(){
     var L = fol ? [] : (grRows[x.staff.id] || {}).letters || [];
     for(var d = 0; d < M.days; d++){
       // 11.12.2026: по кода ПРЕДИ изравняването / махането (x.before) — махнатият по правило 2 ден не е „число без код“.
-      if(GrafikEngine.isHours(L[d] || '')){ if(!x.before[d]) out.push(name + ': ' + GrafikEngine.hoursMsg(L[d], M.dates[d])); }   // 10.12.2026: число без код за деня; като grafik-api submitIssues
+      if(GrafikEngine.isHours(L[d] || '')){ if(!x.before[d]) out.push(name + ': ' + GrafikEngine.hoursMsg(L[d], M.dates[d])); }   // число без НИКАКЪВ код (16.12.2026: и без обикновената смяна — договор без букви); като grafik-api submitIssues
       else if(L[d] === 'ЛД' && M.dow[d] === 7) out.push(name + ': ЛД в неделя на ' + grPad(d + 1) + '.' + grPad(M.month) + ' — ползвай ЗД');
       if(L[d] && GrafikEngine.inMaternity(x.staff, M.dates[d])) out.push(name + ': ' + grPad(d + 1) + '.' + grPad(M.month) + ' е в майчинство — махни „' + L[d] + '“');   // т.3: като grafik-api
     }
@@ -2867,13 +2868,14 @@ function grChPlanned(staffId, day){
   return { letter: L, code: code, text: (L || 'почивка') + (code ? ' / ' + code : '') };
 }
 // Работната буква трябва да има код за договора (часовете — от снимката) и вида ден (сезон / неделя) — както на сървъра.
+// 16.12.2026 (работният — свободен): или обикновената смяна по договора (GrafikEngine.officialCode); отказ само при договор без букви.
 function grChLetterOk(staffId, day, actual){
   if(['ЛД','ЗД','П','В','М','К'].indexOf(actual) < 0 && !grIsWork(actual)) return true;   // т.3: и новите работни букви
   if(grLetterSeasonMsg(actual)) return false;   // т.3: буква без смяна за сезона — и в неделя (както в мрежата)
   var r = grChSnapRows().filter(function(x){ return x.staff_id === staffId; })[0];
   var hpd = r && +r.hours_per_day ? +r.hours_per_day : 8;
   var E = GrafikEngine, setup = grData.setup || {}, M = E.monthInfo(grMonth, setup.extra_days);
-  return !!E.translate(E.prepare(setup), actual, M.dow[day - 1], hpd);
+  return !!E.officialCode(E.prepare(setup), actual, M.dow[day - 1], hpd);
 }
 function grChSame(actual, letter){
   var p = letter === 'НО' ? 'Н' : (letter === '' ? 'почивка' : letter);

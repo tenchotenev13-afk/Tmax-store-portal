@@ -7,6 +7,10 @@
      отваря, състоянието се помни в паметта на страницата (grWarnOpen) и при прерисуване.
    Данни като Враца 12.2026 (setup от tests/fixtures/grafik-vratsa-2026-12.json, обезличено):
    двойка (2 договора) с „ЗД/1“ / „9“ в 10 делника; човек на 4 ч. с „9“ в делник и „ЗД/1“; хора на празник.
+   16.12.2026 (сесия grafik-raboten-svoboden — работният график е свободен): при 4 ч. „9“ / „ЗД/1“ вече НЕ са грешка
+   (обикновената смяна Д5/1). За да остане проверено групирането на различни причини, Цвети тук е на договор БЕЗ
+   букви (6 ч.): „9“ → „няма смяна с толкова часа“ (🚫), „ЗД/1“ → „няма букви за договор 6 ч.“. Секция 2б — истинският
+   случай (4 ч.): без тези редове.
    node tests/grafik-preduprezhdenia.test.js . */
 'use strict';
 const path = require('path');
@@ -26,13 +30,13 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   // ТОШЕВ — 2 договора (по 4 ч.); първият ред: П в делниците, в 10 от тях „ЗД/1“ (6) и „9“ (4).
   const LT = []; for (let i = 0; i < M.days; i++) LT.push(M.dow[i] <= 5 && !M.holiday[i] ? 'П' : '');
   const tDays = wd.slice(0, 10); tDays.forEach((i, k) => { LT[i] = k < 6 ? 'ЗД/1' : '9'; });
-  // ЦВЕТИ — договор 4 ч.: „4“ в делниците; „9“ в 3 делника (няма код → 🚫), „ЗД/1“ в 2 (няма код за 4 ч.).
+  // ЦВЕТИ — 16.12: договор без букви (6 ч.): „4“ в делниците (таблицата → Д5/1); „9“ в 3 делника (няма код → 🚫), „ЗД/1“ в 2 (няма букви за 6 ч.).
   const LC = []; for (let i = 0; i < M.days; i++) LC.push(M.dow[i] <= 5 && !M.holiday[i] ? '4' : '');
   [wd[1], wd[3], wd[5]].forEach(i => { LC[i] = '9'; }); [wd[7], wd[9]].forEach(i => { LC[i] = 'ЗД/1'; });
   // МАРИЯ и ПЕТЯ — П всеки ден: „смяна на празник“ на 26 и 28.12 и „няма 36 ч. почивка“ (не спират; над нормата — спира).
   const LH = []; for (let i = 0; i < M.days; i++) LH.push('П');
   const staff = [mk('s1', 'ТОШЕВ', 4, { pair_id: 'p-1', pair_part: 1 }), mk('s2', 'ТОШЕВ (каса)', 4, { pair_id: 'p-1', pair_part: 2, contract_title: 'касиер' }),
-    mk('s3', 'ЦВЕТИ', 4), mk('s4', 'МАРИЯ', 8), mk('s5', 'ПЕТЯ', 8)];
+    mk('s3', 'ЦВЕТИ', 6), mk('s4', 'МАРИЯ', 8), mk('s5', 'ПЕТЯ', 8)];
   const letters = { s1: LT, s2: [], s3: LC, s4: LH, s5: LH };
   const load = () => {
     w.grMonth = '2026-12'; w.grStore = 'Враца';
@@ -64,11 +68,19 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   section('2. Различни причини на един човек → отделни редове');
   const cv = rows().filter(r => nm(r) === 'ЦВЕТИ');
   const cvT = cv.map(r => Array.from(r.classList).find(c => /^gr-warn-/.test(c)));
-  ok('Цвети: ред „hours“ (🚫, 3 дни) и ред „unknown“ (2 дни) — отделно', cvT.indexOf('gr-warn-hours') >= 0 && cvT.indexOf('gr-warn-unknown') >= 0 && new Set(cvT).size === cvT.length, cvT.join());
+  ok('Цвети: ред „hours“ (🚫, 3 дни) и ред „no_contract“ (2 дни) — отделно', cvT.indexOf('gr-warn-hours') >= 0 && cvT.indexOf('gr-warn-no_contract') >= 0 && new Set(cvT).size === cvT.length, cvT.join());
   const ch = cv.find(r => r.classList.contains('gr-warn-hours'));
   ok('…„hours“: 3 дни, „9 ч. — няма смяна с толкова часа“ (датата е в колоната „Ден“)', !!ch && ch.getAttribute('data-n') === '3' && /^3 дни: /.test(ch.querySelector('.gr-w-day').textContent) && ch.querySelector('.gr-w-what').textContent === '9 ч. — няма смяна с толкова часа', ch && ch.textContent);
-  const cu = cv.find(r => r.classList.contains('gr-warn-unknown'));
-  ok('…„unknown“: 2 дни, „буквата „ЗД/1“ няма код за този ден“ веднъж', !!cu && cu.getAttribute('data-n') === '2' && cu.querySelector('.gr-w-what').textContent === 'буквата „ЗД/1“ няма код за този ден', cu && cu.textContent);
+  const cu = cv.find(r => r.classList.contains('gr-warn-no_contract'));
+  ok('…„no_contract“: 2 дни, „няма букви за договор 6 ч.“ веднъж', !!cu && cu.getAttribute('data-n') === '2' && cu.querySelector('.gr-w-what').textContent === 'няма букви за договор 6 ч.', cu && cu.textContent);
+
+  section('2б. 16.12.2026 — истинската Цвети (4 ч.): „9“ и „ЗД/1“ не са предупреждение');
+  w.grData.staff.filter(s => s.id === 's3')[0].hours_per_day = 4;
+  await guard('grRecalc 4 ч.', () => { w.grRecalc(); paint(); });
+  ok('при 4 ч. — без „hours“ / „unknown“ / „no_contract“ за Цвети', !w.grWarnItems().some(x => x.name === 'ЦВЕТИ' && (x.t === 'hours' || x.t === 'unknown' || x.t === 'no_contract')), JSON.stringify(w.grWarnItems().filter(x => x.name === 'ЦВЕТИ')));
+  ok('…и „Подай“ не я спира заради клетките (само нормата, ако е под нея)', !w.grSubmitIssues().some(t => /^ЦВЕТИ: .*няма смяна/.test(t)), JSON.stringify(w.grSubmitIssues()));
+  w.grData.staff.filter(s => s.id === 's3')[0].hours_per_day = 6;
+  await guard('grRecalc обратно', () => { w.grRecalc(); paint(); });
 
   section('3. Подредба и обобщение по хора');
   const all = Array.from(d.querySelectorAll('#gr-warn-tbl tbody tr'));
