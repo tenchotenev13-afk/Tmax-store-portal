@@ -675,7 +675,8 @@ const TESTS = [
   'razliki-rules-sync.test.js',
   'razliki-r1.test.js',
   'razliki-r2.test.js',
-  'razliki-r2-schema.test.js'
+  'razliki-r2-schema.test.js',
+  'audit-o6-truncate-schema.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

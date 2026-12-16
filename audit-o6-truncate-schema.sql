@@ -1,0 +1,74 @@
+-- audit-o6-truncate-schema.sql
+-- Одит 2026-12, етап О6 (сесия audit-o6): anon и authenticated губят
+-- TRUNCATE, REFERENCES и TRIGGER на ВСИЧКИ таблици в public — заварени и
+-- нови (default privileges). Както вече за Разлики и справочниците
+-- (rls-razliki-schema.sql, rls-spravochnici-schema.sql, 28.11.2026).
+-- SELECT / INSERT / UPDATE / DELETE и MAINTAIN — НЕ се пипат. Политики,
+-- таблици, колони — не се пипат. mirror_reader и service_role — не се пипат.
+--
+-- Защо: TRUNCATE не минава през PostgREST, но е право на ролята — всеки
+-- код, който върви като anon/authenticated (SECURITY INVOKER функция,
+-- бъдещ rpc), може да изпразни client_orders / transport_orders с една
+-- команда, без RLS (TRUNCATE не минава през политиките) и без DELETE
+-- тригери. REFERENCES / TRIGGER на anon нямат законна употреба.
+--
+-- Сверка преди (16.12.2026, ~13:06 София, само четене):
+-- - public: 120 таблици + 1 изглед, всички с owner postgres; всички grants
+--   към anon/authenticated са с grantor postgres; PUBLIC няма table grants.
+-- - TRUNCATE: 62 таблици за anon и същите 62 за authenticated:
+--     app_settings, backup_log, backup_snapshots, bulletin_tasks, bulletins,
+--     bus_routes, client_orders, completions, contact_topics, contacts,
+--     documents, goods_transit, loading_list_items, loading_list_photos,
+--     loading_list_products, loading_lists, minus_movements, minus_plants,
+--     minus_reasons, minus_uom_thresholds, minus_uploads,
+--     pallet_pickup_lines, pallet_pickups, picking_batches, picking_lines,
+--     picking_pallet_items, picking_pallets, picking_shipments, recipients,
+--     recurring_task_periods, recurring_task_skips, recurring_task_versions,
+--     recurring_tasks, report_snapshots, revaluation_campaigns,
+--     revaluation_codes, revaluation_items, revaluation_submissions,
+--     revaluation_units, revision_schedule, route_templates, stock_returns,
+--     stores, storno_note_replies, storno_notes, subtask_completions,
+--     supply_entries, supply_no_need, supply_store_notes,
+--     supply_template_items, supply_templates, task_completions,
+--     task_subtasks, transfer_cargo, transfer_cargo_events, transfers,
+--     transport_orders, transport_pallets, weekly_checklist,
+--     weekly_checklist_metrics, weekly_checklist_responses,
+--     weekly_checklist_sends
+-- - REFERENCES и TRIGGER: 66 таблици за anon и същите 66 за authenticated —
+--   горните 62 + problem_article_done, problem_articles,
+--   weekly_checklist_freezes, weekly_checklist_snapshots (на тях TRUNCATE е
+--   отнет по-рано).
+-- - Останалите права преди (брой таблици): anon S 80 / I 68 / U 67 / D 36;
+--   authenticated S 80 / I 68 / U 67 / D 34; mirror_reader S 95;
+--   service_role S/I/U/D/TRUNCATE/REFERENCES/TRIGGER/MAINTAIN по 121;
+--   MAINTAIN — само postgres и service_role.
+-- - pg_default_acl, таблици в public:
+--     за роля postgres:       anon=arwDxt, authenticated=arwDxt (без d —
+--                             default-privileges-delete-schema.sql);
+--     за роля supabase_admin: anon=arwdDxtm, authenticated=arwdDxtm.
+--   Нашите миграции вървят като postgres → сменя се записът за postgres.
+--   ГРАНИЦА: записа за supabase_admin postgres не може да го промени
+--   (42501, проверено на 04.11.2026) — таблица, създадена от supabase_admin,
+--   пак получава трите права. Към днес такава в public няма (owner = postgres
+--   на всичките 121).
+-- - Функции в public, викаеми от anon/authenticated: 8; prosrc с „truncate“
+--   — нито една (нито сред всички функции в public).
+-- - Репото (*.js, *.ts, *.mjs, *.ps1, *.html, tools/): „truncate“ само в
+--   тестове на SQL файлове и в негативен тест на notify-admin
+--   (action: "truncate" се отказва) — никаква употреба през anon.
+--
+-- Rollback: audit-o6-truncate-schema-down.sql (по имена, не „all tables“).
+--
+-- Миграция audit_o6_truncate, версия 20261216110834, приложена 16.12.2026
+-- (≈13:08 София; сверката от горе повторена точно преди — без промяна).
+-- Резултат: 0 таблици с TRUNCATE/REFERENCES/TRIGGER за anon/authenticated;
+-- S/I/U/D за двете роли, mirror_reader S 95 и service_role (по 121) —
+-- същите бройки и същите списъци (md5 на имената); MAINTAIN непроменен;
+-- pg_default_acl за postgres: anon=arw, authenticated=arw.
+-- Нови колони / таблици / стойности на статус — няма; правата на
+-- mirror_reader не се променят → ред в zhivko-opashka.md НЯМА.
+
+revoke truncate, references, trigger on all tables in schema public from anon, authenticated;
+
+alter default privileges for role postgres in schema public
+  revoke truncate, references, trigger on tables from anon, authenticated;
