@@ -12,7 +12,7 @@ const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_st
 const ACCESS_COLS = "id,list,email,note,can_reset_pin,created_at,created_by";
 // grafik_pin без хеша (той — само в pinReserve, през функцията grafik_pin_reserve).
 const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
-const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name";   // approved_* / return* — етап Б (миграция grafik_approve)
+const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
 
 // deno-lint-ignore no-explicit-any
 type R = { data: any; error: { message: string; code?: string } | null };
@@ -154,7 +154,7 @@ export function makeRepo(client?: any): Repo {
     },
     async filedMonths(stores, month) {
       return ok<{ id: string; store_name: string; status: string; submitted_by_name: string | null; rows: unknown }[]>(await db.from("grafik_months")
-        .select("id,store_name,status,submitted_by_name,rows:snapshot->rows").eq("month", month).in("store_name", stores).in("status", ["submitted", "approved"]));
+        .select("id,store_name,status,submitted_by_name,rows:snapshot->rows").eq("month", month).in("store_name", stores).in("status", ["submitted", "approved_regional", "approved"]));
     },
     async staffDates(stores) {
       let q = db.from("grafik_staff").select("id,store_name,hired_on,left_on,maternity_from,maternity_to,not_in_store_hours");

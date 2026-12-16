@@ -13,6 +13,12 @@
 отбелязва.
 
 ## Чака изпращане
+(grafik-dve-odobrenia-schema.sql — миграция grafik_dve_odobrenia, версия 20261216054009, приложена 16.12.2026, две одобрения на месечния график; таблицата е без anon и без mirror_reader — виж бележката при grafik_schema)
+- 16.12 · grafik_months.status — нова стойност на статус 'approved_regional' (одобрен от регионалния, чака ТРЗ)
+- 16.12 · grafik_months.regional_approved_at — timestamptz, NULL, без default
+- 16.12 · grafik_months.regional_approved_by — text, NULL, без default
+- 16.12 · grafik_months.regional_approved_by_name — text, NULL, без default
+
 (pallet-pickup-test-cleanup-data.sql — миграция pallet_pickup_test_cleanup, версия 20261209163517, приложена 09.12.2026; данни, без схема)
 - 09.12 · pallet_pickups — изтрит ред id 795a9722-af50-4369-93a6-7c449d9647ca (тестово теглене „проверка 09.12“); pallet_pickup_lines — изтрит ред id 4d355215-ae6f-4416-9349-d0730c688d86 (неговият ред, Кърджали). Ако огледалото не маха изтритите редове само — да се махнат на ръка.
 

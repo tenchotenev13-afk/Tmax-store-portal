@@ -645,6 +645,7 @@ const TESTS = [
   'grafik-att-print-list.test.js',
   'grafik-trz-logika.test.js',
   'grafik-pravilo-3.test.js',
+  'grafik-dve-odobrenia.test.js',
   'grafik-egn-busy.test.js',
   'delete-tables-whitelist.test.js',
   'preocenka-buletin-vrazka.test.js',

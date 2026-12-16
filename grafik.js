@@ -351,7 +351,10 @@ function grPairSecond(x){
 function grPairName(s){ return (s.short_name || s.full_name || '') + (grPairPart(s) && s.contract_title ? ' (' + s.contract_title + ')' : ''); }
 function grPairNormTxt(x){ return (x.staff.contract_title || (x.pair && x.pair.part === 2 ? 'втори договор' : 'първи договор')) + ': ' + grHrsTxt(x.official) + '/' + grHrsTxt(x.target) + ' ч.'; }
 /* Подаден или одобрен (етап Б) — заключен, със снимка, „Промени“, присъствена. */
-function grFiled(){ return !!grData && (grData.status === 'submitted' || grData.status === 'approved'); }
+/* Две одобрения (16.12.2026): „одобрен от регионалния“ (approved_regional) също е подаден — снимка, „Промени“,
+   присъствена, Excel, официален; заключен за редакция. Едно място за проверката: grStFiled. */
+function grStFiled(st){ return st === 'submitted' || st === 'approved_regional' || st === 'approved'; }
+function grFiled(){ return !!grData && grStFiled(grData.status); }
 /* ─── Д — „Официално на обект“ (Станислава т.2, решения на Тенчо 03.12.2026) ─────────
    Работният график — в обекта на човека; официалният график / Excel за ТРЗ / присъствената — в
    official_store. grafik-api (load_month) дава official: elsewhere (нашите, официално другаде — излизат
@@ -397,7 +400,7 @@ function grOffBoxHtml(){
   guests.forEach(function(g){
     (g.rows || []).forEach(function(r){
       h += '<tr class="gr-off-guest"><td>' + escVal(r.full_name || r.short_name || '') + '</td><td>' + escVal(r.contract_title || '') + '</td><td>' + escVal(g.store) + '</td><td>' +
-        (g.status === 'approved' ? '✔ одобрен' : '📤 подаден') + (g.submitted_by_name ? ' <span style="color:#64748b;font-size:11px;">' + escVal(g.submitted_by_name) + '</span>' : '') + '</td><td>' + grGuestHrs(r) + '</td><td>' + grHrsTxt(+r.target || 0) + '</td></tr>';
+        (g.status === 'approved' ? '✔ одобрен' : g.status === 'approved_regional' ? '✔ одобрен от регионалния' : '📤 подаден') + (g.submitted_by_name ? ' <span style="color:#64748b;font-size:11px;">' + escVal(g.submitted_by_name) + '</span>' : '') + '</td><td>' + grGuestHrs(r) + '</td><td>' + grHrsTxt(+r.target || 0) + '</td></tr>';
     });
   });
   miss.forEach(function(x){
@@ -620,7 +623,7 @@ function grLoadOverview(seq){
    а не „Графикът … още не е подаден.“ за обекта по подразбиране (Централен офис). Обзорът е за
    grMonth — така и изборът на обект в лентата е за текущия месец. */
 /* ТРЗ: обзорът носи всички обекти (числата като за admin, 08.12.2026), а графикът се отваря само за подадения. */
-function grTrzFiled(){ return ((grOverview && grOverview.stores) || []).filter(function(s){ return s.status === 'submitted' || s.status === 'approved'; }); }
+function grTrzFiled(){ return ((grOverview && grOverview.stores) || []).filter(function(s){ return grStFiled(s.status); }); }
 function grTrzEnsure(){
   var have = !!grOverview && String(grOverview.month || '').slice(0, 7) === grMonth;
   return (have ? Promise.resolve({ ok: true, data: grOverview }) : grApi('overview', { month: grMonth })).then(function(res){
@@ -640,11 +643,14 @@ function grLoadMonthTrz(){
   var seq = ++grLoadSeq;
   return grTrzEnsure().then(function(ok){ if(ok && seq === grLoadSeq) return grLoadMonth(); });
 }
-/* Етап Б — „🏬 Обекти“: отметки на подадените, „✔ Одобри избраните“, по ред „✔ Одобри“ / „↩ Върни…“. */
+/* Етап Б — „🏬 Обекти“: отметки на подадените, „✔ Одобри избраните“, по ред „✔ Одобри“ / „↩ Върни…“.
+   Две одобрения (16.12.2026): отметка — за реда, който ТОЗИ човек може да одобри сега (стъпка 1 или 2);
+   „✔ Одобри избраните“ праща всяка стъпка със своето действие (approve_regional / approve). */
+function grOvCanAct(s){ return !!s && (!!s.can_approve || !!s.can_approve_regional); }
 function grOvSelected(){
   return Array.prototype.map.call(document.querySelectorAll('#gr-ov-tbl input.gr-ov-sel'), function(c){ return c; })
     .filter(function(c){ return c.checked; }).map(function(c){ return (grOverview.stores || [])[+c.getAttribute('data-i')]; })
-    .filter(function(s){ return s && s.can_approve; });
+    .filter(grOvCanAct);
 }
 function grOvSelCount(){
   var n = grOvSelected().length, el = document.getElementById('gr-ov-sel-n');
@@ -658,12 +664,16 @@ function grOvSelectAll(on){
 function grApproveSelected(){
   var sel = grOvSelected();
   if(!sel.length){ toast('Отметни поне един подаден обект.', '#dc2626'); return; }
-  return grApprove(sel.map(function(s){ return s.store; })).then(function(){ return grLoadOverview(); });
+  var reg = sel.filter(function(s){ return s.can_approve_regional; }).map(function(s){ return s.store; });
+  var trz = sel.filter(function(s){ return s.can_approve && !s.can_approve_regional; }).map(function(s){ return s.store; });
+  return (reg.length ? grApprove(reg, 'approve_regional') : Promise.resolve(0))
+    .then(function(){ return trz.length ? grApprove(trz, 'approve') : 0; })
+    .then(function(){ return grLoadOverview(); });
 }
 function grApproveAt(i){
   var s = grOverview && (grOverview.stores || [])[i];
-  if(!s || !s.can_approve) return;
-  return grApprove([s.store]).then(function(){ return grLoadOverview(); });
+  if(!grOvCanAct(s)) return;
+  return grApprove([s.store], s.can_approve_regional ? 'approve_regional' : 'approve').then(function(){ return grLoadOverview(); });
 }
 function grReturnAt(i){
   var s = grOverview && (grOverview.stores || [])[i];
@@ -682,26 +692,50 @@ function grFmtAt(iso){
   if(isNaN(d.getTime())) return '';
   return grPad(d.getDate()) + '.' + grPad(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + grPad(d.getHours()) + ':' + grPad(d.getMinutes());
 }
+/* Две одобрения (16.12.2026): кой и кога за всяка стъпка — в title на баджа (обзор и график). */
+function grStepsTitle(s){
+  var at = function(v){ return v ? ' · ' + grFmtAt(v) : ''; }, t = [];
+  if(s.submitted_by_name || s.submitted_at) t.push('Подаден' + (s.submitted_by_name ? ' от ' + s.submitted_by_name : '') + at(s.submitted_at));
+  if(s.regional_approved_by_name || s.regional_approved_at) t.push('Одобрен от регионалния' + (s.regional_approved_by_name ? ' — ' + s.regional_approved_by_name : '') + at(s.regional_approved_at));
+  else if(s.status === 'submitted') t.push('Чака одобрението на регионалния');
+  if(s.approved_by_name || s.approved_at) t.push('Одобрен от ТРЗ' + (s.approved_by_name ? ' — ' + s.approved_by_name : '') + at(s.approved_at));
+  else if(s.status === 'approved_regional') t.push('Чака одобрението на ТРЗ');
+  return t.join('\n');
+}
+var grOvFilter = 'all';   // филтърът в „🏬 Обекти“ (само на екрана)
+function grOvSetFilter(v){ grOvFilter = v || 'all'; grRender(); }
 function grOverviewHtml(){
   if(!grOverview) return '<div class="card" style="color:#94a3b8;">⏳ Зареждане...</div>';
   var list = grOverview.stores || [], trz = !!grMe && grMe.kind === 'trz';
-  var filed = function(s){ return s.status === 'submitted' || s.status === 'approved'; };
+  var filed = function(s){ return grStFiled(s.status); };
   /* Етап Б: „върнат“ = чернова с коментар (ТРЗ я виждат като последното подаване + етикета). */
   var returned = function(s){ return !!(s.reopened && s.reopened.comment); };
-  var cnt = { approved: 0, submitted: 0, returned: 0, draft: 0, none: 0 };
+  var cnt = { approved: 0, regional: 0, submitted: 0, returned: 0, draft: 0, none: 0 }, mine = 0;
   list.forEach(function(s){
     if(returned(s)) cnt.returned++;
     else if(s.status === 'approved') cnt.approved++;
+    else if(s.status === 'approved_regional') cnt.regional++;
     else if(s.status === 'submitted') cnt.submitted++;
     else if(s.status === 'draft') cnt.draft++;
     else cnt.none++;
+    if(grOvCanAct(s)) mine++;
   });
-  var sub = cnt.approved + cnt.submitted;
-  var canBulk = list.some(function(s){ return s.can_approve; });
+  var sub = cnt.approved + cnt.regional + cnt.submitted;
+  var canBulk = list.some(grOvCanAct);
+  /* Две одобрения: ТРЗ вижда „✔ Одобри“ неактивен на подадения (правило 11 — не го крий). */
+  var trzWait = function(s){ return trz && !!grMe.can_approve && s.status === 'submitted' && !returned(s); };
+  var fl = grOvFilter, shown = function(s){
+    return fl === 'all' || (fl === 'mine' ? grOvCanAct(s) : fl === 'returned' ? returned(s) : !returned(s) && (fl === 'none' ? !s.status : s.status === fl));
+  };
+  var fOpt = function(v, t){ return '<option value="' + v + '"' + (fl === v ? ' selected' : '') + '>' + t + '</option>'; };
   var h = '<div class="card" id="gr-overview"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;">' +
     '<b>Обекти — ' + escVal(grMonthLabel(grMonth)) + '</b>' +
     '<span id="gr-ov-count" style="color:#64748b;font-size:12px;">' + sub + ' подадени от ' + list.length + '</span>' +
-    '<span id="gr-ov-sum" style="color:#64748b;font-size:12px;">· ' + [cnt.approved + ' одобрени', cnt.submitted + ' чакат одобрение', cnt.returned + ' върнати', cnt.draft + ' чернови', cnt.none + ' не са започнати'].join(' · ') + '</span>' +
+    '<span id="gr-ov-sum" style="color:#64748b;font-size:12px;">· ' + [cnt.approved + ' одобрени', cnt.regional + ' чакат ТРЗ', cnt.submitted + ' чакат регионалния', cnt.returned + ' върнати', cnt.draft + ' чернови', cnt.none + ' не са започнати'].join(' · ') + '</span>' +
+    (canBulk || mine ? '<span id="gr-ov-mine" style="color:#1d4ed8;font-size:12px;font-weight:600;">· ' + mine + ' чакат мен</span>' : '') +
+    '<select id="gr-ov-filter" onchange="grOvSetFilter(this.value)" style="font-size:12px;" title="Покажи само обектите в това състояние">' +
+      fOpt('all', 'Всички') + (canBulk || mine ? fOpt('mine', 'Чакат мен (' + mine + ')') : '') + fOpt('submitted', 'Чакат регионалния') + fOpt('approved_regional', 'Чакат ТРЗ') +
+      fOpt('approved', 'Одобрени') + fOpt('returned', 'Върнати') + fOpt('draft', 'Чернови') + fOpt('none', 'Не са започнати') + '</select>' +
     (trz ? '<span style="color:#64748b;font-size:12px;">· ТРЗ: графикът се отваря само за подадените, без редакция</span>' : '') +
     '<span style="flex:1"></span>' +
     /* Пакет 1, т.1–2: ZIP с одобрените (ТРЗ, admin, преглед) и обобщението (всеки, който вижда обзора). */
@@ -714,14 +748,17 @@ function grOverviewHtml(){
     h += '<div id="gr-ov-empty" style="color:#64748b;padding:8px 0;">' + (trz ? 'Няма подадени графици за ' + escVal(grMonthLabel(grMonth)) : 'Няма обекти за показване.')   /* grMonthLabel завършва на „г.“ */ + '</div>';
   } else {
     h += '<div class="tbl-wrap"><table id="gr-ov-tbl"><thead><tr>' +
-      (canBulk ? '<th><input type="checkbox" id="gr-ov-all" title="Всички подадени" onchange="grOvSelectAll(this.checked)"></th>' : '') +
+      (canBulk ? '<th><input type="checkbox" id="gr-ov-all" title="Всички, които може да одобриш сега" onchange="grOvSelectAll(this.checked)"></th>' : '') +
       '<th>Обект</th><th>Статус</th><th>' + (trz ? 'Подаден' : 'Подаден / последна промяна') + '</th>' +
       '<th>Служители</th><th title="Без целия месец болничен, неплатен или майчинство">Активни</th>' + '<th>Извън нормата</th><th>Промени</th><th>Коментар</th><th></th></tr></thead><tbody>';
     list.forEach(function(s, i){
+      if(!shown(s)) return;
       var st = returned(s) ? '<span class="gr-ov-st gr-ov-returned" style="background:#ffedd5;color:#9a3412;border-radius:10px;padding:1px 8px;font-weight:600;">↩ Върнат</span>'
-        : s.status === 'approved' ? '<span class="gr-ov-st gr-ov-approved" style="background:#166534;color:#fff;border-radius:10px;padding:1px 8px;font-weight:600;">✔✔ Одобрен</span>' +
+        : s.status === 'approved' ? '<span class="gr-ov-st gr-ov-approved" style="background:#166534;color:#fff;border-radius:10px;padding:1px 8px;font-weight:600;" title="' + escAttrVal(grStepsTitle(s)) + '">✔✔ Одобрен</span>' +
           (s.approved_by_name ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">от ' + escVal(s.approved_by_name) + (s.approved_at ? ' · ' + escVal(grFmtAt(s.approved_at)) : '') + '</div>' : '')
-        : s.status === 'submitted' ? '<span class="gr-ov-st" style="background:#dcfce7;color:#166534;border-radius:10px;padding:1px 8px;font-weight:600;">✔ Подаден</span>'
+        : s.status === 'approved_regional' ? '<span class="gr-ov-st gr-ov-regional" style="background:#dbeafe;color:#1e3a8a;border-radius:10px;padding:1px 8px;font-weight:600;" title="' + escAttrVal(grStepsTitle(s)) + '">✔ Одобрен от регионалния — чака ТРЗ</span>' +
+          (s.regional_approved_by_name ? '<div style="font-size:11px;color:#64748b;margin-top:2px;">от ' + escVal(s.regional_approved_by_name) + (s.regional_approved_at ? ' · ' + escVal(grFmtAt(s.regional_approved_at)) : '') + '</div>' : '')
+        : s.status === 'submitted' ? '<span class="gr-ov-st gr-ov-submitted" style="background:#dcfce7;color:#166534;border-radius:10px;padding:1px 8px;font-weight:600;" title="' + escAttrVal(grStepsTitle(s)) + '">✔ Подаден — чака регионалния</span>'
         : s.status === 'draft' ? '<span class="gr-ov-st" style="background:#fef3c7;color:#92400e;border-radius:10px;padding:1px 8px;font-weight:600;">✎ Чернова</span>'
         : '<span class="gr-ov-st" style="color:#94a3b8;">— не е започнат</span>';
       st += s.reopened ? '<div style="margin-top:3px;">' + grReopenedHtml(s.reopened) + '</div>' : '';
@@ -731,9 +768,11 @@ function grOverviewHtml(){
         : !Array.isArray(s.off_norm) ? '<span style="color:#94a3b8;">—</span>'                 // сървър без off_norm — не твърдим „на нормата“
         : s.off_norm.length ? '<div class="gr-ov-off" style="color:#dc2626;font-size:12px;">' + s.off_norm.map(function(t){ return escVal(t); }).join('<br>') + '</div>'
         : '<span style="color:#16a34a;font-weight:600;">всички на нормата</span>';
-      var acts = (s.can_approve ? '<button class="btn-sm gr-ov-approve" onclick="grApproveAt(' + i + ')">✔ Одобри</button> ' : '') +
+      var acts = (s.can_approve_regional ? '<button class="btn-sm gr-ov-approve gr-ov-approve-reg" onclick="grApproveAt(' + i + ')" title="Стъпка 1 от 2 — работният график">✔ Одобри работния</button> '
+          : s.can_approve ? '<button class="btn-sm gr-ov-approve" onclick="grApproveAt(' + i + ')" title="Стъпка 2 от 2 — официалният график и присъствената за целия месец">✔ Одобри</button> '
+          : trzWait(s) ? '<button class="btn-sm gr-ov-approve gr-ov-approve-wait" disabled title="чака одобрението на регионалния">✔ Одобри</button> ' : '') +
         (s.can_return ? '<button class="btn-sm gr-ov-return" onclick="grReturnAt(' + i + ')">↩ Върни…</button> ' : '');
-      h += '<tr id="gr-ov-' + i + '">' + (canBulk ? '<td>' + (s.can_approve ? '<input type="checkbox" class="gr-ov-sel" data-i="' + i + '" onchange="grOvSelCount()">' : '') + '</td>' : '') +
+      h += '<tr id="gr-ov-' + i + '">' + (canBulk ? '<td>' + (grOvCanAct(s) ? '<input type="checkbox" class="gr-ov-sel" data-i="' + i + '" onchange="grOvSelCount()">' : '') + '</td>' : '') +
         '<td><b>' + escVal(s.store) + '</b><div style="color:#94a3b8;font-size:11px;">' + escVal(s.company || '') + '</div></td><td>' + st + '</td>' +
         '<td class="gr-ov-when" style="font-size:12px;">' + when + '</td>' + '<td class="gr-ov-staff">' + (+s.staff || 0) + '</td><td class="gr-ov-active">' + (typeof s.active === 'number' ? s.active : '<span style="color:#94a3b8;">—</span>') + '</td>' + '<td>' + off + '</td>' +
         '<td class="gr-ov-ch" style="font-size:12px;">' + (filed(s) && typeof s.changes === 'number' ? s.changes + (s.changes ? ' · <span style="color:' + (s.changes_open ? '#dc2626' : '#16a34a') + ';">неотразени ' + (s.changes_open || 0) + '</span>' : '') : '<span style="color:#94a3b8;">—</span>') + '</td>' +
@@ -833,12 +872,13 @@ function grDownloadBlob(blob, name){
 }
 
 /* ─── Пакет 1, т.2: „📊 Обобщение (Excel)“ — от данните на „Обекти“ за месеца ─────── */
-var GR_ST_TXT = { approved: 'Одобрен', submitted: 'Подаден', draft: 'Чернова' };
+var GR_ST_TXT = { approved: 'Одобрен', approved_regional: 'Одобрен от регионалния — чака ТРЗ', submitted: 'Подаден — чака регионалния', draft: 'Чернова' };
 function grSummaryRows(){
   return ((grOverview && grOverview.stores) || []).map(function(s){
-    var filed = s.status === 'submitted' || s.status === 'approved', ret = !!(s.reopened && s.reopened.comment);
+    var filed = grStFiled(s.status), ret = !!(s.reopened && s.reopened.comment);
     return [s.store, s.company || '', ret ? 'Върнат' : (GR_ST_TXT[s.status] || 'Не е започнат'),
       filed ? s.submitted_by_name || '' : '', filed ? grFmtAt(s.submitted_at) : '',
+      filed ? s.regional_approved_by_name || '' : '', filed ? grFmtAt(s.regional_approved_at) : '',
       s.status === 'approved' ? s.approved_by_name || '' : '', s.status === 'approved' ? grFmtAt(s.approved_at) : '',
       typeof s.staff === 'number' ? s.staff : '', typeof s.active === 'number' ? s.active : '',
       filed && Array.isArray(s.off_norm) ? s.off_norm.length : '', filed && Array.isArray(s.off_norm) ? s.off_norm.join('\n') : '',
@@ -846,7 +886,7 @@ function grSummaryRows(){
       ret ? s.reopened.comment : ''];
   });
 }
-var GR_SUMMARY_HEAD = ['Обект', 'Дружество', 'Статус', 'Подаден от', 'Подаден на', 'Одобрен от', 'Одобрен на', 'Служители', 'Активни (без целия месец Б / НО / майчинство)', 'Извън нормата (брой)', 'Извън нормата', 'Промени', 'Неотразени в ТРЗ', 'Коментар при връщане'];
+var GR_SUMMARY_HEAD = ['Обект', 'Дружество', 'Статус', 'Подаден от', 'Подаден на', 'Одобрен от регионалния', 'Одобрен от регионалния на', 'Одобрен от', 'Одобрен на', 'Служители', 'Активни (без целия месец Б / НО / майчинство)', 'Извън нормата (брой)', 'Извън нормата', 'Промени', 'Неотразени в ТРЗ', 'Коментар при връщане'];
 function grExportSummary(){
   if(!grOverview) return;
   var ym = grMonth, rows = grSummaryRows();
@@ -857,7 +897,7 @@ function grExportSummary(){
     put(1, ['Работен график — обобщение за ' + grMonthLabel(ym)], function(r){ r.font = { bold: true, size: 13 }; });
     put(3, GR_SUMMARY_HEAD, function(r){ r.font = { bold: true }; r.alignment = { wrapText: true, vertical: 'middle' }; });
     rows.forEach(function(v, i){ put(4 + i, v, function(r){ r.alignment = { wrapText: true, vertical: 'top' }; }); });
-    [18, 30, 12, 20, 16, 20, 16, 11, 14, 12, 50, 9, 12, 40].forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
+    [18, 30, 22, 20, 16, 20, 16, 20, 16, 11, 14, 12, 50, 9, 12, 40].forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
     ws.views = [{ state: 'frozen', ySplit: 3 }];
     /* Печат (08.12.2026): A4 хоризонтално, една страница по ширина, заглавният ред — на всяка страница. */
     ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' };
@@ -1364,15 +1404,21 @@ function grStatusBadge(){
   return grStatusBadgeBase() + (ro && ro.comment ? '' : grReopenedHtml(ro, 'gr-reopened'));
 }
 function grStatusBadgeBase(){
-  var m = grData.month_row || {};
+  var m = grData.month_row || {}, ttl = escAttrVal(grStepsTitle({ status: grData.status, submitted_by_name: m.submitted_by_name, submitted_at: m.submitted_at,
+    regional_approved_by_name: m.regional_approved_by_name, regional_approved_at: m.regional_approved_at, approved_by_name: m.approved_by_name, approved_at: m.approved_at }));
   if(grData.status === 'approved'){
-    return '<span id="gr-status" class="gr-st-approved" style="background:#166534;color:#fff;border-radius:10px;padding:2px 10px;font-weight:600;">✔✔ Одобрен' +
+    return '<span id="gr-status" class="gr-st-approved" title="' + ttl + '" style="background:#166534;color:#fff;border-radius:10px;padding:2px 10px;font-weight:600;">✔✔ Одобрен' +
       (m.approved_by_name ? ' от ' + escVal(m.approved_by_name) : '') + (m.approved_at ? ' · ' + escVal(fmtDate(String(m.approved_at).slice(0, 10))) : '') + '</span>' +
       (m.submitted_by_name ? ' <span style="color:#64748b;font-size:12px;">подаден от ' + escVal(m.submitted_by_name) + (m.submitted_at ? ' · ' + escVal(fmtDate(String(m.submitted_at).slice(0, 10))) : '') + '</span>' : '');
   }
+  if(grData.status === 'approved_regional'){
+    return '<span id="gr-status" class="gr-st-regional" title="' + ttl + '" style="background:#dbeafe;color:#1e3a8a;border-radius:10px;padding:2px 10px;font-weight:600;">✔ Одобрен от регионалния' +
+      (m.regional_approved_by_name ? ' (' + escVal(m.regional_approved_by_name) + (m.regional_approved_at ? ' · ' + escVal(fmtDate(String(m.regional_approved_at).slice(0, 10))) : '') + ')' : '') + ' — чака ТРЗ</span>' +
+      (m.submitted_by_name ? ' <span style="color:#64748b;font-size:12px;">подаден от ' + escVal(m.submitted_by_name) + (m.submitted_at ? ' · ' + escVal(fmtDate(String(m.submitted_at).slice(0, 10))) : '') + '</span>' : '');
+  }
   if(grData.status === 'submitted'){
-    return '<span id="gr-status" style="background:#dcfce7;color:#166534;border-radius:10px;padding:2px 10px;font-weight:600;">✔ Подаден' +
-      (m.submitted_by_name ? ' от ' + escVal(m.submitted_by_name) : '') + (m.submitted_at ? ' · ' + escVal(fmtDate(String(m.submitted_at).slice(0, 10))) : '') + '</span>';
+    return '<span id="gr-status" class="gr-st-submitted" title="' + ttl + '" style="background:#dcfce7;color:#166534;border-radius:10px;padding:2px 10px;font-weight:600;">✔ Подаден' +
+      (m.submitted_by_name ? ' от ' + escVal(m.submitted_by_name) : '') + (m.submitted_at ? ' · ' + escVal(fmtDate(String(m.submitted_at).slice(0, 10))) : '') + ' — чака регионалния</span>';
   }
   return '<span id="gr-status" style="background:#fef3c7;color:#92400e;border-radius:10px;padding:2px 10px;font-weight:600;">✎ Чернова</span>';
 }
@@ -1464,7 +1510,7 @@ function grMobCodeText(P, x, d, L){
 function grMobileHtml(){
   var M = grCalc.month, setup = grData.setup || {}, P = GrafikEngine.prepare(setup), mode = grMobMode();
   var h = '<div class="card" id="gr-mob" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">' + grStatusBadge() +
-    '<span style="font-size:12px;color:#64748b;">📵 На телефона — само преглед; графикът се пише от компютър.</span></div>';
+    '<span style="font-size:12px;color:#64748b;">📵 На телефона — само преглед; графикът се пише от компютър.</span>' + grApproveButtonsHtml() + '</div>';
   h += grReturnBannerHtml();
   h += '<div class="card" style="display:flex;gap:6px;">' +
     '<button class="filter-btn' + (mode === 'day' ? ' active' : '') + '" id="gr-mob-day-btn" onclick="grMobSetMode(\'day\')">📅 По ден</button>' +
@@ -1602,8 +1648,7 @@ function grGridPageHtml(){
   h += '<button class="btn-sm" id="gr-official-btn" onclick="grToggleOfficial()" title="' + (grOfficialOn() ? 'Обратно към буквите (редакция)' : 'Кодовете по ВТР и официалните часове — само за преглед') + '">' + (grOfficialOn() ? '✎ Буквите' : '👁 Официален график') + '</button>';
   /* Етап Б: „✔ Одобри“ (ТРЗ / admin, подаден) и „↩ Върни с коментар“ (can_return от grafik-api).
      Старият „↩ Върни в чернова“ (без коментар) е махнат на 03.12.2026 — grafik-api винаги връща can_return. */
-  if(grData.can_approve) h += '<button class="btn btn-green" id="gr-approve-btn" onclick="grApproveOne()">✔ Одобри</button>';
-  if(grData.can_return) h += '<button class="btn-sm" id="gr-return-btn" onclick="grReturnOpen(grStore)">↩ Върни с коментар</button>';
+  h += grApproveButtonsHtml();
   /* 1д: файл за ТРЗ и печат — за всеки, който вижда графика (засега само beta списъка). */
   h += '<button class="btn-sm" id="gr-fit-btn" onclick="grToggleFit()" title="Смалява мрежата до височината на екрана (не под ' + Math.round(GR_FIT_MIN * 100) + '%)">' + (grFitOn() ? '⤡ Нормален размер' : '⤢ Събери на екрана') + '</button>';
   h += '<button class="btn-sm" id="gr-group-btn" onclick="grToggleGroup()" title="Редовете — по сектори или един общ списък (само на екрана; печатът и Excel са по реда на персонала, майчинството целия месец — най-отдолу)">' + (grGroupMode() === 'sector' ? '☰ Плосък списък' : '▤ По сектори') + '</button>';
@@ -2624,17 +2669,31 @@ function grReturnBannerHtml(){
     '<b style="color:#9a3412;">↩ Върнат за корекция' + (ro.by_name ? ' от ' + escVal(ro.by_name) : '') + (ro.at ? ' на ' + escVal(grFmtAt(ro.at)) : '') + ':</b> ' +
     '<span id="gr-return-comment" style="white-space:pre-wrap;">' + escVal(ro.comment) + '</span></div>';
 }
-function grApproveOne(){
-  if(!grData || !grData.can_approve) return;
-  return grApprove([grStore]).then(function(n){ if(n) return grLoadMonth(); });
+/* Две одобрения (16.12.2026): бутоните над графика (и на телефона) — от правата в load_month.
+   Стъпка 1 „✔ Одобри работния“ (can_approve_regional), стъпка 2 „✔ Одобри“ (can_approve); ТРЗ на подаден —
+   неактивен с причината (правило 11). „↩ Върни с коментар“ — can_return. */
+function grApproveButtonsHtml(){
+  if(!grData) return '';
+  var h = '';
+  if(grData.can_approve_regional) h += '<button class="btn btn-green" id="gr-approve-reg-btn" onclick="grApproveOne()" title="Стъпка 1 от 2 — работният график">✔ Одобри работния</button>';
+  if(grData.can_approve) h += '<button class="btn btn-green" id="gr-approve-btn" onclick="grApproveOne()" title="Стъпка 2 от 2 — официалният график и присъствената за целия месец">✔ Одобри</button>';
+  else if(grMe && grMe.kind === 'trz' && grMe.can_approve && grData.status === 'submitted') h += '<button class="btn" id="gr-approve-btn" disabled title="чака одобрението на регионалния">✔ Одобри</button>';
+  if(grData.can_return) h += '<button class="btn-sm" id="gr-return-btn" onclick="grReturnOpen(grStore)">↩ Върни с коментар</button>';
+  return h;
 }
-// stores — имената; връща броя одобрени. Отказ за някой обект — в съобщението, другите минават.
-function grApprove(stores){
-  return grApi('approve', { month: grMonth, stores: stores }).then(function(res){
+function grApproveOne(){
+  if(!grData || !(grData.can_approve || grData.can_approve_regional)) return;
+  return grApprove([grStore], grData.can_approve_regional ? 'approve_regional' : 'approve').then(function(n){ if(n) return grLoadMonth(); });
+}
+// stores — имената; action — approve_regional (стъпка 1) или approve (стъпка 2, по подразбиране);
+// връща броя одобрени. Отказ за някой обект — в съобщението, другите минават.
+function grApprove(stores, action){
+  var reg = action === 'approve_regional';
+  return grApi(reg ? 'approve_regional' : 'approve', { month: grMonth, stores: stores }).then(function(res){
     if(!res.ok){ toast('Не е одобрено: ' + grErrText(res), '#dc2626'); return 0; }
     var bad = (res.data.results || []).filter(function(r){ return !r.ok; });
     var n = res.data.approved || 0;
-    toast(n ? '✔ Одобрени: ' + n + (bad.length ? ' · без ' + bad.length + ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '') : 'Нищо не е одобрено' + (bad.length ? ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '.'),
+    toast(n ? (reg ? '✔ Одобрени от регионалния: ' : '✔ Одобрени: ') + n + (bad.length ? ' · без ' + bad.length + ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '') : 'Нищо не е одобрено' + (bad.length ? ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '.'),
       bad.length ? '#d97706' : undefined);
     return n;
   });
@@ -4630,7 +4689,7 @@ var GR_AUDIT_LABEL = {
   // 03.12.2026 — всички събития на grafik-api с етикет (tests/grafik-audit-labels.test.js сверява списъка)
   grafik_view_daily_range: '👁 лист за подпис', grafik_print_daily: '🖨 лист за подпис', grafik_print_presence_today: '🖨 присъствена към днес',
   grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение', grafik_report_people: '📤 отчет по хора',
-  grafik_submit: '📤 подаде графика', grafik_approve: '✔ одобри графика', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане',
+  grafik_submit: '📤 подаде графика', grafik_approve_regional: '✔ одобри работния (стъпка 1)', grafik_approve: '✔✔ одобри официалния и присъствената (стъпка 2)', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане',
   grafik_change_create: '✎ нова промяна', grafik_change_update: '✎ смени промяна', grafik_change_delete: '✎ махна промяна',
   grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',
   grafik_staff_create: '👥 нов служител', grafik_staff_update: '👥 смени служител', grafik_staff_move: '👥 премести служител',

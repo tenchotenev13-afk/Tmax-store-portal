@@ -73,7 +73,11 @@ function makeServer(opt) {
     if (u.role === 'manager') return { kind: 'manager', stores: [{ name: u.store_name, can_edit: true }] };
     return { kind: 'viewer', stores: [{ name: u.store_name, can_edit: false }] };
   };
-  S.canReturn = (M, st, mo, kept) => !!mo && !kept && (mo.status === 'submitted' || mo.status === 'approved') && (M.kind === 'trz' || M.kind === 'admin' || (mo.status === 'submitted' && M.kind === 'regional' && M.stores.some(s => s.name === st)));
+  // Две одобрения (16.12.2026), като handler.ts: подаден — регионален (свой) / admin; approved_regional и approved — ТРЗ / admin.
+  S.filed = st => st === 'submitted' || st === 'approved_regional' || st === 'approved';
+  S.canReturn = (M, st, mo, kept) => !!mo && !kept && S.filed(mo.status) && (M.kind === 'admin' || (M.kind === 'trz' && mo.status !== 'submitted') || (mo.status === 'submitted' && M.kind === 'regional' && M.stores.some(s => s.name === st)));
+  S.canApproveReg = (M, st, mo, kept) => !!mo && !kept && mo.status === 'submitted' && (M.kind === 'admin' || (M.kind === 'regional' && M.stores.some(s => s.name === st)));
+  S.canApprove = (M, mo, kept) => !!mo && !kept && mo.status === 'approved_regional' && (M.kind === 'trz' || M.kind === 'admin');
   S.handle = (u, b) => {
     S.calls.push(b); S.log.push('→' + b.action);
     // Списъкът beta (grafik_access) — проверява се при ВСЯКА заявка, както в handler.ts.
@@ -82,24 +86,25 @@ function makeServer(opt) {
     const M = me(u), canEdit = st => M.stores.some(s => s.name === st && s.can_edit);
     const key = (st, m) => st + '|' + m;
     switch (b.action) {
-      case 'me': return { status: 200, body: Object.assign({ ok: true, can_admin: M.kind === 'admin', name: u.display_name, email: u.email }, M) };
+      case 'me': return { status: 200, body: Object.assign({ ok: true, can_admin: M.kind === 'admin', can_approve: M.kind === 'trz' || M.kind === 'admin', can_approve_regional: M.kind === 'admin' || M.kind === 'regional', name: u.display_name, email: u.email }, M) };
       case 'overview': {
         // Обхватът (дружество с ВТР) и „извън нормата“ от снимката се смятат в handler.ts — тук е
         // само формата на отговора; логиката е заключена в handler.test.ts.
         const m = b.month + '-01', scope = ['Кърджали', 'Шумен'];
         let list = scope.filter(st => M.kind === 'admin' || M.kind === 'trz' || M.stores.some(s => s.name === st)).map(st => {
-          const mo = S.months[key(st, m)], kept = M.kind === 'trz' && !!mo && !!mo.keep, sub = !!mo && (mo.status === 'submitted' || mo.status === 'approved' || kept);
+          const mo = S.months[key(st, m)], kept = M.kind === 'trz' && !!mo && !!mo.keep, sub = !!mo && (S.filed(mo.status) || kept);
           return { store: st, company: '"ТЕМАКС ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА 3" ЕООД', status: mo ? (kept ? 'submitted' : mo.status) : null,
             submitted_at: mo ? (kept ? mo.keep.submitted_at : mo.submitted_at || null) : null,
             submitted_by_name: mo ? (kept ? mo.keep.submitted_by_name : mo.submitted_by_name || null) : null, reopened: mo && mo.reopened ? mo.reopened : null, rows: mo ? S.rows.filter(r => r.month_id === mo.id).length : 0,
             staff: S.staff.filter(s => s.store_name === st && !s.left_on).length, can_edit: canEdit(st),
             last_at: mo ? mo.last_at || null : null, last_by: mo ? mo.last_by || null : null, off_norm: sub ? (mo.off_norm || []) : null,
             changes: sub ? (S.changes || []).filter(c => c.month_id === mo.id).length : null, changes_open: sub ? (S.changes || []).filter(c => c.month_id === mo.id && !c.trz_done).length : null,
-            ...(S.stageB ? { can_approve: (M.kind === 'trz' || M.kind === 'admin') && !!mo && mo.status === 'submitted' && !kept, can_return: S.canReturn(M, st, mo, kept),
-              approved_by_name: mo && mo.status === 'approved' ? mo.approved_by_name : null, approved_at: mo && mo.status === 'approved' ? mo.approved_at : null } : {}) };
+            ...(S.stageB ? { can_approve: S.canApprove(M, mo, kept), can_approve_regional: S.canApproveReg(M, st, mo, kept), can_return: S.canReturn(M, st, mo, kept),
+              approved_by_name: mo && mo.status === 'approved' ? mo.approved_by_name : null, approved_at: mo && mo.status === 'approved' ? mo.approved_at : null,
+              regional_approved_by_name: mo && !kept ? mo.regional_approved_by_name || null : null, regional_approved_at: mo && !kept ? mo.regional_approved_at || null : null } : {}) };
         });
         // ТРЗ (08.12.2026): всички обекти, числата като за admin; черновата — само статусът.
-        if (M.kind === 'trz') list = list.map(s => (s.status === 'submitted' || s.status === 'approved') ? s : Object.assign(s, { rows: 0, last_at: null, last_by: null, submitted_at: null, submitted_by_name: null, reopened: null }));
+        if (M.kind === 'trz') list = list.map(s => S.filed(s.status) ? s : Object.assign(s, { rows: 0, last_at: null, last_by: null, submitted_at: null, submitted_by_name: null, reopened: null }));
         return { status: 200, body: { ok: true, month: m, stores: list, no_company: M.kind === 'admin' ? ['Пазарджик'] : [] } };
       }
       case 'load_month': {
@@ -107,12 +112,12 @@ function makeServer(opt) {
         const kept = M.kind === 'trz' && !!mo0 && mo0.status === 'draft' && !!mo0.keep;
         const mo = kept ? Object.assign({}, mo0, { status: 'submitted', snapshot: mo0.keep.snapshot, submitted_by_name: mo0.keep.submitted_by_name, submitted_at: mo0.keep.submitted_at }) : mo0;
         const moRows = kept ? mo0.keep.rows : (mo ? S.rows.filter(r => r.month_id === mo.id) : []);
-        if (M.kind === 'trz' && (!mo || (mo.status !== 'submitted' && mo.status !== 'approved'))) return { status: 404, body: { ok: false, reason: 'not_submitted', message: 'Графикът за този месец още не е подаден.' } };
+        if (M.kind === 'trz' && (!mo || !S.filed(mo.status))) return { status: 404, body: { ok: false, reason: 'not_submitted', message: 'Графикът за този месец още не е подаден.' } };
         const pm = (() => { const y = +b.month.slice(0, 4), mm = +b.month.slice(5); const p = mm === 1 ? (y - 1) + '-12' : y + '-' + String(mm - 1).padStart(2, '0'); return S.months[key(b.store, p + '-01')]; })();
         return { status: 200, body: { ok: true, store: b.store, month: m, can_edit: canEdit(b.store) && (!mo || mo.status === 'draft'),
           // can_reopen — по вида достъп (ТРЗ е admin по роля, но не връща в чернова)
           can_reopen: M.kind === 'admin' && !!mo && mo.status === 'submitted', status: mo ? mo.status : 'draft', month_row: mo || null,
-          ...(S.stageB ? { can_approve: (M.kind === 'trz' || M.kind === 'admin') && !!mo && mo.status === 'submitted' && !kept, can_return: S.canReturn(M, b.store, mo, kept) } : {}),
+          ...(S.stageB ? { can_approve: S.canApprove(M, mo, kept), can_approve_regional: S.canApproveReg(M, b.store, mo, kept), can_return: S.canReturn(M, b.store, mo, kept) } : {}),
           reopened: mo0 && mo0.reopened ? mo0.reopened : null,
           staff: S.staff.filter(s => s.store_name === b.store), rows: moRows,
           prev_rows: pm ? S.rows.filter(r => r.month_id === pm.id) : [],
@@ -147,10 +152,19 @@ function makeServer(opt) {
         mo.status = 'draft'; mo.snapshot = null; mo.submitted_by_name = null; mo.submitted_at = null;
         return { status: 200, body: { ok: true, status: 'draft' } };
       }
+      case 'approve_regional': {
+        if (!(M.kind === 'regional' || M.kind === 'admin')) return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Работния график одобряват регионалният и admin.' } };
+        const results = (b.stores || [b.store]).map(st => { const mo = S.months[key(st, b.month + '-01')];
+          if (M.kind === 'regional' && !M.stores.some(s => s.name === st)) return { store: st, ok: false, reason: 'forbidden', message: 'Не е ваш обект.' };
+          if (!mo || mo.status !== 'submitted') return { store: st, ok: false, reason: 'not_submitted', message: 'Графикът не е подаден.' };
+          mo.status = 'approved_regional'; mo.regional_approved_by_name = u.display_name; mo.regional_approved_at = '2026-11-06T08:00:00Z'; return { store: st, ok: true }; });
+        return { status: 200, body: { ok: true, results, approved: results.filter(r => r.ok).length } };
+      }
       case 'approve': {
         if (!(M.kind === 'trz' || M.kind === 'admin')) return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Одобряват ТРЗ и admin.' } };
         const results = (b.stores || [b.store]).map(st => { const mo = S.months[key(st, b.month + '-01')];
-          if (!mo || mo.status !== 'submitted') return { store: st, ok: false, reason: 'not_submitted', message: 'Графикът не е подаден.' };
+          if (mo && mo.status === 'submitted') return { store: st, ok: false, reason: 'needs_regional', message: 'Чака одобрението на регионалния.' };
+          if (!mo || mo.status !== 'approved_regional') return { store: st, ok: false, reason: 'not_submitted', message: 'Графикът не е подаден.' };
           mo.status = 'approved'; mo.approved_by_name = u.display_name; mo.approved_at = '2026-11-07T08:00:00Z'; return { store: st, ok: true }; });
         return { status: 200, body: { ok: true, results, approved: results.filter(r => r.ok).length } };
       }
@@ -160,7 +174,7 @@ function makeServer(opt) {
         if (!S.canReturn(M, b.store, mo, false)) return { status: 403, body: { ok: false, reason: 'forbidden', message: 'Нямате права да връщате графика на този обект.' } };
         mo.keep = { snapshot: mo.snapshot, submitted_by_name: mo.submitted_by_name, submitted_at: mo.submitted_at, rows: JSON.parse(JSON.stringify(S.rows.filter(r => r.month_id === mo.id))) };
         mo.reopened = { at: '2026-11-08T09:30:00Z', by_name: u.display_name, comment: String(b.comment).trim() };
-        mo.status = 'draft'; mo.snapshot = null; mo.submitted_by_name = null; mo.submitted_at = null; mo.approved_by_name = null; mo.approved_at = null;
+        mo.status = 'draft'; mo.snapshot = null; mo.submitted_by_name = null; mo.submitted_at = null; mo.approved_by_name = null; mo.approved_at = null; mo.regional_approved_by_name = null; mo.regional_approved_at = null;
         return { status: 200, body: { ok: true, status: 'draft', comment: mo.reopened.comment } };
       }
       case 'sector_save': {
@@ -2673,22 +2687,22 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('В: ноември — без допълнителни load_month за лятото', Sn.calls.filter(c => c.action === 'load_month').every(c => c.month === '2026-11' || c.month === '2026-10'));
   }
 
-  section('26. Етап Б — одобрение от ТРЗ (24.11.2026): масово, „↩ Върни с коментар“, лентата при обекта');
+  section('26. Етап Б — одобрение от ТРЗ (24.11.2026; от 16.12 — стъпка 2, след регионалния): масово, „↩ Върни с коментар“, лентата при обекта');
   {
     const mk = (stageB) => {
       const S = makeServer(); S.stageB = stageB;
       const snap = { rows: [], header: {} };
-      S.months['Кърджали|2026-11-01'] = { id: 'm-bk', store_name: 'Кърджали', month: '2026-11-01', status: 'submitted', submitted_by_name: 'Управител Кърджали', submitted_at: '2026-11-02T10:00:00Z', snapshot: snap, off_norm: [] };
-      S.months['Шумен|2026-11-01'] = { id: 'm-bs', store_name: 'Шумен', month: '2026-11-01', status: 'submitted', submitted_by_name: 'Регионален', submitted_at: '2026-11-03T10:00:00Z', snapshot: snap, off_norm: [] };
+      S.months['Кърджали|2026-11-01'] = { id: 'm-bk', store_name: 'Кърджали', month: '2026-11-01', status: 'approved_regional', submitted_by_name: 'Управител Кърджали', submitted_at: '2026-11-02T10:00:00Z', snapshot: snap, off_norm: [], regional_approved_by_name: 'Регионален', regional_approved_at: '2026-11-04T08:00:00Z' };
+      S.months['Шумен|2026-11-01'] = { id: 'm-bs', store_name: 'Шумен', month: '2026-11-01', status: 'approved_regional', submitted_by_name: 'Регионален', submitted_at: '2026-11-03T10:00:00Z', snapshot: snap, off_norm: [], regional_approved_by_name: 'Регионален', regional_approved_at: '2026-11-04T08:00:00Z' };
       return S;
     };
     const ovRow = (h, st) => Array.from(h.doc.querySelectorAll('#gr-ov-tbl tbody tr')).filter(tr => tr.querySelector('b') && tr.querySelector('b').textContent === st)[0];
     const S = mk(true);
     const t = env(TRZ, { server: S, beta: BETA_ALL }); await load(t);
     realClick(t.w, btn(mod(t), 'Обекти')); await ticks(6);
-    ok('ТРЗ „🏬 Обекти“: две подадени — с отметки и „✔ Одобри избраните (0)“; брояч „0 одобрени · 2 чакат одобрение · 0 върнати“',
+    ok('ТРЗ „🏬 Обекти“: две одобрени от регионалния — с отметки и „✔ Одобри избраните (0)“; брояч „0 одобрени · 2 чакат ТРЗ · 0 чакат регионалния · 0 върнати“',
       t.doc.querySelectorAll('#gr-ov-tbl input.gr-ov-sel').length === 2 && !!t.doc.getElementById('gr-ov-approve-sel') && t.doc.getElementById('gr-ov-sel-n').textContent === '0' &&
-      /0 одобрени · 2 чакат одобрение · 0 върнати/.test(t.doc.getElementById('gr-ov-sum').textContent), t.doc.getElementById('gr-ov-sum') && t.doc.getElementById('gr-ov-sum').textContent);
+      /0 одобрени · 2 чакат ТРЗ · 0 чакат регионалния · 0 върнати/.test(t.doc.getElementById('gr-ov-sum').textContent), t.doc.getElementById('gr-ov-sum') && t.doc.getElementById('gr-ov-sum').textContent);
     ok('ТРЗ: по ред „✔ Одобри“ и „↩ Върни…“; колона „Коментар“', !!btn(ovRow(t, 'Кърджали'), '✔ Одобри') && !!btn(ovRow(t, 'Кърджали'), 'Върни') &&
       Array.from(t.doc.querySelectorAll('#gr-ov-tbl th')).some(th => th.textContent === 'Коментар'));
     realClick(t.w, btn(mod(t), 'Одобри избраните')); await ticks(4);
@@ -2720,11 +2734,11 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       /Чернова/.test(m.doc.getElementById('gr-status').textContent) && !!btn(mod(m), 'Подай'), bn && bn.textContent);
     ok('обектът: без „✔ Одобри“ и без „↩ Върни“', !m.doc.getElementById('gr-approve-btn') && !m.doc.getElementById('gr-return-btn'));
     ok('обектът: етикетът „↩ върнат за корекция“ до статуса го НЯМА — само лентата с коментара (решение 24.11)', !m.doc.getElementById('gr-reopened') && m.doc.querySelectorAll('#mod-grafik .gr-reopened').length === 0 && !!m.doc.getElementById('gr-return-banner'));
-    // Admin одобрява от самия график (Кърджали наново подаден).
-    Object.assign(S.months['Кърджали|2026-11-01'], { status: 'submitted', submitted_by_name: 'Управител Кърджали', submitted_at: '2026-11-09T10:00:00Z', snapshot: { rows: [], header: {} } });
+    // Admin одобрява от самия график (Кърджали наново подаден и одобрен от регионалния).
+    Object.assign(S.months['Кърджали|2026-11-01'], { status: 'approved_regional', regional_approved_by_name: 'Регионален', regional_approved_at: '2026-11-09T12:00:00Z', submitted_by_name: 'Управител Кърджали', submitted_at: '2026-11-09T10:00:00Z', snapshot: { rows: [], header: {} } });
     delete S.months['Кърджали|2026-11-01'].keep; delete S.months['Кърджали|2026-11-01'].reopened;
     const a = env(ADM, { server: S }); await load(a);
-    ok('admin, подаден: „✔ Одобри“ и „↩ Върни с коментар“; без стария „↩ Върни в чернова“', !!a.doc.getElementById('gr-approve-btn') && !!a.doc.getElementById('gr-return-btn') && !btn(mod(a), 'Върни в чернова'));
+    ok('admin, одобрен от регионалния: „✔ Одобри“ и „↩ Върни с коментар“; без стария „↩ Върни в чернова“', !!a.doc.getElementById('gr-approve-btn') && !!a.doc.getElementById('gr-return-btn') && !btn(mod(a), 'Върни в чернова'));
     realClick(a.w, a.doc.getElementById('gr-approve-btn')); await ticks(8);
     ok('admin „✔ Одобри“ → статус „✔✔ Одобрен от Тенчо“, „подаден от Управител Кърджали“; „✔ Одобри“ изчезва', /^✔✔ Одобрен от Тенчо/.test(a.doc.getElementById('gr-status').textContent) &&
       /подаден от Управител Кърджали/.test(mod(a).textContent) && !a.doc.getElementById('gr-approve-btn') && !!a.doc.getElementById('gr-return-btn'), a.doc.getElementById('gr-status').textContent);
@@ -2874,8 +2888,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('обобщение: „Обобщение_графици_2026-11.xlsx“', got.length === 1 && got[0].name === 'Обобщение_графици_2026-11.xlsx');
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(got[0].buf);
     const ws = wb.getWorksheet('Обобщение'), head = ws.getRow(3).values.slice(1), kr = [4, 5, 6].map(i => ws.getRow(i).values.slice(1)).filter(r => r[0] === 'Кърджали')[0];
-    ok('обобщение: колоните по плана', head.join('|') === 'Обект|Дружество|Статус|Подаден от|Подаден на|Одобрен от|Одобрен на|Служители|Активни (без целия месец Б / НО / майчинство)|Извън нормата (брой)|Извън нормата|Промени|Неотразени в ТРЗ|Коментар при връщане', head.join('|'));
-    ok('обобщение: Кърджали — Одобрен, от ТРЗ, активни 3', !!kr && kr[2] === 'Одобрен' && kr[5] === 'ТРЗ' && kr[8] === 3, JSON.stringify(kr));
+    ok('обобщение: колоните по плана', head.join('|') === 'Обект|Дружество|Статус|Подаден от|Подаден на|Одобрен от регионалния|Одобрен от регионалния на|Одобрен от|Одобрен на|Служители|Активни (без целия месец Б / НО / майчинство)|Извън нормата (брой)|Извън нормата|Промени|Неотразени в ТРЗ|Коментар при връщане', head.join('|'));
+    ok('обобщение: Кърджали — Одобрен, от ТРЗ, активни 3', !!kr && kr[2] === 'Одобрен' && kr[7] === 'ТРЗ' && kr[10] === 3, JSON.stringify(kr));
     ok('одит: log export_summary без обект', S.calls.some(c => c.action === 'log' && c.what === 'export_summary' && c.store === undefined));
     // Печат (08.12.2026): A4 хоризонтално, една страница по ширина, ред 3 — на всяка страница.
     const ps = ws.pageSetup || {};
@@ -2885,7 +2899,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const gotT = []; t.w.grWithExcelJS = () => Promise.resolve(ExcelJS); t.w.grDownload = (buf, name) => gotT.push({ buf, name });
     await guard('grExportSummary ТРЗ', () => t.w.grExportSummary()); await ticks(10); await new Promise(r => setTimeout(r, 200));
     const wbT = new ExcelJS.Workbook(); await wbT.xlsx.load(gotT[0].buf);
-    const nums = w => { const sh = w.getWorksheet('Обобщение'), out = []; for (let i = 4; i <= sh.rowCount; i++) { const v = sh.getRow(i).values.slice(1); if (v[0]) out.push([v[0], v[7], v[8]]); } return JSON.stringify(out); };
+    const nums = w => { const sh = w.getWorksheet('Обобщение'), out = []; for (let i = 4; i <= sh.rowCount; i++) { const v = sh.getRow(i).values.slice(1); if (v[0]) out.push([v[0], v[9], v[10]]); } return JSON.stringify(out); };
     const kt = JSON.parse(nums(wbT)).filter(r => r[0] === 'Кърджали')[0];
     ok('обобщение от ТРЗ: „Служители“ и „Активни“ = admin, не 0 / празно', nums(wbT) === nums(wb) && !!kt && kt[1] > 0 && kt[2] === 3, nums(wbT) + ' vs ' + nums(wb));
   }

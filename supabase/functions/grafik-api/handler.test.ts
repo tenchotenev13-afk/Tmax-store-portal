@@ -114,7 +114,7 @@ class MemRepo implements Repo {
   async listMarks(id: string) { const d = this.dailies.filter((x) => x.id === id)[0]; return d ? d.marks.map((m) => ({ ...m })) : []; }
   async dailySave(p: DailySave) {
     this.dailyCalls.push(JSON.parse(JSON.stringify(p)));
-    const mo = this.months.filter((m) => m.id === p.month_id && m.store_name === p.store_name && (m.status === "submitted" || m.status === "approved") && m.month === p.day.slice(0, 8) + "01")[0];
+    const mo = this.months.filter((m) => m.id === p.month_id && m.store_name === p.store_name && (m.status === "submitted" || m.status === "approved_regional" || m.status === "approved") && m.month === p.day.slice(0, 8) + "01")[0];
     if (!mo) throw new HttpError(409, "not_submitted", "Графикът вече не е подаден — презареди.");
     const now = new Date().toISOString(), dn = +p.day.slice(8, 10);
     let d = this.dailies.filter((x) => x.store_name === p.store_name && x.day === p.day)[0];
@@ -182,7 +182,7 @@ class MemRepo implements Repo {
   async sendMail(to: string[], subject: string, html: string) { if (!this.mailOk) return false; this.mails.push({ to, subject, html }); return true; }
   async getStaff(ids: string[]) { return this.staff.filter((s) => ids.indexOf(s.id) >= 0); }
   async filedMonths(stores: string[], month: string) {
-    return this.months.filter((m) => stores.indexOf(m.store_name) >= 0 && m.month === month && (m.status === "submitted" || m.status === "approved"))
+    return this.months.filter((m) => stores.indexOf(m.store_name) >= 0 && m.month === month && (m.status === "submitted" || m.status === "approved_regional" || m.status === "approved"))
       .map((m) => ({ id: m.id, store_name: m.store_name, status: m.status, submitted_by_name: m.submitted_by_name, rows: m.snapshot && typeof m.snapshot === "object" ? (m.snapshot as Record<string, unknown>).rows ?? null : null }));
   }
   async listOfficialGuests(store: string) { return this.staff.some((s) => "official_store" in s) ? this.staff.filter((s) => s.official_store === store) : null; }
@@ -790,6 +790,7 @@ Deno.test("report_people 09.12: admin и ТРЗ — всички обекти; �
   eq(au.length, 2, "одит — всяко теглене (admin + ТРЗ), без dedup");
   eq([au[0].month, au[0].store_name, au[0].dedup_key], ["2026-11", null, null], "одит: месецът, без обект");
   // ТРЗ при върнат месец — последното подаване.
+  await call(r, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });   // две одобрения: ТРЗ връща след регионалния
   await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "моля" });
   const t2 = by((await call(r, U.trz, { action: "report_people", month: "2026-11" })).body, "Кърджали");
   const a2 = by((await call(r, U.admin, { action: "report_people", month: "2026-11" })).body, "Кърджали");
@@ -1818,47 +1819,105 @@ Deno.test("overview 20.11: служителите — назначени и не
 });
 
 // ── Етап Б (24.11.2026): одобрение от ТРЗ и „↩ Върни с коментар“ ─────────────────
-Deno.test("approve: ТРЗ и admin, един или масово, само подаден; manager / регионален — не", async () => {
+// ── Две одобрения (16.12.2026): регионалният — работния (стъпка 1), ТРЗ — официалния (стъпка 2) ─────
+Deno.test("approve_regional: регионален (свой) и admin, един или масово, само подаден; ТРЗ / manager / чужд — не", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   const sh = await filled(r, "Шумен", U.regSh);
   eq((await call(r, U.regSh, { action: "submit", store: "Шумен", month: "2026-11", snapshot: snap(sh) })).status, 200, "Шумен подаден");
   await filled(r, "Добрич", U.regSh);                                      // Добрич — чернова
-  const ap = (u: User, f: Record<string, unknown>) => call(r, u, { action: "approve", month: "2026-11", ...f });
-  eq((await ap(U.mgrK, { store: "Кърджали" })).body.reason, "forbidden", "manager");
-  eq((await ap(U.regSh, { store: "Шумен" })).body.reason, "forbidden", "регионален");
-  eq((await ap(U.trz, {})).body.reason, "bad_request", "без обект");
-  const x = (await ap(U.trz, { stores: ["Кърджали", "Шумен", "Добрич", "Няма такъв", "Кърджали"] })).body;
-  eq(x.results.map((q: { store: string; ok: boolean; reason?: string }) => q.store + ":" + (q.ok ? "ok" : q.reason)), ["Кърджали:ok", "Шумен:ok", "Добрич:not_submitted", "Няма такъв:bad_request"], "масово: всеки поотделно, без дубликати");
-  eq(x.approved, 2, "одобрени 2");
-  const k = r.months.filter((m) => m.store_name === "Кърджали")[0];
-  eq([k.status, k.approved_by, k.approved_by_name, !!k.approved_at, k.submitted_by_name], ["approved", "trz@temax.bg", "ТРЗ", true, "Управител Кърджали"], "Кърджали — одобрен от ТРЗ, подаването остава");
-  eq((await ap(U.admin, { store: "Кърджали" })).body.results[0].reason, "approved", "вече одобрен");
-  eq(r.audits.filter((a) => a.event === "grafik_approve").length, 2, "audit за двата");
-  // Одобреният: заключен за обекта, с „Промени“; ТРЗ го виждат; правата в load_month.
-  const t = (await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
-  eq([t.status, t.can_approve, t.can_return, t.can_edit], ["approved", false, true, false], "ТРЗ: одобрен, само „Върни“");
+  const ar = (u: User, f: Record<string, unknown>) => call(r, u, { action: "approve_regional", month: "2026-11", ...f });
+  eq((await ar(U.mgrK, { store: "Кърджали" })).status, 403, "manager — 403");
+  eq((await ar(U.trz, { store: "Кърджали" })).status, 403, "ТРЗ — 403 (стъпка 1 не е негова)");
+  eq((await ar(U.regSh, {})).body.reason, "bad_request", "без обект");
+  // Регионалният на Шумен / Добрич: Кърджали е чужд → отказ за него, Шумен минава, Добрич — чернова.
+  const x = (await ar(U.regSh, { stores: ["Кърджали", "Шумен", "Добрич", "Няма такъв", "Шумен"] })).body;
+  eq(x.results.map((q: { store: string; ok: boolean; reason?: string }) => q.store + ":" + (q.ok ? "ok" : q.reason)),
+    ["Кърджали:forbidden", "Шумен:ok", "Добрич:not_submitted", "Няма такъв:bad_request"], "масово: всеки поотделно; чужд — forbidden");
+  const shm = r.months.filter((m) => m.store_name === "Шумен")[0];
+  eq([shm.status, shm.regional_approved_by, shm.regional_approved_by_name, !!shm.regional_approved_at, shm.approved_at ?? null],
+    ["approved_regional", "t.ivanova@temax.bg", "Регионален", true, null], "Шумен — одобрен от регионалния, ТРЗ още не");
+  eq((await ar(U.regSh, { store: "Шумен" })).body.results[0].reason, "approved", "вече одобрен от регионалния");
+  const k0 = r.months.filter((m) => m.store_name === "Кърджали")[0];
+  eq(k0.status, "submitted", "Кърджали — непокътнат");
+  // Admin — и обект без регионален.
+  eq((await ar(U.admin, { store: "Кърджали" })).body.approved, 1, "admin одобрява Кърджали (стъпка 1)");
+  const au = r.audits.filter((a) => a.event === "grafik_approve_regional");
+  eq(au.length, 2, "одит за двете стъпки 1");
+  // След стъпка 1: обектът е заключен, но с „Промени“; правата в load_month.
   const mg = (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
-  eq([mg.status, mg.can_edit, mg.can_approve, mg.can_return, mg.month_row.approved_by_name], ["approved", false, false, false, "ТРЗ"], "обектът: одобрен, заключен");
+  eq([mg.status, mg.can_edit, mg.can_approve, mg.can_approve_regional, mg.can_return, mg.month_row.regional_approved_by_name],
+    ["approved_regional", false, false, false, false, "Тенчо Тенев"], "обектът: одобрен от регионалния, заключен");
   eq((await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["П"]) }] })).status, 409, "save_rows — отказ");
   eq((await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) })).status, 409, "submit — отказ");
   eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 3, actual: "Б", reason: "болничен" })).status, 200, "„Промени“ — да (както при подаден)");
-  eq((await call(r, U.mgrK, { action: "reopen", store: "Кърджали", month: "2026-11" })).body.reason, "forbidden", "старият reopen — manager не");
-  eq((await call(r, U.admin, { action: "reopen", store: "Кърджали", month: "2026-11" })).body.reason, "not_submitted", "старият reopen — само подаден, не одобрен");
-  // Обзор и me.
-  const o = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores;
-  const ok = o.filter((s: { store: string }) => s.store === "Кърджали")[0];
-  eq([ok.status, ok.approved_by_name, ok.can_approve, ok.can_return, Array.isArray(ok.off_norm), ok.changes], ["approved", "ТРЗ", false, true, true, 1], "обзор ТРЗ: одобрен, с извън нормата и промените");
-  eq(o.filter((s: { status: string }) => s.status).map((s: { store: string; status: string }) => [s.store, s.status]).sort(), [["Кърджали", "approved"], ["Шумен", "approved"]], "ТРЗ: двата одобрени (Добрич е без дружество за ноември — извън обзора)");
-  const ad = (await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Шумен")[0];
-  eq([ad.status, ad.can_approve, ad.can_return], ["approved", false, true], "admin: одобрен Шумен — само „Върни“");
-  const rg = (await call(r, U.regSh, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Шумен")[0];
-  eq([rg.status, rg.can_approve, rg.can_return], ["approved", false, false], "регионален: одобрен — без бутони");
-  const me = async (u: User) => (await call(r, u, { action: "me" })).body.can_approve;
-  eq([await me(U.trz), await me(U.admin), await me(U.regSh), await me(U.mgrK)], [true, true, false, false], "me.can_approve");
+  const t = (await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
+  eq([t.status, t.can_approve, t.can_approve_regional, t.can_return, t.can_edit], ["approved_regional", true, false, true, false], "ТРЗ: може „Одобри“ и „Върни“");
+  const rgK = (await call(r, U.regSh, { action: "load_month", store: "Шумен", month: "2026-11" })).body;
+  eq([rgK.status, rgK.can_approve, rgK.can_approve_regional, rgK.can_return], ["approved_regional", false, false, false], "регионалният след своето одобрение — без бутони");
+  // me
+  const me = async (u: User) => { const b = (await call(r, u, { action: "me" })).body; return [b.can_approve, b.can_approve_regional]; };
+  eq([await me(U.trz), await me(U.admin), await me(U.regSh), await me(U.mgrK)], [[true, false], [true, true], [false, true], [false, false]], "me: can_approve / can_approve_regional");
 });
 
-Deno.test("return: коментар задължителен; одобрен — ТРЗ и admin; подаден — и регионалният", async () => {
+Deno.test("approve (ТРЗ): само от одобрен от регионалния; от подаден — needs_regional; admin — двете стъпки поотделно", async () => {
+  const r = new MemRepo();
+  await submittedK(r);
+  const sh = await filled(r, "Шумен", U.regSh);
+  await call(r, U.regSh, { action: "submit", store: "Шумен", month: "2026-11", snapshot: snap(sh) });
+  const ap = (u: User, f: Record<string, unknown>) => call(r, u, { action: "approve", month: "2026-11", ...f });
+  eq((await ap(U.mgrK, { store: "Кърджали" })).body.reason, "forbidden", "manager");
+  eq((await ap(U.regSh, { store: "Шумен" })).body.reason, "forbidden", "регионален — стъпка 2 не е негова");
+  // Подаден, без регионалния → отказ и от ТРЗ, и от admin (admin не прескача стъпка 1).
+  const x0 = (await ap(U.trz, { stores: ["Кърджали", "Шумен"] })).body;
+  eq([x0.approved, x0.results.map((q: { reason?: string }) => q.reason)], [0, ["needs_regional", "needs_regional"]], "ТРЗ от подаден — needs_regional");
+  eq((await ap(U.admin, { store: "Кърджали" })).body.results[0].reason, "needs_regional", "admin от подаден — също не");
+  eq(r.months.filter((m) => m.status === "approved").length, 0, "нищо не е одобрено");
+  const t0 = (await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
+  eq([t0.status, t0.can_approve, t0.can_return], ["submitted", false, false], "ТРЗ на подаден — без права (бутонът — неактивен в екрана)");
+  // Стъпка 1, после стъпка 2.
+  await call(r, U.regSh, { action: "approve_regional", month: "2026-11", store: "Шумен" });
+  await call(r, U.admin, { action: "approve_regional", month: "2026-11", store: "Кърджали" });
+  const x = (await ap(U.trz, { stores: ["Кърджали", "Шумен", "Добрич", "Кърджали"] })).body;
+  eq(x.results.map((q: { store: string; ok: boolean; reason?: string }) => q.store + ":" + (q.ok ? "ok" : q.reason)), ["Кърджали:ok", "Шумен:ok", "Добрич:not_submitted"], "масово: всеки поотделно");
+  const k = r.months.filter((m) => m.store_name === "Кърджали")[0];
+  eq([k.status, k.approved_by_name, k.regional_approved_by_name, k.submitted_by_name], ["approved", "ТРЗ", "Тенчо Тенев", "Управител Кърджали"], "одобрен; и двете стъпки се пазят");
+  eq((await ap(U.admin, { store: "Кърджали" })).body.results[0].reason, "approved", "вече одобрен");
+  const a2 = r.audits.filter((a) => a.event === "grafik_approve") as unknown as { details: Record<string, unknown> }[];
+  eq([a2.length, a2[0].details.step, a2[0].details.scope, a2[0].details.regional_approved_by], [2, 2, "официален график и присъствена — целия месец", "ten.tenev@temax.bg"], "одит на стъпка 2 — за целия месец");
+  // Одобреният: обзор и права.
+  const o = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores;
+  const ok = o.filter((s: { store: string }) => s.store === "Кърджали")[0];
+  eq([ok.status, ok.approved_by_name, ok.regional_approved_by_name, ok.can_approve, ok.can_approve_regional, ok.can_return], ["approved", "ТРЗ", "Тенчо Тенев", false, false, true], "обзор ТРЗ: одобрен, само „Върни“");
+  const rg = (await call(r, U.regSh, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Шумен")[0];
+  eq([rg.status, rg.can_approve, rg.can_approve_regional, rg.can_return], ["approved", false, false, false], "регионален: одобрен — без бутони");
+  // reopen: регионалният — не (одобрен); admin — да (досегашните права, по стъпките на canReturn).
+  eq((await call(r, U.regSh, { action: "reopen", store: "Шумен", month: "2026-11" })).body.reason, "forbidden", "reopen — регионален на одобрен не");
+  eq((await call(r, U.mgrK, { action: "reopen", store: "Кърджали", month: "2026-11" })).body.reason, "forbidden", "reopen — manager не");
+  eq((await call(r, U.admin, { action: "reopen", store: "Кърджали", month: "2026-11" })).body.status, "draft", "reopen — admin от одобрен");
+  const kd = r.months.filter((m) => m.store_name === "Кърджали")[0];
+  eq([kd.status, kd.approved_at, kd.regional_approved_at, kd.regional_approved_by_name], ["draft", null, null, null], "и двете одобрения — нулирани");
+});
+
+Deno.test("обзор: статус approved_regional, правата по реда за регионален / ТРЗ / admin", async () => {
+  const r = new MemRepo();
+  await submittedK(r);
+  const sh = await filled(r, "Шумен", U.regSh);
+  await call(r, U.regSh, { action: "submit", store: "Шумен", month: "2026-11", snapshot: snap(sh) });
+  await call(r, U.regSh, { action: "approve_regional", month: "2026-11", store: "Шумен" });
+  const row = async (u: User, n: string) => ((await call(r, u, { action: "overview", month: "2026-11" })).body.stores as Record<string, unknown>[]).filter((s) => s.store === n)[0];
+  const pick = (x: Record<string, unknown>) => [x.status, x.can_approve_regional, x.can_approve, x.can_return, x.regional_approved_by_name];
+  eq(pick(await row(U.regSh, "Шумен")), ["approved_regional", false, false, false, "Регионален"], "регионален: своя одобрен");
+  eq(pick(await row(U.trz, "Шумен")), ["approved_regional", false, true, true, "Регионален"], "ТРЗ: чака мен");
+  eq(pick(await row(U.trz, "Кърджали")), ["submitted", false, false, false, null], "ТРЗ: Кърджали чака регионалния");
+  eq(pick(await row(U.admin, "Кърджали")), ["submitted", true, false, true, null], "admin: Кърджали — стъпка 1");
+  eq(pick(await row(U.admin, "Шумен")), ["approved_regional", false, true, true, "Регионален"], "admin: Шумен — стъпка 2");
+  // „Промени“ и присъствената — approved_regional е подаден.
+  const ch = await call(r, U.regSh, { action: "changes_list", store: "Шумен", month: "2026-11" });
+  eq(ch.status, 200, "changes_list на approved_regional");
+});
+
+Deno.test("return: коментар задължителен; подаден — регионален / admin; одобрен от регионалния и одобрен — ТРЗ / admin", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   const sh = await filled(r, "Шумен", U.regSh);
@@ -1869,37 +1928,46 @@ Deno.test("return: коментар задължителен; одобрен —
   eq((await ret(U.trz, "Кърджали", "x".repeat(501))).body.reason, "bad_request", "над 500 знака");
   eq((await ret(U.mgrK, "Кърджали", "моля")).body.reason, "forbidden", "manager — не");
   eq((await ret(U.regSh, "Кърджали", "моля")).body.reason, "forbidden_store", "регионален — чужд обект");
-  // Регионалният: подаден — да; одобрен — не.
-  await call(r, U.trz, { action: "approve", month: "2026-11", store: "Шумен" });
+  // ТРЗ — подаден (чака регионалния) — не.
+  const tj = await ret(U.trz, "Шумен", "моля");
+  eq([tj.status, tj.body.message], [403, "Графикът чака одобрението на регионалния — връща го регионалният."], "ТРЗ от подаден — не");
+  // Регионалният: подаден — да.
+  eq((await ret(U.regSh, "Шумен", "сам си го връщам")).status, 200, "регионален — свой подаден, с коментар");
+  await call(r, U.regSh, { action: "submit", store: "Шумен", month: "2026-11", snapshot: snap(sh) });
+  // Одобрен от регионалния: регионалният — не; ТРЗ — да.
+  await call(r, U.regSh, { action: "approve_regional", month: "2026-11", store: "Шумен" });
   const rj = await ret(U.regSh, "Шумен", "моля");
-  eq([rj.status, rj.body.reason, rj.body.message], [403, "forbidden", "Одобрен график връщат ТРЗ и admin."], "регионален — одобрен не");
-  // ТРЗ връща одобрения Кърджали с коментар.
+  eq([rj.status, rj.body.reason, rj.body.message], [403, "forbidden", "Одобреният от регионалния и одобреният график връщат ТРЗ и admin."], "регионален — след своето одобрение не");
+  const x1 = await ret(U.trz, "Шумен", "провери Шумен");
+  eq([x1.status, x1.body.status], [200, "draft", ], "ТРЗ връща одобрения от регионалния");
+  const shm = r.months.filter((m) => m.store_name === "Шумен")[0];
+  eq([shm.status, shm.regional_approved_at, shm.regional_approved_by_name, ((shm.snapshot as Record<string, Record<string, unknown>>).reopened).was], ["draft", null, null, "approved_regional"], "стъпка 1 — нулирана");
+  // Одобрен (и двете стъпки) — ТРЗ връща с коментар.
+  await call(r, U.admin, { action: "approve_regional", month: "2026-11", store: "Кърджали" });
   await call(r, U.admin, { action: "approve", month: "2026-11", store: "Кърджали" });
   const x = await ret(U.trz, "Кърджали", "  Иван на 5.11   — няма смяна  ");
   eq([x.status, x.body.status, x.body.comment], [200, "draft", "Иван на 5.11 — няма смяна"], "ТРЗ връща одобрен; интервалите се свиват");
   const k = r.months.filter((m) => m.store_name === "Кърджали")[0];
   const reo = (k.snapshot as Record<string, Record<string, unknown>>).reopened;
-  eq([k.status, k.approved_at, k.approved_by_name, k.submitted_by, k.return_comment, k.returned_by_name, reo.comment, reo.was, reo.submitted_by_name],
-    ["draft", null, null, null, "Иван на 5.11 — няма смяна", "ТРЗ", "Иван на 5.11 — няма смяна", "approved", "Управител Кърджали"], "чернова; одобрението — нулирано; коментарът — в колоните и в reopened");
-  eq(r.audits.filter((a) => a.event === "grafik_return").length, 1, "audit grafik_return");
+  eq([k.status, k.approved_at, k.approved_by_name, k.regional_approved_at, k.submitted_by, k.return_comment, k.returned_by_name, reo.comment, reo.was, reo.submitted_by_name],
+    ["draft", null, null, null, null, "Иван на 5.11 — няма смяна", "ТРЗ", "Иван на 5.11 — няма смяна", "approved", "Управител Кърджали"], "чернова; двете одобрения — нулирани; коментарът — в колоните и в reopened");
+  const ra = r.audits.filter((a) => a.event === "grafik_return") as unknown as { details: Record<string, unknown> }[];
+  eq([ra.length, ra.filter((q) => q.details.comment === "Иван на 5.11 — няма смяна")[0].details.was_regional_approved_by], [3, "ten.tenev@temax.bg"], "audit grafik_return — и кой беше одобрил регионално");
   // Обектът вижда коментара и може да редактира; ТРЗ — последното подаване с коментара.
   const mg = (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
   eq([mg.status, mg.can_edit, mg.reopened.comment, mg.reopened.by_name], ["draft", true, "Иван на 5.11 — няма смяна", "ТРЗ"], "обектът: чернова с коментара");
   const t = (await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
   eq([t.status, t.reopened.comment, t.can_approve, t.can_return], ["submitted", "Иван на 5.11 — няма смяна", false, false], "ТРЗ: последното подаване, без бутони");
   const ot = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0];
-  eq([ot.status, ot.reopened.comment, ot.can_approve, ot.can_return], ["submitted", "Иван на 5.11 — няма смяна", false, false], "обзор ТРЗ: върнат — с коментара, без бутони");
+  eq([ot.status, ot.reopened.comment, ot.can_approve, ot.can_return, ot.regional_approved_by_name], ["submitted", "Иван на 5.11 — няма смяна", false, false, null], "обзор ТРЗ: върнат — с коментара, без бутони");
   eq((await ret(U.trz, "Кърджали", "пак")).body.reason, "not_submitted", "чернова — не");
-  // Новото подаване: лентата изчезва (reopened), коментарът се изчиства от колоните (решение на Тенчо 24.11) — историята е в одита.
+  // Новото подаване: лентата изчезва, коментарът се изчиства от колоните — историята е в одита.
   eq((await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) })).status, 200, "ново подаване");
   const m2 = (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
-  eq([m2.status, m2.reopened, m2.month_row.return_comment, m2.month_row.returned_at, m2.month_row.returned_by_name, m2.can_approve], ["submitted", null, null, null, null, false], "подаден наново: без лента, коментарът е изчистен от колоните (решение 24.11)");
-  eq((r.audits.filter((a) => a.event === "grafik_return")[0] as unknown as { details: Record<string, unknown> }).details.comment, "Иван на 5.11 — няма смяна", "историята остава в одита");
+  eq([m2.status, m2.reopened, m2.month_row.return_comment, m2.can_approve], ["submitted", null, null, false], "подаден наново: без лента");
+  eq((await call(r, U.trz, { action: "approve", month: "2026-11", store: "Кърджали" })).body.results[0].reason, "needs_regional", "ТРЗ — пак чака регионалния");
+  eq((await call(r, U.admin, { action: "approve_regional", month: "2026-11", store: "Кърджали" })).body.approved, 1, "стъпка 1 наново");
   eq((await call(r, U.trz, { action: "approve", month: "2026-11", store: "Кърджали" })).body.approved, 1, "и пак може да се одобри");
-  // Регионалният връща свой подаден (Шумен е одобрен → първо ТРЗ го връща, после подаване).
-  eq((await ret(U.trz, "Шумен", "провери Шумен")).status, 200, "ТРЗ връща одобрения Шумен");
-  await call(r, U.regSh, { action: "submit", store: "Шумен", month: "2026-11", snapshot: snap(sh) });
-  eq((await ret(U.regSh, "Шумен", "сам си го връщам")).status, 200, "регионален — свой подаден, с коментар");
 });
 
 // ── Етап Б: ПИН за графика (27.11.2026) ────────────────────────────────────
@@ -2166,6 +2234,7 @@ Deno.test("т.7 „↩ Върни с коментар“ → писмо до п�
   const r = new MemRepo();
   await submittedK(r);
   // Кърджали: mgrK (beta) и sklK (beta) — получават; outside (Кърджали, без роля) и off (неактивен) — не.
+  await call(r, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });   // две одобрения: ТРЗ връща след регионалния
   const ret = await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "Иван Иванов е с 8 ч. в повече" });
   eq([ret.status, ret.body.mail], [200, { to: 2, ok: true }], "върнат; писмо до двама");
   const m = r.mails[0];
@@ -2181,11 +2250,13 @@ Deno.test("т.7 писмото: без получатели — нищо; пад
   const r = new MemRepo();
   await submittedK(r);
   r.access = r.access.filter((a) => a.email !== "tencho.tenev13@gmail.com" && a.email !== "sklad.k@temax.bg");
+  await call(r, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });   // две одобрения: ТРЗ връща след регионалния
   const ret = await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
   eq([ret.status, ret.body.mail, r.mails.length], [200, { to: 0, ok: true }, 0], "никой с роля → без писмо");
   const r2 = new MemRepo();
   await submittedK(r2);
   r2.mailOk = false;
+  await call(r2, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });   // две одобрения: ТРЗ връща след регионалния
   const ret2 = await call(r2, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
   eq([ret2.status, ret2.body.status, ret2.body.mail.ok, r2.months[0].status], [200, "draft", false, "draft"], "resend-email пада → графикът пак е върнат");
   eq(r2.gaudits.filter((e) => e.event === "grafik_return_mail")[0].success, false, "одит — неуспешно");
@@ -2201,6 +2272,7 @@ Deno.test("писмото при връщане — и до регионални
   const reg = (email: string, stores: string[], active = true): User => ({ id: nid(), email, display_name: "Рег " + email, store_name: "Централен офис", role: "accounting", is_regional: true, assigned_stores: stores, active });
   r.users.push(reg("reg.k@temax.bg", ["Кърджали", "Шумен"]), reg("reg.norole@temax.bg", ["Кърджали"]), reg("reg.other@temax.bg", ["Шумен"]), reg("reg.off@temax.bg", ["Кърджали"], false));
   ["reg.k@temax.bg", "reg.other@temax.bg", "reg.off@temax.bg"].forEach((email) => r.access.push({ id: nid(), list: "edit", email, note: null } as AccessRow));
+  await call(r, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });   // две одобрения: ТРЗ връща след регионалния
   const ret = await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
   eq(ret.body.mail, { to: 3, ok: true }, "двамата на обекта + регионалният на Кърджали");
   eq(r.mails[0].to.slice().sort(), ["reg.k@temax.bg", "sklad.k@temax.bg", "tencho.tenev13@gmail.com"], "без регионален без роля, на друг обект или неактивен");
