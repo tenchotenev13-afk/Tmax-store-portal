@@ -15,8 +15,9 @@
      2. бутон НЯМА (само <button>): получател извън ключа (Габрово); изпращач
         склад; чужд обект (изпращачът Враца); офис (admin); регионален с
         обекта в обхвата; транспорт, който не е тръгнал; звено с точка на
-        прехвърляне; прехвърлен товар — вместо бутона текстът с изпращача по
-        веригата (Габрово, не Раднево);
+        прехвърляне. Прехвърленият товар (c6) — от 17.12 (сесия
+        razliki-mo1v-prehvarlen) ИМА бутон с изпращач първото звено (Габрово,
+        не Раднево); подробно — tests/razliki-mo1v-reship.test.js;
      3. кликът отваря формата: посока between_stores, изпращач, документ
         (goods_doc), дата (depart_date), редът „От Трансфери“;
      4. подаването: една заявка report_submit с transfer_id / transfer_cargo_id,
@@ -42,6 +43,9 @@
      М9 всеки обект, не само получателят                       → exit 1, ❌ 1
      М10 линкът на знака за всеки (не само страна по бланката)  → exit 1, ❌ 1
    Оцелели: няма.
+   (М3 и М8 са за стария текст „Прехвърлен товар — …“, махнат на 17.12 в сесия
+   razliki-mo1v-prehvarlen — мутациите за прехвърления товар са в хедъра на
+   tests/razliki-mo1v-reship.test.js.)
 
    Пускане:  node tests/razliki-mo1v.test.js .
 */
@@ -112,7 +116,16 @@ function api(h) {
     if (d) return deny(d.status, d.msg);
     const cargo = r.transfer_cargo_id ? CARGO.find(c => c.id === r.transfer_cargo_id) || null : null;
     const tr = cargo ? TRANSFERS.find(t => t.id === cargo.transfer_id) || null : (r.transfer_id ? TRANSFERS.find(t => t.id === r.transfer_id) || null : null);
-    const link = R.rzBsTransferCheck(r.store_name, r.counterpart, r.transfer_id || null, r.transfer_cargo_id || null, cargo, tr);
+    /* = bsCargoOrigin в handler.ts — веригата до първото звено (МО1в). */
+    let origin = null;
+    if (cargo && cargo.prev_cargo_id) {
+      const chain = [cargo];
+      for (;;) { const st = R.rzBsChainNext(chain); if (st.error) { origin = st; break; } if (!st.next) break;
+        const pc = CARGO.find(c => c.id === st.next); if (!pc) { origin = { error: { status: 409, msg: R.RZ_BS_CHAIN_MISSING } }; break; } chain.push(pc); }
+      if (!origin) { const f = chain[chain.length - 1]; const ft = TRANSFERS.find(t => t.id === f.transfer_id);
+        origin = ft ? { cargo: f, transfer: ft } : { error: { status: 409, msg: R.RZ_BS_CHAIN_MISSING } }; }
+    }
+    const link = R.rzBsTransferCheck(r.store_name, r.counterpart, r.transfer_id || null, r.transfer_cargo_id || null, cargo, tr, origin, STORES);
     if (link.error) return deny(link.error.status, link.error.msg);
     h.submitted.push(clone(b));
     return { status: 200, body: { ok: true, report: Object.assign({ id: 'new-rep', created_at: '2026-12-17T09:00:00Z' }, r, link), lines: (b.lines || []).length } };
@@ -199,13 +212,12 @@ async function fillAndSubmit(h) {
     h.w.closeTransferCard(); h.w.openTransferCard('t3'); await settle(8);
     ok('транспортът не е тръгнал — без бутон', !!card(h, 'c5') && !diffBtn(h, 'c5'));
     h.w.closeTransferCard(); h.w.openTransferCard('t0'); await settle(8);
-    ok('звено с точка на прехвърляне (c0, през Раднево) — без бутон и без текст', !!card(h, 'c0') && !diffBtn(h, 'c0') && !card(h, 'c0').querySelector('.trf-diff-reship'));
+    ok('звено с точка на прехвърляне (c0, през Раднево) — без бутон', !!card(h, 'c0') && !diffBtn(h, 'c0'));
     h.w.closeTransferCard(); h.w.openTransferCard('t4'); await settle(8);
     const c6 = card(h, 'c6');
-    ok('прехвърлен товар (c6) — без <button> „Разлика“', !!c6 && !diffBtn(h, 'c6'));
-    const txt = c6 && c6.querySelector('.trf-diff-reship');
-    ok('…а текст с изпращача по веригата — Габрово, не Раднево', !!txt && /Прехвърлен товар — разликата се подава от Разлики → ↔️ Между обекти, изпращач Габрово/.test(txt.textContent) &&
-      !/Раднево/.test(txt.textContent), txt && txt.textContent);
+    ok('прехвърлен товар (c6) — ИМА <button> „Разлика“ (от 17.12, razliki-mo1v-prehvarlen)', !!c6 && !!diffBtn(h, 'c6'));
+    ok('…изпращачът е първото звено — Габрово, не Раднево', (h.w.tfDiffMode(h.w.tfFindTransfer('t4'), CARGO[6], h.w.tfEventsOf('t4')) || {}).sender === 'Габрово');
+    ok('…и старият текст „Прехвърлен товар — …“ го няма', !!c6 && !c6.querySelector('.trf-diff-reship') && !/Прехвърлен товар —/.test(c6.textContent));
     h.close();
   }
   for (const [name, u] of [['чужд обект (изпращачът Враца)', U.vr], ['офис (admin)', U.adm], ['регионален с Кърджали в обхвата', U.reg]]) {
@@ -215,12 +227,11 @@ async function fillAndSubmit(h) {
     h.close();
   }
   {
-    /* Прехвърлен, веригата не е заредена докрай → общ текст, пак без бутон. */
+    /* Прехвърлен, веригата не е заредена докрай → без бутон (не знаем изпращача). */
     const h = env(U.kMgr);
     await openCard(h, 't4');
     h.w.tfCargoById = {}; h.w.renderTransferCard();
-    const txt = card(h, 'c6') && card(h, 'c6').querySelector('.trf-diff-reship');
-    ok('непълна верига → „обектът, откъдето е тръгнал товарът“, без бутон', !!txt && /обектът, откъдето е тръгнал товарът/.test(txt.textContent) && !diffBtn(h, 'c6'));
+    ok('непълна верига → без бутон и без текст', !!card(h, 'c6') && !diffBtn(h, 'c6') && !card(h, 'c6').querySelector('.trf-diff-reship'));
     h.close();
   }
 

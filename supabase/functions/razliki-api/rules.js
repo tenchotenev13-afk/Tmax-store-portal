@@ -3,6 +3,9 @@
 // етап Р2 (сесия razliki-r2, 16.12.2026) — действията на обекта и склада;
 // МО1а (сесия razliki-mo1a, 16.12.2026) — Разлики между обекти, най-долу (без
 // браузърна страна засега — тестът е handler-mo1a.test.ts, не синхронът).
+// МО1в (сесия razliki-mo1v-prehvarlen, 17.12.2026) — изпращачът на прехвърлен
+// товар по веригата (rzBsChainNext / rzBsCargoSender = tfDiffOrigin /
+// tfCargoSender в transfers.js; синхронът — секция 8 на razliki-rules-sync).
 // КОПИЕ 1:1 на предикатите от stock-differences.js / shared.js / stock-returns.js
 // (решение 7 от 09.12: без стесняване). Разликата е само във формата: в
 // браузъра правилата четат глобалните currentUser / diffReports / sdData, тук
@@ -679,14 +682,46 @@ function rzBsLineCheck(cat) {
   if (RZ_BS_CATS.indexOf(cat) < 0) return { status: 400, msg: 'Избери вид на разликата: липса, излишък или повредено' };
   return null;
 }
+/* МО1в (17.12.2026, сесия razliki-mo1v-prehvarlen): прехвърлен товар
+   (transfer_cargo.prev_cargo_id) — за разликата отговаря обектът, откъдето е
+   ТРЪГНАЛ товарът: изпращачът на първото звено на веригата (решение на Тенчо
+   17.12), не обектът на прехвърлянето. = tfDiffOrigin в transfers.js. */
+var RZ_BS_CHAIN_MAX = 10;   /* най-много прехвърляния назад (= TF_DIFF_CHAIN_MAX) */
+var RZ_BS_CHAIN_MISSING = 'Звено от веригата на прехвърления товар липсва в Трансфери — разликата не може да се върже към товара';
+/* Изпращачът на товар: дотоварилият го обект, иначе създателят на превоза (= tfCargoSender). */
+function rzBsCargoSender(cargo, transfer) { return (cargo && cargo.loaded_at_store) || (transfer && transfer.from_store) || null; }
+/* chain — товарите, прочетени досега, от последния (получения) към първия.
+   {next: id} — дочети го; {done: true} — последният в chain е първото звено;
+   {error} — кръг или повече от RZ_BS_CHAIN_MAX прехвърляния (409). */
+function rzBsChainNext(chain) {
+  var last = chain && chain.length ? chain[chain.length - 1] : null;
+  var prev = last && last.prev_cargo_id ? String(last.prev_cargo_id) : '';
+  if (!prev) return { done: true };
+  for (var i = 0; i < chain.length; i++) {
+    if (String(chain[i].id) === prev) return rzErr(409, 'Веригата на прехвърления товар се затваря в кръг — разликата не може да се върже към товара');
+  }
+  if (chain.length > RZ_BS_CHAIN_MAX) return rzErr(409, 'Веригата на прехвърления товар е по-дълга от ' + RZ_BS_CHAIN_MAX + ' прехвърляния — разликата не може да се върже към товара');
+  return { next: prev };
+}
 /* Товарът от Трансфери (по избор). cargo / transfer — прочетени от сървъра
-   (null = няма такъв). Връща {transfer_id, transfer_cargo_id} или {error}. */
-function rzBsTransferCheck(store, counterpart, transferId, cargoId, cargo, transfer) {
+   (null = няма такъв). origin — само при прехвърлен товар: {cargo, transfer}
+   на първото звено или {error} от дочитането на веригата. Получателят и
+   записаните transfer_id / transfer_cargo_id са по ПОСЛЕДНИЯ товар.
+   Връща {transfer_id, transfer_cargo_id} или {error}. */
+function rzBsTransferCheck(store, counterpart, transferId, cargoId, cargo, transfer, origin, allStores) {
   if (cargoId) {
     if (!cargo) return rzErr(400, 'Товарът не е намерен в Трансфери');
     if (transferId && String(transferId) !== String(cargo.transfer_id)) return rzErr(400, 'Товарът не е от този превоз');
     if (!transfer) return rzErr(400, 'Превозът не е намерен в Трансфери');
     if (cargo.recipient_store !== store) return rzErr(400, 'Товарът не е за ' + store);
+    if (cargo.prev_cargo_id) {
+      if (origin && origin.error) return origin;
+      if (!origin || !origin.cargo || !origin.transfer) return rzErr(409, RZ_BS_CHAIN_MISSING);
+      var first = rzBsCargoSender(origin.cargo, origin.transfer);
+      if (!rzBsIsStore(first, allStores)) return rzErr(400, 'Прехвърленият товар е тръгнал от ' + (first || '—') + ' — не е обект (склад / ЦО)');
+      if (first !== counterpart) return rzErr(400, 'Прехвърленият товар е тръгнал от ' + first + ' — изпращачът е ' + first + ', не ' + counterpart);
+      return { transfer_id: String(cargo.transfer_id), transfer_cargo_id: String(cargoId) };
+    }
     var sender = cargo.loaded_at_store || transfer.from_store;
     if (sender !== counterpart) return rzErr(400, 'Изпращачът на товара е ' + (sender || '—') + ', не ' + counterpart);
     return { transfer_id: String(cargo.transfer_id), transfer_cargo_id: String(cargoId) };
@@ -752,6 +787,7 @@ function rzBsClosePatch(u, comment, ctx) {
 export {
   RZ_BS_LOCKED_MSG, rzBsLocked, rzBsStoreLocked,
   RZ_BS, RZ_BS_CATS, RZ_BS_SENDER_BY_CAT, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_FOR, RZ_BS_CONFIRM_VALUES, RZ_BS_KEY,
+  RZ_BS_CHAIN_MAX, RZ_BS_CHAIN_MISSING, rzBsCargoSender, rzBsChainNext,
   rzListOf, rzBsIsStore, rzBsSubmitCheck, rzBsLineCheck, rzBsTransferCheck, rzBsStoreSide, rzBsIsSender, rzBsIsReceiver,
   rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
   RZ_LATE_PREFIX, RZ_WH_BY_CAT, RZ_WH_PLAIN, RZ_WH_VALUES, RZ_CLOSED_STATUSES,

@@ -33,6 +33,11 @@
 //   bs_close              — регионален на един от двата / група controlling,
 //                               само ескалиран ред (ред + бланка, rpc)
 // Без бутони в портала (МО1б) и без известия (МО1б / МО1г).
+// МО1в (сесия razliki-mo1v-prehvarlen, 17.12.2026): прехвърлен товар
+// (transfer_cargo.prev_cargo_id) — изпращачът е обектът, откъдето е ТРЪГНАЛ
+// товарът (първото звено; bsCargoOrigin дочита веригата, rzBsChainNext пази
+// от кръг и от повече от 10 прехвърляния → 409, липсващо звено → 409).
+// Получателят и transfer_id / transfer_cargo_id — по последния товар.
 // Офисът (D12–D17, D22, D24-admin) — Р3; замените (D25–D29) — Р4. Правата на
 // anon върху трите таблици НЕ се отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
 // Самите файлове в bucket bulletin-files — с публичния ключ (решение 9,
@@ -54,6 +59,7 @@ import {
   rzLateReceiveAllowed, rzLateReceivePatch, rzReportFileUrls, rzSentBackPatch, rzStockFixedAllowed, rzStockFixedPatch,
   rzStoreDeleteLineOwner, rzStoreReportOwner, rzStoreResponsePatch, rzToCOPatch, rzWhResponsePatch, rzWhResponseValues,
   RZ_BS, RZ_BS_KEY, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_VALUES, rzBsSubmitCheck, rzBsLineCheck, rzBsTransferCheck,
+  rzBsChainNext, RZ_BS_CHAIN_MISSING,
   rzBsIsSender, rzBsIsReceiver, rzBsStoreLocked, RZ_BS_LOCKED_MSG, rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
   RZ_WH_VALUES, rzCanEditSD, rzIsInterstoreStoreSide, rzIsMyWarehouse,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
@@ -100,7 +106,7 @@ export interface Repo {
   setting(key: string): Promise<string | null>;
   // Имената от stores.
   storeNameList(): Promise<string[]>;
-  getCargo(id: string): Promise<Row | null>;      // transfer_cargo
+  getCargo(id: string): Promise<Row | null>;      // transfer_cargo (вкл. prev_cargo_id — МО1в)
   getTransfer(id: string): Promise<Row | null>;   // transfers
   // update … where id = $1 and <всяка от cols> is null; null = нищо не е обновено.
   updateLineIfNull(id: string, patch: Row, cols: string[]): Promise<Row | null | WriteFail>;
@@ -347,6 +353,25 @@ async function bsClose(repo: Repo, u: User, line: Row, patch: Row, via: string, 
   return { row: res.line, report_closed: !!res.report };
 }
 
+// МО1в — първото звено на прехвърлен товар: {cargo, transfer} или {error}
+// (кръг / твърде дълга / липсващо звено — 409). Не хвърля: редът на грешките
+// остава този на rzBsTransferCheck (получателят се сверява първи).
+async function bsCargoOrigin(repo: Repo, cargo: Row): Promise<Row> {
+  const chain: Row[] = [cargo];
+  for (;;) {
+    const step = rzBsChainNext(chain) as Row & { next?: string; error?: unknown };
+    if (step.error) return step;
+    if (!step.next) break;
+    const c = await repo.getCargo(step.next);
+    if (!c) return { error: { status: 409, msg: RZ_BS_CHAIN_MISSING } };
+    chain.push(c);
+  }
+  const first = chain[chain.length - 1];
+  const t = first.transfer_id ? await repo.getTransfer(String(first.transfer_id)) : null;
+  if (!t) return { error: { status: 409, msg: RZ_BS_CHAIN_MISSING } };
+  return { cargo: first, transfer: t };
+}
+
 // ── Действия ──────────────────────────────────────────────────────────────
 export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Promise<Row> {
   const action = String(b.action || "");
@@ -366,12 +391,14 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const cargoIn = r.transfer_cargo_id === undefined || r.transfer_cargo_id === null || r.transfer_cargo_id === "" ? null : needUuid(r.transfer_cargo_id);
       let bsLink: Row | null = null;
       if (isBs) {
-        const deny = rzBsSubmitCheck(u, store, counterpart, await repo.setting(RZ_BS_KEY), await repo.storeNameList());
+        const allStores = await repo.storeNameList();
+        const deny = rzBsSubmitCheck(u, store, counterpart, await repo.setting(RZ_BS_KEY), allStores);
         if (deny) ruleErr(deny);
         const cargo = cargoIn ? await repo.getCargo(cargoIn) : null;
         const tid = cargo ? String(cargo.transfer_id || "") : transferIn;
         const transfer = tid ? await repo.getTransfer(tid) : null;
-        const link = rzBsTransferCheck(store, counterpart, transferIn, cargoIn, cargo, transfer) as Row & { error?: { status: number; msg: string } };
+        const origin = cargo && cargo.prev_cargo_id ? await bsCargoOrigin(repo, cargo) : null;
+        const link = rzBsTransferCheck(store, counterpart, transferIn, cargoIn, cargo, transfer, origin, allStores) as Row & { error?: { status: number; msg: string } };
         if (link.error) ruleErr(link.error);
         bsLink = link;
       } else {

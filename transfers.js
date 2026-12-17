@@ -2594,7 +2594,7 @@ function renderTransferCard() {
           '<div class="trf-state" style="font-size:12px;margin-top:2px;">' + tfCargoStateHtml(t, c, evs) + (open ? ' · <b style="color:#b91c1c;">⚠️ отворен проблем</b>' : '') + '</div>' +
           tfUnitStripHtml(t, c, evs) + tfChainRefsHtml(c) + '</div>' +
         '<div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts.map(function (a) { return tfActBtn(t, c, a); }).join('') + tfDiffBtnHtml(t, c, evs) + '</div>' +
-      '</div>' + tfDiffReshipHtml(t, c, evs) + tfDiffMarkHtml(c) +
+      '</div>' + tfDiffMarkHtml(c) +
       (mine.length || prevEv.length ? '<ol class="trf-history" style="margin:8px 0 0;padding-left:20px;font-size:12px;color:#334155;">' +
         prevEv.map(function (x) {
           return '<li class="trf-hist-prev" style="color:#64748b;">' + escVal(x.num) + ' · ' + escVal(tfFmtTs(x.e.created_at)) + ' · <b>' + escVal(x.e.store_name) + '</b> · ' +
@@ -2615,18 +2615,20 @@ function renderTransferCard() {
    openDiffSubmitModal (stock-differences.js) с посока between_stores и
    попълнени изпращач / документ (goods_doc) / дата / превоз / товар; записът е
    през razliki-api report_submit както от Разлики (сървърът сверява
-   изпращача по товара — rzBsTransferCheck).
+   изпращача по товара — rzBsTransferCheck; при прехвърлен — по веригата).
    Бутон има само ако: потребителят е manager / sklad / info на обекта-
    получател (store_name); получателят е в app_settings.between_stores_stores;
-   изпращачът (tfCargoSender) е обект от stores — не склад, не ЦО (складът е
+   изпращачът (tfCargoSender, а при прехвърлен товар — tfDiffOrigin, виж
+   долу) е обект от stores — не склад, не ЦО (складът е
    междускладова разлика, старият път); товарът стига до получателя в ТОЗИ
    транспорт (без точки на прехвърляне) и транспортът е тръгнал (статус ≠
    Планиран). Офисът и регионалният — без бутон (подават от Разлики), виждат
    само знака.
-   Прехвърлен товар (prev_cargo_id) — БЕЗ бутон (решение на Тенчо 17.12): за
-   разликата отговаря обектът, откъдето е ТРЪГНАЛ товарът (първото звено), а
-   razliki-api днес приема само прекия изпращач. Вместо бутона — текст с
-   изпращача по веригата. Отворено: claude/open/17-12-razliki-mo1v-prehvarlen-tovar.md.
+   Прехвърлен товар (prev_cargo_id) — бутонът е същият, но изпращачът е
+   обектът, откъдето е ТРЪГНАЛ товарът (първото звено, tfDiffOrigin; решение
+   на Тенчо 17.12, сесия razliki-mo1v-prehvarlen); бланката пази товара, който
+   обектът е получил (последния). razliki-api сверява същото (rzBsChainNext).
+   Звеното с точка на прехвърляне (обектът само предава) — без бутон.
    Знакът „📝 Има разлика“ — по differences_reports.transfer_cargo_id, ЕДНО
    четене при зареждане (tfLoadDiffCtx), за всички показани товари. */
 var TF_BS_KEY = 'between_stores_stores';
@@ -2662,15 +2664,19 @@ function tfLoadDiffCtx() {
   }).catch(function () { tfDiffByCargo = {}; });
   return Promise.all([keyP, storesP, marksP]);
 }
-/* Откъде е ТРЪГНАЛ прехвърленият товар — изпращачът на първото звено.
-   null = веригата не е заредена докрай. */
+/* Откъде е ТРЪГНАЛ прехвърленият товар — изпращачът на първото звено
+   (= rzBsChainNext / rzBsCargoSender в razliki-api/rules.js). null = веригата
+   не е заредена докрай, затваря се в кръг или е по-дълга от
+   TF_DIFF_CHAIN_MAX прехвърляния (там сървърът връща 409). */
+var TF_DIFF_CHAIN_MAX = 10;   /* = RZ_BS_CHAIN_MAX */
 function tfDiffOrigin(c) {
-  var first = tfChainAncestors(c)[0];
-  if (!first || first.prev_cargo_id) return null;
-  return tfCargoSender(tfFindTransfer(first.transfer_id), first);
+  var anc = tfChainAncestors(c), first = anc[0];
+  if (!first || first.prev_cargo_id || anc.length > TF_DIFF_CHAIN_MAX) return null;
+  var ft = tfFindTransfer(first.transfer_id);
+  return ft ? tfCargoSender(ft, first) : null;   /* без превоза сървърът дава 409 */
 }
-/* null — нищо; {kind:'btn', sender} — бутонът; {kind:'reship', sender} —
-   текстът за прехвърлен товар (sender може да е null). */
+/* null — нищо; {kind:'btn', sender} — бутонът (при прехвърлен товар sender
+   е първото звено). */
 function tfDiffMode(t, c, evs) {
   if (!currentUser || !t || !c) return null;
   if (TF_BS_ROLES.indexOf(currentUser.role) < 0) return null;
@@ -2679,12 +2685,7 @@ function tfDiffMode(t, c, evs) {
   if (tfBsListOf(tfBsKeyStores).indexOf(rec) < 0 || !tfBsIsStore(rec)) return null;
   if ((c.transfer_points || []).length) return null;
   if (tfComputeStatus(t, tfCargoByTransfer[t.id] || [], evs).status === 'planned') return null;
-  if (c.prev_cargo_id) {
-    var o = tfDiffOrigin(c);
-    if (o && (!tfBsIsStore(o) || o === rec)) return null;
-    return { kind: 'reship', sender: o };
-  }
-  var s = tfCargoSender(t, c);
+  var s = c.prev_cargo_id ? tfDiffOrigin(c) : tfCargoSender(t, c);
   if (!tfBsIsStore(s) || s === rec) return null;
   return { kind: 'btn', sender: s };
 }
@@ -2693,12 +2694,6 @@ function tfDiffBtnHtml(t, c, evs) {
   if (!m || m.kind !== 'btn') return '';
   return '<button class="btn-sm trf-diff" data-t="' + tfAttr(t.id) + '" data-c="' + tfAttr(c.id) + '"' +
     ' onclick="tfOpenDiff(\'' + tfAttr(t.id) + '\',\'' + tfAttr(c.id) + '\')">⚠️ Разлика</button>';
-}
-function tfDiffReshipHtml(t, c, evs) {
-  var m = tfDiffMode(t, c, evs);
-  if (!m || m.kind !== 'reship') return '';
-  return '<div class="trf-diff-reship" style="font-size:12px;color:#92400e;margin-top:6px;">Прехвърлен товар — разликата се подава от Разлики → ↔️ Между обекти, изпращач ' +
-    (m.sender ? '<b>' + escVal(m.sender) + '</b>' : 'обектът, откъдето е тръгнал товарът') + '</div>';
 }
 function tfDiffMarkHtml(c) {
   var reps = (c && tfDiffByCargo[c.id]) || [];
@@ -2734,11 +2729,16 @@ function tfOpenDiff(tid, cid) {
      да не е зареден, ако табът не е отварян. */
   if (typeof sdBsKeyStores !== 'undefined' && !tfBsListOf(sdBsKeyStores).length) sdBsKeyStores = tfBsKeyStores.slice();
   var pos = (tfCargoByTransfer[tid] || []).indexOf(x.c);
+  /* Датата — тръгването на превоза на изпращача: при прехвърлен товар —
+     на ПЪРВОТО звено (документът е негов и изпращачът търси стоковата си по
+     нея; решение на Тенчо 17.12). Превозът го има — иначе бутон нямаше. */
+  var first = x.c.prev_cargo_id ? tfChainAncestors(x.c)[0] : null;
+  var docT = (first && tfFindTransfer(first.transfer_id)) || x.t;
   openDiffSubmitModal({
     direction: 'between_stores',
     counterpart: m.sender,
     document_number: x.c.goods_doc || '',
-    doc_date: tfDepartISO(x.t),
+    doc_date: tfDepartISO(docT),
     store_name: x.c.recipient_store,
     transfer: { transfer_id: x.t.id, transfer_cargo_id: x.c.id,
       label: (x.t.transfer_num || '—') + ' · ' + tfCargoLabel(x.c, pos < 0 ? 0 : pos) }

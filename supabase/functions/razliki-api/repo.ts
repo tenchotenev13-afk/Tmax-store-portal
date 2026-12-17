@@ -1,7 +1,8 @@
 // supabase/functions/razliki-api/repo.ts
 // Repo на razliki-api върху supabase-js със service ключа (етап Р1; Р2 — receiveLine,
 // deleteLine, deleteReport, 16.12.2026; МО1а — setting, storeNameList, getCargo,
-// getTransfer, updateLineIfNull, closeBsLine, 16.12.2026). Отделно от
+// getTransfer, updateLineIfNull, closeBsLine, 16.12.2026; МО1в — getCargo чете и
+// prev_cargo_id за веригата на прехвърления товар, 17.12.2026). Отделно от
 // index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
@@ -130,7 +131,7 @@ export function makeRepo(): Repo {
     },
     async getCargo(id) {
       guardId(id);
-      const r = await db.from("transfer_cargo").select("id,transfer_id,recipient_store,loaded_at_store").eq("id", id).maybeSingle();
+      const r = await db.from("transfer_cargo").select("id,transfer_id,recipient_store,loaded_at_store,prev_cargo_id").eq("id", id).maybeSingle();
       if (r.error) throw new Error(r.error.message);
       return (r.data as Row | null) || null;
     },

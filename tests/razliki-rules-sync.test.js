@@ -27,6 +27,12 @@
         (sdBsSubmitCheck, sdBsLineCheck), задължителните коментари,
         константите; изпращачът Враца е ИЗВЪН ключа. Плюс: bs_* в handler.ts
         не четат ключа (решение на Тенчо 16.12).
+     8. МО1в (razliki-mo1v-prehvarlen, 17.12.2026): изпращачът на прехвърлен
+        товар по веригата prev_cargo_id — tfDiffOrigin / tfCargoSender
+        (transfers.js) срещу цикъла на bsCargoOrigin в handler.ts
+        (rzBsChainNext → rzBsCargoSender): същата верига → същият изпращач;
+        отказ на сървъра (кръг / над 10 / липсващо звено или превоз) ↔ null
+        в браузъра (без бутон).
    Пада ли — синхронизирай rules.js ПРЕДИ деплоя на razliki-api.
 
    Пускане:  node tests/razliki-rules-sync.test.js .
@@ -520,4 +526,58 @@ ok('МО1б: bs_* в handler.ts не четат ключа (изпращач и�
   (() => { const m = HANDLER.match(/case "bs_sender_respond":[\s\S]*?case "bs_close":[\s\S]*?\n    \}/); return !!m && m[0].indexOf('RZ_BS_KEY') < 0 && m[0].indexOf('setting(') < 0; })());
 
 h.close();
+
+section('8. МО1в — изпращачът на прехвърлен товар по веригата: tfDiffOrigin срещу rules.js');
+{
+  const ht = boot({ modules: ['transport.js', 'bulletin.js', 'stock-returns.js', 'stock-differences.js', 'transfers.js'], user: USERS[0], data: { users: [] } });
+  const tw = ht.w;
+  /* = bsCargoOrigin в handler.ts; връща изпращача или 'ERR:<status>'. */
+  const serverOrigin = (cargo, transfers, start) => {
+    const chain = [cargo[start]];
+    for (;;) {
+      const st = R.rzBsChainNext(chain);
+      if (st.error) return 'ERR:' + st.error.status;
+      if (!st.next) break;
+      const c = cargo[st.next];
+      if (!c) return 'ERR:409';
+      chain.push(c);
+    }
+    const f = chain[chain.length - 1], t = transfers[f.transfer_id];
+    return t ? R.rzBsCargoSender(f, t) : 'ERR:409';
+  };
+  const browserOrigin = (cargo, transfers, start) => {
+    tw.tfCargoById = JSON.parse(JSON.stringify(cargo)); tw.tfTransferById = JSON.parse(JSON.stringify(transfers)); tw.tfTransfers = [];
+    return tw.tfDiffOrigin(tw.tfCargoById[start]);
+  };
+  const TRS = { ta: { id: 'ta', from_store: 'Враца' }, tb: { id: 'tb', from_store: 'Раднево' }, tc: { id: 'tc', from_store: 'Габрово' } };
+  const c = (id, tid, prev, loaded) => ({ id, transfer_id: tid, prev_cargo_id: prev || null, loaded_at_store: loaded || null, recipient_store: 'Кърджали' });
+  const CASES = [
+    ['1 прехвърляне', { a: c('a', 'ta'), b: c('b', 'tb', 'a') }, TRS, 'b', 'Враца'],
+    ['2 прехвърляния', { a: c('a', 'ta'), b: c('b', 'tb', 'a'), x: c('x', 'tc', 'b') }, TRS, 'x', 'Враца'],
+    ['първото звено дотоварено (loaded_at_store пред from_store)', { a: c('a', 'ta', null, 'Сливен'), b: c('b', 'tb', 'a') }, TRS, 'b', 'Сливен'],
+    ['дотоварено средно / последно звено — не мени изпращача', { a: c('a', 'ta'), b: c('b', 'tb', 'a', 'Търговище'), x: c('x', 'tc', 'b', 'Габрово') }, TRS, 'x', 'Враца'],
+    ['липсващо звено', { b: c('b', 'tb', 'a') }, TRS, 'b', null],
+    ['липсващ превоз на първото звено (дори с loaded_at_store)', { a: c('a', 'tz', null, 'Сливен'), b: c('b', 'tb', 'a') }, TRS, 'b', null],
+    ['кръг от 2', { a: c('a', 'ta', 'b'), b: c('b', 'tb', 'a') }, TRS, 'b', null],
+    ['товарът сочи себе си', { a: c('a', 'ta', 'a') }, TRS, 'a', null],
+  ];
+  const deep = n => { const m = { d0: c('d0', 'ta') }; for (let k = 1; k <= n; k++) m['d' + k] = c('d' + k, 'tb', 'd' + (k - 1)); return m; };
+  CASES.push(['10 прехвърляния (таванът)', deep(10), TRS, 'd10', 'Враца']);
+  CASES.push(['11 прехвърляния (над тавана)', deep(11), TRS, 'd11', null]);
+  const bad = [];
+  CASES.forEach(([name, cargo, trs, start, want]) => {
+    const sv = serverOrigin(cargo, trs, start), bw = browserOrigin(cargo, trs, start);
+    const svN = /^ERR/.test(sv) ? null : sv;
+    if (svN !== bw || bw !== want) bad.push(name + ': сървър ' + sv + ', браузър ' + bw + ', очаквано ' + want);
+    if (want === null && sv !== 'ERR:409') bad.push(name + ': сървърът трябва да дава 409, дава ' + sv);
+  });
+  ok('МО1в: изпращачът по веригата — браузър = rules.js на ' + CASES.length + ' вериги (вкл. отказите ↔ null)', bad.length === 0, bad.join('\n'));
+  const senders = [];
+  [null, 'Сливен'].forEach(ld => [null, { from_store: 'Враца' }].forEach(t => senders.push([R.rzBsCargoSender({ loaded_at_store: ld }, t), tw.tfCargoSender(t, { loaded_at_store: ld })])));
+  ok('МО1в: rzBsCargoSender = tfCargoSender (loaded_at_store / from_store / нищо)', senders.every(x => x[0] === x[1]), JSON.stringify(senders));
+  ok('МО1в: таванът е един и същ (TF_DIFF_CHAIN_MAX = RZ_BS_CHAIN_MAX = 10)', tw.TF_DIFF_CHAIN_MAX === R.RZ_BS_CHAIN_MAX && R.RZ_BS_CHAIN_MAX === 10);
+  ok('МО1в: handler.ts дочита веригата (bsCargoOrigin → rzBsChainNext) и подава origin + allStores на rzBsTransferCheck',
+    /async function bsCargoOrigin[\s\S]*?rzBsChainNext\(chain\)/.test(HANDLER) && /rzBsTransferCheck\(store, counterpart, transferIn, cargoIn, cargo, transfer, origin, allStores\)/.test(HANDLER));
+  ht.close();
+}
 report();

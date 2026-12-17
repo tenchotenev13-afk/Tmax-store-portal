@@ -1,4 +1,5 @@
 Отворено: 17.12 · Кой чака: Code · Сесия: razliki-mo1v
+Затворено: 17.12 · Как: сесия razliki-mo1v-prehvarlen — razliki-api следва веригата (rzBsChainNext / bsCargoOrigin), бутонът в transfers.js и за прехвърления товар; handler-mo1v.test.ts, tests/razliki-mo1v-reship.test.js, razliki-rules-sync секция 8; проверката на живо — claude/open/17-12-razliki-mo1v-prehvarlen-zhivo.md
 
 **Разлика между обекти по прехвърлен товар (`transfer_cargo.prev_cargo_id`) —
 бутонът „⚠️ Разлика“ в Трансфери и за него.**
