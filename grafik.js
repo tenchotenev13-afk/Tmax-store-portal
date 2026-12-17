@@ -4467,9 +4467,11 @@ function grShCodeText(c){
   if(!c) return '';
   return c.kind === 'work' ? grShNum(c.hours) + ' ч.' + (c.start_time ? ' · ' + grShTime(c.start_time) + '–' + grShTime(c.end_time) : '') : (GR_CODE_KIND[c.kind] || c.kind);
 }
-/* Подразбирането от grafik-engine.js (когато редът е без стойност) — за да се вижда какво важи. */
+/* Подразбирането от grafik-engine.js (когато редът е без стойност) — за да се вижда какво важи.
+   Празните map / byHpd (17.12.2026): от 1d4adc1a internalHours чете E.lettersFor(P, hpd) → без тях ред с
+   hours_per_day ≠ 8 чупеше таба („Cannot read … '4'“). Празни → същите константи като преди. */
 function grShDefHours(r){
-  var x = GrafikEngine.internalHours({ season: r.day_kind === 'Н' ? 'З2' : r.day_kind }, r.letter, r.hours_per_day ? +r.hours_per_day : 8, r.day_kind === 'Н' ? 7 : 1);
+  var x = GrafikEngine.internalHours({ season: r.day_kind === 'Н' ? 'З2' : r.day_kind, map: {}, byHpd: {} }, r.letter, r.hours_per_day ? +r.hours_per_day : 8, r.day_kind === 'Н' ? 7 : 1);
   return x || x === 0 ? x : null;
 }
 /* Кодът е за друг сезон от вида ден (неделя — без сезон) — както offSeason в grafik-api. Такъв ред има само

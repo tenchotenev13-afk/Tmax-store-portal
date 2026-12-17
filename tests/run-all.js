@@ -632,6 +632,7 @@ const TESTS = [
   'grafik-engine.test.js',
   'grafik-ui.test.js',
   'grafik-shifts-ui.test.js',
+  'grafik-shifts-hpd.test.js',
   'grafik-people-kardzhali.test.js',
   'grafik-hours-codes.test.js',
   'grafik-pair-ui.test.js',
