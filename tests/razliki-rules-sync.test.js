@@ -33,6 +33,11 @@
         (rzBsChainNext → rzBsCargoSender): същата верига → същият изпращач;
         отказ на сървъра (кръг / над 10 / липсващо звено или превоз) ↔ null
         в браузъра (без бутон).
+     9. Р3а (razliki-r3, 17.12.2026): офисът — D12 sdCanCloseInterstore И
+        бутонът sdCloseBtnHtml (групи / регионален от sdMe), D13 бутоните на
+        diffLineResolveButtons (типовете по посоката) + diffResolvedQty /
+        diffQtyLooksLikeDocNum, D14 (бутонът при „Липса“), D16 / D17 (бутоните
+        в картата), „↩️ Добави в За връщане“, srConfirmedActor.
    Пада ли — синхронизирай rules.js ПРЕДИ деплоя на razliki-api.
 
    Пускане:  node tests/razliki-rules-sync.test.js .
@@ -580,4 +585,86 @@ section('8. МО1в — изпращачът на прехвърлен това�
     /async function bsCargoOrigin[\s\S]*?rzBsChainNext\(chain\)/.test(HANDLER) && /rzBsTransferCheck\(store, counterpart, transferIn, cargoIn, cargo, transfer, origin, allStores\)/.test(HANDLER));
   ht.close();
 }
+section('9. Р3а — офисът: браузър (правилата и бутоните) срещу rules.js');
+{
+  const U9 = [...USERS, ...BSU,
+    { email: 'mig@x', display_name: 'Миглена', role: 'admin', store_name: 'Централен офис', assigned_stores: null, notify_groups: '{controlling,razliki_co,razliki_barcode}' },
+    { email: 'bar@x', display_name: 'Баркод', role: 'accounting', store_name: 'Централен офис', assigned_stores: null, notify_groups: ['razliki_barcode'] },
+    { email: 'whco@x', display_name: 'Склад с група', role: 'logistics', store_name: WH, assigned_stores: null, notify_groups: ['razliki_co'] },
+    { email: 'C.Teneva@Temax.bg', display_name: 'Цвети главни', role: 'accounting', store_name: 'Централен офис', assigned_stores: null },
+    { email: 'accv@x', display_name: 'Счетоводител на обекта', role: 'accounting', store_name: 'Враца', assigned_stores: null }
+  ].map(uWith);
+  const REPS9 = [];
+  ['supplier', 'interstore', 'wrong_receipt', 'between_stores', null].forEach(d => [false, true].forEach(rv => [false, true].forEach(ep => [null, '2026-12-01T00:00:00Z'].forEach(es =>
+    REPS9.push({ id: 'q' + REPS9.length, direction: d, store_name: REPS9.length % 3 ? 'Враца' : 'Габрово', counterpart: d === 'interstore' ? WH : 'ДОСТ',
+      reviewed: rv, email_pending: ep, email_sent_at: es, created_at: '2026-12-14T08:00:00Z' })))));
+  const LINES9 = [];
+  REPS9.forEach(rp => {
+    ['undelivered', 'damaged', 'wrong_barcode', 'pack_mismatch', 'similar_item', 'excess'].forEach(cat => [null, 'sent'].forEach(wr => ['new', 'received'].forEach(st =>
+      [null, 'missing', 'return'].forEach(tp => LINES9.push({ id: 'q9_' + LINES9.length, report_id: rp.id, store_name: rp.store_name, difference_category: cat,
+        warehouse_response: wr, store_response: null, status: st, type: tp, quantity: 10, quantity_received: 8 })))));
+  });
+  const SW9 = LINES9.filter((l, i) => i % 7 === 0).map((l, i) => ({ id: 'sw9_' + i, from_line_id: l.id, to_line_id: 'zz', status: i % 2 ? 'closed' : 'open' }));
+  w.diffReports = REPS9; w.sdData = LINES9; w.sdSwaps = SW9;
+  const rep9 = l => REPS9.find(r => r.id === l.report_id) || null;
+  const sw9 = l => SW9.filter(x => x.from_line_id === l.id || x.to_line_id === l.id);
+  const before9 = diffs.length;
+  let n9 = 0;
+  const same9 = (label, a, b) => { n9++; same(label, a, b); };
+  const seen9 = { close: 0, closeRouted: 0, resolve: 0, credit: 0, skip: 0, mark: 0 };
+  const resolveTypes = l => {
+    const html = w.diffLineResolveButtons(l);
+    return (html.match(/resolveDiffLine\(this\.dataset\.id,'([a-z_]+)'\)/g) || []).map(x => /'([a-z_]+)'/.exec(x)[1]).sort();
+  };
+  U9.forEach(u => {
+    asUser(u);
+    w.sdMe = { groups: w.sdParseArr(u.notify_groups), is_regional: u.is_regional === true, stores: w.sdParseArr(u.assigned_stores) };
+    same9('canSendDiffEmail ' + u.email, B(w.canSendDiffEmail()), R.rzCanSendDiffEmail(u));
+    REPS9.forEach(rp => {
+      const skipBtn = B(w.canSendDiffEmail() && rp.reviewed && rp.email_pending);
+      same9('D16 „Без имейл“ ' + u.email + ' ' + rp.id, skipBtn, R.rzCanSkipDiffEmail(u, rp));
+      const markBtn = B(w.canSendDiffEmail() && rp.direction !== 'wrong_receipt' && rp.direction !== 'between_stores');
+      same9('D17 ✉️ ' + u.email + ' ' + rp.id, markBtn, R.rzCanMarkDiffEmail(u, rp));
+      if (skipBtn) seen9.skip++;
+      if (markBtn) seen9.mark++;
+    });
+    LINES9.forEach(l => {
+      const rp = rep9(l);
+      const html = w.sdCloseBtnHtml(l, rp);
+      const btnHas = html.indexOf('sd-route-close') >= 0;
+      same9('D12 бутон ' + u.email + ' ' + l.id, btnHas, R.rzCanCloseInterstore(u, l, rp, sw9(l)));
+      same9('D12 правило ' + u.email + ' ' + l.id, B(w.sdCanCloseInterstore(l, rp)), R.rzCanCloseInterstore(u, l, rp, sw9(l)));
+      if (btnHas) { seen9.close++; if (R.rzLineRoutedHere(l, rp)) seen9.closeRouted++; }
+      w.sdExpandedResolve = {}; w.sdExpandedResolve[l.id] = true;
+      /* Колоната с решенията е само извън междускладова / „Между обекти“ (repShowResolve). */
+      const showCol = rp.direction !== 'interstore' && rp.direction !== 'between_stores';
+      const bt = showCol ? resolveTypes(l) : [];
+      const sv = R.rzCanResolve(u, l, rp) ? R.rzResolveTypes(rp).slice().sort() : [];
+      same9('D13 бутони ' + u.email + ' ' + l.id, bt, sv);
+      if (bt.length) seen9.resolve++;
+      const cr = l.type === 'missing' && B(w.canEditSD(l)) && !w.sdStoreLockedMissing(l);
+      same9('D14 бутон ' + u.email + ' ' + l.id, cr, R.rzCanCreditNote(u, l, rp));
+      if (cr) seen9.credit++;
+      if (l.type === 'return' && B(w.canReviewDiff())) same9('„Добави в За връщане“ ' + u.email + ' ' + l.id, true, R.rzCanAddReturn(u, l, rp));
+      same9('srConfirmedActor ' + u.email + ' ' + l.id, w.srConfirmedActor(l.store_name), R.rzConfirmedActor(u, l.store_name));
+    });
+  });
+  const QV = [null, undefined, '', '  ', '0', 0, 5, '5.5', 99999, '99999', 100000, '180486328', 'abc', -3];
+  const qbad = [];
+  QV.forEach(v => { if (B(w.diffQtyLooksLikeDocNum(v)) !== R.rzQtyLooksLikeDocNum(v)) qbad.push(JSON.stringify(v)); });
+  const QL = [];
+  [null, '', 10, '10', '4'].forEach(q => [null, '', 8, '7.3', 12].forEach(r => [null, '', 9, '0.3'].forEach(d => QL.push({ quantity: q, quantity_received: r, quantity_supplier_doc: d }))));
+  ['missing', 'return', 'writein', 'storno'].forEach(t => QL.forEach(l => { if (w.diffResolvedQty(l, t) !== R.rzResolvedQty(l, t)) qbad.push(t + ' ' + JSON.stringify(l)); }));
+  ok('Р3а: diffQtyLooksLikeDocNum / diffResolvedQty = rzQtyLooksLikeDocNum / rzResolvedQty (' + (QV.length + 4 * QL.length) + ' случая)', qbad.length === 0, qbad.slice(0, 10).join('\n'));
+  ok('Р3а: ' + n9 + ' проверки (D12 бутон и правило, D13 бутоните, D14, D16, D17, „Добави“, следата) — съвпадат', diffs.length === before9, diffs.slice(before9, before9 + 15).join('\n'));
+  ok('Р3а: матрицата покрива и „да“, и „не“ (D12 ' + seen9.close + ' / насочени ' + seen9.closeRouted + ', D13 ' + seen9.resolve + ', D14 ' + seen9.credit + ', D16 ' + seen9.skip + ', D17 ' + seen9.mark + ')',
+    seen9.close > 0 && seen9.closeRouted > 0 && seen9.resolve > 0 && seen9.credit > 0 && seen9.skip > 0 && seen9.mark > 0);
+  const docMsg = (SD.match(/toast\('(Количеството прилича на номер на документ[^']*)'/) || [])[1];
+  ok('Р3а: текстът за номер на документ = RZ_DOCNUM_MSG', docMsg === R.RZ_DOCNUM_MSG, docMsg);
+  const doneMsg = (SD.match(/toast\('(Връщането вече е изпълнено[^']*)'/) || [])[1];
+  ok('Р3а: текстът за изпълнено връщане = RZ_RETURN_DONE_MSG', doneMsg === R.RZ_RETURN_DONE_MSG, doneMsg);
+  ok('Р3а: DIFF_QTY_MAX = RZ_QTY_MAX', w.DIFF_QTY_MAX === R.RZ_QTY_MAX);
+  ok('Р3а: handler.ts — line_resolve смята „За връщане“ от реда СЛЕД решението', /rzReturnRow\(u, \{ \.\.\.line, \.\.\.patch \}, rep/.test(HANDLER));
+}
+
 report();

@@ -22,6 +22,15 @@
    (§6: взетият стар ред не е в таблицата на обекта; маркерът се мери пряко
    през sdReturnMissingMark, отказът — пряко през sdAddMissingReturn.)
 
+   Р3а (17.12.2026, razliki-r3; решение 1 на Тенчо): решението по ред
+   (бутонът „↩️ Връщане“) и редът в „За връщане“ са в ЕДНА транзакция на
+   сървъра (razliki-api line_resolve, rpc razliki_line_resolve). Провал →
+   НИЩО не е записано (нито решението, нито „За връщане“) и червен тост с
+   причината — вече няма „решено, но не е в За връщане“ по този път; §1–§3 са
+   пренаписани нарочно. Маркерът и „↩️ Добави в За връщане“ (line_return_add)
+   остават за заварените редове и за модала ✏️ (§5, §8 — там записът на реда
+   е отделен, Р1, и провалът на „За връщане“ пак се казва след „Записано“).
+
    Пускане:  node tests/sd-return-create-fail.test.js .
 */
 'use strict';
@@ -74,10 +83,10 @@ function env(user, opts) {
       stock_diff_swaps: [], transport_orders: [], users: [], stores: [], contacts: []
     }
   });
-  if (opts.throwPost) {
+  if (opts.throwApi) {
     const realFetch = h.w.fetch;
     h.w.fetch = function (url, o) {
-      if (/stock_returns/.test(String(url)) && o && o.method === 'POST') return Promise.reject(new Error('мрежата падна'));
+      if (/functions\/v1\/razliki-api/.test(String(url))) return Promise.reject(new Error('мрежата падна'));
       return realFetch.apply(this, arguments);
     };
   }
@@ -111,35 +120,35 @@ async function resolveAsReturn(h) {
 
 (async function run() {
 
-  section('1. POST с !ok → червен toast (последен) и маркер на реда');
+  section('1. „За връщане“ пада на сървъра → НИЩО не е записано, червен тост (последен)');
   {
     const h = env(CVETI, { fail: { POST: /stock_returns/ }, postFail: true });
     if (await resolveAsReturn(h)) {
-      ok('решението е записано (PATCH type=return)', h.calls.patch.some(p => p.table === 'stock_differences' && p.body.type === 'return'));
-      ok('POST към stock_returns е опитан', srPosts(h).length === 1);
-      ok('последният toast е червеният', lastToast(h) === FAIL_MSG, h.calls.toast.join(' | '));
-      ok('редът показва „⚠️ Няма в За връщане"', markers(h, 'l-new').length > 0);
-      ok('и „↩️ Добави в За връщане"', addBtns(h, 'l-new').length > 0);
+      ok('решението НЕ е записано (всичко или нищо)', !h.calls.patch.some(p => p.table === 'stock_differences'), JSON.stringify(h.calls.patch));
+      ok('и „За връщане“ — не', srPosts(h).length === 0);
+      ok('последният toast е червеният „Грешка при запис: …“', /^Грешка при запис/.test(lastToast(h)), h.calls.toast.join(' | '));
+      ok('без зелен „Записано“ / „Решено“', !h.calls.toast.some(t => /Записано|Решено/.test(String(t))), h.calls.toast.join(' | '));
+      ok('редът е без маркер (не е „Връщане“)', markers(h, 'l-new').length === 0);
     }
     h.close();
   }
 
-  section('2. POST хвърля (мрежа) → същото');
+  section('2. razliki-api недостъпен (мрежа) → червен тост, нищо');
   {
-    const h = env(CVETI, { throwPost: true, postFail: true });
+    const h = env(CVETI, { throwApi: true, postFail: true });
     if (await resolveAsReturn(h)) {
-      ok('последният toast е червеният', lastToast(h) === FAIL_MSG, h.calls.toast.join(' | '));
-      ok('редът показва маркера', markers(h, 'l-new').length > 0);
+      ok('последният toast е червеният „… Няма връзка със сървъра.“', /^Грешка при запис: Няма връзка/.test(lastToast(h)), h.calls.toast.join(' | '));
+      ok('нищо не е записано', !h.calls.patch.some(p => p.table === 'stock_differences') && srPosts(h).length === 0);
     }
     h.close();
   }
 
-  section('3. Провалена проверка (GET) → червен toast, без POST');
+  section('3. Браузърът не проверява „За връщане“ сам (проверката е на сървъра)');
   {
-    const h = env(CVETI, { fail: { GET: /stock_returns\?select=id&diff_line_id=eq/ } });
+    const h = env(CVETI);
     if (await resolveAsReturn(h)) {
-      ok('без POST (не знаем дали вече има запис)', srPosts(h).length === 0);
-      ok('последният toast е червеният', lastToast(h) === FAIL_MSG, h.calls.toast.join(' | '));
+      ok('без GET stock_returns?…diff_line_id=eq. от браузъра', !h.calls.get.some(u => /stock_returns\?.*diff_line_id=eq/.test(u)), JSON.stringify(h.calls.get));
+      ok('една заявка line_resolve', h.calls.razliki.filter(b => b.action === 'line_resolve').length === 1);
     }
     h.close();
   }
@@ -216,7 +225,7 @@ async function resolveAsReturn(h) {
       realClick(h.w, btn(h.doc.getElementById('sd-ov'), 'Запази'));
       await settle();
       ok('PATCH на реда с type=return', h.calls.patch.some(p => p.table === 'stock_differences' && p.body.type === 'return'));
-      ok('последният toast е червеният (след „✅ Записано!")', lastToast(h) === FAIL_MSG, h.calls.toast.join(' | '));
+      ok('последният toast е червеният (след „✅ Записано!")', lastToast(h).indexOf(FAIL_MSG) === 0, h.calls.toast.join(' | '));
       ok('редът показва маркера', markers(h, 'l-new').length > 0);
     }
     h.close();

@@ -113,6 +113,10 @@ class MemRepo implements Repo {
     return this.clone(r);
   }
   // rpc razliki_bs_line_close — само between_stores; редът и бланката или нищо.
+  async routeCloseLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async closeBsLine(lid: string, patch: Row) {
     const l = this.lines.find((x) => x.id === lid);
     if (!l) return null;

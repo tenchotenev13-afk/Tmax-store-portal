@@ -81,6 +81,10 @@ class ChainRepo implements Repo {
   async getCargo(cid: string) { this.cargoReads.push(cid); const c = this.cargo.find((x) => x.id === cid); return c ? this.clone(c) : null; }
   async getTransfer(tid: string) { const t = this.transfers.find((x) => x.id === tid); return t ? this.clone(t) : null; }
   async updateLineIfNull(): Promise<null> { throw new Error("не се ползва"); }
+  async routeCloseLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("не се ползва"); }
 }
 

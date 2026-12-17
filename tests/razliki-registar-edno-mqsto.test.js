@@ -366,7 +366,8 @@ const clickSave = h => realClick(h.w, h.doc.getElementById('sdpa-save'));
     clickSave(h); await settle();
     ok('паднал PATCH: записът е направен', paPosts(h).length === 1);
     ok('… червен toast „Записът е в регистъра, но редът не е приключен — приключете го ръчно“',
-      h.calls.toast.some(t => t === 'Записът е в регистъра, но редът не е приключен — приключете го ръчно'), toasts(h));
+      /* Р3а (17.12.2026): причината от сървъра се добавя след „: “. */
+      h.calls.toast.some(t => String(t).indexOf('Записът е в регистъра, но редът не е приключен — приключете го ръчно') === 0), toasts(h));
     const l = h.w.sdData.filter(x => x.id === 'w1')[0];
     ok('… редът остава отворен (status new)', !!l && l.status === 'new' && h.notified.length === 0);
     h.close();

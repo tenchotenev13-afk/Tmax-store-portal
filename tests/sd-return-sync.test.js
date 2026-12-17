@@ -10,6 +10,14 @@
      - DELETE пада → решението остава сменено, червен toast (последен), ⚠ на реда.
    И двата пътя: бутоните на реда (resolveDiffLine) и модалът (submitSD).
 
+   Р3а (17.12.2026, razliki-r3; решение 1 на Тенчо): по пътя на БУТОНИТЕ
+   (resolveDiffLine) всичко това е на сървъра, в ЕДНА транзакция (razliki-api
+   line_resolve, rpc razliki_line_resolve): една заявка от браузъра; невзето
+   връщане се трие там; взето / приключено → 409 със същия текст; паднало
+   триене → НИЩО не е записано (вече няма „решено, но не е изтрито“ и ⚠ по
+   този път). §1–§4 са пренаписани нарочно. Модалът (§5, submitSD — Р1) е
+   непроменен.
+
    В stock-returns.js: ред, чиято разлика вече НЕ е 'return', показва
    "⚠ решението е сменено" вместо "✅ Взета".
 
@@ -112,41 +120,38 @@ async function modalToType(h, type) {
 
 (async function () {
 
-  section('1. Бутон на реда: Връщане → Заприх. при НЕВЗЕТО връщане → DELETE след PATCH');
+  const API = /^POST .*functions\/v1\/razliki-api/;
+  section('1. Бутон на реда: Връщане → Заприх. при НЕВЗЕТО връщане → една заявка, сървърът трие в същата транзакция');
   {
     const h = env({ returns: [ret()] });
     if (ok('бутонът "📥 Заприх." е на екрана и е кликнат', await resolveToWritein(h))) {
-      const iPatch = idx(h, /^PATCH .*stock_differences\?id=eq\.l-1/);
-      const iDel = idx(h, /^DELETE .*stock_returns/);
-      ok('PATCH на решението (type=writein)', iPatch >= 0 && h.calls.patch.some(p => /stock_differences/.test(p.url) && p.body.type === 'writein'),
-        JSON.stringify(writes(h)));
-      ok('DELETE на връщането', iDel >= 0, JSON.stringify(writes(h)));
-      ok('DELETE е СЛЕД PATCH-а', iPatch >= 0 && iDel > iPatch, JSON.stringify(writes(h)));
-      const del = h.seq[iDel] || '';
-      ok('DELETE: точното id и само невзети (status=not.in.(taken,completed))',
-        /id=in\.\(sr-1\)/.test(del) && /source=eq\.diff/.test(del) && /status=not\.in\.\(taken,completed\)/.test(del), del);
-      ok('без червен toast', !toasts(h).some(t => /НЕ е изтрит|не може да се смени/.test(t)), JSON.stringify(toasts(h)));
+      ok('от браузъра — само ЕДНА заявка: razliki-api', writes(h).length === 1 && API.test(writes(h)[0]), JSON.stringify(writes(h)));
+      ok('line_resolve {id:l-1, type:writein}', h.calls.razliki.length === 1 && h.calls.razliki[0].action === 'line_resolve' && h.calls.razliki[0].type === 'writein');
+      ok('решението (type=writein) — via razliki-api', h.calls.patch.some(p => /stock_differences\?id=eq\.l-1&via=razliki-api/.test(p.url) && p.body.type === 'writein'), JSON.stringify(h.calls.patch));
+      ok('невзетото връщане — изтрито на сървъра (само source=diff и невзети)',
+        (h.calls.del || []).some(u => /stock_returns\?diff_line_id=eq\.l-1&source=eq\.diff&status=not\.in\.\(taken,completed\)&via=razliki-api/.test(u)), JSON.stringify(h.calls.del));
+      ok('без червен toast', !toasts(h).some(t => /НЕ е изтрит|не може да се смени|Грешка/.test(t)), JSON.stringify(toasts(h)));
     }
   }
 
-  section('2. Бутон на реда: ВЗЕТО / ПРИКЛЮЧЕНО връщане → отказ, 0 записа');
+  section('2. Бутон на реда: ВЗЕТО / ПРИКЛЮЧЕНО връщане → 409 от сървъра, нищо не е записано');
   for (const st of ['taken', 'completed']) {
     const h = env({ returns: [ret({ status: st })] });
     if (ok(st + ': бутонът е кликнат', await resolveToWritein(h))) {
-      ok(st + ': toast "' + BLOCKED + '"', toasts(h).indexOf(BLOCKED) >= 0, JSON.stringify(toasts(h)));
-      ok(st + ': 0 PATCH, 0 DELETE, 0 POST', writes(h).length === 0, JSON.stringify(writes(h)));
+      ok(st + ': червен toast "… ' + BLOCKED + '"', toasts(h).some(t => t.indexOf(BLOCKED) >= 0), JSON.stringify(toasts(h)));
+      ok(st + ': нито решение, нито триене', !h.calls.patch.some(p => /stock_differences/.test(p.url)) && !(h.calls.del || []).length, JSON.stringify([h.calls.patch, h.calls.del]));
+      ok(st + ': от браузъра — само заявката към razliki-api', writes(h).every(x => API.test(x)), JSON.stringify(writes(h)));
       ok(st + ': локалният тип остава return', h.w.sdData[0].type === 'return', h.w.sdData[0].type);
     }
   }
 
-  section('3. Бутон на реда: DELETE пада → типът остава сменен, червен toast, ⚠');
+  section('3. Бутон на реда: триенето пада на сървъра → НИЩО (всичко или нищо), червен toast');
   {
     const h = env({ returns: [ret()], fail: { DELETE: /stock_returns/ } });
     if (ok('бутонът е кликнат', await resolveToWritein(h))) {
-      ok('PATCH-ът на решението е минал', h.calls.patch.some(p => /stock_differences/.test(p.url) && p.body.type === 'writein'));
-      ok('последният toast е червеното за "За връщане"', /НЕ е изтрит/.test(lastToast(h) || ''), JSON.stringify(toasts(h)));
-      ok('маркер ⚠ на реда', !!h.doc.querySelector('[data-return-sync-fail]'),
-        h.doc.getElementById('mod-stock-diff').textContent.slice(0, 200));
+      ok('решението НЕ е записано', !h.calls.patch.some(p => /stock_differences/.test(p.url)), JSON.stringify(h.calls.patch));
+      ok('последният toast е червеният „Грешка при запис“', /^Грешка при запис/.test(lastToast(h) || ''), JSON.stringify(toasts(h)));
+      ok('без ⚠ „не е изтрито“ (няма половин запис)', !h.doc.querySelector('[data-return-sync-fail]'));
     }
   }
 

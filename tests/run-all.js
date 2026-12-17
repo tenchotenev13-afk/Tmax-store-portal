@@ -681,6 +681,8 @@ const TESTS = [
   'razliki-rules-sync.test.js',
   'razliki-r1.test.js',
   'razliki-r2.test.js',
+  'razliki-r3a.test.js',
+  'razliki-r3a-schema.test.js',
   'razliki-r2-schema.test.js',
   'razliki-mo1a-schema.test.js',
   'razliki-mo1b.test.js',

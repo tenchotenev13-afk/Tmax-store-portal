@@ -7,6 +7,12 @@
    САМО когато потребителят е от обекта на реда (srConfirmedActor). Офисът (Цвети,
    ↩️ „Добави в За връщане", импортите) не получава следа.
 
+   Р3а (17.12.2026, razliki-r3): редът в „За връщане“ се сглобява на СЪРВЪРА
+   (razliki-api, line_return_add / line_resolve — rzReturnRow, същата следа по
+   rzConfirmedActor). Сървърът чете реда от базата: обектът не сменя типа
+   (скрито поле в модала, rzLineSave от Р1), затова „реалният път“ на обекта е
+   редакция на ред, който ВЕЧЕ е „Връщане“ (opts.lnew). Чужд обект → 403.
+
    Пускане:  node tests/sr-created-by-store.test.js .
 */
 'use strict';
@@ -34,7 +40,7 @@ const OLD = line({ id: 'l-old', report_id: 'rep-old', material_name: 'ПЛАНК
 function env(user, opts) {
   opts = opts || {};
   let h;
-  const baseLines = [line(), OLD];
+  const baseLines = [line(opts.lnew || {}), OLD];
   const lines = () => baseLines.map(l => {
     const o = Object.assign({}, l);
     (h ? h.calls.patch : []).filter(p => p.table === 'stock_differences' && p.url.indexOf('id=eq.' + l.id) >= 0)
@@ -131,7 +137,7 @@ const HAS_TRACE = b => !!b && ('confirmed_date' in b || 'confirmed_by' in b || '
 
   section('1б. Обектът през МОДАЛА ✏️ (submitSD) — реалният път на Троян → следа от обекта');
   {
-    const h = env(STORE);
+    const h = env(STORE, { lnew: { type: 'return', status: 'pending' } });
     if (ok('модалът е записан', await modalToReturn(h))) {
       const b = confBody(h);
       if (ok('един POST към stock_returns', srPosts(h).length === 1, String(srPosts(h).length))) {
@@ -175,22 +181,22 @@ const HAS_TRACE = b => !!b && ('confirmed_date' in b || 'confirmed_by' in b || '
     h.close();
   }
 
-  section('4. Потребител на ДРУГ обект създава за чужд ред → БЕЗ следа');
+  section('4. Потребител на ДРУГ обект за чужд ред → 403 (Р3а: обхватът — на сървъра), без запис');
   {
-    const h = env(TROYAN);
+    const h = env(TROYAN, { lnew: { type: 'return', status: 'pending' } });
     await settle();
     const l = h.w.sdData.find(x => x.id === 'l-new');
     let err = 'не е извикан';
     h.w.autoCreateReturnFromDiff(l, e => { err = e; });
     await settle();
-    ok('записът е създаден (cb(null))', err === null, String(err));
-    ok('без следа — редът е на Раднево, а потребителят е от Троян', !HAS_TRACE(confBody(h)), JSON.stringify(confBody(h)));
+    ok('отказ — cb(съобщение) с причината', typeof err === 'string' && err.indexOf(FAIL_MSG) === 0 && /Нямаш права/.test(err), String(err));
+    ok('нула POST', srPosts(h).length === 0, String(srPosts(h).length));
     h.close();
   }
 
-  section('5. Липсва srConfirmedActor (модулът не е зареден) → записът пак се създава, без следа');
+  section('5. Липсва srConfirmedActor в браузъра → без значение: следата я смята сървърът');
   {
-    const h = env(STORE);
+    const h = env(STORE, { lnew: { type: 'return', status: 'pending' } });
     await settle();
     h.w.srConfirmedActor = undefined;
     const l = h.w.sdData.find(x => x.id === 'l-new');
@@ -198,7 +204,7 @@ const HAS_TRACE = b => !!b && ('confirmed_date' in b || 'confirmed_by' in b || '
     h.w.autoCreateReturnFromDiff(l, e => { err = e; });
     await settle();
     ok('cb(null)', err === null, String(err));
-    ok('без следа, без изключение', srPosts(h).length === 1 && !HAS_TRACE(confBody(h)), JSON.stringify(confBody(h)));
+    ok('един POST, със следата на обекта (сървърът)', srPosts(h).length === 1 && confBody(h).confirmed_by === 'store:Раднево', JSON.stringify(confBody(h)));
     h.close();
   }
 
@@ -206,7 +212,7 @@ const HAS_TRACE = b => !!b && ('confirmed_date' in b || 'confirmed_by' in b || '
   {
     /* Управител на Раднево (не склад) — пак „обектът". */
     const MGR = Object.assign({}, STORE, { role: 'manager', display_name: 'Управител Раднево' });
-    const h = env(MGR);
+    const h = env(MGR, { lnew: { type: 'return', status: 'pending' } });
     if (await modalToReturn(h)) {
       ok('управителят на обекта = store:Раднево', confBody(h).confirmed_by === 'store:Раднево', String(confBody(h).confirmed_by));
     }
@@ -215,7 +221,7 @@ const HAS_TRACE = b => !!b && ('confirmed_date' in b || 'confirmed_by' in b || '
 
   section('7. Съществуващ запис по diff_line_id → нов POST няма (и следа не се пише отгоре)');
   {
-    const h = env(STORE);
+    const h = env(STORE, { lnew: { type: 'return', status: 'pending' } });
     await settle();
     const l = h.w.sdData.find(x => x.id === 'l-new');
     h.w.autoCreateReturnFromDiff(l, () => {});

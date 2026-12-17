@@ -259,12 +259,16 @@ const cardBtn = (h, id, label) => card(h, id) ? btn(card(h, id), label) : null;
       h2.calls.toast.join(' | '));
     ok('имейл: бланката остава горе', inTop(h2, 'rep-1'));
 
-    /* И при последното решение: колоната липсва → бланката не се затваря, казва се. */
+    /* И при последното решение: колоната липсва → бланката не се затваря, казва се.
+       Р3а (17.12.2026): редът и бланката са в ЕДНА транзакция (rpc
+       razliki_line_resolve) — паднала бланка значи и нерешен ред; казва се
+       с причината, нищо не е записано. */
     const h3 = env([rep()], [line({ id: 'l-2' })], { fail });
     realClick(h3.w, resolveBtn(h3, 'l-2', 'Липса'));
     await settle();
-    ok('решение: червен toast „НЕ е отбелязана"', h3.calls.toast.some(t => String(t).indexOf('НЕ е отбелязана') >= 0),
+    ok('решение: червен toast „Грешка при запис: …“ с причината', h3.calls.toast.some(t => String(t).indexOf('Грешка при запис: column "email_pending" does not exist') >= 0),
       h3.calls.toast.join(' | '));
+    ok('решение: и редът НЕ е записан (всичко или нищо)', !h3.calls.patch.some(p => /stock_differences/.test(p.url)), JSON.stringify(h3.calls.patch));
     ok('решение: бланката остава горе', inTop(h3, 'rep-1'));
     h.close(); h2.close(); h3.close();
   }

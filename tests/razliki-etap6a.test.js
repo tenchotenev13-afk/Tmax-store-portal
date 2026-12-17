@@ -181,7 +181,7 @@ const toasts = h => h.calls.toast.join(' | ');
     const before = Date.now();
     realClick(h.w, h.doc.getElementById('sdroute-save')); await settle();
     const p = h.calls.patch.find(x => x.table === 'stock_differences');
-    ok('PATCH stock_differences?id=eq.n6', !!p && /id=eq\.n6$/.test(p.url), p && p.url);
+    ok('PATCH stock_differences?id=eq.n6', !!p && /id=eq\.n6&via=razliki-api$/.test(p.url), p && p.url);
     const b = p ? p.body : {};
     ok('тяло: точно четирите полета', JSON.stringify(Object.keys(b).sort()) === JSON.stringify(['completed_at', 'completed_by', 'resolution_comment', 'status']), JSON.stringify(b));
     ok('received, completed_by = Миглена Павлова, коментарът без интервали',
@@ -314,7 +314,7 @@ const toasts = h => h.calls.toast.join(' | ');
     h.doc.getElementById('sdroute-comment').value = 'За ремонт';
     realClick(h.w, h.doc.getElementById('sdroute-save')); await settle();
     const p = h.calls.patch.find(x => x.table === 'stock_differences');
-    ok('регионалният приключва damaged (5а)', !!p && /id=eq\.d9$/.test(p.url) && p.body.completed_by === 'П. Георгиева');
+    ok('регионалният приключва damaged (5а)', !!p && /id=eq\.d9&via=razliki-api$/.test(p.url) && p.body.completed_by === 'П. Георгиева');
     ok('push: „Регионалният приключи ред …“', h.push.length === 2 && h.push[0].msg === 'Регионалният приключи ред Sd9 · Карлово: За ремонт', JSON.stringify(h.push));
     h.close();
     const h2 = env(U.wh);

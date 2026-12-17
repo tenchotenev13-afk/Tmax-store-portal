@@ -216,14 +216,17 @@ function resolveBtns(doc) {
     })());
   }
 
-  section('е) провал на PATCH-а за бланката → червеното съобщение');
+  section('е) провал на записа на бланката → червеното съобщение, нищо не е записано');
   {
+    /* Р3а (17.12.2026): редът и бланката — в една транзакция на сървъра
+       (rpc razliki_line_resolve): паднала бланка = и нерешен ред. */
     const { w, doc, calls } = env(CVETI, [WR1], [REP_WR1], { fail: { PATCH: /differences_reports/ } });
     w.renderStockDiff();
     realClick(w, resolveBtns(doc)[0], 'Сторнирано');
     await ticks(20);
     const last = calls.toast[calls.toast.length - 1] || '';
-    ok('„НЕ е отбелязана"', /бланката НЕ е отбелязана/.test(last), calls.toast.join(' | '));
+    ok('червен „Грешка при запис“', /Грешка при запис/.test(last), calls.toast.join(' | '));
+    ok('и редът НЕ е записан', !calls.patch.some(p => /stock_differences/.test(p.url)), JSON.stringify(calls.patch));
     ok('без „напълно прегледана"', !calls.toast.some(t => /напълно прегледана/.test(t)));
   }
 

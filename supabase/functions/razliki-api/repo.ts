@@ -2,7 +2,8 @@
 // Repo на razliki-api върху supabase-js със service ключа (етап Р1; Р2 — receiveLine,
 // deleteLine, deleteReport, 16.12.2026; МО1а — setting, storeNameList, getCargo,
 // getTransfer, updateLineIfNull, closeBsLine, 16.12.2026; МО1в — getCargo чете и
-// prev_cargo_id за веригата на прехвърления товар, 17.12.2026). Отделно от
+// prev_cargo_id за веригата на прехвърления товар, 17.12.2026; Р3а —
+// routeCloseLine, resolveLine, insertReturn, updateReportIf, 17.12.2026). Отделно от
 // index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
@@ -15,6 +16,8 @@ export const SUBMIT_RPC = "razliki_report_submit";
 export const RECEIVE_RPC = "razliki_line_receive";   // Р2: D6, D7
 export const DELETE_REPORT_RPC = "razliki_report_delete";   // Р2: D24 (обектът)
 export const BS_CLOSE_RPC = "razliki_bs_line_close";         // МО1а: bs_receiver_confirm, bs_close
+export const ROUTE_CLOSE_RPC = "razliki_line_route_close";   // Р3а: D12
+export const RESOLVE_RPC = "razliki_line_resolve";           // Р3а: D13
 
 function guardId(id: unknown) {
   // Запис без конкретен id би бил „поправи всичко“ — не тръгва.
@@ -157,6 +160,38 @@ export function makeRepo(): Repo {
       const d = r.data as { line?: Row; report?: Row | null };
       if (!d.line) throw new Error(BS_CLOSE_RPC + ": неочакван отговор");
       return { line: d.line, report: d.report || null };
+    },
+    async routeCloseLine(id, patch) {
+      guardId(id);
+      const r = await db.rpc(ROUTE_CLOSE_RPC, { p_line_id: id, p_patch: patch });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const d = r.data as { line?: Row; report?: Row | null };
+      if (!d.line) throw new Error(ROUTE_CLOSE_RPC + ": неочакван отговор");
+      return { line: d.line, report: d.report || null };
+    },
+    async resolveLine(id, patch, ret) {
+      guardId(id);
+      const r = await db.rpc(RESOLVE_RPC, { p_line_id: id, p_patch: patch, p_return: ret });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const d = r.data as { blocked?: boolean; line?: Row; report?: Row | null; return_created?: boolean; returns_dropped?: number };
+      if (d.blocked === true) return "blocked";
+      if (!d.line) throw new Error(RESOLVE_RPC + ": неочакван отговор");
+      return { line: d.line, report: d.report || null, returnCreated: d.return_created === true, returnsDropped: Number(d.returns_dropped || 0) };
+    },
+    async insertReturn(row) {
+      const r = await db.from("stock_returns").insert(row).select("id").single();
+      if (r.error) return failOf(r.error);
+      return r.data as Row;
+    },
+    async updateReportIf(id, patch, eq) {
+      guardId(id);
+      let q = db.from(REPORTS).update(patch).eq("id", id);
+      for (const k of Object.keys(eq)) q = q.eq(k, eq[k] as string | boolean);
+      const r = await q.select("*").maybeSingle();
+      if (r.error) return failOf(r.error);
+      return (r.data as Row | null) || null;
     },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });

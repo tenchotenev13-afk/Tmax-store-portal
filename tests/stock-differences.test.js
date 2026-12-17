@@ -96,6 +96,17 @@ function boot(user, opts) {
       else if (/\/stock_returns/.test(url)) body = [];
       return Promise.resolve({ ok: true, json: () => Promise.resolve(body), text: () => Promise.resolve('') });
     }
+    /* Р3а (17.12.2026): решението по ред минава през razliki-api (line_resolve) —
+       редът и „За връщане“ се пишат там, в една транзакция. Тук — само следата
+       на записа (…&via=razliki-api), за да гледат проверките същото. */
+    if (/\/functions\/v1\/razliki-api/.test(url)) {
+      const b = JSON.parse(init.body);
+      if (b.action === 'line_resolve') {
+        calls.patch.push({ url: '/rest/v1/stock_differences?id=eq.' + b.id + '&via=razliki-api', body: { type: b.type } });
+        if (b.type === 'return') calls.post.push({ url: '/rest/v1/stock_returns?via=razliki-api', body: { diff_line_id: b.id } });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({ ok: true, row: {}, report_closed: false }), text: () => Promise.resolve('') });
+    }
     if (method === 'PATCH') calls.patch.push({ url, body: JSON.parse(init.body) });
     if (method === 'POST') calls.post.push({ url, body: JSON.parse(init.body) });
     if (method === 'DELETE') calls.del.push(url);

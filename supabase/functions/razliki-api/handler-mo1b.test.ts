@@ -114,6 +114,10 @@ class MemRepo implements Repo {
   async getCargo(): Promise<Row | null> { return null; }
   async getTransfer(): Promise<Row | null> { return null; }
   async updateLineIfNull(): Promise<null> { throw new Error("не се ползва"); }
+  async routeCloseLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("не се ползва"); }
 }
 

@@ -339,10 +339,14 @@ const SB_RE = /^(✓ )?↩️ Върнете към склада по докум
     await render(h);
     const post = () => h.calls.post.filter(x => x.table === 'stock_returns').slice(-1)[0];
     const bodyOf = p => p ? (Array.isArray(p.body) ? p.body[0] : p.body) : {};
+    /* Р3а (17.12.2026): line_return_add — сървърът чете РЕДА от базата (тук —
+       w.sdData) и сам сглобява реда в „За връщане“; редът вече е тип „Връщане“. */
+    h.w.sdData.forEach(x => { if (x.id === L.sb2.id) x.type = 'return'; });
     await new Promise(res => h.w.autoCreateReturnFromDiff(Object.assign(clone(L.sb2), { type: 'return' }), res)); await settle();
     const pi = post();
     ok('междускладов ред → purchase_order null', !!pi && bodyOf(pi).purchase_order === null, JSON.stringify(pi && pi.body));
     h.w.diffReports.push(Object.assign(clone(REP), { id: 'rs', direction: 'supplier', counterpart: 'ТЕСИ ООД' }));
+    h.w.sdData.push(Object.assign(clone(L.sb2), { id: 'sup1', report_id: 'rs', type: 'return' }));
     await new Promise(res => h.w.autoCreateReturnFromDiff(Object.assign(clone(L.sb2), { id: 'sup1', report_id: 'rs', type: 'return' }), res)); await settle();
     const ps = post();
     ok('доставчиков ред (контрола) → purchase_order = номерът', !!ps && ps !== pi && bodyOf(ps).purchase_order === 'D-777', JSON.stringify(ps && ps.body));

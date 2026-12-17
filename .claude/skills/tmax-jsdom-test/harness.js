@@ -422,7 +422,11 @@ function boot(opts) {
     if (typeof rows === 'function') rows = rows((w.SB_URL || '') + '/rest/v1/' + table + '?via=razliki-api');
     return Array.isArray(rows) ? rows : [];
   }
+  /* Р3а: каквото line_save / line_correct са „записали“ — следващото действие
+     (line_return_add от submitSD) го чете от „базата“, както истинският сървър. */
+  const rzSaved = {};
   function rzFind(table, glob, id) {
+    if (table === 'stock_differences' && rzSaved[String(id)]) return JSON.parse(JSON.stringify(rzSaved[String(id)]));
     /* Първо заредените в браузъра (тестовете често ги сменят след boot), после opts.data. */
     const r = (Array.isArray(w[glob]) ? w[glob].find(x => String(x.id) === String(id)) : null) ||
       rzRowsOf(table).find(x => String(x.id) === String(id));
@@ -484,7 +488,9 @@ function boot(opts) {
       (id ? calls.patch : calls.post).push({ url, table: 'stock_differences', body: patch, via: 'razliki-api', action: a, rowId: id || newId });
       if (f) return failed(method, url, f);
       if (a === 'line_attachments_set') return reply(200, { ok: true, attachments: patch.attachments });
-      return reply(200, { ok: true, row: Object.assign({}, orig || {}, patch, { id: id || newId }) });
+      const saved = Object.assign({}, orig || {}, patch, { id: id || newId });
+      rzSaved[String(id || newId)] = saved;
+      return reply(200, { ok: true, row: saved });
     }
     /* ── Р2 ── */
     const R2 = ['line_store_response', 'line_sent_back', 'line_late_receive', 'line_confirm', 'line_mark_taken',
@@ -602,6 +608,116 @@ function boot(opts) {
       calls.patch.push({ url, table: 'differences_reports', body: patch, via: 'razliki-api', action: a });
       if (f) return failed('PATCH', url, f);
       return reply(200, { ok: true, photos: patch.photos });
+    }
+    /* ── Р3а (17.12.2026, razliki-r3) — офисът, по rules.js като handler.ts ──
+       · route_close → calls.patch на реда и (последен отворен ред по w.sdData)
+         на бланката; групите / регионалният — от w.sdMe (sdLoadMe), както
+         браузърът; opts.fail.PATCH по който и да е от двата → нищо (rpc);
+       · line_resolve → calls.patch на реда (тяло = rzResolvePatch), при
+         „Връщане“ без запис в opts.data.stock_returns → calls.post
+         (…stock_returns?via=razliki-api, тяло = rzReturnRow), при друг тип и
+         чакащи връщания → calls.del (…stock_returns?diff_line_id=eq.<id>&…),
+         всички редове с тип → calls.patch на бланката; изпълнено връщане при
+         смяна от „Връщане“ → 409; opts.fail по който и да е URL → нищо;
+       · line_return_add → calls.post на stock_returns (или нищо, ако има);
+       · line_credit_note / report_email_skip / report_email_mark → calls.patch. */
+    const R3A = ['route_close', 'line_resolve', 'line_return_add', 'line_credit_note', 'report_email_skip', 'report_email_mark'];
+    if (R3A.indexOf(a) >= 0) {
+      const R = rzRules();
+      const me = w.sdMe || {};
+      const uu = Object.assign({}, u, {
+        notify_groups: Array.isArray(me.groups) ? me.groups : (u && u.notify_groups),
+        is_regional: me.is_regional === true,
+        assigned_stores: Array.isArray(me.stores) && me.stores.length ? me.stores : (u && u.assigned_stores)
+      });
+      const forbid = m => deny(403, m || 'Нямаш права за това действие');
+      const conflict = m => { calls.notOk.push({ method: 'POST', url: 'functions/v1/razliki-api', status: 409 }); return reply(409, { ok: false, reason: 'conflict', message: m }); };
+      if (a === 'report_email_skip' || a === 'report_email_mark') {
+        const rep = id ? rzFind('differences_reports', 'diffReports', id) : null;
+        if (!rep) return deny(404, 'Бланката вече я няма — списъкът е опреснен');
+        let patch;
+        if (a === 'report_email_skip') {
+          if (!R.rzCanSkipDiffEmail(uu, rep)) return R.rzCanSendDiffEmail(uu) ? conflict('Бланката вече не чака имейл — списъкът е опреснен') : forbid();
+          patch = { email_pending: false, email_skipped_at: nowIso };
+        } else {
+          if (!R.rzCanMarkDiffEmail(uu, rep)) return forbid();
+          patch = { email_sent_at: nowIso, email_pending: false, email_skipped_at: null };
+        }
+        const ru = SB + '/rest/v1/differences_reports?id=eq.' + encodeURIComponent(id) + '&via=razliki-api';
+        const f = failureFor('PATCH', ru);
+        if (f) return failed('PATCH', ru, f);
+        calls.patch.push({ url: ru, table: 'differences_reports', body: patch, via: 'razliki-api', action: a });
+        return reply(200, { ok: true, report: Object.assign({}, rep, patch) });
+      }
+      const line = id ? rzFind('stock_differences', 'sdData', id) : null;
+      if (!line) return deny(404, 'Редът не е намерен — списъкът е опреснен');
+      const rp = line.report_id ? rzFind('differences_reports', 'diffReports', line.report_id) : null;
+      const swaps = (Array.isArray(w.sdSwaps) ? w.sdSwaps : []).filter(x => String(x.from_line_id) === id || String(x.to_line_id) === id);
+      const lu = SB + '/rest/v1/stock_differences?id=eq.' + encodeURIComponent(id) + '&via=razliki-api';
+      const ru = line.report_id ? SB + '/rest/v1/differences_reports?id=eq.' + encodeURIComponent(line.report_id) + '&via=razliki-api' : null;
+      const sru = SB + '/rest/v1/stock_returns?via=razliki-api';
+      const srdu = SB + '/rest/v1/stock_returns?diff_line_id=eq.' + encodeURIComponent(id) + '&source=eq.diff&status=not.in.(taken,completed)&via=razliki-api';
+      const sibs = () => (Array.isArray(w.sdData) ? w.sdData : []).filter(x => String(x.report_id) === String(line.report_id));
+      const reviewedPatch = () => { const rb = { reviewed: true }; if (rp && rp.direction !== 'interstore' && rp.direction !== 'wrong_receipt' && rp.direction !== 'between_stores' && !rp.email_sent_at) rb.email_pending = true; return rb; };
+      const srRows = () => rzRowsOf('stock_returns').filter(x => String(x.diff_line_id) === id);
+      const ctx = { nowIso, today: typeof w.today === 'function' ? w.today() : nowIso.slice(0, 10) };
+      if (a === 'line_credit_note') {
+        if (typeof b.value !== 'boolean') return deny(400, 'Невалидна стойност (value).');
+        if (!R.rzCanCreditNote(uu, line, rp)) return forbid(line.type === 'missing' && !R.rzCanReviewDiff(uu) ? 'Липсите се изписват от Контролинга' : null);
+        const patch = { credit_note_issued: b.value };
+        const f = failureFor('PATCH', lu);
+        if (f) return failed('PATCH', lu, f);
+        calls.patch.push({ url: lu, table: 'stock_differences', body: patch, via: 'razliki-api', action: a, rowId: id });
+        return reply(200, { ok: true, row: Object.assign({}, line, patch) });
+      }
+      if (a === 'line_return_add') {
+        if (!R.rzCanAddReturn(uu, line, rp)) {
+          if (line.type !== 'return' && R.rzCanAddReturn(uu, Object.assign({}, line, { type: 'return' }), rp)) return conflict('Редът вече е променен — списъкът е опреснен');
+          return forbid();
+        }
+        if (srRows().length) return reply(200, { ok: true, created: false });
+        const f = failureFor('POST', sru);
+        if (f) return failed('POST', sru, f);
+        calls.post.push({ url: sru, table: 'stock_returns', body: R.rzReturnRow(uu, line, rp, ctx), via: 'razliki-api', action: a });
+        return reply(200, { ok: true, created: true });
+      }
+      if (a === 'route_close') {
+        if (!R.rzCanCloseInterstore(uu, line, rp, swaps)) {
+          if (line.status === 'received' && rp && rp.direction === 'interstore') return conflict('Редът вече е променен — списъкът е опреснен');
+          return forbid();
+        }
+        const out = R.rzRouteClosePatch(uu, b.comment, { nowIso });
+        if (out.error) return deny(out.error.status, out.error.msg);
+        const s = sibs();
+        const closes = !!line.report_id && s.length > 0 && s.every(x => String(x.id) === id || x.status === 'received');
+        const f = failureFor('PATCH', lu) || (closes ? failureFor('PATCH', ru) : null);
+        if (f) return failed('PATCH', lu, f);
+        calls.patch.push({ url: lu, table: 'stock_differences', body: out.patch, via: 'razliki-api', action: a, rowId: id });
+        if (closes) calls.patch.push({ url: ru, table: 'differences_reports', body: reviewedPatch(), via: 'razliki-api', action: a });
+        return reply(200, { ok: true, row: Object.assign({}, line, out.patch), report_closed: closes });
+      }
+      /* line_resolve */
+      const type = String(b.type || '');
+      if (!R.rzCanResolve(uu, line, rp)) return forbid();
+      if (R.rzResolveTypes(rp).indexOf(type) < 0) return forbid('Това решение не е за тази посока.');
+      const out = R.rzResolvePatch(uu, line, type, { nowIso });
+      if (out.error) return deny(out.error.status, out.error.msg);
+      const rows = srRows();
+      if (type !== 'return' && line.type === 'return' && rows.some(x => x.source === 'diff' && (x.status === 'taken' || x.status === 'completed'))) {
+        return conflict('Връщането вече е изпълнено — решението не може да се смени');
+      }
+      const after = Object.assign({}, line, out.patch);
+      const create = type === 'return' && !rows.length;
+      const drop = type !== 'return' && rows.some(x => x.source === 'diff' && x.status !== 'taken' && x.status !== 'completed');
+      const s = sibs();
+      const closes = !!line.report_id && s.length > 0 && s.every(x => String(x.id) === id || !!x.type);
+      const f = failureFor('PATCH', lu) || (create ? failureFor('POST', sru) : null) || (drop ? failureFor('DELETE', srdu) : null) || (closes ? failureFor('PATCH', ru) : null);
+      if (f) return failed('PATCH', lu, f);
+      calls.patch.push({ url: lu, table: 'stock_differences', body: out.patch, via: 'razliki-api', action: a, rowId: id });
+      if (create) calls.post.push({ url: sru, table: 'stock_returns', body: R.rzReturnRow(uu, after, rp, ctx), via: 'razliki-api', action: a });
+      if (drop) calls.del.push(srdu);
+      if (closes) calls.patch.push({ url: ru, table: 'differences_reports', body: reviewedPatch(), via: 'razliki-api', action: a });
+      return reply(200, { ok: true, row: after, report_closed: closes, return_created: create, returns_dropped: drop ? 1 : 0 });
     }
     return deny(400, 'Непознато действие.');
   }

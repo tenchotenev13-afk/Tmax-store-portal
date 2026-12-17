@@ -311,17 +311,18 @@ function toastBg(doc) {
       }
     }
 
-    /* е.2 — произволен друг тип, подаден директно (бутон за него няма). */
+    /* е.2 — произволен друг тип, подаден директно (бутон за него няма).
+       Р3а (17.12.2026): сървърът приема само типовете на бутоните за посоката
+       (rzResolveTypes) — непознат тип е 403 с текст в тоста, без запис
+       (досега минаваше като PATCH с четирите ключа). */
     const h2 = env([row({
       id: 'l-g', quantity: '20', quantity_supplier_doc: '20', quantity_received: '15'
     })]);
     h2.w.resolveDiffLine('l-g', 'accepted');
     await ticks();
     const p2 = sdPatch(h2.calls);
-    if (ok('тип „accepted": има PATCH', !!p2, h2.calls.toast.join(' | '))) {
-      ok('тип „accepted": ключовете са точно предишните четири',
-        Object.keys(p2.body).sort().join(',') === OLD_KEYS, Object.keys(p2.body).join(','));
-    }
+    ok('тип „accepted": БЕЗ запис', !p2, JSON.stringify(p2));
+    ok('тип „accepted": червен тост с причината от сървъра', h2.calls.toast.some(t => /Това решение не е за тази посока/.test(String(t))), h2.calls.toast.join(' | '));
   }
 
   report();

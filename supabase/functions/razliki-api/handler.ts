@@ -38,7 +38,17 @@
 // товарът (първото звено; bsCargoOrigin дочита веригата, rzBsChainNext пази
 // от кръг и от повече от 10 прехвърляния → 409, липсващо звено → 409).
 // Получателят и transfer_id / transfer_cargo_id — по последния товар.
-// Офисът (D12–D17, D22, D24-admin) — Р3; замените (D25–D29) — Р4. Правата на
+// Р3а (сесия razliki-r3, 17.12.2026) — действията на офиса, част първа:
+//   route_close           D12 — „✅ Приключи (от свое име)“ (ред + бланка, rpc
+//                               razliki_line_route_close)
+//   line_resolve          D13 — решение по ред: ред + „За връщане“ + бланка в
+//                               ЕДНА транзакция (rpc razliki_line_resolve)
+//   line_return_add       ред в „За връщане“ (autoCreateReturnFromDiff: „↩️ Добави
+//                               в За връщане“ и записът на ред тип „Връщане“ от модала)
+//   line_credit_note      D14 — кредитното известие (тип „Липса“)
+//   report_email_skip     D16 — „✓ Без имейл“ (условен запис: още чака имейл)
+//   report_email_mark     D17 — имейлът до доставчика е пратен
+// Р3б (D15, D22, D24-admin) — следваща част; замените (D25–D29) — Р4. Правата на
 // anon върху трите таблици НЕ се отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
 // Самите файлове в bucket bulletin-files — с публичния ключ (решение 9,
 // отделна точка); тук се пише само JSON-ът на колоната.
@@ -62,6 +72,8 @@ import {
   rzBsChainNext, RZ_BS_CHAIN_MISSING,
   rzBsIsSender, rzBsIsReceiver, rzBsStoreLocked, RZ_BS_LOCKED_MSG, rzBsSenderValues, rzBsSenderPatch, rzBsConfirmValues, rzBsConfirmPatch, rzBsIsCloser, rzBsClosePatch,
   RZ_WH_VALUES, rzCanEditSD, rzIsInterstoreStoreSide, rzIsMyWarehouse,
+  rzCanCloseInterstore, rzRouteClosePatch, rzCanResolve, rzResolveTypes, rzResolvePatch, rzReturnRow, rzCanAddReturn,
+  rzCanCreditNote, rzCanSendDiffEmail, rzCanSkipDiffEmail, rzCanMarkDiffEmail, RZ_RETURN_DONE_MSG,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
   rzLineCorrect, rzLineSave, rzReportFileRequired, rzReportRows, rzStoreReportDeletable, rzSubmitCheck,
 } from "./rules.js";
@@ -113,6 +125,17 @@ export interface Repo {
   // rpc razliki_bs_line_close — ред 'received' + бланката (reviewed), една
   // транзакция; null = редът вече е 'received', го няма или не е between_stores.
   closeBsLine(id: string, patch: Row): Promise<{ line: Row; report: Row | null } | null | WriteFail>;
+  // ── Р3а ──
+  // rpc razliki_line_route_close — ред 'received' + бланката, ако е последният;
+  // null = редът вече е 'received' или го няма.
+  routeCloseLine(id: string, patch: Row): Promise<{ line: Row; report: Row | null } | null | WriteFail>;
+  // rpc razliki_line_resolve — ред + „За връщане“ + бланката (всичко или нищо);
+  // null = няма ред; "blocked" = смяна от „Връщане“ при изпълнено връщане.
+  resolveLine(id: string, patch: Row, ret: Row | null): Promise<{ line: Row; report: Row | null; returnCreated: boolean; returnsDropped: number } | null | "blocked" | WriteFail>;
+  // insert в stock_returns.
+  insertReturn(row: Row): Promise<Row | WriteFail>;
+  // update на бланката where id = $1 and <всяко от eq>; null = нищо не е обновено.
+  updateReportIf(id: string, patch: Row, eq: Row): Promise<Row | null | WriteFail>;
 }
 
 export class HttpError extends Error {
@@ -123,7 +146,8 @@ export class HttpError extends Error {
 export const ACTIONS = ["report_submit", "line_save", "line_correct", "line_attachments_set", "report_photos_set",
   "line_store_response", "line_sent_back", "line_late_receive", "line_confirm", "line_mark_taken", "line_wh_response",
   "line_stock_fixed", "line_to_co", "line_delete_own", "report_delete_own",
-  "bs_sender_respond", "bs_receiver_confirm", "bs_close"];
+  "bs_sender_respond", "bs_receiver_confirm", "bs_close",
+  "route_close", "line_resolve", "line_return_add", "line_credit_note", "report_email_skip", "report_email_mark"];
 export const BODY_KEYS: Record<string, string[]> = {
   report_submit: ["report", "lines"],
   line_save: ["id", "fields"],
@@ -143,6 +167,12 @@ export const BODY_KEYS: Record<string, string[]> = {
   bs_sender_respond: ["id", "value", "comment"],
   bs_receiver_confirm: ["id", "value"],
   bs_close: ["id", "comment"],
+  route_close: ["id", "comment"],
+  line_resolve: ["id", "type"],
+  line_return_add: ["id"],
+  line_credit_note: ["id", "value"],
+  report_email_skip: ["id"],
+  report_email_mark: ["id"],
 };
 export const REPORT_FIELDS = ["direction", "store_name", "counterpart", "document_number", "outbound_doc", "doc_date",
   "general_comment", "photos", "no_document", "no_inbound", "transfer_id", "transfer_cargo_id"];
@@ -168,6 +198,7 @@ export const LAST_LINE_MSG = "Това е последният ред на бл�
 export const LINE_DEL_MSG = "Този ред вече не може да се изтрие — списъкът е опреснен";
 export const REPORT_DEL_MSG = "Някой вече е действал по бланката — не може да се изтрие";
 export const BS_STATE_MSG = "Някой вече е отговорил по реда — списъкът е опреснен";
+export const EMAIL_STATE_MSG = "Бланката вече не чака имейл — списъкът е опреснен";
 
 // ── Часът на обекта (Europe/Sofia): днешната дата, обядът на ден, дд.мм ──
 const SOFIA = "Europe/Sofia";
@@ -759,6 +790,100 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const out = rzBsClosePatch(u, comment, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
       if (out.error) ruleErr(out.error);
       return await bsClose(repo, u, line, out.patch as Row, action, { escalation_reason: line.escalation_reason ?? null });
+    }
+
+    // ── Р3а: D12 „✅ Приключи (от свое име)“ ──
+    case "route_close": {
+      const id = needUuid(b.id);
+      const comment = text(b.comment, "comment");
+      const { line, rep, swaps } = await lineCtx(repo, id);
+      if (!rzCanCloseInterstore(u, line, rep, swaps)) {
+        // Вече приключен междускладов ред — 409 (списъкът е стар); иначе 403.
+        if (line.status === "received" && rep && rep.direction === "interstore") throw new HttpError(409, "conflict", LINE_STATE_MSG);
+        throw forbidden(NO_RIGHTS);
+      }
+      const out = rzRouteClosePatch(u, comment, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      const res = await repo.routeCloseLine(id, out.patch as Row);
+      if (isFail(res)) failOf(res);
+      if (!res) throw new HttpError(409, "conflict", LINE_STATE_MSG);
+      await auditStatus(repo, u, line, action, "received", { report_closed: !!res.report });
+      return { row: res.line, report_closed: !!res.report };
+    }
+
+    // ── Р3а: D13 решение по ред ──
+    case "line_resolve": {
+      const id = needUuid(b.id);
+      const type = String(b.type ?? "");
+      const { line, rep } = await lineCtx(repo, id);
+      if (!rzCanResolve(u, line, rep)) throw forbidden(NO_RIGHTS);
+      if ((rzResolveTypes(rep) as string[]).indexOf(type) < 0) throw forbidden("Това решение не е за тази посока.");
+      const out = rzResolvePatch(u, line, type, { nowIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      const patch = out.patch as Row;
+      // „За връщане“ — от реда СЛЕД решението (количеството е реалната разлика).
+      const ret = type === "return" ? rzReturnRow(u, { ...line, ...patch }, rep, { nowIso, today: sofiaToday(nowMs) }) as Row : null;
+      const res = await repo.resolveLine(id, patch, ret);
+      if (res === "blocked") throw new HttpError(409, "return_done", RZ_RETURN_DONE_MSG);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound("Редът не е намерен — списъкът е опреснен");
+      await auditStatus(repo, u, line, action, String(patch.status), { type_to: type, return_created: res.returnCreated, returns_dropped: res.returnsDropped });
+      return { row: res.line, report_closed: !!res.report, return_created: res.returnCreated, returns_dropped: res.returnsDropped };
+    }
+
+    // ── Р3а: „↩️ Добави в За връщане“ ──
+    case "line_return_add": {
+      const id = needUuid(b.id);
+      const { line, rep } = await lineCtx(repo, id);
+      if (!rzCanAddReturn(u, line, rep)) {
+        // Ред, който вече не е „Връщане“ — 409 за който би могъл; иначе 403.
+        if (line.type !== "return" && rzCanAddReturn(u, { ...line, type: "return" }, rep)) throw new HttpError(409, "conflict", LINE_STATE_MSG);
+        throw forbidden(NO_RIGHTS);
+      }
+      if (await repo.returnLinked(id)) return { created: false };
+      const row = await repo.insertReturn(rzReturnRow(u, line, rep, { nowIso, today: sofiaToday(nowMs) }) as Row);
+      if (isFail(row)) failOf(row);
+      return { created: true };
+    }
+
+    // ── Р3а: D14 кредитното известие ──
+    case "line_credit_note": {
+      const id = needUuid(b.id);
+      if (typeof b.value !== "boolean") throw bad("Невалидна стойност (value).");
+      const { line, rep } = await lineCtx(repo, id);
+      if (!rzCanCreditNote(u, line, rep)) {
+        throw forbidden(line.type === "missing" && !rzCanReviewDiff(u) ? "Липсите се изписват от Контролинга" : NO_RIGHTS);
+      }
+      const row = await patchLine(repo, id, { credit_note_issued: b.value });
+      return { row };
+    }
+
+    // ── Р3а: D16 „✓ Без имейл“ ──
+    case "report_email_skip": {
+      const id = needUuid(b.id);
+      const rep = await repo.getReport(id);
+      if (!rep) notFound("Бланката вече я няма — списъкът е опреснен");
+      if (!rzCanSkipDiffEmail(u, rep)) {
+        if (rzCanSendDiffEmail(u)) throw new HttpError(409, "conflict", EMAIL_STATE_MSG);
+        throw forbidden(NO_RIGHTS);
+      }
+      // Условен запис: друг е пратил / отказал междувременно → 409.
+      const row = await repo.updateReportIf(id, { email_pending: false, email_skipped_at: nowIso }, { email_pending: true });
+      if (isFail(row)) failOf(row);
+      if (!row) throw new HttpError(409, "conflict", EMAIL_STATE_MSG);
+      return { report: row };
+    }
+
+    // ── Р3а: D17 имейлът до доставчика е пратен ──
+    case "report_email_mark": {
+      const id = needUuid(b.id);
+      const rep = await repo.getReport(id);
+      if (!rep) notFound("Бланката вече я няма — списъкът е опреснен");
+      if (!rzCanMarkDiffEmail(u, rep)) throw forbidden(NO_RIGHTS);
+      const row = await repo.updateReportIf(id, { email_sent_at: nowIso, email_pending: false, email_skipped_at: null }, {});
+      if (isFail(row)) failOf(row);
+      if (!row) notFound("Бланката вече я няма — списъкът е опреснен");
+      return { report: row };
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

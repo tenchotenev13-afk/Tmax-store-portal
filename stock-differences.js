@@ -430,8 +430,13 @@ var DIFF_BKT = 'bulletin-files'; /* преизползваме съществу�
    D10 submitSDStockFixed, D11 submitSDToCO, D23 sdStoreDeleteLine, D24
    submitSDStoreDeleteReport (обектът). Кой / кога и самите стойности смята
    сървърът; затварянето на бланката при последен ред (D6, D7) и триенето на
-   бланка с редовете (D24) — в една транзакция там. Останалите (D12–D17, D22,
-   D24-admin, D25–D29) — етапи Р3–Р4.
+   бланка с редовете (D24) — в една транзакция там.
+   Етап Р3а (17.12.2026, сесия razliki-r3): и действията на офиса —
+   D12 sdRouteCloseApply (route_close), D13 resolveDiffLine (line_resolve —
+   ред + „За връщане“ + бланка в една транзакция), autoCreateReturnFromDiff
+   (line_return_add), D14 sdToggleCreditNote, D16 sdSkipDiffEmail, D17
+   sendDiffEmail (отбелязването; самото писмо — sendEmail, както досега).
+   Останалите (D15, D22, D24-admin — Р3б; D25–D29 — Р4).
    Връща {ok, status, data}. 401 session_expired → модалът за повторен вход
    (kasaReauth) и една повторна заявка; формата остава отворена и попълнена.
    Двоен клик: докато заявка със същото действие + id тече, второто
@@ -1883,10 +1888,11 @@ function sdSkipDiffEmail(rid){
   var rep = diffReports.find(function(r){ return String(r.id) === String(rid); });
   if(!rep) return;
   if(!confirm('Бланката е решена — да слезе долу БЕЗ имейл до '+diffDirEmailTo(rep.direction)+'?')) return;
-  var at = new Date().toISOString();
-  sbPatch('differences_reports','id=eq.'+rep.id,{email_pending:false, email_skipped_at:at}).then(function(res){
-    if(!res.ok){ toast('Грешка при запис: '+sbErrMsg(res),'#dc2626'); return; }
-    rep.email_pending = false; rep.email_skipped_at = at;
+  /* Р3а (17.12.2026): записът и часът — през razliki-api (report_email_skip). */
+  return razlikiApi('report_email_skip',{id:rep.id}).then(function(res){
+    if(!res.ok){ razlikiFail('Грешка при запис', res); if(res.status===409) loadStockDiff(); return; }
+    var sr = res.data.report || {};
+    rep.email_pending = false; rep.email_skipped_at = sr.email_skipped_at || rep.email_skipped_at;
     toast('✓ Бланката е решена без имейл');
     loadStockDiff();
   });
@@ -2726,7 +2732,8 @@ function submitSDRouteClose(lineId){
   if(!comment){ toast('Впиши коментар — какво е направено','#dc2626'); if(el) el.focus(); return Promise.resolve(false); }
   sdKeepScroll(line.report_id);
   return sdRouteCloseApply(line, rep, comment).then(function(r){
-    if(!r){ toast('Грешка при запис','#dc2626'); return false; }
+    /* Причината от сървъра (403 / 409 / 401) — в тоста; модалът остава попълнен. */
+    if(!r){ razlikiFail('Грешка при запис', sdRouteCloseLastRes); return false; }
     var ov = document.getElementById('sdroute-ov'); if(ov) ov.remove();
     toast(r === 'report' ? '✅ Приключено — бланката е затворена' : '✅ Приключено'); loadStockDiff(); return true;
   });
@@ -2735,23 +2742,23 @@ function submitSDRouteClose(lineId){
    за отметката в „🏷️ Проблемни артикули“ (27.11.2026, razliki-registar-edno-
    mqsto): PATCH на реда, известията към обекта и склада, затваряне на
    бланката при последен отворен ред. Без toast и без презареждане — те са на
-   извикващия. → false (паднал PATCH) | true | 'report' (бланката е затворена). */
+   извикващия. → false (отказ / провал — отговорът е в sdRouteCloseLastRes) |
+   true | 'report' (бланката е затворена).
+   Р3а (17.12.2026): записът — през razliki-api (route_close): редът и (при
+   последен отворен ред) бланката — в ЕДНА транзакция на сървъра (rpc
+   razliki_line_route_close), кой / кога — от сървъра. */
+var sdRouteCloseLastRes = null;
 function sdRouteCloseApply(line, rep, comment){
-  var at = new Date().toISOString(), by = sdActor();
-  var data = { status: 'received', completed_by: by, completed_at: at, resolution_comment: comment };
   var who = sdLineRoutedHere(line, rep) && sdLineRoute(line, rep) === 'regional' ? 'Регионалният' : 'ЦО';
-  return sbPatch('stock_differences', 'id=eq.' + line.id, data).then(function(res){
-    if(!res || !res.ok) return false;
-    Object.assign(line, data);
+  sdRouteCloseLastRes = null;
+  return razlikiApi('route_close', {id: line.id, comment: comment}).then(function(res){
+    if(!res || !res.ok){ sdRouteCloseLastRes = res; return false; }
+    Object.assign(line, res.data.row || {});
     /* Етап 6а: обектът и складът на бланката научават — fire-and-forget. */
     var pmsg = who+' приключи ред '+(line.material_code||'')+' · '+(rep.store_name||'')+': '+comment;
     sdNotifyInterstore(rep.store_name, '✅ Разлика: приключен ред', pmsg);
     sdNotifyInterstore(rep.counterpart, '✅ Разлика: приключен ред', pmsg);
-    var siblings = sdData.filter(function(x){ return x.report_id === line.report_id; });
-    if(line.report_id && siblings.length && siblings.every(function(x){ return x.status === 'received'; })){
-      return sbPatch('differences_reports', 'id=eq.' + line.report_id, sdReviewedPatch(line.report_id)).then(function(){ return 'report'; });
-    }
-    return true;
+    return res.data.report_closed ? 'report' : true;
   }, function(){ return false; });
 }
 /* "Магазинът" по междускладов ред - същата проверка, която стоеше само при
@@ -3078,64 +3085,32 @@ function sdReturnSyncMark(l){
     'style="background:#fef2f2;color:#dc2626;border:1px solid #fecaca;border-radius:10px;padding:1px 6px;font-size:10px;font-weight:700;white-space:nowrap;">⚠ „За връщане" не е изтрито</span>';
 }
 /* Провал НЕ се поглъща (02.10.2026; CLAUDE.md т.13): Цвети спира ръчния файл
-   „По разлики" и разчита само на този път. Провалена проверка или POST (вкл.
-   отговор с !ok) -> червен toast и cb(съобщение); решението в Разлики остава
-   записано, а редът получава „⚠️ Няма в За връщане" (sdReturnMissingMark) с
-   бутон за нов опит. Успех или вече съществуващ запис -> cb(null). */
+   „По разлики" и разчита само на този път. Провал (вкл. отказ на сървъра) ->
+   червен toast с причината и cb(съобщение); редът получава „⚠️ Няма в За
+   връщане" (sdReturnMissingMark) с бутон за нов опит. Успех или вече
+   съществуващ запис -> cb(null).
+   Р3а (17.12.2026, razliki-r3): записът — през razliki-api (line_return_add).
+   Сървърът чете реда от базата и сам сглобява реда в „За връщане“ (rzReturnRow
+   = досегашното тяло, вкл. следата на обекта по srConfirmedActor); оттук
+   отива само id-то. Пътищата: „↩️ Добави в За връщане“ и записът на ред тип
+   „Връщане“ от модала (submitSD). Решението по ред (resolveDiffLine) вече не
+   минава оттук — там редът в „За връщане“ е в същата транзакция. */
 var SD_RETURN_CREATE_FAIL = 'Редът е решен като Връщане, но НЕ е добавен в „За връщане" — опитай пак';
 function autoCreateReturnFromDiff(line,cb){
-  var fail=function(why){
-    if(sdReturnLinked) delete sdReturnLinked[line.id];
-    try{ console.error('autoCreateReturnFromDiff '+line.id+': '+why); }catch(e){}
-    toast(SD_RETURN_CREATE_FAIL,'#dc2626');
-    cb(SD_RETURN_CREATE_FAIL);
-  };
-  var ok=function(){ if(sdReturnLinked) sdReturnLinked[line.id]=true; cb(null); };
-  sbGetOk('stock_returns','select=id&diff_line_id=eq.'+line.id+'&limit=1').then(function(chk){
-    if(!chk.ok){ fail('проверка: '+chk.error); return; }
-    if(chk.rows.length){ ok(); return; }
-    var data={
-      store_name:line.store_name,
-      supplier:line.supplier,
-      product_name:line.material_name,
-      sap_code:line.material_code,
-      quantity:line.quantity,
-      /* Номерът на поръчката пътува заедно с реда - без него в "За връщане"
-         не се вижда по коя поръчка е дошъл излишъкът и връзката се търси на
-         ръка обратно в "Разлики". '' от празно поле става null.
-         Две полета, две колони (28.09.2026): поръчката ОТ доставчика (41…,
-         order_number) → „Поръчка"; поръчката ЗА ВРЪЩАНЕ (42…,
-         return_order_number) → ПВ-ЕВР (purchase_order) в „За връщане". */
-      order_number:line.order_number||null,
-      /* Междускладов ред: return_order_number е документът „изписано към
-         склада“ (02.12.2026), не поръчка за връщане — не отива в ПВ-ЕВР. */
-      purchase_order:(line.report_id && sdLineDirection(line)==='interstore') ? null : (line.return_order_number||null),
-      reason:'Излишък от разлика'+(line.supplier?' — '+line.supplier:''),
-      status:'pending',
-      source:'diff',
-      diff_line_id:line.id,
-      created_by:currentUser.display_name||currentUser.email
-    };
-    /* Запис, създаден ОТ САМИЯ ОБЕКТ, се брои за актуализиран в деня на
-       създаване (решение на Тенчо, 08.10.2026). Без това обект, който подава
-       разлика навреме, губи отметката на „Изтегляне по разлики": тригерът върху
-       stock_returns вижда нов ред без confirmed_date и маха автоматичната
-       отметка (Троян, 07.10.2026). Правилото „кой е обектът" е на едно място —
-       srConfirmedActor() в stock-returns.js (зарежда се преди този файл):
-       store_name на РЕДА срещу този на потребителя. Офисът (Цвети, ↩️ „Добави в
-       За връщане", импортите) не получава следа — обектът трябва да го
-       актуализира сам. Липсва ли модулът, записът се създава без следа. */
-    var actor=(typeof srConfirmedActor==='function') ? srConfirmedActor(line.store_name) : '';
-    if(actor.indexOf('store:')===0){
-      data.confirmed_date=today();
-      data.confirmed_by=actor;
-      data.confirmed_at=new Date().toISOString();
+  return razlikiApi('line_return_add',{id:line.id}).then(function(res){
+    if(res && res.busy){ cb(null); return; }
+    if(!res || !res.ok){
+      if(sdReturnLinked) delete sdReturnLinked[line.id];
+      var m = res && res.data && res.data.message;
+      try{ console.error('autoCreateReturnFromDiff '+line.id+': '+(m||'грешка')); }catch(e){}
+      var msg = SD_RETURN_CREATE_FAIL+(m ? ': '+m : '');
+      toast(msg,'#dc2626');
+      cb(msg);
+      return;
     }
-    sbPost('stock_returns',data).then(function(res){
-      if(!res || !res.ok){ fail('POST: '+(res?sbErrMsg(res):'няма отговор')); return; }
-      ok();
-    }).catch(function(e){ fail('POST: '+((e&&e.message)||e)); });
-  }).catch(function(e){ fail('проверка: '+((e&&e.message)||e)); });
+    if(sdReturnLinked) sdReturnLinked[line.id]=true;
+    cb(null);
+  });
 }
 /* Кои редове тип „Връщане" ИМАТ запис в „За връщане" - по ДАННИТЕ, не по флаг
    в паметта: така маркерът хваща и редовете отпреди тази промяна (към
@@ -3236,13 +3211,22 @@ function diffResolvedQty(line,type){
   q = Math.round(q*1000)/1000;
   return q>0 ? q : null;
 }
-function resolveDiffLine(id,type,sync){
+/* Р3а (17.12.2026, razliki-r3): записът — през razliki-api (line_resolve).
+   Сървърът проверява правото (canReviewDiff + типа по посоката), смята
+   количеството (diffResolvedQty) и кой / кога, и в ЕДНА транзакция (rpc
+   razliki_line_resolve) пише реда, „За връщане“ (при „Връщане“ — нов ред, ако
+   няма; при смяна от „Връщане“ — трие чакащите, а при изпълнено връщане
+   отказва 409) и бланката (всички редове с тип → прегледана). Решение 1 на
+   Тенчо 17.12 / правило 13: провал → НИЩО не е записано и червен тост с
+   причината, вместо „решено, но не е в За връщане“. */
+function resolveDiffLine(id,type){
   if(!canReviewDiff()){toast('Нямаш права за това действие','#dc2626');return;}
   var line=sdData.find(function(x){return String(x.id)===String(id);});
   if(!line)return;
   /* Номер на документ в количеството: решение върху такъв ред пише глупост -
      Липса = 180486328 - получено отива в stock_differences, а при Връщане и в
-     „За връщане". Нищо не се записва, докато количеството не се поправи. */
+     „За връщане". Нищо не се записва, докато количеството не се поправи
+     (същата проверка и на сървъра — rzResolvePatch). */
   if(diffQtyLooksLikeDocNum(line.quantity)||diffQtyLooksLikeDocNum(line.quantity_received)){
     toast('Количеството прилича на номер на документ — коригирай го през ✏️ преди решение','#dc2626');
     return;
@@ -3250,80 +3234,31 @@ function resolveDiffLine(id,type,sync){
   /* Котва към бланката, по която се работи - след пре-рендирането оставаме на
      нея, вместо да ни връща най-отгоре на списъка. */
   sdKeepScroll(line.report_id);
-  var resolvedAt=new Date().toISOString();
-  /* "Не са фактурирани" НЕ приключва реда - то е междинно състояние, което чака
-     крайно решение (заприхождаване или връщане). Затова статусът е 'pending'
-     както при другите типове и completed_* не се пишат. */
-  var payload={type:type,status:'pending',resolved_by:sdActor(),resolved_at:resolvedAt};
-  /* "Сторнирано" е крайно решение - редът е изчистен ("Изчистена" в
-     sdStatusWords за wrong_receipt), никой нищо не взима и не заприхождава. */
-  if(type==='storno'){ payload.status='taken'; payload.completed_by=payload.resolved_by; payload.completed_at=resolvedAt; }
-  /* Липса/Връщане: количеството е РЕАЛНАТА разлика, не това по документ.
-     Досега Цветелина го пренаписваше на ръка след всяко решение. Останалите
-     типове (Заприхождаване и т.н.) не се пипат - там количеството по документ
-     си е количеството. Няма ли попълнено "Реално получено", формулата няма от
-     какво да смята: записът минава без quantity и човекът се предупреждава. */
-  var autoQty=null, qtyWarn='';
-  if(type==='missing'||type==='return'){
-    autoQty=diffResolvedQty(line,type);
-    if(autoQty!==null) payload.quantity=autoQty;
-    /* Двата случая без автоматично количество изглеждат еднакво в кода, но за
-       човека са различни: единият е непопълнена бланка (има какво да се
-       довърши), другият е бланка, по която просто няма разлика. */
+  /* Липса/Връщане без автоматично количество — само предупреждението за
+     човека; самото количество смята сървърът (същата формула). Двата случая
+     изглеждат еднакво в кода, но за човека са различни: единият е
+     непопълнена бланка, другият — бланка, по която просто няма разлика. */
+  var qtyWarn='';
+  if((type==='missing'||type==='return') && diffResolvedQty(line,type)===null){
     /* „Връщане“ при получено < документа (вкл. „Дошло 0“, 17.12): излишък няма —
        не е „няма разлика“. Базата е същата като в diffResolvedQty. */
-    else {
-      var wBase = sdBlankQty(line.quantity_supplier_doc) ? line.quantity : line.quantity_supplier_doc;
-      var wLess = type==='return' && !sdBlankQty(line.quantity_received) && !sdBlankQty(wBase) &&
-        parseFloat(line.quantity_received) < parseFloat(wBase);
-      qtyWarn = sdBlankQty(line.quantity_received)
-        ? '⚠️ Реално получено не е попълнено — количеството остава по документ'
-        : wLess
-          ? '⚠️ Получено е по-малко от документа — няма излишък за връщане; количеството остава по документ.'
-          : '⚠️ По данни няма разлика (получено = по документ) — количеството остава по документ';
-    }
+    var wBase = sdBlankQty(line.quantity_supplier_doc) ? line.quantity : line.quantity_supplier_doc;
+    var wLess = type==='return' && !sdBlankQty(line.quantity_received) && !sdBlankQty(wBase) &&
+      parseFloat(line.quantity_received) < parseFloat(wBase);
+    qtyWarn = sdBlankQty(line.quantity_received)
+      ? '⚠️ Реално получено не е попълнено — количеството остава по документ'
+      : wLess
+        ? '⚠️ Получено е по-малко от документа — няма излишък за връщане; количеството остава по документ.'
+        : '⚠️ По данни няма разлика (получено = по документ) — количеството остава по документ';
   }
-  /* Решение, различно от "Връщане": първо "За връщане" (виж
-     sdSyncReturnOnTypeChange), после пак оттук, вече със sync. */
-  if(type!=='return' && !sync){
-    sdSyncReturnOnTypeChange(line, type, function(s){ if(!s.blocked) resolveDiffLine(id, type, s); });
-    return;
-  }
-  sbPatch('stock_differences','id=eq.'+id,payload).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
-    line.type=type; line.status=payload.status; line.resolved_by=sdActor(); line.resolved_at=resolvedAt; /* локално, за незабавна проверка по-долу без чакане на reload */
-    /* ПРЕДИ autoCreateReturnFromDiff - тя чете line.quantity за stock_returns. */
-    if(autoQty!==null) line.quantity=autoQty;
-    /* Едно съобщение, не две: toast() презаписва един и същ елемент, затова
-       отделен предупредителен toast би изял потвърждението за запис. */
-    var returnWarn=null;
-    var say=function(msg){
-      toast(qtyWarn ? msg+' '+qtyWarn : msg, qtyWarn ? '#d97706' : null);
-      /* Червеното ПОСЛЕДНО - иначе потвърждението би го изяло. */
-      if(returnWarn) toast(returnWarn,'#dc2626');
-    };
-    var finish=function(){
-      var siblingLines=sdData.filter(function(x){return x.report_id===line.report_id;});
-      var allResolved = siblingLines.length>0 && siblingLines.every(function(x){return !!x.type;});
-      if(allResolved && line.report_id){
-        sbPatch('differences_reports','id=eq.'+line.report_id,sdReviewedPatch(line.report_id)).then(function(res){
-          /* Редът е решен, но бланката не е отбелязана — казва се, не се
-             поглъща: иначе „напълно прегледана" би било лъжа. */
-          if(res && !res.ok){ toast('Редът е решен, но бланката НЕ е отбелязана: '+sbErrMsg(res),'#dc2626'); loadStockDiff(); return; }
-          say('✅ Решено — бланката е напълно прегледана!');
-          loadStockDiff();
-        });
-      } else {
-        say('✅ Записано!');
-        loadStockDiff();
-      }
-    };
-    if(type==='return'){
-      /* Провалът излиза ПОСЛЕДЕН през returnWarn - иначе „✅ Записано!" го изяжда. */
-      autoCreateReturnFromDiff(line,function(err){ returnWarn = err; finish(); });
-    } else {
-      sdDropPendingReturns(line, sync ? sync.ids : [], function(err){ returnWarn = err; finish(); });
-    }
+  return razlikiApi('line_resolve',{id:line.id, type:type}).then(function(res){
+    if(!res.ok){ razlikiFail('Грешка при запис', res); if(res.status===409||res.status===404) loadStockDiff(); return; }
+    Object.assign(line, res.data.row || {});
+    if(type==='return' && sdReturnLinked) sdReturnLinked[line.id]=true;
+    /* Едно съобщение, не две: toast() презаписва един и същ елемент. */
+    var msg = res.data.report_closed ? '✅ Решено — бланката е напълно прегледана!' : '✅ Записано!';
+    toast(qtyWarn ? msg+' '+qtyWarn : msg, qtyWarn ? '#d97706' : null);
+    loadStockDiff();
   });
 }
 
@@ -3356,8 +3291,10 @@ function sdToggleCreditNote(id){
   if(!line)return;
   if(sdStoreLockedMissing(line)){ toast('Липсите се изписват от Контролинга','#dc2626'); return; }
   var newVal=!line.credit_note_issued;
-  sbPatch('stock_differences','id=eq.'+id,{credit_note_issued:newVal}).then(function(res){
-    if(!res.ok){toast('Грешка при запис','#dc2626');return;}
+  /* Р3а (17.12.2026): през razliki-api (line_credit_note) с ТОЧНАТА стойност,
+     която човекът е видял — двоен клик не превключва два пъти. */
+  return razlikiApi('line_credit_note',{id:line.id, value:newVal}).then(function(res){
+    if(!res.ok){razlikiFail('Грешка при запис', res);return;}
     line.credit_note_issued=newVal;
     toast(newVal?'✅ Маркирано като издадено':'Маркирано като неиздадено');
     renderStockDiff();
@@ -8259,10 +8196,11 @@ function sendDiffEmail(reportId){
     toast('✅ Имейлът е изпратен!');
     /* email_pending=false в СЪЩИЯ patch: „Решена — чака имейл" слиза долу.
        email_skipped_at=null: писмо, пратено след „✓ Без имейл", отменя отказа. */
-    sbPatch('differences_reports','id=eq.'+rep.id,{email_sent_at:new Date().toISOString(), email_pending:false, email_skipped_at:null}).then(function(res){
+    /* Р3а (17.12.2026): отбелязването и часът — през razliki-api (report_email_mark). */
+    return razlikiApi('report_email_mark',{id:rep.id}).then(function(res){
       /* Имейлът е тръгнал, но бланката не е отбелязана — казва се и тя
          остава горе, вместо тихо да изглежда, че всичко е наред. */
-      if(res && !res.ok) toast('Имейлът е изпратен, но бланката НЕ е отбелязана: '+sbErrMsg(res),'#dc2626');
+      if(res && !res.ok) razlikiFail('Имейлът е изпратен, но бланката НЕ е отбелязана', res);
       closeDiffEmailModal();
       loadStockDiff();
     });
@@ -9455,16 +9393,22 @@ function sdPaCloseBoxHtml(line, rep){
    брой приключени; паднал → червен toast, редът остава отворен. */
 function sdPaCloseLines(ids, comment){
   if(!ids || !ids.length) return Promise.resolve(0);
-  var okN = 0, bad = 0;
+  var okN = 0, bad = 0, why = '';
   return ids.reduce(function(pr, lid){
     return pr.then(function(){
       var line = (sdData || []).filter(function(x){ return String(x.id) === String(lid); })[0];
       var rep = line ? (diffReports || []).filter(function(r){ return String(r.id) === String(line.report_id); })[0] : null;
       if(!line || !rep || !sdCanCloseInterstore(line, rep)){ bad++; return; }
-      return sdRouteCloseApply(line, rep, comment).then(function(r){ if(r) okN++; else bad++; });
+      return sdRouteCloseApply(line, rep, comment).then(function(r){
+        if(r){ okN++; return; }
+        bad++;
+        var m = sdRouteCloseLastRes && sdRouteCloseLastRes.data && sdRouteCloseLastRes.data.message;
+        if(m && !why) why = m;
+      });
     });
   }, Promise.resolve()).then(function(){
-    if(bad) toast('Записът е в регистъра, но редът не е приключен — приключете го ръчно', '#dc2626');
+    /* Р3а: причината от сървъра (напр. 403 / изтекла сесия) — в същия тост. */
+    if(bad) toast('Записът е в регистъра, но редът не е приключен — приключете го ръчно'+(why ? ': '+why : ''), '#dc2626');
     else if(okN) toast('✅ Записано и приключено');
     return okN;
   });

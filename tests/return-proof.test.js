@@ -202,8 +202,10 @@ function fillAndSubmitSR(h, fields) {
     await ticks(6);
     ok('НЕ е създаден втори запис', returnPosts(h.calls).length === 0,
        'брой: ' + returnPosts(h.calls).length);
-    ok('проверката е минала по diff_line_id',
-       h.calls.get.some(u => /stock_returns.*diff_line_id=eq\.d-1/.test(u)));
+    /* Р3а (17.12.2026): проверката „има ли вече ред“ е на сървъра
+       (line_return_add по id на реда) — браузърът не чете stock_returns. */
+    ok('проверката е минала по реда (line_return_add за d-1)',
+       h.calls.razliki.some(b => b.action === 'line_return_add' && b.id === 'd-1'), JSON.stringify(h.calls.razliki));
     h.close();
   }
 

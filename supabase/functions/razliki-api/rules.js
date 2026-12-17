@@ -784,7 +784,163 @@ function rzBsClosePatch(u, comment, ctx) {
   return { patch: { status: 'received', completed_by: by, completed_at: ctx.nowIso, resolution_comment: c, resolved_by: by, resolved_at: ctx.nowIso } };
 }
 
+/* ══ Р3а (сесия razliki-r3, 17.12.2026) — действията на офиса ══
+   claude/spravochnici-razliki-dizajn.md т.1.2 (D12–D14, D16, D17) и решенията
+   на Тенчо 17.12 (D13 — цялостно; „↩️ Добави в За връщане“ — през API).
+   Копия 1:1 на браузърните функции (името на копието — в коментара); там,
+   където браузърът не проверява вътре, стои правилото на бутона. Синхронът —
+   tests/razliki-rules-sync.test.js, секция 9. */
+var RZ_EMAIL_SENDER = 'c.teneva@temax.bg';                                    /* = canSendDiffEmail */
+var RZ_QTY_MAX = 99999;                                                       /* = DIFF_QTY_MAX */
+var RZ_CO_GROUP = 'razliki_co';
+var RZ_BARCODE_GROUP = 'razliki_barcode';
+var RZ_RETURN_DONE_MSG = 'Връщането вече е изпълнено — решението не може да се смени';   /* = sdSyncReturnOnTypeChange */
+var RZ_DOCNUM_MSG = 'Количеството прилича на номер на документ — коригирай го през ✏️ преди решение';  /* = resolveDiffLine */
+
+/* canSendDiffEmail */
+function rzCanSendDiffEmail(u) {
+  if (!u) return false;
+  if (String(u.email || '').toLowerCase() === RZ_EMAIL_SENDER) return true;
+  return u.role === 'admin';
+}
+/* sdStoreLockedMissing */
+function rzStoreLockedMissing(u, line) { return !!line && line.type === 'missing' && !rzCanReviewDiff(u); }
+/* sdIsCOCloser — групата от users.notify_groups (sdMe.groups). */
+function rzIsCOCloser(u) {
+  if (!u || rzIsWarehouse(u)) return false;
+  return rzListOf(u.notify_groups).indexOf(RZ_CO_GROUP) >= 0;
+}
+/* sdCanCloseRouted — sdMe.is_regional / sdMe.stores (assigned_stores) / sdMe.groups. */
+function rzCanCloseRouted(u, l, rep) {
+  if (!u || !l || !rep || l.status === 'received' || !rzLineRoutedHere(l, rep)) return false;
+  if (rzIsCOCloser(u)) return true;
+  if (rzIsWarehouse(u)) return false;
+  var route = rzLineRoute(l, rep);
+  if (route === 'regional') return u.is_regional === true && rzListOf(u.assigned_stores).indexOf(rep.store_name) >= 0;
+  if (route === 'co_barcode') return rzListOf(u.notify_groups).indexOf(RZ_BARCODE_GROUP) >= 0;
+  return false;
+}
+/* ── D12: sdCanCloseInterstore (бутонът „✅ Приключи (от свое име)“ и
+   отметката в „🏷️ Проблемни артикули“ — едно правило). ── */
+function rzCanCloseInterstore(u, l, rep, swaps) {
+  if (!u || !l || !rep || rep.direction !== 'interstore' || l.status === 'received') return false;
+  if (rzLineRoutedHere(l, rep)) return rzCanCloseRouted(u, l, rep);
+  if (rzLineHasOpenSwap(l, swaps)) return false;
+  return rzIsCOCloser(u);
+}
+/* submitSDRouteClose (коментарът е задължителен) + sdRouteCloseApply (данните). */
+function rzRouteClosePatch(u, comment, ctx) {
+  var c = String(comment == null ? '' : comment).trim();
+  if (!c) return rzErr(400, 'Впиши коментар — какво е направено');
+  return { patch: { status: 'received', completed_by: rzActor(u), completed_at: ctx.nowIso, resolution_comment: c } };
+}
+
+/* ── D13: решение по ред (resolveDiffLine) ── */
+/* sdBlankQty */
+function rzBlankQty(v) { return v === null || v === undefined || String(v).trim() === ''; }
+/* diffQtyLooksLikeDocNum */
+function rzQtyLooksLikeDocNum(v) {
+  if (rzBlankQty(v)) return false;
+  var n = parseFloat(v);
+  return !isNaN(n) && n > RZ_QTY_MAX;
+}
+/* diffResolvedQty */
+function rzResolvedQty(line, type) {
+  if (!line) return null;
+  if (type !== 'missing' && type !== 'return') return null;
+  var baseRaw = rzBlankQty(line.quantity_supplier_doc) ? line.quantity : line.quantity_supplier_doc;
+  if (rzBlankQty(baseRaw) || rzBlankQty(line.quantity_received)) return null;
+  var base = parseFloat(baseRaw), rec = parseFloat(line.quantity_received);
+  if (isNaN(base) || isNaN(rec)) return null;
+  var q = (type === 'missing') ? (base - rec) : (rec - base);
+  q = Math.round(q * 1000) / 1000;
+  return q > 0 ? q : null;
+}
+/* Бутоните на diffLineResolveButtons: колоната се показва само извън
+   междускладова / „Между обекти“ (repShowResolve); при Сторна — само
+   „Сторнирано“; „Не са фактурирани“ — само при доставчик. */
+function rzResolveTypes(rep) {
+  var d = rzDirection(rep);
+  if (d === 'supplier') return ['writein', 'return', 'missing', 'not_invoiced'];
+  if (d === 'wrong_receipt') return ['storno'];
+  return [];
+}
+function rzCanResolve(u, l, rep) { return !!l && rzCanReviewDiff(u) && rzResolveTypes(rep).length > 0; }
+/* Тялото на PATCH-а на resolveDiffLine (без локалните toast-ове). */
+function rzResolvePatch(u, line, type, ctx) {
+  if (rzQtyLooksLikeDocNum(line.quantity) || rzQtyLooksLikeDocNum(line.quantity_received)) return rzErr(400, RZ_DOCNUM_MSG);
+  var by = rzActor(u);
+  var payload = { type: type, status: 'pending', resolved_by: by, resolved_at: ctx.nowIso };
+  if (type === 'storno') { payload.status = 'taken'; payload.completed_by = by; payload.completed_at = ctx.nowIso; }
+  if (type === 'missing' || type === 'return') {
+    var q = rzResolvedQty(line, type);
+    if (q !== null) payload.quantity = q;
+  }
+  return { patch: payload };
+}
+/* srConfirmedActor (stock-returns.js) */
+function rzConfirmedActor(u, storeName) {
+  var me = u || {};
+  var mine = me.store_name && storeName && String(me.store_name) === String(storeName);
+  return mine ? ('store:' + storeName) : ('office:' + (me.display_name || me.email || '?'));
+}
+/* autoCreateReturnFromDiff — редът в „За връщане“; line е редът СЛЕД решението
+   (количеството вече е реалната разлика); ctx = {nowIso, today (гггг-мм-дд по София)}. */
+function rzReturnRow(u, line, rep, ctx) {
+  var data = {
+    store_name: line.store_name,
+    supplier: line.supplier,
+    product_name: line.material_name,
+    sap_code: line.material_code,
+    quantity: line.quantity,
+    order_number: line.order_number || null,
+    purchase_order: (line.report_id && rzDirection(rep) === 'interstore') ? null : (line.return_order_number || null),
+    reason: 'Излишък от разлика' + (line.supplier ? ' — ' + line.supplier : ''),
+    status: 'pending',
+    source: 'diff',
+    diff_line_id: line.id,
+    created_by: rzActor(u)
+  };
+  var actor = rzConfirmedActor(u, line.store_name);
+  if (actor.indexOf('store:') === 0) {
+    data.confirmed_date = ctx.today;
+    data.confirmed_by = actor;
+    data.confirmed_at = ctx.nowIso;
+  }
+  return data;
+}
+/* autoCreateReturnFromDiff се вика от ДВА пътя: „↩️ Добави в За връщане“
+   (sdAddMissingReturn — само canReviewDiff) и записа на реда през модала
+   (submitSD, D2 — който е могъл да запише ред тип „Връщане“: canEditSD в
+   обхвата си, вкл. обектът по свой ред). Правото е обединението им. */
+function rzCanAddReturn(u, l, rep) {
+  if (!l || l.type !== 'return') return false;
+  if (rzCanReviewDiff(u)) return true;
+  if (!rzCanEditSD(u, l, rep)) return false;
+  var mine = rzAssigned(u);
+  return !mine || mine.indexOf(l.store_name) >= 0;
+}
+
+/* ── D14: кредитното известие (sdToggleCreditNote) — бутонът е само при тип
+   „Липса“: canEditSD(r) && !sdStoreLockedMissing(r). ── */
+function rzCanCreditNote(u, l, rep) {
+  return !!l && l.type === 'missing' && rzCanEditSD(u, l, rep) && !rzStoreLockedMissing(u, l);
+}
+
+/* ── D16: „✓ Без имейл“ — canSendDiffEmail() && rep.reviewed && rep.email_pending ── */
+function rzCanSkipDiffEmail(u, rep) { return !!rep && rzCanSendDiffEmail(u) && !!rep.reviewed && !!rep.email_pending; }
+/* ── D17: имейлът е пратен — бутонът „✉️“ (не при Сторна и „Между обекти“) ── */
+function rzCanMarkDiffEmail(u, rep) {
+  if (!rep || !rzCanSendDiffEmail(u)) return false;
+  var d = rzDirection(rep);
+  return d !== 'wrong_receipt' && d !== RZ_BS;
+}
+
 export {
+  RZ_EMAIL_SENDER, RZ_QTY_MAX, RZ_CO_GROUP, RZ_BARCODE_GROUP, RZ_RETURN_DONE_MSG, RZ_DOCNUM_MSG,
+  rzCanSendDiffEmail, rzStoreLockedMissing, rzIsCOCloser, rzCanCloseRouted, rzCanCloseInterstore, rzRouteClosePatch,
+  rzBlankQty, rzQtyLooksLikeDocNum, rzResolvedQty, rzResolveTypes, rzCanResolve, rzResolvePatch, rzConfirmedActor,
+  rzReturnRow, rzCanAddReturn, rzCanCreditNote, rzCanSkipDiffEmail, rzCanMarkDiffEmail,
   RZ_BS_LOCKED_MSG, rzBsLocked, rzBsStoreLocked,
   RZ_BS, RZ_BS_CATS, RZ_BS_SENDER_BY_CAT, RZ_BS_SENDER_VALUES, RZ_BS_CONFIRM_FOR, RZ_BS_CONFIRM_VALUES, RZ_BS_KEY,
   RZ_BS_CHAIN_MAX, RZ_BS_CHAIN_MISSING, rzBsCargoSender, rzBsChainNext,

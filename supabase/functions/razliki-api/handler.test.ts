@@ -99,6 +99,10 @@ class MemRepo implements Repo {
   async getCargo(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
   async getTransfer(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
   async updateLineIfNull(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
+  async routeCloseLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
   // Р2 — покрити в handler-r2.test.ts.
   async receiveLine(): Promise<null> { throw new Error("Р2: виж handler-r2.test.ts"); }

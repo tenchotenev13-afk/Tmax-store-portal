@@ -250,7 +250,7 @@ const toasts = h => h.calls.toast.join(' | ');
     const before = Date.now();
     realClick(h.w, h.doc.getElementById('sdroute-save')); await settle();
     const p = h.calls.patch.find(x => x.table === 'stock_differences');
-    ok('PATCH stock_differences?id=eq.d1', !!p && /id=eq\.d1$/.test(p.url), p && p.url);
+    ok('PATCH stock_differences?id=eq.d1', !!p && /id=eq\.d1&via=razliki-api$/.test(p.url), p && p.url);
     const b = p ? p.body : {};
     ok('тяло: точно четирите полета', JSON.stringify(Object.keys(b).sort()) === JSON.stringify(['completed_at', 'completed_by', 'resolution_comment', 'status']), JSON.stringify(b));
     ok('status received, completed_by = П. Георгиева, коментар без интервали',
