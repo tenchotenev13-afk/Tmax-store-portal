@@ -2742,7 +2742,7 @@ var WHO_COLS = [
   { key: 'overdue_tasks',   src: 'bulletin', label: 'Просрочени задачи', when: 'пн–пт 08:15' },
   { key: 'deadline_passed', src: 'bulletin', label: 'Изтекъл срок',      when: '15 мин след часа' },
   { key: 'promo_expiring',  src: 'bulletin', label: 'Промоции',          when: '08:30' },
-  { key: 'loading_lists_pending', src: 'bulletin', label: 'Товарни листи 48 ч', when: 'пн–пт 09:00' },
+  { key: 'loading_lists_pending', src: 'bulletin', label: 'Товарни листи 2 работни дни', when: 'пн–пт 09:00' },
   { key: 'store_open_items', src: 'bulletin', label: 'Незавършено за обекта', when: 'пн–пт 07:45' },
   { key: 'store_open_items_regional', src: 'bulletin', label: 'Незавършено — регионални', when: 'пн–пт 08:00' }
 ];

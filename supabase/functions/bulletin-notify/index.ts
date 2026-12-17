@@ -8,11 +8,21 @@
 //   today_deadlines  — push до обекта, два часа преди часа на задачата
 //   promo_expiring   — имейл/push за промоции, изтичащи днес (и до 3 дни в пон.)
 //   deadline_passed  — имейл до report_groups на задачата, 15 мин. след часа ѝ
-//   loading_lists_pending — товарен лист, изпратен преди 48 ч и още неотметнат
+//   loading_lists_pending — товарен лист, изпратен преди 2+ работни дни и още
+//                    неотметнат (до v33 — 48 часа)
 //   minus_unfilled   — Минуси: незакрити и непопълнени, push до обекта (v13)
 //   store_open_items — Незавършено за обекта: по едно писмо на обект (v19)
 //   store_open_items_regional — Незавършено за вашите обекти: по едно писмо
 //                    на регионален, част на обект (v26)
+//
+// v33 (17.12.2026, след v32; сесия ll-pending-workdays) — ЕДНО нещо:
+//   loading_lists_pending брои РАБОТНИ дни вместо 48 календарни часа
+//   (решение на Тенчо 17.12): лист влиза, когато работните дни СЛЕД
+//   българската дата на sent_at до bg.dateStr са >= 2
+//   (LOADING_PENDING_WORKDAYS, loadingWorkdaysSince — isBgWorkday с
+//   празниците). Петък → вторник, не понеделник. „изпратен преди N работни
+//   дни" в писмото — същото броене; dry_run — rabotni_dni вместо cutoff.
+//   Получатели, ref_key, notification_log и условията по реда — непипнати.
 //
 // v32 (02.12.2026, след v31; сесия razliki-vrashtane-kam-sklad) — ЕДНО нещо:
 //   копието на diffLineWaitsStore (shared.js) брои и warehouse_response
@@ -2267,14 +2277,25 @@ async function runPromoExpiring(supabase: any, topic: any, bg: any, dryRun: bool
   };
 }
 
-/* ─────── ТЕМА: ТОВАРНИ ЛИСТИ, НЕПРИЕТИ 48 ЧАСА ────────────
+/* ─────── ТЕМА: ТОВАРНИ ЛИСТИ, НЕПРИЕТИ 2 РАБОТНИ ДНИ ────────────
    Пакет Б по товарните листи. Изпращането и приключването се известяват от
    БРАУЗЪРА (loading.js) — зад тях стои човешко действие. Това тук е другият
    случай: лист, който стои изпратен и НИКОЙ не го е пипнал. Няма събитие, на
    което да се закачи, значи мястото му е в крона.
 
-   КРИТЕРИЙ: status='sent' И sent_at по-старо от 48 часа И поне един ред за
-   обекта, който е received=false И missing=false И wrong_store is null.
+   КРИТЕРИЙ: status='sent' И поне LOADING_PENDING_WORKDAYS (2) работни дни
+   СЛЕД датата на изпращане И поне един ред за обекта, който е
+   received=false И missing=false И wrong_store is null.
+
+   РАБОТНИ ДНИ (v33, решение на Тенчо 17.12.2026; до тогава 48 календарни
+   часа — лист от петък излизаше в понеделник): броят се дните СЛЕД
+   българската дата на sent_at до днешната българска дата (bg.dateStr),
+   без събота, неделя и официалните празници (isBgWorkday — с пренасянето от
+   уикенд). Петък → вторник; сряда 23.12.2026 → сряда 30.12.2026 (24, 25,
+   26 и пренесеният 28.12 са празници — вторник 29.12 е едва 1). Двете
+   дати са по Europe/Sofia (bgNow), не UTC — функцията върви в UTC и лист,
+   изпратен в 00:30 българско, е от българската дата. Заявката е широка
+   (status='sent', ~20 листа), филтърът е в кода (loadingWorkdaysSince).
 
    Защо трите условия по реда: „неполучен" НЕ е същото като „чакащ".
    Обектът, който е заявил липса, вече се е произнесъл — камионът няма да я
@@ -2293,19 +2314,30 @@ async function runPromoExpiring(supabase: any, topic: any, bg: any, dryRun: bool
    notification_log; insert-ът се прави ПРЕДИ изпращането и се ТРИЕ, ако
    нищо не е излязло — същият ред като в runTodayDeadlines. */
 
-const LOADING_PENDING_HOURS = 48;
+const LOADING_PENDING_WORKDAYS = 2;
+
+/* Работни дни СЛЕД българската дата на sent_at до todayISO (bg.dateStr).
+   Същият ден → 0; петък → понеделник 1; петък → вторник 2. */
+function loadingWorkdaysSince(sentAt: string, todayISO: string): number {
+  if (!sentAt || !todayISO) return 0;
+  const t = new Date(sentAt);
+  if (isNaN(t.getTime())) return 0;
+  const sentDay = bgNow(t).dateStr;
+  if (sentDay >= todayISO) return 0;
+  return reportWorkdaysBetween(soiDay(sentDay), soiDay(todayISO));
+}
 
 async function buildLoadingListsPending(supabase: any, bg: ReturnType<typeof bgNow>) {
-  const cutoff = new Date(Date.now() - LOADING_PENDING_HOURS * 3600 * 1000).toISOString();
-
-  const { data: lists } = await supabase
+  const { data: allSent } = await supabase
     .from('loading_lists')
     .select('id,warehouse,list_date,sent_at,executed_by')
-    .eq('status', 'sent')
-    .lt('sent_at', cutoff);
+    .eq('status', 'sent');
 
-  if (!lists || !lists.length) {
-    return { skip: 'Няма изпратени товарни листи по-стари от ' + LOADING_PENDING_HOURS + ' часа' };
+  const lists = (allSent || []).filter((l: any) =>
+    loadingWorkdaysSince(l.sent_at, bg.dateStr) >= LOADING_PENDING_WORKDAYS);
+
+  if (!lists.length) {
+    return { skip: 'Няма изпратени товарни листи отпреди ' + LOADING_PENDING_WORKDAYS + ' и повече работни дни' };
   }
 
   const ids = lists.map((l: any) => l.id);
@@ -2351,7 +2383,7 @@ async function buildLoadingListsPending(supabase: any, bg: ReturnType<typeof bgN
   entries.sort((a, b) => String(a.sent_at || '').localeCompare(String(b.sent_at || '')));
   for (const e of entries) e.rows.sort((a: any, b: any) => (a.position || 0) - (b.position || 0));
 
-  return { entries: entries, cutoff: cutoff, lists: lists.length };
+  return { entries: entries, workdays: LOADING_PENDING_WORKDAYS, lists: lists.length };
 }
 
 /* Като llKindLabel() + LL_KIND_WORD в loading.js (v25): номерираните видове
@@ -2369,28 +2401,22 @@ function loadingUnitLabel(r: any): string {
   return String(r.kind || '—');
 }
 
-function daysSince(iso: string): number {
-  if (!iso) return 0;
-  const then = new Date(iso).getTime();
-  return Math.max(0, Math.floor((Date.now() - then) / 86400000));
-}
-
 function loadingPendingHtmlFor(entries: any[], bg: ReturnType<typeof bgNow>) {
   let h = '<div style="font-family:Arial,Helvetica,sans-serif;color:#1f2937;max-width:640px;">'
     + '<h2 style="margin:0 0 4px;font-size:19px;color:#b45309;">Неприети товарни листи</h2>'
     + '<div style="font-size:13px;color:#6b7280;margin-bottom:14px;">'
-    + esc(bgDate(bg.dateStr)) + ' — изпратени преди повече от ' + LOADING_PENDING_HOURS
-    + ' часа и още неотметнати. Ред, отбелязан като „неполучен" или „за друг обект", НЕ влиза тук.</div>';
+    + esc(bgDate(bg.dateStr)) + ' — изпратени преди повече от ' + LOADING_PENDING_WORKDAYS
+    + ' работни дни и още неотметнати. Ред, отбелязан като „неполучен" или „за друг обект", НЕ влиза тук.</div>';
 
   for (const e of entries) {
-    const d = daysSince(e.sent_at);
+    const d = loadingWorkdaysSince(e.sent_at, bg.dateStr);
     h += '<div style="margin-bottom:12px;border:1px solid #e5e7eb;border-left:3px solid #d97706;'
       + 'border-radius:8px;padding:9px 12px;">'
       + '<div style="font-weight:700;font-size:14px;">' + esc(e.store)
       + ' — ' + esc(e.warehouse) + ' · ' + esc(bgDate(String(e.list_date || '')))
       + '</div>'
       + '<div style="font-size:11.5px;color:#6b7280;margin-bottom:5px;">изпратен преди '
-      + d + (d === 1 ? ' ден' : ' дни') + ' · ' + e.rows.length
+      + d + (d === 1 ? ' работен ден' : ' работни дни') + ' · ' + e.rows.length
       + (e.rows.length === 1 ? ' неотметнат ред' : ' неотметнати реда') + '</div>'
       + '<div style="font-size:12.5px;line-height:1.55;">';
     for (const r of e.rows) {
@@ -2453,7 +2479,7 @@ async function runLoadingListsPending(supabase: any, topic: any, bg: any, dryRun
 
   if (dryRun) {
     return {
-      topic: topic.key, dry_run: true, cutoff: (built as any).cutoff,
+      topic: topic.key, dry_run: true, rabotni_dni: (built as any).workdays,
       listi: (built as any).lists, recipients: planned.length,
       planned: planned, nabljudavashti: plannedWatchers,
     };
