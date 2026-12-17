@@ -702,6 +702,13 @@ function sdBsClosedLabel(l) {
   var how = l.receiver_confirm === 'accepted' ? 'прието' : (l.receiver_confirm === 'written_off' ? 'изписано' : 'приключено');
   return '✅ Затворено — ' + how + ' от ' + (l.completed_by || '—') + (l.completed_at ? ' · ' + sdFmtDayMonth(l.completed_at) : '');
 }
+/* Статусът на ОТВОРЕН ред „Между обекти“ в реда / печата (МО1в, 17.12) — текстът
+   „Ход: …“ от sdBsTurn, не „⏳ НЕВЗЕТА“ на стария път. Без бланка (Минуси
+   без diffReports) — само „⏳ Отворен“. */
+function sdBsOpenLabel(l, rep) {
+  var t = sdBsTurn(l, rep || diffReports.find(function (x) { return l && x.id === l.report_id; }));
+  return t ? t.text : '⏳ Отворен';
+}
 function sdBsCellHtml(l, rep) {
   var h = '';
   if (l.sender_response) {
@@ -1804,6 +1811,8 @@ function sdRowStatusBadge(r, dir){
   }
   /* МО1б: затворен ред „Между обекти“ — надписът е по посока (как е затворен). */
   if(r.status==='received') return badge('#f0fdfa','#0d9488',(dir || sdLineDirection(r))===SD_BS ? esc(sdBsClosedLabel(r)) : '📬 ПРИЕТА');
+  /* МО1в (17.12): отворен ред „Между обекти“ — „Ход: …“, не „⏳ НЕВЗЕТА“. */
+  if((dir || sdLineDirection(r))===SD_BS) return badge('#f8fafc','#475569',esc(sdBsOpenLabel(r)));
   /* Същите цветове и икона като в „За връщане" (srStatusBadge). */
   if(sdIsCompleted(r)) return badge('#ede9fe','#5b21b6','🏁 ПРИКЛЮЧЕНА');
   /* Посоката влиза ЕДИНСТВЕНО за да смени думата при сторна по грешен прием
@@ -3367,8 +3376,10 @@ function sdMarkTakenLabel(type){ var w = sdMarkTakenWord(type); return w[0] + ' 
 function sdMarkTakenQuestion(type){ return 'Маркирай стоката като ' + sdMarkTakenWord(type)[1].toLowerCase() + '?'; }
 /* Бутонът в „Решени редове“ — ЕДНО правило за рендера и за сървъра
    (rzCanMarkTaken в razliki-api, там и обхватът и „ред с тип“). */
+/* „Между обекти“ — без него (МО1в, 17.12): там редът се затваря през bs_*
+   (sdBsCellHtml), а line_mark_taken сървърът отказва (ред без тип, 403). */
 function sdCanMarkTaken(r){
-  return !!r && canEditSD(r) && sdRowAwaitsMark(r) && !sdStoreLockedMissing(r) && !sdReturnMarkElsewhere(r);
+  return !!r && canEditSD(r) && sdRowAwaitsMark(r) && !sdStoreLockedMissing(r) && !sdReturnMarkElsewhere(r) && sdLineDirection(r) !== SD_BS;
 }
 function sdMarkTaken(id) {
   var line=sdData.find(function(x){return String(x.id)===String(id);});
@@ -8326,6 +8337,8 @@ function renderDiffPrint(rep){
   /* Същата логика като sdRowStatusBadge, но без цветната таблетка - на хартия
      остава само думата. */
   var statusText = function(r){
+    /* МО1в (17.12): „Между обекти“ — надписът от екрана (затворен / „Ход: …“). */
+    if(rep.direction===SD_BS) return esc(r.status==='received' ? sdBsClosedLabel(r) : sdBsOpenLabel(r, rep));
     if(r.status==='received') return '📬 ПРИЕТА';
     if(sdIsCompleted(r)) return '🏁 ПРИКЛЮЧЕНА';
     var w = sdStatusWords(r.type, rep.direction);
