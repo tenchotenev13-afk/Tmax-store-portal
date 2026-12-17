@@ -663,6 +663,13 @@ function sdBsTurn(l, rep) {
   if (!l.sender_response) return { who: 'sender', text: 'Ход: изпращача — ' + (rep.counterpart || '—') };
   return { who: 'receiver', text: 'Ход: получателя — ' + (rep.store_name || '—') };
 }
+/* Обектът е на ход по реда (17.12, находка 1): изпращачът при „Ход: изпращача“,
+   получателят при „Ход: получателя“ — същото правило като реда „Ход:“ на
+   картата (sdBsTurn), не второ. За изгледа „Решени редове“ на обекта. */
+function sdBsMyTurn(l, rep) {
+  var t = sdBsTurn(l, rep);
+  return !!t && ((t.who === 'sender' && sdBsIsSender(rep)) || (t.who === 'receiver' && sdBsIsReceiver(rep)));
+}
 function sdBsTurnHtml(l, rep) {
   var t = sdBsTurn(l, rep);
   if (!t) return '';
@@ -997,7 +1004,10 @@ function renderStockDiff() {
   /* Важната бележка е тънък надпис тук, не цяла лента: същият текст, жълт фон. */
   h += '<div style="flex:1 1 auto;min-width:200px;"><span style="display:inline-block;background:#fff3cd;border:1px solid #ffc107;border-radius:6px;padding:3px 10px;font-size:11.5px;font-weight:600;color:#856404;">⚠️ ЗАПРИХОЖДАВАТЕ САМО АКО СТОКАТА Е ПРИ ВАС И Е В ДОБЪР ТЪРГОВСКИ ВИД!</span></div>';
   h += '<div style="display:flex;gap:8px;flex-wrap:wrap;">';
-  if (canSubmitDiff()) h += '<button onclick="openDiffSubmitModal()" style="border:none;background:#7c3aed;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">📝 Подай бланка</button>';
+  /* От подтаба „Между обекти“ — формата с тази посока (17.12, находка 2),
+     само ако опцията я има във формата (sdBsCanSubmitAny). */
+  var bsSubmitPre = sdDirTabsActive() && sdDirTab === SD_BS && sdBsCanSubmitAny();
+  if (canSubmitDiff()) h += '<button id="sd-submit-btn" onclick="openDiffSubmitModal('+(bsSubmitPre ? '{direction:\''+SD_BS+'\'}' : '')+')" style="border:none;background:#7c3aed;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">📝 Подай бланка</button>';
   /* Магазинът подава "Сторна по грешен прием" за своя обект - същата форма,
      с посоката избрана предварително. ЦО я избира от селекта, както досега. */
   if (canStoreSubmitWrongReceipt()) h += '<button onclick="openDiffSubmitModal({direction:\'wrong_receipt\'})" style="border:1px solid #7c3aed;background:#f5f3ff;color:#7c3aed;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">🧾 Грешен прием</button>';
@@ -1236,6 +1246,11 @@ function renderStockDiff() {
         } else if (sdCanMarkTaken(r)) {
           var takenLabel = sdMarkTakenLabel(r.type);
           h += '<button data-id="'+r.id+'" onclick="sdMarkTaken(this.dataset.id)" style="border:1px solid #bbf7d0;background:#f0fdf4;color:#16a34a;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">'+takenLabel+'</button>';
+        }
+        /* МО1б (17.12): отворен ред „Между обекти“ — бутоните и „Ход:“ от картата
+           (sdBsCellHtml), за да се отговори и оттук. */
+        if (sdLineDirection(r) === SD_BS && r.status !== 'received') {
+          h += '<div class="sd-bs-row-act">' + sdBsCellHtml(r, diffReports.find(function(x){ return x.id===r.report_id; })) + '</div>';
         }
         /* МО1б: ред „Между обекти“ се затваря само през razliki-api (bs_*) — без ✏️. */
         if (canEdit && sdLineDirection(r) !== SD_BS) {
@@ -1692,13 +1707,16 @@ function sdTableRows(over){
   return sdData.filter(function(r) {
     /* Обектът — само редовете за действие (етап 2). Преди всички останали
        филтри: числата по чиповете, превключвателят и Excel минават оттук. */
-    if (storeOnly && !sdStoreMustAct(r)) return false;
+    /* МО1б (17.12, находка 1): ред „Между обекти“, по който обектът е на ход
+       (sdBsMyTurn), също е „за действие“; такъв ред още няма тип. */
+    var bsTurn = storeOnly && sdLineDirection(r) === SD_BS && sdBsMyTurn(r, diffReports.find(function(x){ return x.id===r.report_id; }));
+    if (storeOnly && !sdStoreMustAct(r) && !bsTurn) return false;
     /* Ред без тип още не е минал през Цветелина - мястото му е в секцията
        "За преглед". Изключение: междускладов ред, потвърден от отсрещната
        страна (status='received'). Там решение от Цвети няма и никога няма да
        дойде - потокът свършва с потвърждението, а приключеният ред трябва да
        е видим и след като бланката се затвори. */
-    if (!r.type && !((sdLineDirection(r)==='interstore' || sdLineDirection(r)===SD_BS) && r.status==='received')) return false;
+    if (!r.type && !bsTurn && !((sdLineDirection(r)==='interstore' || sdLineDirection(r)===SD_BS) && r.status==='received')) return false;
     /* Логистичен склад - вижда само собствените си насрещни разлики.
        counterpart живее в differences_reports, не директно в реда - търсим
        през report_id. */
@@ -3231,9 +3249,18 @@ function resolveDiffLine(id,type,sync){
     /* Двата случая без автоматично количество изглеждат еднакво в кода, но за
        човека са различни: единият е непопълнена бланка (има какво да се
        довърши), другият е бланка, по която просто няма разлика. */
-    else qtyWarn = sdBlankQty(line.quantity_received)
-      ? '⚠️ Реално получено не е попълнено — количеството остава по документ'
-      : '⚠️ По данни няма разлика (получено = по документ) — количеството остава по документ';
+    /* „Връщане“ при получено < документа (вкл. „Дошло 0“, 17.12): излишък няма —
+       не е „няма разлика“. Базата е същата като в diffResolvedQty. */
+    else {
+      var wBase = sdBlankQty(line.quantity_supplier_doc) ? line.quantity : line.quantity_supplier_doc;
+      var wLess = type==='return' && !sdBlankQty(line.quantity_received) && !sdBlankQty(wBase) &&
+        parseFloat(line.quantity_received) < parseFloat(wBase);
+      qtyWarn = sdBlankQty(line.quantity_received)
+        ? '⚠️ Реално получено не е попълнено — количеството остава по документ'
+        : wLess
+          ? '⚠️ Получено е по-малко от документа — няма излишък за връщане; количеството остава по документ.'
+          : '⚠️ По данни няма разлика (получено = по документ) — количеството остава по документ';
+    }
   }
   /* Решение, различно от "Връщане": първо "За връщане" (виж
      sdSyncReturnOnTypeChange), после пак оттук, вече със sync. */
@@ -6313,7 +6340,7 @@ function collectDiffItemsForRedraw(){
       name:row.querySelector('.di-name').value,
       qty:parseFloat(row.querySelector('.di-qty').value)||null,
       qtySupplierDoc:supDocEl?(parseFloat(supDocEl.value)||null):null,
-      qtyReal:parseFloat(row.querySelector('.di-qty-real').value)||null,
+      qtyReal:sdQtyOrNull(row.querySelector('.di-qty-real').value),
       unit:row.querySelector('.di-unit').value||'бр.',
       category:row.querySelector('.di-cat').value||null,
       readsAs:(row.querySelector('.di-reads')||{}).value||'',
@@ -6429,6 +6456,13 @@ function sdQtyCell(v,fallback){
   if(!diffQtyLooksLikeDocNum(v)) return fallback;
   return '<span title="'+escVal(String(v))+'" style="color:#d97706;font-weight:600;white-space:nowrap;">⚠️ номер на документ?</span>';
 }
+/* Количество от полето: празно → null, 0 → 0 (17.12, находка 3 — „Дошло 0“
+   ставаше NULL от parseFloat(...)||null). */
+function sdQtyOrNull(v){
+  if(sdBlankQty(v)) return null;
+  var n=parseFloat(v);
+  return isNaN(n)?null:n;
+}
 function collectDiffItems(){
   var rows=document.querySelectorAll('#diff-items .diff-item-row');
   var items=[];
@@ -6459,7 +6493,7 @@ function collectDiffItems(){
       name:name,
       qty:parseFloat(row.querySelector('.di-qty').value)||null,
       qtySupplierDoc:supDocEl?(parseFloat(supDocEl.value)||null):null,
-      qtyReal:parseFloat(row.querySelector('.di-qty-real').value)||null,
+      qtyReal:sdQtyOrNull(row.querySelector('.di-qty-real').value),
       unit:row.querySelector('.di-unit').value||'бр.',
       category:row.querySelector('.di-cat').value||null,
       readsAs:sdReadsAsFromRow(row,row.querySelector('.di-cat').value),

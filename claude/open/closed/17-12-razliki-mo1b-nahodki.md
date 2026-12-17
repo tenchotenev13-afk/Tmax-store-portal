@@ -1,4 +1,5 @@
 Отворено: 17.12 · Кой чака: Code · Сесия: zatvaryane-mo1b-live
+Затворено: 17.12 · Как: сесия razliki-mo1b-nahodki — трите поправени в stock-differences.js (т.3 беше в браузъра, не в razliki-api / rpc), текстът при „Връщане“ с получено < документа — поправен; tests/razliki-mo1b-nahodki.test.js 34/34, 10 мутанта хванати; SHA — в комита. Проверка на живо — след push
 
 Разлики между обекти (МО1б) — три находки от проверката на живо на 17.12
 (браузърът на чата; резултатът — в `claude/open/closed/16-12-razliki-mo1b-proverka-na-zhivo.md`):
