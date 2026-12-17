@@ -485,9 +485,12 @@ export function parseHoursCodes(arr: unknown): HoursCode[] {
 export type HoursSetup = { season: string | null; hours_codes?: HoursCode[]; day_codes?: { day: string; code: string }[];
   codes?: { code: string; hours: number | string | null; kind: string }[];
   letter_map?: { letter: string; day_kind: string; code: string; hours_per_day?: number | null }[] };
-export function hoursCode(setup: HoursSetup, v: string, sunday: boolean, date?: string): string {
+// hpd (17.12.2026, решение на Тенчо): при договор под 8 ч. — само код с часове ≤ договора; иначе "" (обикновената смяна).
+// Същото като GrafikEngine.hoursCode.
+export function hoursCode(setup: HoursSetup, v: string, sunday: boolean, date?: string, hpd?: number): string {
   if (!HOURS_RE.test(v)) return "";
   const h = +v.replace(",", "."), dk = sunday ? "Н" : (setup.season || "");
+  if (hpd && hpd < 8 && h > hpd) return "";
   const dc = date ? (setup.day_codes || []).filter((d) => d.day === date)[0] : undefined;
   const dck = dc ? (setup.codes || []).filter((c) => c.code === dc.code)[0] : undefined;
   if (dc && dck && dck.kind === "work" && dck.hours !== null && +dck.hours === h) return dc.code;
@@ -733,7 +736,7 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
       if (typeof v === "string" && HOURS_RE.test(v)) {
         const date = addDay(start, i + 1), sun = (dow0 + i) % 7 === 0;
         const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (s.hours_per_day ? +(s.hours_per_day as number) : 8);
-        if (!(r && r.locked && r.locked[String(i + 1)]) && !inMaternity(s, date) && !hoursCode(setup, v, sun, date) && !ordinaryCode(setup, hpd, sun, date)) out.push(name + ": " + hoursMsg(v, date));
+        if (!(r && r.locked && r.locked[String(i + 1)]) && !inMaternity(s, date) && !hoursCode(setup, v, sun, date, hpd) && !ordinaryCode(setup, hpd, sun, date)) out.push(name + ": " + hoursMsg(v, date));
       }
       else if (v === "ЛД" && (dow0 + i) % 7 === 0) out.push(name + ": ЛД в неделя на " + p2(i + 1) + "." + p2(month) + " — ползвай ЗД");
     });

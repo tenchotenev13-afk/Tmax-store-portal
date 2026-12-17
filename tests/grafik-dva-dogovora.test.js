@@ -116,6 +116,18 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   await guard('grMobCodeText', () => load([{ s: mk('k4', 4), L: LX }]));
   ok('…grMobCodeText за ред 4 ч. с К → „4 ч.“', /· 4 ч\./.test(w.grMobCodeText(P, w.grCalcById('k4'), reg[0], 'К')), w.grMobCodeText(P, w.grCalcById('k4'), reg[0], 'К'));
 
+  section('2б. Число при договор под 8 ч. (17.12 — Враца, Цветислава: „9“ в неделя даваше Д6/1, 9 ч.)');
+  const sun = []; for (let i = 0; i < M.days; i++) if (M.dow[i] === 7) sun.push(i);
+  const L9 = base(); L9[sun[0]] = '9'; L9[sun[2]] = '9'; L9[sats[1]] = '10';
+  const c4 = E.computeRow(P, M, { hours_per_day: 4 }, L9, {}), c8 = E.computeRow(P, M, { hours_per_day: 8 }, L9, {});
+  ok('4 ч.: „9“ в неделя (6.12, 20.12) → Д5/1, не Д6/1', c4.before[sun[0]] === 'Д5/1' && c4.before[sun[2]] === 'Д5/1', c4.before[sun[0]] + ' ' + c4.before[sun[2]]);
+  ok('4 ч.: „10“ в събота → Д5/1 (както досега)', c4.before[sats[1]] === 'Д5/1', c4.before[sats[1]]);
+  ok('8 ч.: „9“ в неделя → Д6/1 (таблицата, както досега)', c8.before[sun[0]] === 'Д6/1' && c8.before[sun[2]] === 'Д6/1', c8.before[sun[0]]);
+  ok('E.hoursCode с договора: „4“ при 4 ч. → Д5/1 (≤ договора — таблицата); „9“ при 4 ч. → \'\'; без договор / 8 ч. → Д6/1',
+    E.hoursCode(P, '4', 3, '2026-12-02', 4) === 'Д5/1' && E.hoursCode(P, '9', 7, '2026-12-06', 4) === '' && E.hoursCode(P, '9', 7, '2026-12-06') === 'Д6/1' && E.hoursCode(P, '9', 7, '2026-12-06', 8) === 'Д6/1');
+  const c6 = E.computeRow(P, M, { hours_per_day: 6 }, L9, {});
+  ok('6 ч. (договор без букви): „9“ в неделя → без код (hours_nocode), не Д6/1 — както сървърът', !c6.before[sun[0]] && c6.warnings.some(v => v.type === 'hours_nocode' && v.day === sun[0] + 1), c6.before[sun[0]]);
+
   section('3. Двойка с „К“ — К на двата, всеки с 4 ч.; „Днес“ / присъствената');
   const pk = E.presence(F.setup, '2026-12', [{ staff_id: 'a', hours_per_day: 4, codes: x1.codes.slice(), norm: 80 }, { staff_id: 'b', hours_per_day: 4, codes: x2.codes.slice(), norm: 80 }], []).rows;
   ok('присъствената по снимката на двойката: К = 4 ч. на двата; 80 / 80', pk.every(r => r.cells[reg[3]].v === 4 && r.hours === 80), pk.map(r => r.cells[reg[3]].v + ' ' + r.hours).join(' · '));

@@ -252,9 +252,13 @@
   // Числото → първият ред от таблицата с тези часове за вида ден (Л / З1 / З2 / Н); няма → ''. Не зависи от договора.
   // Празничната смяна първа (решение на Тенчо 10.12.2026): на дата от grafik_day_codes число със същите часове
   // като кода на деня → този код (7 на 24.12 → А1, 7 на 25.12 → А2, 6 на 31.12 → А3); иначе — таблицата.
-  E.hoursCode = function (P, v, w, date) {
+  // hpd (17.12.2026, решение на Тенчо — Враца, Цветислава 4 ч.: „9“ в неделя даваше Д6/1, 9 ч.): при договор под 8 ч.
+  // таблицата (и празничният код) — само когато часовете на кода ≤ договора; иначе '' → обикновената смяна по договора
+  // (E.officialCode → E.ordinaryCode, 4 ч. → Д5/1). При 8 ч. / без hpd — както досега. Същото като hoursCode в grafik-api.
+  E.hoursCode = function (P, v, w, date, hpd) {
     if (!E.isHours(v) || !P) return '';
     var h = E.hoursVal(v), dk = E.dayKind(P.season, w);
+    if (hpd && +hpd < 8 && h > +hpd) return '';
     var dc = date && P.dayCodes ? P.dayCodes[date] : '', dk0 = dc ? P.codes[dc] : null;
     if (dk0 && dk0.kind === 'work' && dk0.hours === h) return dc;
     if (!P.hoursCodes) return '';
@@ -270,7 +274,7 @@
   // „Смени“ ползват него; официалният — E.officialCode (с обикновената смяна по договора).
   E.translate = function (P, letter, w, hpd, date) {
     if (!letter) return '';
-    if (E.isHours(letter)) return E.hoursCode(P, letter, w, date);
+    if (E.isHours(letter)) return E.hoursCode(P, letter, w, date, hpd);
     var dc = E.dayCode(P, letter, date, hpd);
     if (dc) return dc;
     var m = E.lettersFor(P, hpd);

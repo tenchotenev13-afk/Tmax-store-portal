@@ -413,6 +413,15 @@ Deno.test("числа → код (10.12.2026): parseHoursCodes, resolveSetup.hou
     day_codes: [{ day: "2026-12-24", code: "А1" }, { day: "2026-12-31", code: "А3" }] };
   eq([hoursCode(hol, "7", false, "2026-12-24"), hoursCode(hol, "6", false, "2026-12-31"), hoursCode(hol, "6", false, "2026-12-30"), hoursCode(hol, "8", false, "2026-12-24"), hoursCode(hol, "7", false, "2026-12-23")],
     ["А1", "А3", "Д8", "", ""], "7 на 24.12 → А1; 6 на 31.12 → А3 (не Д8); 6 на 30.12 → Д8; 8 на 24.12 → таблицата (тук няма 8); 7 в обикновен ден → няма");
+  // 17.12.2026 (решение на Тенчо — Враца, Цветислава 4 ч.): при договор под 8 ч. — само код с часове ≤ договора.
+  const sun9 = { season: "З1", hours_codes: [{ hours: 9, code: "Д6/1", days: ["Н"] }, { hours: 4, code: "Д5/1", days: null }] };
+  eq([hoursCode(sun9, "9", true, "2026-12-06", 4), hoursCode(sun9, "9", true, "2026-12-06", 8), hoursCode(sun9, "9", true, "2026-12-06"), hoursCode(sun9, "4", false, "2026-12-07", 4), hoursCode(hol, "7", false, "2026-12-24", 4)],
+    ["", "Д6/1", "Д6/1", "Д5/1", ""], "4 ч.: 9 в неделя → няма (обикновената смяна); 8 ч. / без договор → Д6/1; 4 при 4 ч. → Д5/1; А1 (7 ч.) при 4 ч. → няма");
+  // „Подай“: договор без букви (6 ч.) — „9“ в неделя вече няма код (както браузърът) → спира; 8 ч. — Д6/1, минава.
+  const st = (hpd: number) => [{ id: "s", store_name: "К", full_name: "Х", hours_per_day: hpd }] as unknown as Staff[];
+  const rw = [{ staff_id: "s", letters: ["", "", "", "", "", "9"], locked: {} }] as unknown as RowRec[];
+  const iss = (hpd: number) => submitIssues(st(hpd), rw, [{ staff_id: "s", hours_per_day: hpd, diff: 0 }], 31, "2026-12-01", sun9);
+  eq([iss(6).length, iss(8).length], [1, 0], "6 ч. без букви: 9 в неделя → спира (17.12); 8 ч. → Д6/1, минава");
 });
 
 /* 16.12.2026 (сесия grafik-raboten-svoboden, решение на Тенчо — работният график е свободен): заменя проверката от
