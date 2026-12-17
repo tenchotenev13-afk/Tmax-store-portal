@@ -51,6 +51,13 @@ export type ChangeRow = {
   actual: string; reason: string; trip_store?: string | null; created_at?: string; created_by?: string | null; updated_at?: string; updated_by?: string | null;
   trz_done: boolean; trz_done_at?: string | null; trz_done_by?: string | null;
   source?: "manual" | "daily";   // пакет 2А (миграция grafik_daily): „✎ Промени“ / „✅ Днес“
+  period_id?: string | null;     // 17.12.2026 (миграция grafik_period): дните на един период на отсъствие; NULL — единична промяна
+};
+// Период на отсъствие (17.12.2026) — записът през функцията grafik_changes_period_save (една транзакция).
+export type PeriodSave = {
+  store_name: string; month_id: string; period_id: string; actor: string;
+  delete_ids: string[];
+  upsert: { staff_id: string; day: number; planned_letter: string; planned_code: string; actual: string; reason: string }[];
 };
 // Пакет 2А — дневна присъствена „✅ Днес“ (grafik_daily / grafik_daily_marks, миграция grafik_daily).
 export type DailyRow = {
@@ -121,6 +128,7 @@ export interface Repo {
   // Т.5 (Станислава, 03.12.2026): неуточнените отсъствия на обекта в периода — за картата „⚠ Неуточнени“.
   listUnknownMarks(store: string, from: string, to: string): Promise<{ day: string; staff_id: string }[]>;
   dailySave(p: DailySave): Promise<string>;
+  periodSave(p: PeriodSave): Promise<number>;
   listAccess(): Promise<AccessRow[]>;
   insertAccess(fields: Record<string, unknown>): Promise<AccessRow>;
   updateAccess(id: string, fields: Record<string, unknown>): Promise<AccessRow | null>;
@@ -963,6 +971,75 @@ export function staleChanges(changes: ChangeRow[], staff: Staff[], start: string
     const date = addDay(start, c.day);
     return (typeof s.hired_on === "string" && date < s.hired_on) || (typeof s.left_on === "string" && date > s.left_on);
   });
+}
+
+// ── Период на отсъствие в „✎ Промени“ (решение на Тенчо 17.12.2026, по сигнал от Станислава) ──────
+// Болничен / отпуск и др. се въвеждат ВЕДНЪЖ като период (служител, вид, от–до, основание); сървърът пише
+// ред за всеки работен ден по график (почивните и деня със същото по график — прескача), с общ period_id,
+// и огледално на 2-рия договор (т.5б). Само в месеца: период през два месеца — отказ (решение 2).
+// Ден със СЪЩОТО отсъствие (напр. „Б“ от „Днес“) влиза в периода; друго / друг период — отказ на целия
+// период с дните. Отразените в ТРЗ не се пипат: в периода остават както са, извън него — отказ.
+export const PERIOD_ACTUALS = ["Б", "О", "Н", "Д", "А", "С", "Майч"];
+export function periodMonthMsg(m: { start: string; end: string }, from: string, to: string): string | null {
+  const mi = +m.start.slice(5, 7) - 1;
+  const tail = (nm: string) => ". За " + nm + ": ако графикът е чернова — пиши О/Б направо в него; ако е подаден — въведи периода в " + nm + ".";
+  if (to > m.end) return "Периодът е до " + ddmm(m.end) + tail(BG_MONTHS[(mi + 1) % 12]);
+  if (from < m.start) return "Периодът е от " + ddmm(m.start) + tail(BG_MONTHS[(mi + 11) % 12]);
+  return null;
+}
+export type PeriodPlan = {
+  upsert: PeriodSave["upsert"]; deleteIds: string[];
+  conflicts: string[];                                   // „Име дд.мм: X“ — отказ на целия период
+  trzLocked: string[];                                   // дни на периода извън новия обхват, отразени в ТРЗ — отказ
+  skipped: { staff_id: string; date: string; why: string }[];
+  added: string[]; removed: string[];                    // дати (за прозореца на обекта)
+  mainDays: number;                                      // дни на служителя (без огледалото) в периода след записа
+};
+// Чисто изчисление — без база. targets: служителят и (при 2 договора) другият му договор.
+export function periodPlan(o: {
+  m: { start: string; end: string }; sid: string; targets: string[]; actual: string; from: string; to: string; reason: string; pid: string | null;
+  changes: ChangeRow[]; snap: Record<string, unknown>[]; rows: RowRec[]; staff: Staff[]; extra?: Record<string, string>;
+}): PeriodPlan {
+  const out: PeriodPlan = { upsert: [], deleteIds: [], conflicts: [], trzLocked: [], skipped: [], added: [], removed: [], mainDays: 0 };
+  const keep: Record<string, boolean> = {};
+  for (const t of o.targets) {
+    const sr = o.snap.filter((r) => r.staff_id === t)[0];
+    if (!sr) continue;
+    const st = o.staff.filter((s) => s.id === t)[0] || ({} as Staff);
+    const row = o.rows.filter((r) => r.staff_id === t)[0];
+    const L = row && Array.isArray(row.letters) ? row.letters : [];
+    const name = String(sr.full_name || st.full_name || sr.short_name || "");
+    for (let date = o.from; date <= o.to; date = shiftDate(date, 1)) {
+      const day = +date.slice(8, 10);
+      const ex = o.changes.filter((c) => c.staff_id === t && c.day === day)[0] || null;
+      const own = !!ex && !!o.pid && ex.period_id === o.pid;
+      const pl = typeof L[day - 1] === "string" ? L[day - 1] : "";
+      const code = Array.isArray(sr.codes) && typeof sr.codes[day - 1] === "string" ? sr.codes[day - 1] as string : "";
+      const why = (typeof st.hired_on === "string" && date < st.hired_on) || (typeof st.left_on === "string" && date > st.left_on) ? "не е на работа"
+        : inMaternity(st as Record<string, unknown>, date) ? "майчинство"
+        : sameAsPlanned(o.actual, pl) ? "по график е " + pl
+        : !onShift(pl, o.extra) ? (pl ? "по график е " + pl : "почивка по график") : "";
+      if (why) { out.skipped.push({ staff_id: t, date, why }); if (own && ex!.trz_done) keep[t + "|" + day] = true; continue; }
+      if (ex && !own) {
+        if (ex.actual === o.actual && !ex.period_id) {
+          if (ex.trz_done) { out.skipped.push({ staff_id: t, date, why: "отразен в ТРЗ" }); continue; }
+        } else { out.conflicts.push(name + " " + ddmm(date) + ": " + (ex.actual === o.actual ? "в друг период" : ex.actual)); continue; }
+      }
+      keep[t + "|" + day] = true;
+      if (t === o.sid) out.mainDays++;
+      if (own && ex!.trz_done) continue;                       // в периода, отразен в ТРЗ — не се пипа
+      out.upsert.push({ staff_id: t, day, planned_letter: pl, planned_code: code, actual: o.actual, reason: o.reason });
+      if (!own) out.added.push(date);
+    }
+  }
+  if (o.pid) {
+    for (const c of o.changes) {
+      if (c.period_id !== o.pid || keep[c.staff_id + "|" + c.day]) continue;
+      if (c.trz_done) out.trzLocked.push(ddmm(addDay(o.m.start, c.day)));
+      else { out.deleteIds.push(c.id); out.removed.push(addDay(o.m.start, c.day)); }
+    }
+  }
+  return out;
 }
 
 // ── Дневна присъствена „✅ Днес“ (пакет 2А, план и решения на Тенчо 27.11.2026) ──────────────
@@ -2114,14 +2191,16 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const mTrip = mAct === "К" ? ch.trip : null;
         const mc = mAct ? await mirrorCheck(repo, store, m, month, mate.id, b.day as number, mAct, ch.reason, mTrip) : null;
         const there = mc ? all.filter((c) => c.staff_id === mate.id && c.day === b.day)[0] || null : null;
-        if (mc) mateUp = { cur: there, fields: { staff_id: mate.id, day: b.day, planned_letter: mc.plannedLetter, planned_code: mc.plannedCode, actual: mAct, reason: ch.reason, trip_store: mTrip, source: "manual", updated_at: now, updated_by: acc.email } };
+        if (mc) mateUp = { cur: there, fields: { staff_id: mate.id, day: b.day, planned_letter: mc.plannedLetter, planned_code: mc.plannedCode, actual: mAct, reason: ch.reason, trip_store: mTrip, source: "manual", updated_at: now, updated_by: acc.email, ...(there && there.period_id && there.actual !== mAct ? { period_id: null } : {}) } };
         if (old && (!mateUp || !there || there.id !== old.id)) mateDel = old;
         if (trzLocked(mateUp ? mateUp.cur : null, acc) || trzLocked(mateDel, acc)) {
           throw new HttpError(409, "trz_done", "Промяната на другия договор (" + String(mate.contract_title || mate.short_name || "") + ") е отразена в ТРЗ — само admin може да я променя.");
         }
       }
       // source: записът през „✎ Промени“ е ръчен — и редът от „✅ Днес“, редактиран тук, губи „📱 дневна“ (пакет 2А).
-      const fields = { staff_id: ch.sid, day: b.day, planned_letter: ch.plannedLetter, planned_code: ch.plannedCode, actual: b.actual, reason: ch.reason, trip_store: ch.trip, source: "manual", updated_at: now, updated_by: acc.email };
+      const fields = { staff_id: ch.sid, day: b.day, planned_letter: ch.plannedLetter, planned_code: ch.plannedCode, actual: b.actual, reason: ch.reason, trip_store: ch.trip, source: "manual", updated_at: now, updated_by: acc.email,
+        // 17.12.2026: ден от период с друго „реално“ / преместен на друг ден или човек — откъсва се от периода.
+        ...(cur && cur.period_id && (cur.actual !== b.actual || cur.day !== b.day || cur.staff_id !== ch.sid) ? { period_id: null } : {}) };
       const row = cur ? await repo.updateChange(cur.id, fields) : await repo.insertChange({ ...fields, month_id: month.id, created_by: acc.email });
       await audit(repo, acc, cur ? "grafik_change_update" : "grafik_change_create", store, { month: m.start, id: row ? row.id : null, staff_id: ch.sid, day: b.day, actual: b.actual, planned: ch.plannedLetter + "/" + ch.plannedCode, ...(ch.trip ? { trip_store: ch.trip } : {}) });
       let mateRow: ChangeRow | null = null;
@@ -2158,6 +2237,73 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         await audit(repo, acc, "grafik_change_delete", store, { month: m.start, id: twin.id, staff_id: twin.staff_id, day: twin.day, actual: twin.actual, reason: twin.reason, pair_of: cur.staff_id });
       }
       return { deleted: twin ? 2 : 1 };
+    }
+
+    // ── Период на отсъствие (17.12.2026): нов / удължен / съкратен — като цяло, в една транзакция.
+    case "changes_period_save": {
+      const store = await needStore(repo, acc, b.store, "edit");
+      const { m, month } = await submittedMonth(repo, store, b.month);
+      const sid = uuid(b.staff_id, "служител");
+      const actual = typeof b.actual === "string" ? b.actual : "";
+      if (PERIOD_ACTUALS.indexOf(actual) < 0) throw new HttpError(400, "bad_request", "Видът на отсъствието е един от: " + PERIOD_ACTUALS.join(", ") + ".");
+      const isDate = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && shiftDate(v, 0) === v;
+      if (!isDate(b.from) || !isDate(b.to)) throw new HttpError(400, "bad_request", "Избери „от“ и „до“.");
+      const from = b.from as string, to = b.to as string;
+      if (to < from) throw new HttpError(400, "bad_request", "„До“ е преди „от“.");
+      if (to < m.start || from > m.end) throw new HttpError(400, "bad_request", "Периодът не е в месеца.");
+      const cross = periodMonthMsg(m, from, to);
+      if (cross) throw new HttpError(409, "cross_month", cross);
+      const reason = typeof b.reason === "string" ? b.reason.trim().replace(/\s+/g, " ") : "";
+      if (!reason) throw new HttpError(400, "bad_request", "Основанието / документът е задължително (напр. № на болничния лист).");
+      if (reason.length > 300) throw new HttpError(400, "bad_request", "Основанието е до 300 знака.");
+      const pid = b.period_id === undefined || b.period_id === null || b.period_id === "" ? null : uuid(b.period_id, "period_id");
+      const [all, staff, rows, raw] = await Promise.all([repo.listChanges(month.id), repo.listStaff(store), repo.listRows(month.id), repo.setupRaw(store)]);
+      const old = pid ? all.filter((c) => c.period_id === pid) : [];
+      if (pid && !old.length) throw new HttpError(404, "not_found", "Периодът не е намерен в този месец — презареди.");
+      if (pid && !old.some((c) => c.staff_id === sid)) throw new HttpError(400, "bad_request", "Служителят на периода не се сменя — изтрий периода и въведи нов.");
+      if (pid && old[0].actual !== actual) throw new HttpError(400, "bad_request", "Видът на периода не се сменя — изтрий периода и въведи нов.");
+      const snap = (isObj(month.snapshot) && Array.isArray(month.snapshot.rows) ? month.snapshot.rows : []) as Record<string, unknown>[];
+      if (!snap.some((r) => r.staff_id === sid)) throw new HttpError(400, "not_in_schedule", "Служителят не е в подадения график — графикът се връща с „↩ Върни с коментар“ (регионалният, докато е подаден; ТРЗ или admin), добавяш го и го подаваш пак.");
+      const me = staff.filter((s) => s.id === sid)[0];
+      const mate = me && isPaired(me) ? staff.filter((x) => x.id !== sid && x.pair_id === me.pair_id && isPaired(x))[0] || null : null;
+      const plan = periodPlan({ m, sid, targets: mate ? [sid, mate.id] : [sid], actual, from, to, reason, pid, changes: all, snap, rows, staff,
+        extra: extraWork(resolveSetup(raw, m.start, m.end)) });
+      if (plan.conflicts.length) throw new HttpError(409, "period_conflict", "Периодът не е записан — в тези дни вече има друга промяна (редактирай / махни я първо):\n· " + plan.conflicts.join("\n· "), { days: plan.conflicts });
+      if (plan.trzLocked.length) throw new HttpError(409, "trz_done", "Периодът не е записан — тези дни излизат от периода, а са отразени в ТРЗ (първо ТРЗ махат отметката): " + plan.trzLocked.join(", ") + ".");
+      if (!plan.mainDays) throw new HttpError(409, "empty_period", "В периода няма работен ден по график — няма какво да се запише.");
+      if (!isOffice(acc)) {
+        const today = sofiaToday(nowS);
+        const late = plan.added.concat(plan.removed).filter((d) => !changesOpen(d, today));
+        if (late.length) throw new HttpError(409, "window", changesMessage(today) + " Извън прозореца: " + late.map(ddmm).join(", ") + ".");
+      }
+      const id = pid || crypto.randomUUID();
+      await repo.periodSave({ store_name: store, month_id: month.id, period_id: id, actor: acc.email, delete_ids: plan.deleteIds, upsert: plan.upsert });
+      const mainUp = plan.upsert.filter((u) => u.staff_id === sid).map((u) => u.day);
+      await audit(repo, acc, pid ? "grafik_period_update" : "grafik_period_create", store, {
+        month: m.start, period_id: id, staff_id: sid, actual, from, to, reason, days: mainUp, deleted: plan.deleteIds.length,
+        ...(mate ? { pair: mate.id } : {}), skipped: plan.skipped.length,
+        ...(pid ? { was: { from: addDay(m.start, Math.min(...old.map((c) => c.day))), to: addDay(m.start, Math.max(...old.map((c) => c.day))) } } : {}),
+      });
+      return { period_id: id, written: plan.upsert.length, deleted: plan.deleteIds.length, days: plan.mainDays, skipped: plan.skipped };
+    }
+
+    case "changes_period_delete": {
+      const store = await needStore(repo, acc, b.store, "edit");
+      const { m, month } = await submittedMonth(repo, store, b.month);
+      const pid = uuid(b.period_id, "period_id");
+      const rows = (await repo.listChanges(month.id)).filter((c) => c.period_id === pid);
+      if (!rows.length) throw new HttpError(404, "not_found", "Периодът не е намерен в този месец — презареди.");
+      const trz = rows.filter((c) => c.trz_done);
+      if (trz.length) throw new HttpError(409, "trz_done", "Периодът не е махнат — дни от него са отразени в ТРЗ (първо ТРЗ махат отметката): " + trz.map((c) => ddmm(addDay(m.start, c.day))).join(", ") + ".");
+      if (!isOffice(acc)) {
+        const today = sofiaToday(nowS);
+        const late = rows.filter((c) => !changesOpen(addDay(m.start, c.day), today));
+        if (late.length) throw new HttpError(409, "window", changesMessage(today) + " Извън прозореца: " + late.map((c) => ddmm(addDay(m.start, c.day))).join(", ") + ".");
+      }
+      await repo.periodSave({ store_name: store, month_id: month.id, period_id: pid, actor: acc.email, delete_ids: rows.map((c) => c.id), upsert: [] });
+      await audit(repo, acc, "grafik_period_delete", store, { month: m.start, period_id: pid, actual: rows[0].actual, reason: rows[0].reason,
+        rows: rows.map((c) => ({ staff_id: c.staff_id, day: c.day })) });
+      return { deleted: rows.length };
     }
 
     case "changes_trz": {

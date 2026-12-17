@@ -81,6 +81,13 @@ export function makeRepo(client?: any): Repo {
       if (r.error && /месецът не е подаден/.test(r.error.message)) throw new HttpError(409, "not_submitted", "Графикът вече не е подаден — презареди.");
       return ok<string>(r);
     },
+    // 17.12.2026: период на отсъствие — изтриване + вмъкване в ЕДНА транзакция (grafik_changes_period_save).
+    async periodSave(p) {
+      const r = await db.rpc("grafik_changes_period_save", { p });
+      if (r.error && /не е подаден/.test(r.error.message)) throw new HttpError(409, "not_submitted", "Графикът вече не е подаден — презареди.");
+      if (r.error && /междувременно/.test(r.error.message)) throw new HttpError(409, "stale", "Промените са сменени междувременно — презареди и опитай пак.");
+      return ok<number>(r);
+    },
     async listAccess() {
       return ok<AccessRow[]>(await db.from("grafik_access").select(ACCESS_COLS).order("list").order("email"));
     },

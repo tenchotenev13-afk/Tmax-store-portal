@@ -639,6 +639,7 @@ const TESTS = [
   'grafik-pin.test.js',
   'grafik-daily.test.js',
   'grafik-zd1.test.js',
+  'grafik-period.test.js',
   'grafik-positions.test.js',
   'grafik-official.test.js',
   'grafik-egn-schema.test.js',

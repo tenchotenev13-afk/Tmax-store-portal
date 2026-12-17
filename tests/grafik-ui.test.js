@@ -1309,10 +1309,10 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       /П \/ Д1\/З/.test(tr[0].textContent) && tr[0].children[3].textContent === 'Б' && /болничен лист № 123/.test(tr[0].textContent) && tr[0].children[6].textContent === 'не', tr[0] && tr[0].textContent);
     ok('броячът „1 промяна · неотразени в ТРЗ: 1“; „🖨 Промени за подпис“ — вече да', /^1 промяна · неотразени в ТРЗ: 1$/.test(d.getElementById('gr-ch-count').textContent) && !!btn(mod(x), 'Промени за подпис'));
     ok('магазинът не вижда отметката за ТРЗ', !d.querySelector('.gr-ch-trz'));
-    // Мрежата — оранжево.
+    // Мрежата — отсъствие (Б) от „Промени“: от 17.12.2026 (период на отсъствие) реалната буква, лилаво; планът — в подсказката.
     realClick(x.w, btn(mod(x), 'График')); await ticks(4);
     const c02 = d.getElementById('gr-c-0-2');
-    ok('мрежата: 3.11 при Иван — оранжево (#F8CBAD), с „промяна: П → Б (болничен лист № 123)“', /background:#F8CBAD/.test(c02.getAttribute('style')) && /промяна: П → Б \(болничен лист № 123\)/.test(c02.getAttribute('title')), c02.getAttribute('title'));
+    ok('мрежата: 3.11 при Иван — „Б“, лилаво (GR_CH_ABS_FILL), с „по план: П → Б (болничен лист № 123)“', c02.textContent.trim() === 'Б' && c02.getAttribute('style').indexOf('background:' + x.w.GR_CH_ABS_FILL) >= 0 && /по план: П → Б \(болничен лист № 123\)/.test(c02.getAttribute('title')), c02.getAttribute('title'));
     // Редакция.
     realClick(x.w, btn(mod(x), 'Промени')); await ticks(4);
     realClick(x.w, btn(d.querySelector('#gr-ch-tbl tbody tr'), '✏️')); await ticks(2);

@@ -8,7 +8,8 @@ import {
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
-  type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
+  type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
+  periodPlan, periodMonthMsg, PERIOD_ACTUALS,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
@@ -129,11 +130,31 @@ class MemRepo implements Repo {
     this.changes = this.changes.filter((c) => !(c.month_id === p.month_id && c.day === dn && p.changes_delete.indexOf(c.id) >= 0));
     for (const c of p.changes_upsert) {
       const cur = this.changes.filter((x) => x.month_id === p.month_id && x.staff_id === c.staff_id && x.day === dn)[0];
-      if (cur) Object.assign(cur, c, { source: "daily", updated_by: p.actor, updated_at: now });
+      if (cur) Object.assign(cur, c, { source: "daily", updated_by: p.actor, updated_at: now }, cur.actual !== c.actual ? { period_id: null } : {});   // като grafik_daily_save (17.12): друго „реално“ — откъсва от периода
       else this.changes.push({ id: nid(), month_id: p.month_id, day: dn, trz_done: false, ...c, source: "daily", created_by: p.actor, updated_by: p.actor, created_at: now, updated_at: now });
     }
     d.marks = p.marks.map((m) => ({ ...m, change_id: (this.changes.filter((c) => c.month_id === p.month_id && c.staff_id === m.staff_id && c.day === dn)[0] || { id: null }).id, marked_by: p.actor, marked_at: now }));
     return d.id;
+  }
+  // 17.12.2026: grafik_changes_period_save — изтриване + вмъкване в една транзакция; броят не съвпада → нищо.
+  periodCalls: PeriodSave[] = [];
+  async periodSave(p: PeriodSave) {
+    this.periodCalls.push(JSON.parse(JSON.stringify(p)));
+    const mo = this.months.filter((m) => m.id === p.month_id && m.store_name === p.store_name && (m.status === "submitted" || m.status === "approved_regional" || m.status === "approved"))[0];
+    if (!mo) throw new HttpError(409, "not_submitted", "Графикът вече не е подаден — презареди.");
+    const before = JSON.stringify(this.changes), now = new Date().toISOString();
+    const del = this.changes.filter((c) => c.month_id === p.month_id && c.period_id === p.period_id && !c.trz_done && p.delete_ids.indexOf(c.id) >= 0);
+    if (del.length !== p.delete_ids.length) throw new HttpError(409, "stale", "Промените са сменени междувременно — презареди и опитай пак.");
+    this.changes = this.changes.filter((c) => del.indexOf(c) < 0);
+    for (const u of p.upsert) {
+      const cur = this.changes.filter((x) => x.month_id === p.month_id && x.staff_id === u.staff_id && x.day === u.day)[0];
+      if (!cur) { this.changes.push({ id: nid(), month_id: p.month_id, trz_done: false, trip_store: null, source: "manual", ...u, period_id: p.period_id, created_by: p.actor, updated_by: p.actor, created_at: now, updated_at: now }); continue; }
+      if (cur.actual !== u.actual || cur.trz_done || (cur.period_id && cur.period_id !== p.period_id)) {
+        this.changes = JSON.parse(before); throw new HttpError(409, "stale", "Промените са сменени междувременно — презареди и опитай пак.");
+      }
+      Object.assign(cur, { planned_letter: u.planned_letter, planned_code: u.planned_code, reason: u.reason, period_id: p.period_id, updated_by: p.actor, updated_at: now });
+    }
+    return p.upsert.length;
   }
   async listAccess() { return this.access.slice(); }
   async insertAccess(f: Record<string, unknown>) { const r = { id: nid(), note: null, ...f } as AccessRow; this.access.push(r); return r; }
@@ -315,6 +336,9 @@ function autoNow(repo: MemRepo, body: Record<string, unknown>): number | undefin
     return dayClock(body.month, Math.max(body.day, cur ? cur.day : 0));
   }
   if (body.action === "changes_delete") { const c = repo.changes.filter((x) => x.id === body.id)[0]; return c ? dayClock(body.month, c.day) : undefined; }
+  // 17.12.2026: периодът — „днес“ е първият ден на периода (прозорецът на обекта е от днес − 2).
+  if (body.action === "changes_period_save" && typeof body.from === "string" && body.from.slice(0, 7) === body.month) return dayClock(body.month, +body.from.slice(8, 10));
+  if (body.action === "changes_period_delete") { const c = repo.changes.filter((x) => x.period_id === body.period_id).sort((a, b) => a.day - b.day)[0]; return c ? dayClock(body.month, c.day) : undefined; }
   return undefined;
 }
 async function call(repo: MemRepo, who: User | null, body: Record<string, unknown>, opts: { session?: unknown; method?: string; now?: number; pin?: boolean | string } = {}) {
@@ -3787,4 +3811,193 @@ Deno.test("под нормата: „➕ Втори договор“ след �
   eq(x.status, 200, "staff_second: " + JSON.stringify(x.body));
   const B = (x.body.staff as Staff[])[1] as Record<string, unknown>;
   eq([B.under_norm_ok, B.under_norm_reason], [true, "намалено работно време"], "вторият — със същото изключение");
+});
+
+// ── Период на отсъствие (17.12.2026, решение на Тенчо; сесия grafik-otsastvia-period) ─────────────
+// Ноември 2026: ids[0] — П в делник, почивка (празно) в ден d, където d % 7 ∈ {0, 1} (1, 7, 8, 14, 15, 21, 22, 28, 29).
+const PL = () => Array.from({ length: 30 }, (_, i) => ((i + 1) % 7 === 0 || (i + 1) % 7 === 1) ? "" : "П");
+async function periodSub(r: MemRepo) {
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: PL() }, { staff_id: ids[1], letters: PL() }] });
+  eq((await sub(r, snap(ids))).status, 200, "подаден");
+  return ids;
+}
+const per = (r: MemRepo, who: User, f: Record<string, unknown>, now?: number) =>
+  call(r, who, { action: "changes_period_save", store: "Кърджали", month: "2026-11", ...f }, now === undefined ? {} : { now });
+const perDel = (r: MemRepo, who: User, pid: string, now?: number) =>
+  call(r, who, { action: "changes_period_delete", store: "Кърджали", month: "2026-11", period_id: pid }, now === undefined ? {} : { now });
+const days = (r: MemRepo, sid: string) => r.changes.filter((c) => c.staff_id === sid).map((c) => c.day).sort((a, b) => a - b);
+
+Deno.test("период: нов — ред за всеки работен ден, почивните прескочени, общ period_id, одит", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const x = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-01", to: "2026-11-10", reason: "  БЛ №  E123 " });
+  eq(x.status, 200, "записан: " + JSON.stringify(x.body));
+  eq(days(r, ids[0]), [2, 3, 4, 5, 6, 9, 10], "делниците; 1, 7, 8 — почивка по график");
+  eq(new Set(r.changes.map((c) => c.period_id)).size, 1, "един period_id");
+  eq(r.changes[0].period_id, x.body.period_id, "върнатият period_id");
+  eq([r.changes[0].reason, r.changes[0].actual, r.changes[0].planned_letter, r.changes[0].source], ["БЛ № E123", "Б", "П", "manual"], "основание (изчистено), вид, по график");
+  eq([x.body.days, x.body.written, (x.body.skipped as unknown[]).length], [7, 7, 3], "отговорът");
+  eq(r.periodCalls.length, 1, "една заявка към базата");
+  const a = r.audits.slice(-1)[0] as unknown as { event: string; details: Record<string, unknown> };
+  eq([a.event, a.details.from, a.details.to, a.details.days], ["grafik_period_create", "2026-11-01", "2026-11-10", [2, 3, 4, 5, 6, 9, 10]], "одит");
+});
+
+Deno.test("период: съкращаване и удължаване — като цяло, редовете на останалите дни се пазят", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const x = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-10", reason: "БЛ 1" });
+  const pid = x.body.period_id as string, id2 = r.changes.filter((c) => c.day === 2)[0].id;
+  const s = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-04", reason: "БЛ 1" });
+  eq([s.status, s.body.deleted], [200, 4], "съкратен: " + JSON.stringify(s.body));
+  eq(days(r, ids[0]), [2, 3, 4], "остават 2–4");
+  eq(r.changes.filter((c) => c.day === 2)[0].id, id2, "същият ред (не е изтрит и вмъкнат пак)");
+  const e = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-13", reason: "БЛ 1 + продължение БЛ 2" });
+  eq(e.status, 200, "удължен");
+  eq(days(r, ids[0]), [2, 3, 4, 5, 6, 9, 10, 11, 12, 13], "до 13-и");
+  eq([...new Set(r.changes.map((c) => c.reason))], ["БЛ 1 + продължение БЛ 2"], "новото основание — на всички дни");
+  eq(r.audits.slice(-1)[0].event, "grafik_period_update", "одит на промяната");
+  eq((await per(r, U.mgrK, { period_id: pid, staff_id: ids[1], actual: "Б", from: "2026-11-02", to: "2026-11-04", reason: "x" })).body.reason, "bad_request", "служителят не се сменя");
+  eq((await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "О", from: "2026-11-02", to: "2026-11-04", reason: "x" })).body.reason, "bad_request", "видът не се сменя");
+  const d = await perDel(r, U.mgrK, pid);
+  eq([d.status, d.body.deleted, r.changes.length], [200, 10, 0], "изтрит целият");
+  eq(r.audits.slice(-1)[0].event, "grafik_period_delete", "одит на изтриването");
+});
+
+Deno.test("период: през два месеца — отказ с текста от решението; нищо не е записано", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const x = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-27", to: "2026-12-03", reason: "БЛ" }, dayClock("2026-11", 27));
+  eq([x.status, x.body.reason, x.body.message], [409, "cross_month", "Периодът е до 30.11. За декември: ако графикът е чернова — пиши О/Б направо в него; ако е подаден — въведи периода в декември."], "до края на месеца");
+  const y = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-10-29", to: "2026-11-03", reason: "молба" }, dayClock("2026-11", 1));
+  eq([y.status, y.body.message], [409, "Периодът е от 01.11. За октомври: ако графикът е чернова — пиши О/Б направо в него; ако е подаден — въведи периода в октомври."], "от началото");
+  eq([r.changes.length, r.periodCalls.length], [0, 0], "нищо");
+  eq(periodMonthMsg({ start: "2026-12-01", end: "2026-12-31" }, "2026-12-28", "2027-01-04"),
+    "Периодът е до 31.12. За януари: ако графикът е чернова — пиши О/Б направо в него; ако е подаден — въведи периода в януари.", "декември → януари (точният текст на Тенчо)");
+  eq(periodMonthMsg({ start: "2026-12-01", end: "2026-12-31" }, "2026-12-01", "2026-12-31"), null, "целият месец — наред");
+});
+
+Deno.test("период: ден със същото отсъствие — влиза (и от „Днес“); друго / друг период — отказ на целия с дните", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const mid = r.months[0].id;
+  r.changes.push({ id: "11111111-0000-4000-8000-000000000001", month_id: mid, staff_id: ids[0], day: 3, planned_letter: "П", planned_code: "", actual: "Б", reason: "Дневна присъствена — болничен", trz_done: false, source: "daily" });
+  r.changes.push({ id: "11111111-0000-4000-8000-000000000002", month_id: mid, staff_id: ids[0], day: 12, planned_letter: "П", planned_code: "", actual: "О", reason: "молба", trz_done: false, source: "manual" });
+  const bad = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-13", reason: "БЛ 5" });
+  const nm = String(r.staff.filter((s) => s.id === ids[0])[0].full_name);
+  eq([bad.status, bad.body.reason, bad.body.days], [409, "period_conflict", [nm + " 12.11: О"]], "друг вид на 12-и: " + JSON.stringify(bad.body));
+  assert(String(bad.body.message).indexOf("12.11: О") > 0, "денят е в текста");
+  eq([r.changes.length, r.periodCalls.length], [2, 0], "нищо не е записано");
+  const ok = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-11", reason: "БЛ 5" });
+  eq(ok.status, 200, "без 12-и: " + JSON.stringify(ok.body));
+  const d3 = r.changes.filter((c) => c.day === 3)[0];
+  eq([d3.id, d3.period_id, d3.source, d3.reason], ["11111111-0000-4000-8000-000000000001", ok.body.period_id, "daily", "БЛ 5"], "Б от „Днес“ — присъединен (същият ред)");
+  const two = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-10", to: "2026-11-13", reason: "друг БЛ" });
+  eq([two.status, (two.body.days as string[]).length], [409, 3], "засичане с друг период (10, 11) + О на 12-и: " + JSON.stringify(two.body.days));
+  assert((two.body.days as string[]).some((x) => /10\.11: в друг период/.test(x)), "„в друг период“");
+});
+
+Deno.test("период: основанието и видът — задължителни; почивка не е период; служител извън графика; празен период", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const base = { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-04" };
+  eq((await per(r, U.mgrK, { ...base, reason: "" })).body.reason, "bad_request", "празно основание");
+  eq(/Основанието/.test(String((await per(r, U.mgrK, { ...base, reason: "   " })).body.message)), true, "само интервали — пак празно");
+  eq((await per(r, U.mgrK, { ...base, reason: "x".repeat(301) })).body.reason, "bad_request", "над 300 знака");
+  eq((await per(r, U.mgrK, { ...base, actual: "почивка", reason: "x" })).body.reason, "bad_request", "„почивка“ не е период");
+  eq((await per(r, U.mgrK, { ...base, actual: "П", reason: "x" })).body.reason, "bad_request", "работна буква не е период");
+  eq((await per(r, U.mgrK, { ...base, from: "2026-11-05", to: "2026-11-04", reason: "x" })).body.reason, "bad_request", "до < от");
+  eq((await per(r, U.mgrK, { ...base, from: "2026-11-31", to: "2026-11-31", reason: "x" })).body.reason, "bad_request", "несъществуваща дата");
+  const e = await per(r, U.mgrK, { ...base, from: "2026-11-07", to: "2026-11-08", reason: "x" });
+  eq([e.status, e.body.reason], [409, "empty_period"], "само почивни дни");
+  eq((await per(r, U.mgrK, { ...base, staff_id: kStaff(r, "Шумен")[0], reason: "x" })).body.reason, "not_in_schedule", "чужд служител");
+  eq(PERIOD_ACTUALS, ["Б", "О", "Н", "Д", "А", "С", "Майч"], "видовете");
+  eq(r.changes.length, 0, "нищо");
+});
+
+Deno.test("период: граничните дни — първи и последен ден на месеца", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  r.rows.filter((q) => q.staff_id === ids[0])[0].letters[0] = "П";   // 1-ви — работен
+  const a = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-01", to: "2026-11-02", reason: "молба 1" });
+  eq([a.status, days(r, ids[0])], [200, [1, 2]], "1-ви влиза");
+  const z = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-30", to: "2026-11-30", reason: "молба 2" });
+  eq([z.status, days(r, ids[0])], [200, [1, 2, 30]], "30-и (последният) влиза");
+  const zz = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-30", to: "2026-12-01", reason: "молба 3" });
+  eq(zz.body.reason, "cross_month", "30.11–01.12 — отказ");
+});
+
+Deno.test("период: отразените в ТРЗ не се пипат — в обхвата остават, извън него — отказ; изтриване — отказ", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const x = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ 1" });
+  const pid = x.body.period_id as string;
+  const t = r.changes.filter((c) => c.day === 3)[0]; t.trz_done = true;
+  const ok = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-05", reason: "БЛ 1 поправен" });
+  eq(ok.status, 200, "съкратен отзад: " + JSON.stringify(ok.body));
+  eq([t.reason, r.changes.filter((c) => c.day === 2)[0].reason], ["БЛ 1", "БЛ 1 поправен"], "отразеният — непипнат, другите — с новото основание");
+  const no = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-04", to: "2026-11-05", reason: "БЛ 1" }, dayClock("2026-11", 2));
+  eq([no.status, no.body.reason, /03\.11/.test(String(no.body.message))], [409, "trz_done", true], "3-ти излиза, а е в ТРЗ");
+  eq(days(r, ids[0]), [2, 3, 4, 5], "нищо не е пипнато");
+  eq((await perDel(r, U.admin, pid)).body.reason, "trz_done", "изтриване — отказ (и за admin: първо ТРЗ махат отметката)");
+});
+
+Deno.test("период: прозорецът на обекта — управителят не пипа дни преди днес − 2; регионалният — да", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const late = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ" }, dayClock("2026-11", 6));
+  eq([late.status, late.body.reason, /02\.11, 03\.11/.test(String(late.body.message))], [409, "window", true], "2-ри и 3-ти са извън прозореца: " + late.body.message);
+  eq(r.changes.length, 0, "нищо");
+  const fut = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-16", to: "2026-11-20", reason: "отпуск" }, dayClock("2026-11", 6));
+  eq(fut.status, 200, "бъдещ отпуск — да");
+  const reg = regK(r);
+  const rg = await per(r, reg, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ" }, dayClock("2026-11", 20));
+  eq(rg.status, 200, "регионалният — и назад: " + JSON.stringify(rg.body));
+  eq((await perDel(r, U.mgrK, rg.body.period_id as string, dayClock("2026-11", 20))).body.reason, "window", "управителят не трие стар период");
+});
+
+Deno.test("период т.5б: човек с 2 договора — огледално на втория ред, същият period_id; изтриването — и двата", async () => {
+  const r = new MemRepo();
+  const { a, b } = await pairedSub(r);
+  const x = await per(r, U.mgrK, { staff_id: a, actual: "Б", from: "2026-11-02", to: "2026-11-04", reason: "БЛ 9" });
+  eq(x.status, 200, "записан: " + JSON.stringify(x.body));
+  eq([days(r, a), days(r, b)], [[2, 3, 4], [2, 3, 4]], "и двата реда");
+  eq(new Set(r.changes.map((c) => c.period_id)).size, 1, "един period_id");
+  eq(pch(r, b, 2)[0].planned_letter, "В", "вторият — своята смяна по график");
+  const s = await per(r, U.mgrK, { period_id: x.body.period_id, staff_id: b, actual: "Б", from: "2026-11-02", to: "2026-11-03", reason: "БЛ 9" });
+  eq([s.status, days(r, a), days(r, b)], [200, [2, 3], [2, 3]], "съкратен от реда на втория — и двата");
+  eq([(await perDel(r, U.mgrK, x.body.period_id as string)).body.deleted, r.changes.length], [4, 0], "изтрит — и двата");
+});
+
+Deno.test("период: ръчна корекция на ден — откъсва го („✎“ и „✅ Днес“); „Днес“ вижда периода като отсъствие", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  const x = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ" });
+  const pid = x.body.period_id as string;
+  const g = await dget(r, U.mgrK, { date: "2026-11-03" }, dayClock("2026-11", 3));
+  const p = (g.body.people as { staff_id: string; change: ChangeRow | null }[]).filter((q) => q.staff_id === ids[0])[0];
+  eq([p.change && p.change.actual, p.change && p.change.period_id], ["Б", pid], "„Днес“: денят идва с отсъствието от периода");
+  const d4 = r.changes.filter((c) => c.day === 4)[0];
+  const e = await chg(r, U.mgrK, { id: d4.id, staff_id: ids[0], day: 4, actual: "О", reason: "грешка — отпуск" });
+  eq([e.status, d4.period_id], [200, null], "друг вид през ✎ — откъснат");
+  const d5 = r.changes.filter((c) => c.day === 5)[0];
+  eq((await chg(r, U.mgrK, { id: d5.id, staff_id: ids[0], day: 5, actual: "Б", reason: "БЛ (поправен №)" })).status, 200, "само основанието");
+  eq(d5.period_id, pid, "същият вид — остава в периода");
+  await r.dailySave({ store_name: "Кърджали", month_id: r.months[0].id, day: "2026-11-06", actor: "x", actor_name: "x", late: false, correction: null, changes_delete: [],
+    changes_upsert: [{ staff_id: ids[0], planned_letter: "П", planned_code: "", actual: "Н", reason: "Дневна присъствена — неплатен", trip_store: null }], marks: [] });
+  eq(r.changes.filter((c) => c.day === 6)[0].period_id, null, "„Днес“ с друго — откъснат (емулацията на grafik_daily_save)");
+  eq(r.changes.filter((c) => c.period_id === pid).map((c) => c.day).sort(), [2, 3, 5], "периодът — без откъснатите");
+  const d2 = r.changes.filter((c) => c.day === 2)[0];
+  eq((await chg(r, U.mgrK, { id: d2.id, staff_id: ids[1], day: 2, actual: "Б", reason: "БЛ" })).status, 200, "✏️ — друг служител, същият вид");
+  eq([d2.staff_id, d2.period_id], [ids[1], null], "преместен на друг човек — откъснат (не смесва двама в един период)");
+  eq(r.changes.filter((c) => c.period_id === pid).map((c) => c.day).sort(), [3, 5], "периодът — само на първия");
+});
+
+Deno.test("periodPlan: прескочени дни — не е на работа, по график същото, майчинство", () => {
+  const st = [{ id: "s", store_name: "К", hired_on: "2026-11-03", left_on: "2026-11-05" } as Staff];
+  const L = ["П", "П", "П", "Б", "П", "П"].concat(new Array(24).fill(""));
+  const pl = periodPlan({ m: { start: "2026-11-01", end: "2026-11-30" }, sid: "s", targets: ["s"], actual: "Б", from: "2026-11-01", to: "2026-11-06", reason: "x", pid: null,
+    changes: [], snap: [{ staff_id: "s", codes: [] }], rows: [{ staff_id: "s", letters: L } as RowRec], staff: st });
+  eq(pl.upsert.map((u) => u.day), [3, 5], "3 и 5");
+  eq(pl.skipped.map((s) => s.date.slice(8) + ":" + s.why), ["01:не е на работа", "02:не е на работа", "04:по график е Б", "06:не е на работа"], "защо");
 });
