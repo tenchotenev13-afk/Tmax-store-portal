@@ -199,7 +199,7 @@ function loadTransfers(keepView) {
   var staleP = sbGet('app_settings', 'key=eq.transfer_stale_days&select=key,value&limit=1').then(function (rows) {
     tfStaleDays = typeof reportTransferStaleDays === 'function' ? reportTransferStaleDays(rows) : 7;
   }).catch(function () { tfStaleDays = 7; });
-  return Promise.all([headersP, tfLoadStoreList(), staleP]).then(function (r) {
+  return Promise.all([headersP, tfLoadStoreList(), staleP, tfLoadDiffCtx()]).then(function (r) {
     var list = Array.isArray(r[0]) ? r[0] : [];
     if (!list.length) return [list, [], []];
     var ids = list.map(function (t) { return t.id; });
@@ -2593,8 +2593,8 @@ function renderTransferCard() {
           tfCargoMetaHtml(c) +
           '<div class="trf-state" style="font-size:12px;margin-top:2px;">' + tfCargoStateHtml(t, c, evs) + (open ? ' · <b style="color:#b91c1c;">⚠️ отворен проблем</b>' : '') + '</div>' +
           tfUnitStripHtml(t, c, evs) + tfChainRefsHtml(c) + '</div>' +
-        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts.map(function (a) { return tfActBtn(t, c, a); }).join('') + '</div>' +
-      '</div>' +
+        '<div style="display:flex;gap:6px;flex-wrap:wrap;">' + acts.map(function (a) { return tfActBtn(t, c, a); }).join('') + tfDiffBtnHtml(t, c, evs) + '</div>' +
+      '</div>' + tfDiffReshipHtml(t, c, evs) + tfDiffMarkHtml(c) +
       (mine.length || prevEv.length ? '<ol class="trf-history" style="margin:8px 0 0;padding-left:20px;font-size:12px;color:#334155;">' +
         prevEv.map(function (x) {
           return '<li class="trf-hist-prev" style="color:#64748b;">' + escVal(x.num) + ' · ' + escVal(tfFmtTs(x.e.created_at)) + ' · <b>' + escVal(x.e.store_name) + '</b> · ' +
@@ -2607,6 +2607,142 @@ function renderTransferCard() {
     '</div>';
   });
   wrap.innerHTML = h + '</div>';
+}
+
+/* ── МО1в (17.12.2026, сесия razliki-mo1v): „⚠️ Разлика“ на товар ─────────
+   claude/razliki-mezhdu-obekti-dizajn.md т.10 (МО1в). Обектът-получател
+   подава разлика „Между обекти“ направо от товара: бутонът отваря
+   openDiffSubmitModal (stock-differences.js) с посока between_stores и
+   попълнени изпращач / документ (goods_doc) / дата / превоз / товар; записът е
+   през razliki-api report_submit както от Разлики (сървърът сверява
+   изпращача по товара — rzBsTransferCheck).
+   Бутон има само ако: потребителят е manager / sklad / info на обекта-
+   получател (store_name); получателят е в app_settings.between_stores_stores;
+   изпращачът (tfCargoSender) е обект от stores — не склад, не ЦО (складът е
+   междускладова разлика, старият път); товарът стига до получателя в ТОЗИ
+   транспорт (без точки на прехвърляне) и транспортът е тръгнал (статус ≠
+   Планиран). Офисът и регионалният — без бутон (подават от Разлики), виждат
+   само знака.
+   Прехвърлен товар (prev_cargo_id) — БЕЗ бутон (решение на Тенчо 17.12): за
+   разликата отговаря обектът, откъдето е ТРЪГНАЛ товарът (първото звено), а
+   razliki-api днес приема само прекия изпращач. Вместо бутона — текст с
+   изпращача по веригата. Отворено: claude/open/17-12-razliki-mo1v-prehvarlen-tovar.md.
+   Знакът „📝 Има разлика“ — по differences_reports.transfer_cargo_id, ЕДНО
+   четене при зареждане (tfLoadDiffCtx), за всички показани товари. */
+var TF_BS_KEY = 'between_stores_stores';
+var TF_BS_ROLES = ['manager', 'sklad', 'info'];
+var tfBsKeyStores = [];   /* app_settings.between_stores_stores — кой ПОДАВА */
+var tfBsAllStores = [];   /* имената от stores */
+var tfDiffByCargo = {};   /* transfer_cargo_id -> [бланки], най-новата първа */
+
+function tfBsListOf(v) {
+  if (Array.isArray(v)) return v.map(function (s) { return String(s).trim(); }).filter(Boolean);
+  if (typeof v !== 'string') return [];
+  return v.replace(/^{|}$/g, '').split(',').map(function (s) { return s.trim().replace(/^"|"$/g, ''); }).filter(Boolean);
+}
+/* Обект, а не склад / ЦО (= rzBsIsStore в razliki-api/rules.js). */
+function tfBsIsStore(name) {
+  return !!name && tfBsAllStores.indexOf(name) >= 0 && LOGISTICS_WAREHOUSES.indexOf(name) < 0 && !isCentralOffice(name);
+}
+/* Ключът, списъкът stores и знаците — провал не спира Трансфери. */
+function tfLoadDiffCtx() {
+  var keyP = sbGet('app_settings', 'key=eq.' + TF_BS_KEY + '&select=key,value&limit=1', true).then(function (rows) {
+    var row = (Array.isArray(rows) ? rows : []).filter(function (x) { return x && x.key === TF_BS_KEY; })[0];
+    tfBsKeyStores = row ? tfBsListOf(row.value) : [];
+  }).catch(function () { tfBsKeyStores = []; });
+  var storesP = loadAllStores().then(function (list) { tfBsAllStores = Array.isArray(list) ? list.slice() : []; })
+    .catch(function () { tfBsAllStores = []; });
+  var marksP = sbGet('differences_reports', 'direction=eq.between_stores&transfer_cargo_id=not.is.null' +
+    '&select=id,transfer_cargo_id,store_name,counterpart,created_at&order=created_at.desc', true).then(function (rows) {
+    var m = {};
+    (Array.isArray(rows) ? rows : []).forEach(function (r) {
+      if (r && r.transfer_cargo_id) (m[r.transfer_cargo_id] = m[r.transfer_cargo_id] || []).push(r);
+    });
+    tfDiffByCargo = m;
+  }).catch(function () { tfDiffByCargo = {}; });
+  return Promise.all([keyP, storesP, marksP]);
+}
+/* Откъде е ТРЪГНАЛ прехвърленият товар — изпращачът на първото звено.
+   null = веригата не е заредена докрай. */
+function tfDiffOrigin(c) {
+  var first = tfChainAncestors(c)[0];
+  if (!first || first.prev_cargo_id) return null;
+  return tfCargoSender(tfFindTransfer(first.transfer_id), first);
+}
+/* null — нищо; {kind:'btn', sender} — бутонът; {kind:'reship', sender} —
+   текстът за прехвърлен товар (sender може да е null). */
+function tfDiffMode(t, c, evs) {
+  if (!currentUser || !t || !c) return null;
+  if (TF_BS_ROLES.indexOf(currentUser.role) < 0) return null;
+  var rec = c.recipient_store;
+  if (!rec || currentUser.store_name !== rec) return null;
+  if (tfBsListOf(tfBsKeyStores).indexOf(rec) < 0 || !tfBsIsStore(rec)) return null;
+  if ((c.transfer_points || []).length) return null;
+  if (tfComputeStatus(t, tfCargoByTransfer[t.id] || [], evs).status === 'planned') return null;
+  if (c.prev_cargo_id) {
+    var o = tfDiffOrigin(c);
+    if (o && (!tfBsIsStore(o) || o === rec)) return null;
+    return { kind: 'reship', sender: o };
+  }
+  var s = tfCargoSender(t, c);
+  if (!tfBsIsStore(s) || s === rec) return null;
+  return { kind: 'btn', sender: s };
+}
+function tfDiffBtnHtml(t, c, evs) {
+  var m = tfDiffMode(t, c, evs);
+  if (!m || m.kind !== 'btn') return '';
+  return '<button class="btn-sm trf-diff" data-t="' + tfAttr(t.id) + '" data-c="' + tfAttr(c.id) + '"' +
+    ' onclick="tfOpenDiff(\'' + tfAttr(t.id) + '\',\'' + tfAttr(c.id) + '\')">⚠️ Разлика</button>';
+}
+function tfDiffReshipHtml(t, c, evs) {
+  var m = tfDiffMode(t, c, evs);
+  if (!m || m.kind !== 'reship') return '';
+  return '<div class="trf-diff-reship" style="font-size:12px;color:#92400e;margin-top:6px;">Прехвърлен товар — разликата се подава от Разлики → ↔️ Между обекти, изпращач ' +
+    (m.sender ? '<b>' + escVal(m.sender) + '</b>' : 'обектът, откъдето е тръгнал товарът') + '</div>';
+}
+function tfDiffMarkHtml(c) {
+  var reps = (c && tfDiffByCargo[c.id]) || [];
+  if (!reps.length) return '';
+  var txt = '📝 Има разлика' + (reps.length > 1 ? ' (' + reps.length + ' бланки)' : '');
+  /* Връзката към Разлики — само за страна по бланката (получател / изпращач,
+     вкл. обхвата на регионалния) и за офиса; обект по маршрута не я вижда в
+     Разлики, затова при него знакът е само текст. */
+  var mine = assignedStores();
+  var party = !mine || mine.indexOf(reps[0].store_name) >= 0 || mine.indexOf(reps[0].counterpart) >= 0;
+  return '<div class="trf-diff-mark" style="font-size:12px;color:#b45309;font-weight:600;margin-top:6px;">' +
+    (party && typeof sdJumpToBsReport === 'function'
+      ? '<a href="javascript:void(0)" data-rep="' + tfAttr(reps[0].id) + '" onclick="tfOpenDiffReport(this.getAttribute(\'data-rep\'))" style="color:#b45309;">' + escVal(txt) + ' — отвори в Разлики</a>'
+      : escVal(txt)) + '</div>';
+}
+/* След успешна бланка от товара (stock-differences.js, submitDiffReport) —
+   знакът без ново четене; отворената карта се рисува наново. */
+function tfAfterDiffSubmit(cargoId, rep) {
+  if (!cargoId) return;
+  var r = Object.assign({ transfer_cargo_id: cargoId }, rep || {});
+  tfDiffByCargo[cargoId] = [r].concat(tfDiffByCargo[cargoId] || []);
+  if (tfView === 'card' && document.getElementById('trf-card')) renderTransferCard();
+}
+function tfOpenDiffReport(repId) {
+  if (typeof sdJumpToBsReport === 'function') sdJumpToBsReport(repId);
+}
+function tfOpenDiff(tid, cid) {
+  var x = tfFindCargo(tid, cid);
+  var m = x.t && x.c ? tfDiffMode(x.t, x.c, tfEventsOf(tid)) : null;
+  if (!m || m.kind !== 'btn') { toast('Разликата за този товар не се подава оттук', '#dc2626'); return; }
+  if (typeof openDiffSubmitModal !== 'function') { toast('Модулът „Разлики“ не е зареден — отвори таба и опитай пак', '#dc2626'); return; }
+  /* Опцията „Между обекти“ във формата чете ключа на Разлики — той може още
+     да не е зареден, ако табът не е отварян. */
+  if (typeof sdBsKeyStores !== 'undefined' && !tfBsListOf(sdBsKeyStores).length) sdBsKeyStores = tfBsKeyStores.slice();
+  var pos = (tfCargoByTransfer[tid] || []).indexOf(x.c);
+  openDiffSubmitModal({
+    direction: 'between_stores',
+    counterpart: m.sender,
+    document_number: x.c.goods_doc || '',
+    doc_date: tfDepartISO(x.t),
+    store_name: x.c.recipient_store,
+    transfer: { transfer_id: x.t.id, transfer_cargo_id: x.c.id,
+      label: (x.t.transfer_num || '—') + ' · ' + tfCargoLabel(x.c, pos < 0 ? 0 : pos) }
+  });
 }
 
 /* ── Прозорчето за отметка ───────────────────────────────────────────────── */

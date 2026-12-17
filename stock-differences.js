@@ -61,6 +61,18 @@ function sdJumpToLine(l){
   if(typeof showModule === 'function') showModule('stock-diff');
   return true;
 }
+/* МО1в (17.12.2026): знакът „📝 Има разлика“ на товар в Трансфери → подтаб
+   „Между обекти“, „Бланки за преглед“ и котвата diff-rep-<id>. Затворена
+   бланка е в „Решени редове“ — тогава котва няма и остава подтабът. */
+function sdJumpToBsReport(repId){
+  if(sdDirTabsActive()) sdDirTab = SD_BS;
+  sdOnlyWaiting = false; sdOnlyCOTurn = false; sdWhChip = '';
+  sdStoreFilter = ''; sdSearch = ''; sdTypeFilter = 'all'; sdFilter = 'all';
+  sdView = 'reports'; sdViewSave('reports');
+  sdScrollY = 0; sdScrollAnchor = repId != null ? repId : null; sdScrollLine = null;
+  if(typeof showModule === 'function') showModule('stock-diff');
+  return true;
+}
 /* Кои вече решени редове са с разгънати бутони за смяна на решението.
    По подразбиране решеният ред показва само спокоен чип с избора. */
 var sdExpandedResolve = {};
@@ -6734,6 +6746,9 @@ function updateDiffCounterpartLabel(){
      заедно с нея, значи и обещанието кои от тях искат снимка. */
   var hintEl=document.getElementById('diff-photo-hint');
   if(hintEl) hintEl.textContent=diffPhotoHintText(dir);
+  /* МО1в: редът „От Трансфери“ важи само при „Между обекти“. */
+  var bsTrEl=document.getElementById('diff-bs-transfer');
+  if(bsTrEl) bsTrEl.style.display = dir===SD_BS ? '' : 'none';
   /* Стоката понякога идва без документ - тогава няма какво да се снима.
      Отметката отменя САМО задължителните снимки; наименованието остава
      задължително. Има смисъл само срещу доставчик: при междускладов трансфер
@@ -6853,8 +6868,17 @@ function openDiffSubmitModal(prefill){
   if(isLogisticsWarehouseUser()){ toast('Нямаш права за това действие','#dc2626'); return; }
   diffPendingPhotos=[];
   sdStornoNoteFor=null; /* „Направи сторно" го задава СЛЕД отварянето */
+  /* МО1в: товарът от Трансфери — само при „Между обекти“. */
+  var tr=prefill && prefill.direction===SD_BS && prefill.transfer;
+  sdBsTransferLink = tr && tr.transfer_cargo_id ? { transfer_id:tr.transfer_id, transfer_cargo_id:tr.transfer_cargo_id, label:tr.label||'' } : null;
   var old=document.getElementById('diff-submit-ov'); if(old)old.remove();
   document.body.insertAdjacentHTML('beforeend',diffSubmitModalHtml());
+  if(sdBsTransferLink){
+    var bmod=document.querySelector('#diff-submit-ov .bmod');
+    if(bmod && bmod.firstElementChild) bmod.firstElementChild.insertAdjacentHTML('afterend',
+      '<div id="diff-bs-transfer" style="font-size:12.5px;background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:6px 10px;margin-bottom:10px;">'+
+      '🔁 От Трансфери: <b>'+esc(sdBsTransferLink.label)+'</b> <span style="color:#94a3b8;">(превозът и товарът не се сменят)</span></div>');
+  }
   sdLoadPalletList(); /* „🟫 Входяща за палет" — свеж прочит при всяко отваряне */
   renderDiffItemRows([{}]);
   var ov=document.getElementById('diff-submit-ov');
@@ -6919,7 +6943,11 @@ function closeDiffSubmitModal(){
   var ov=document.getElementById('diff-submit-ov'); if(ov)ov.remove();
   diffPendingPhotos=[];
   sdStornoNoteFor=null;
+  sdBsTransferLink=null;
 }
+/* МО1в: {transfer_id, transfer_cargo_id, label} — бланка, отворена от товар в
+   Трансфери (tfOpenDiff). Отива в report_submit само при „Между обекти“. */
+var sdBsTransferLink = null;
 
 /* ══════════════════════════════════════════
    СЪОБЩЕНИЯ ОТ СЧЕТОВОДСТВОТО (подтаб „Сторна по грешен прием"), етап 1
@@ -7785,6 +7813,11 @@ function submitDiffReport(){
     no_document:noDocument,
     no_inbound:noInbound
   };
+  /* МО1в: превозът и товарът от Трансфери (razliki-api сверява изпращача). */
+  if(direction===SD_BS && sdBsTransferLink){
+    reportData.transfer_id=sdBsTransferLink.transfer_id;
+    reportData.transfer_cargo_id=sdBsTransferLink.transfer_cargo_id;
+  }
   /* Редовете — без report_id / обект / доставчик / статус / кой: тях ги
      слага сървърът (razliki-api → rpc razliki_report_submit). */
   var lineItems=items.map(function(it){
@@ -7830,6 +7863,10 @@ function submitDiffReport(){
         /* Етап 5а: насочените редове (ЦО / регионалният) — известие след
            успешния запис, само за ТАЗИ бланка (без задна дата). */
         /* МО1б: известие до изпращача (manager + sklad) — push + имейл. */
+        /* МО1в: знакът „📝 Има разлика“ на товара в Трансфери — веднага. */
+        if(direction===SD_BS && reportData.transfer_cargo_id && typeof tfAfterDiffSubmit==='function'){
+          tfAfterDiffSubmit(reportData.transfer_cargo_id, report);
+        }
         if(direction===SD_BS){
           sdBsNotify('submit', { rep: Object.assign({ direction:SD_BS, store_name:store, counterpart:counterpart, created_at:new Date().toISOString() }, report), lines: lines });
         }

@@ -684,7 +684,8 @@ const TESTS = [
   'razliki-mo1b.test.js',
   'razliki-mo1b-nahodki.test.js',
   'audit-o6-truncate-schema.test.js',
-  'razliki-zatvori-5-data.test.js'
+  'razliki-zatvori-5-data.test.js',
+  'razliki-mo1v.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват
