@@ -643,30 +643,31 @@ function p2(n: number): string { return (n < 10 ? "0" : "") + n; }
 // договор (буквата за деня се въвежда тук), част 2 — следобедният (буквата се смята от част 1). Сборът на
 // договорите — до 8 ч. Нормата е за всеки ред поотделно (договор × работните дни). П (08–17) → П на
 // сутрешния (Д5/1, 08–12) + В на следобедния (Д5/2, 13–17); отсъствието (О / Б / НО) — на двата реда.
-// ЛД / ЗД / В / М / К / свободни часове / 🔒 — НЕ, до отговор от ТРЗ (въпроси 11 и 13).
-// Същото като GrafikEngine.PAIR_SPLIT в браузъра.
+// Решение на Тенчо 17.12.2026 (вместо отговор от ТРЗ; отменя „само П, О, Б, НО“): в работния график — всяка буква
+// и всяко число; в официалния всеки работен ден е при ВСЕКИ от двата договора с обикновената смяна по договора —
+// както П: първият — „П“ за договора му, вторият — „В“; „К“ / буква-командировка — „К“ на двата (разпределението е
+// избор на чата — „както ние решим“). 🔒 при двойка — още не. Същото като GrafikEngine.PAIR_SPLIT / pairLetter.
 export const PAIR_SPLIT: Record<string, string> = { "": "", "П": "В", "О": "О", "Б": "Б", "НО": "НО" };
+// Буквата на втория за деня: П, О, Б, НО — по PAIR_SPLIT; командировка (К или нова буква-командировка по
+// extraWork) — същата; О4 — „О“ (PAIR_HALF); всяка друга непразна стойност — работен ден → „В“.
+// О4 = „4 ч. работа + 4 ч. отпуск“ (бланката на ТРЗ): при 2 договора вторият — „О“ (решение на Тенчо 17.12.2026).
+export const PAIR_HALF: Record<string, string> = { "О4": "О" };
+export function pairLetter(v: unknown, extra?: Record<string, string>): string {
+  if (typeof v !== "string") return "";
+  if (Object.prototype.hasOwnProperty.call(PAIR_SPLIT, v)) return PAIR_SPLIT[v];
+  if (Object.prototype.hasOwnProperty.call(PAIR_HALF, v)) return PAIR_HALF[v];
+  return v === "К" || (!!extra && extra[v] === "trip") ? v : "В";
+}
 export const PAIR_MAX_HOURS = 8;
 export const isPaired = (s: Record<string, unknown>) => typeof s.pair_id === "string" && !!s.pair_id && (+(s.pair_part as number) === 1 || +(s.pair_part as number) === 2);
 export const pairPart = (s: Record<string, unknown>) => isPaired(s) ? +(s.pair_part as number) : 0;
-// Буквите на част 2 от тези на част 1 (непозволената буква → празно; отказът е от pairBadCells).
-export function pairLetters(letters: unknown): string[] {
+// Буквите на част 2 от тези на част 1 (17.12.2026: без откази — pairBadCells отпадна).
+export function pairLetters(letters: unknown, extra?: Record<string, string>): string[] {
   if (!Array.isArray(letters)) return [];
-  return letters.map((v) => typeof v === "string" && Object.prototype.hasOwnProperty.call(PAIR_SPLIT, v) ? PAIR_SPLIT[v] : "");
-}
-// Клетките на част 1, които не стават за човек с 2 договора — с ясен текст.
-export function pairBadCells(letters: unknown): string[] {
-  if (!Array.isArray(letters)) return [];
-  const out: string[] = [];
-  letters.forEach((v, i) => {
-    if (typeof v === "string" && v !== "" && !Object.prototype.hasOwnProperty.call(PAIR_SPLIT, v)) {
-      out.push((i + 1) + ": „" + v + "“ не става за човек с 2 договора (само П, О, Б, НО — до отговор от ТРЗ)");
-    }
-  });
-  return out;
+  return letters.map((v) => pairLetter(v, extra));
 }
 // Подаване: вторият ред трябва да е точно сметнатият от първия (иначе — запис наново).
-export function pairIssues(staff: Staff[], rows: RowRec[], days: number): string[] {
+export function pairIssues(staff: Staff[], rows: RowRec[], days: number, extra?: Record<string, string>): string[] {
   const byRow: Record<string, RowRec> = {};
   rows.forEach((r) => { byRow[r.staff_id] = r; });
   const out: string[] = [];
@@ -674,7 +675,7 @@ export function pairIssues(staff: Staff[], rows: RowRec[], days: number): string
     const a = staff.filter((x) => pairPart(x) === 1 && x.pair_id === b.pair_id)[0];
     const name = String(b.full_name || b.short_name || "");
     if (!a) { out.push(name + ": вторият договор е без първия в графика — поправи връзката в 👥 Персонал"); continue; }
-    const want = pairLetters(((byRow[a.id] && byRow[a.id].letters) || []).slice(0, days));
+    const want = pairLetters(((byRow[a.id] && byRow[a.id].letters) || []).slice(0, days), extra);
     const got = ((byRow[b.id] && byRow[b.id].letters) || []).slice(0, days);
     const same = want.every((v, i) => (got[i] || "") === v) && got.every((v, i) => !v || v === want[i]);
     if (!same) out.push(name + " (" + String(b.contract_title || "втори договор") + "): редът не е сметнат от първия договор — запиши графика пак");
@@ -924,8 +925,14 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
 }
 // Т.5б (решение на Тенчо 02.12.2026): човек с 2 договора е един човек — отсъствието (и „почивка“ вместо
 // смяна) в „✎ Промени“ / „✅ Днес“ е и на двата реда, при корекция и изтриване — също. Работна буква
-// (ЛД / ЗД / П / В / М / К) — само на реда, където е записана.
+// (ЛД / ЗД / П / В / М / К) — само на реда, където е записана. От 17.12.2026 (решение на Тенчо, както pairMark в „Днес“):
+// работна буква / „К“ на ПЪРВИЯ договор → на втория pairLetter (В; К → К със същия обект); на втория — само на него.
 export const PAIR_MIRROR = ["Б", "О", "Н", "Д", "А", "С", "Майч", "почивка"];
+// Какво отива на другия ред за „реално“ actual (null — нищо): отсъствие / почивка — същото; от първия — pairLetter.
+export function pairMirrorOf(actual: string, fromFirst: boolean, extra?: Record<string, string>): string | null {
+  if (PAIR_MIRROR.indexOf(actual) >= 0) return actual;
+  return fromFirst && actual ? pairLetter(actual, extra) : null;
+}
 // Другият договор на човека в обекта (null — няма двойка).
 async function pairMateOf(repo: Repo, store: string, sid: string): Promise<Staff | null> {
   const all = await repo.listStaff(store);
@@ -935,8 +942,8 @@ async function pairMateOf(repo: Repo, store: string, sid: string): Promise<Staff
 }
 // Проверката на огледалния ред: другият договор вече е със същото по график / не е в подадения
 // график / не е на работа на датата → няма какво да се огледа (null); другите грешки — нагоре.
-async function mirrorCheck(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, sid: string, day: number, actual: string, reason: string) {
-  try { return await checkChange(repo, store, m, month, sid, day, actual, reason, null); }
+async function mirrorCheck(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, sid: string, day: number, actual: string, reason: string, trip: string | null = null) {
+  try { return await checkChange(repo, store, m, month, sid, day, actual, reason, trip); }
   catch (e) {
     if (e instanceof HttpError && (e.reason === "no_change" || e.reason === "not_in_schedule" || e.reason === "not_employed")) return null;
     throw e;
@@ -1130,14 +1137,18 @@ export function pairPeople(people: DailyPerson[], staff: Staff[]): DailyPerson[]
   return out;
 }
 // Отметката на първия договор → отметката на втория. Дошъл / неуточнено / не е на смяна — същото;
-// отсъствие — същата причина; дошъл извън графика с П — В на втория; друга смяна / К — не (до ТРЗ).
-export function pairMark(mk: Record<string, unknown>): Record<string, unknown> | string {
+// отсъствие — същата причина. От 17.12.2026 (решение на Тенчо — както графика, pairLetter): командировка — и на
+// втория (същият обект); друга смяна / дошъл извън графика с буква X — на втория pairLetter(X) („В“); друга смяна,
+// която за втория е смяната му по график (planned2) → „Дошъл“. Откази няма — проверката е markError, както за всички.
+export function pairMark(mk: Record<string, unknown>, planned2 = "", extra?: Record<string, string>): Record<string, unknown> | string {
   const st = String(mk.state), a = typeof mk.actual === "string" ? mk.actual : "";
-  if (st === "trip") return "командировка (К) при човек с 2 договора — още не (до отговор от ТРЗ)";
-  if (st === "other_shift" || st === "extra") {
-    const b = PAIR_SPLIT[a];
-    if (!b) return "„" + a + "“ не става за човек с 2 договора (само П)";
-    if (st === "other_shift") return "друга смяна при човек с 2 договора — още не (до отговор от ТРЗ)";
+  if ((st === "other_shift" || st === "extra") && a) {
+    const b = pairLetter(a, extra);
+    if (st === "other_shift" && b === planned2) {
+      const out: Record<string, unknown> = { ...mk, state: "present" };
+      delete out.actual;
+      return out;
+    }
     return { ...mk, actual: b };
   }
   return { ...mk };
@@ -1879,12 +1890,11 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         }
         if (st && pairPart(st) === 1) {
           if (isObj(r.locked) && Object.keys(r.locked).length) throw new HttpError(400, "pair_locked", "Заключен код (🔒) при човек с 2 договора — още не (до отговор от ТРЗ).");
-          const pb = pairBadCells(r.letters);
-          if (pb.length) { errors.push({ staff_id: r.staff_id as string, cells: pb }); continue; }
+          // 17.12.2026: без „само П, О, Б, НО“ (pairBadCells) — всяка буква / число, както при всички (badCells горе).
           if (!storeStaff) storeStaff = await repo.listStaff(store);
           const other = storeStaff.filter((x) => x.pair_id === st.pair_id && pairPart(x) === 2)[0];
           if (!other) throw new HttpError(409, "pair_broken", "Вторият договор на " + String(st.full_name || "") + " липсва — поправи връзката в 👥 Персонал.");
-          derived.push({ staff_id: other.id, letters: pairLetters(r.letters), locked: {} });
+          derived.push({ staff_id: other.id, letters: pairLetters(r.letters, extraWork(sSetup)), locked: {} });
         }
       }
       if (errors.length) {
@@ -1919,7 +1929,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const inMonthIds = monthStaff.map((s) => s.id);
       const err = checkSnapshot(b.snapshot, m.days, inMonthIds);
       if (err) throw new HttpError(400, "bad_snapshot", err);
-      const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start, setup).concat(pairIssues(monthStaff, rows, m.days));
+      const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start, setup).concat(pairIssues(monthStaff, rows, m.days, extraWork(setup)));
       if (issues.length) {
         throw new HttpError(409, "off_norm", "Графикът не може да се подаде:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
       }
@@ -2094,11 +2104,14 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const mate = await pairMateOf(repo, store, ch.sid);
       let mateUp: { cur: ChangeRow | null; fields: Record<string, unknown> } | null = null, mateDel: ChangeRow | null = null;
       if (mate) {
-        const isAbs = PAIR_MIRROR.indexOf(b.actual as string) >= 0;
-        const old = cur && PAIR_MIRROR.indexOf(cur.actual) >= 0 ? all.filter((c) => c.staff_id === mate.id && c.day === cur.day && c.actual === cur.actual)[0] || null : null;
-        const mc = isAbs ? await mirrorCheck(repo, store, m, month, mate.id, b.day as number, b.actual as string, ch.reason) : null;
+        // 17.12.2026: и работната буква / „К“ от първия → pairLetter на втория (pairMirrorOf).
+        const first = pairPart(mate) === 2, ex = first ? extraWork(resolveSetup(await repo.setupRaw(store), m.start, m.end)) : undefined;
+        const mAct = pairMirrorOf(b.actual as string, first, ex), oAct = cur ? pairMirrorOf(cur.actual, first, ex) : null;
+        const old = cur && oAct ? all.filter((c) => c.staff_id === mate.id && c.day === cur.day && c.actual === oAct)[0] || null : null;
+        const mTrip = mAct === "К" ? ch.trip : null;
+        const mc = mAct ? await mirrorCheck(repo, store, m, month, mate.id, b.day as number, mAct, ch.reason, mTrip) : null;
         const there = mc ? all.filter((c) => c.staff_id === mate.id && c.day === b.day)[0] || null : null;
-        if (mc) mateUp = { cur: there, fields: { staff_id: mate.id, day: b.day, planned_letter: mc.plannedLetter, planned_code: mc.plannedCode, actual: b.actual, reason: ch.reason, trip_store: null, source: "manual", updated_at: now, updated_by: acc.email } };
+        if (mc) mateUp = { cur: there, fields: { staff_id: mate.id, day: b.day, planned_letter: mc.plannedLetter, planned_code: mc.plannedCode, actual: mAct, reason: ch.reason, trip_store: mTrip, source: "manual", updated_at: now, updated_by: acc.email } };
         if (old && (!mateUp || !there || there.id !== old.id)) mateDel = old;
         if (trzLocked(mateUp ? mateUp.cur : null, acc) || trzLocked(mateDel, acc)) {
           throw new HttpError(409, "trz_done", "Промяната на другия договор (" + String(mate.contract_title || mate.short_name || "") + ") е отразена в ТРЗ — само admin може да я променя.");
@@ -2129,8 +2142,11 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!isOffice(acc) && !changesOpen(addDay(m.start, cur.day), sofiaToday(nowS))) throw new HttpError(409, "window", changesMessage(sofiaToday(nowS)));
       if (cur.trz_done && !acc.canAdmin) throw new HttpError(409, "trz_done", "Промяната е отразена в ТРЗ — само admin може да я трие.");
       // Т.5б: отсъствие на човек с 2 договора — изтрива се и същото на другия ред (същият ден и „реално“).
-      const mate = PAIR_MIRROR.indexOf(cur.actual) >= 0 ? await pairMateOf(repo, store, cur.staff_id) : null;
-      const twin = mate ? (await repo.listChanges(month.id)).filter((c) => c.staff_id === mate.id && c.day === cur.day && c.actual === cur.actual)[0] || null : null;
+      // 17.12.2026: и огледаното от работна буква / „К“ на първия (pairMirrorOf).
+      const mate0 = await pairMateOf(repo, store, cur.staff_id);
+      const tAct = mate0 ? pairMirrorOf(cur.actual, pairPart(mate0) === 2, pairPart(mate0) === 2 ? extraWork(resolveSetup(await repo.setupRaw(store), m.start, m.end)) : undefined) : null;
+      const mate = tAct ? mate0 : null;
+      const twin = mate ? (await repo.listChanges(month.id)).filter((c) => c.staff_id === mate.id && c.day === cur.day && c.actual === tAct)[0] || null : null;
       if (trzLocked(twin, acc)) throw new HttpError(409, "trz_done", "Промяната на другия договор (" + String(mate!.contract_title || mate!.short_name || "") + ") е отразена в ТРЗ — само admin може да я трие.");
       await repo.deleteChange(id);
       await audit(repo, acc, "grafik_change_delete", store, { month: m.start, id, staff_id: cur.staff_id, day: cur.day, actual: cur.actual, reason: cur.reason });
@@ -2195,7 +2211,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         if (sent[sp.pair_staff_id]) throw new HttpError(400, "bad_request", sp.name + ": човек с 2 договора се отбелязва веднъж (в реда на първия договор).");
         const mk = sent[sp.staff_id];
         if (!mk) continue;                                            // „не е отбелязан“ — от проверката долу
-        const pm = pairMark(mk);
+        const pm = pairMark(mk, sp.pair_planned_letter || "", ctx.extra);
         if (typeof pm === "string") errors.push({ staff_id: sp.staff_id, name: sp.name, error: pm });
         else sent[sp.pair_staff_id] = pm;
       }

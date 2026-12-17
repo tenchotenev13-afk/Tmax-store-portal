@@ -4,7 +4,7 @@
    (отказите pair_part2 / pair_locked / pair_hours / сборът до 8) са в handler.test.ts, сметката —
    в grafik-engine.test.js (раздел 13).
    Тук: в мрежата един ред за писане (вторият се показва само в „👁 Официален график“), „на смяна“
-   брои човека веднъж, само П / О / Б / НО, без 🔒, записът не праща втория, „До нормата“ и 💡 по
+   брои човека веднъж, всяка буква / число (от 17.12.2026; дотогава само П / О / Б / НО), без 🔒, записът не праща втория, „До нормата“ и 💡 по
    договор, „Подай“ записва първия, ако вторият не е сметнат, снимката и Excel за ТРЗ — два реда с
    пълното име и длъжността, „➕ Втори договор“ / „✂ Раздели“ в Персонал, „✅ Днес“ — с длъжността.
    node tests/grafik-pair-ui.test.js . */
@@ -52,7 +52,8 @@ function makeServer(opt) {
           if (st && st.pair_id && +st.pair_part === 2) return { status: 400, body: { ok: false, reason: 'pair_part2', message: 'Редът на втория договор се попълва сам от първия.' } };
           if (st && st.pair_id && +st.pair_part === 1) {
             const o = S.staff.filter(x => x.pair_id === st.pair_id && +x.pair_part === 2)[0];
-            derived.push({ staff_id: o.id, letters: r.letters.map(L => SPLIT[L || ''] === undefined ? '' : SPLIT[L || '']), locked: {} });
+            // 17.12.2026: както pairLetter в handler.ts — П, О, Б, НО по SPLIT; К → К; всяка друга стойност → В.
+            derived.push({ staff_id: o.id, letters: r.letters.map(L => SPLIT[L || ''] !== undefined ? SPLIT[L || ''] : L === 'К' ? 'К' : 'В'), locked: {} });
           }
         }
         let mo = S.month();
@@ -153,12 +154,13 @@ const setRow = (h, id, letters) => { h.w.grRows[id] = { letters: letters.slice()
     ok('дневните сборове: П 1, В 0 на 2.11', dl.by['П'][1] === 1 && dl.by['В'][1] === 0);
 
     const n0 = calls(h, 'save_rows').length;
+    // 17.12.2026 (решение на Тенчо): „само П, О, Б, НО“ отпада — ЛД и числото се приемат; вторият — В.
     await typeAt(h, 0, 2, 'ЛД');
-    ok('ЛД → отказ „не става за човек с 2 договора“, без запис', /„ЛД“ не става за човек с 2 договора/.test(lastToast(h)) && calls(h, 'save_rows').length === n0 && !h.w.grRows['st-1'].letters[2], lastToast(h));
+    ok('ЛД (17.12) → приема се, записва се; вторият — В', calls(h, 'save_rows').length === n0 + 1 && h.w.grRows['st-1'].letters[2] === 'ЛД' && h.w.grRows['st-2'].letters[2] === 'В', lastToast(h));
     await typeAt(h, 0, 2, '4');
-    ok('свободни часове (4) → отказ', /„4“ не става/.test(lastToast(h)) && calls(h, 'save_rows').length === n0);
+    ok('свободни часове (4) (17.12) → приема се; вторият — В', calls(h, 'save_rows').length === n0 + 2 && h.w.grRows['st-1'].letters[2] === '4' && h.w.grRows['st-2'].letters[2] === 'В');
     await typeAt(h, 0, 2, 'О');
-    ok('О → приема се, записва се', calls(h, 'save_rows').length === n0 + 1 && h.w.grRows['st-1'].letters[2] === 'О' && h.w.grRows['st-2'].letters[2] === 'О');
+    ok('О → приема се, записва се', calls(h, 'save_rows').length === n0 + 3 && h.w.grRows['st-1'].letters[2] === 'О' && h.w.grRows['st-2'].letters[2] === 'О');
     await typeAt(h, 1, 3, 'ЛД');
     ok('обикновеният ред (МАРИЯ) приема ЛД', h.w.grRows['st-3'].letters[3] === 'ЛД');
 
@@ -167,7 +169,7 @@ const setRow = (h, id, letters) => { h.w.grRows[id] = { letters: letters.slice()
 
     h.w.grDropOpen(0, 4); await ticks(1);
     const opts = Array.from(h.doc.querySelectorAll('#gr-drop-sel option')).map(o => o.value);
-    ok('списъкът ▾ при двойка: празно, П, О, Б, НО — без ЛД / ЗД / В / М / К', JSON.stringify(opts.slice().sort()) === JSON.stringify(['', 'Б', 'НО', 'О', 'П'].sort()), opts.join());
+    ok('списъкът ▾ при двойка (17.12): всички букви — и ЛД / ЗД / В / М / К', ['', 'Б', 'НО', 'О', 'П', 'ЛД', 'ЗД', 'В', 'М', 'К'].every(v => opts.indexOf(v) >= 0), opts.join());
     h.w.grDrop = false;
     h.w.grDropOpen(1, 4); await ticks(1);
     ok('…при обикновения ред — и ЛД', Array.from(h.doc.querySelectorAll('#gr-drop-sel option')).some(o => o.value === 'ЛД'));
@@ -216,7 +218,7 @@ const setRow = (h, id, letters) => { h.w.grRows[id] = { letters: letters.slice()
     ok('„Подай“ спира: „Иван Петров Иванов (Склад): 80 ч. вместо 84 ч.“', iss.some(t => t === FULL + ' (Склад): 80 ч. вместо 84 ч.'), iss.join(' | '));
 
     h.w.grRows['st-1'].letters[3] = 'ЛД'; h.w.grRecalc();   // стар ред от базата с ЛД
-    ok('ЛД в стар ред → в предупрежденията с 🚫 и в „Подай“', h.w.grWarnItems().some(w => w.t === 'pair_letter' && w.block) && h.w.grSubmitIssues().some(t => /„ЛД“ не става за човек с 2 договора/.test(t)));
+    ok('ЛД в стар ред (17.12) → без pair_letter, „Подай“ не спира заради буквата', !h.w.grWarnItems().some(w => w.t === 'pair_letter') && !h.w.grSubmitIssues().some(t => /не става за човек с 2 договора/.test(t)));
   }
 
   section('3. „👁 Официален график“ — двата реда');

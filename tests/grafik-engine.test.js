@@ -936,7 +936,8 @@ check('В: без нито едно О в месеца — нищо (и без �
 (function () {
   console.log('\n── 13. Т.5: човек с 2 договора');
   check('т.5 PAIR_SPLIT: П → В, О / Б / НО — същите, празно — празно', JSON.stringify(E.PAIR_SPLIT) === JSON.stringify({ '': '', 'П': 'В', 'О': 'О', 'Б': 'Б', 'НО': 'НО' }));
-  check('т.5 pairLetters: ЛД / ЗД / В / 9 → празно', E.pairLetters(['П', 'ЛД', 'О', 'ЗД', 'В', '9', '', 'НО', 'Б']).join() === 'В,,О,,,,,НО,Б');
+  // 17.12.2026 (решение на Тенчо): „само П, О, Б, НО“ отпада — всяка работна буква / число → В на втория, К → К.
+  check('т.5 pairLetters (17.12): ЛД / ЗД / В / 9 → В, К → К', E.pairLetters(['П', 'ЛД', 'О', 'ЗД', 'В', '9', '', 'НО', 'Б', 'К']).join() === 'В,В,О,В,В,В,,НО,Б,К');
   check('т.5 pairPart: 1 / 2 / текст „2“ / без pair_id / 3 → 0', E.pairPart({ pair_id: 'p', pair_part: 1 }) === 1 && E.pairPart({ pair_id: 'p', pair_part: '2' }) === 2 &&
     E.pairPart({ pair_part: 1 }) === 0 && E.pairPart({ pair_id: 'p', pair_part: 3 }) === 0 && E.pairPart(null) === 0);
   var A = { id: 'a', hours_per_day: 4, pair_id: 'p', pair_part: 1, full_name: 'Иван Петров', contract_title: 'Склад' };
@@ -955,12 +956,12 @@ check('В: без нито едно О в месеца — нищо (и без �
   var ro = E.computeMonth(S11, '2026-11', [{ staff: A, letters: Lo, locked: {} }, { staff: B, letters: [], locked: {} }]);
   check('т.5 О на първия → О и на втория; нормата на всеки 84 − 4 = 80', ro.rows[0].codes[1] === 'О' && ro.rows[1].codes[1] === 'О' && ro.rows[0].target === 80 && ro.rows[1].target === 80 && ro.rows[1].diff === 0,
     ro.rows[1].codes[1] + ' ' + ro.rows[0].target + '/' + ro.rows[1].target);
-  // ЛД / ЗД на първия — предупреждение pair_letter; на втория — празно.
+  // 17.12.2026: ЛД / ЗД на първия — без pair_letter; официално П + В по договорите (Д5/1 + Д5/2), както П.
   var Ll = La.slice(); Ll[1] = 'ЛД'; Ll[2] = 'ЗД';
   var rl = E.computeMonth(S11, '2026-11', [{ staff: A, letters: Ll, locked: {} }, { staff: B, letters: [], locked: {} }]);
   var pw = rl.rows[0].warnings.filter(function (w) { return w.type === 'pair_letter'; });
-  check('т.5 ЛД / ЗД на първия → „не става за човек с 2 договора“ (2 бр.); вторият — празно в тези дни',
-    pw.length === 2 && pw[0].day === 2 && /„ЛД“ не става за човек с 2 договора/.test(pw[0].text) && rl.rows[1].codes[1] === '' && rl.rows[1].codes[2] === '', JSON.stringify(pw));
+  check('т.5 ЛД / ЗД на първия (17.12) → без „не става“; първият Д5/1, вторият Д5/2 в тези дни, двата 84 / 84',
+    pw.length === 0 && rl.rows[0].codes[1] === 'Д5/1' && rl.rows[0].codes[2] === 'Д5/1' && rl.rows[1].codes[1] === 'Д5/2' && rl.rows[1].codes[2] === 'Д5/2' && rl.rows[0].diff === 0 && rl.rows[1].diff === 0, JSON.stringify([pw, rl.rows[0].codes.slice(0, 3), rl.rows[1].codes.slice(0, 3)]));
   check('т.5 обикновеният ред с ЛД — без pair_letter', !E.computeMonth(S11, '2026-11', [{ staff: C, letters: Ll, locked: {} }]).rows[0].warnings.some(function (w) { return w.type === 'pair_letter'; }));
   // ВТР чл. 19 върху сбора: 7 поредни дни П — 08–12 + 13–17 = 08–17, всеки ден → няма 36 ч.; на първия ред, не на втория.
   var S7 = clone(S11);                                               // неделя при 4 ч. — няма ред в ноември; тук — за теста

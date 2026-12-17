@@ -11,6 +11,9 @@
    (обикновената смяна Д5/1). За да остане проверено групирането на различни причини, Цвети тук е на договор БЕЗ
    букви (6 ч.): „9“ → „няма смяна с толкова часа“ (🚫), „ЗД/1“ → „няма букви за договор 6 ч.“. Секция 2б — истинският
    случай (4 ч.): без тези редове.
+   17.12.2026 (сесия grafik-dva-dogovora — решение на Тенчо): „само П, О, Б, НО за 2 договора“ отпада — „ЗД/1“ / „9“ на Тошев
+   вече не са предупреждение. Групирането на N дни в един ред се проверява с „ЛД в неделя“ на Тошев (2 недели, 🚫); за
+   обобщението по хора Цвети също има ЛД в неделя (два различни 🚫 реда на един човек).
    node tests/grafik-preduprezhdenia.test.js . */
 'use strict';
 const path = require('path');
@@ -30,9 +33,12 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   // ТОШЕВ — 2 договора (по 4 ч.); първият ред: П в делниците, в 10 от тях „ЗД/1“ (6) и „9“ (4).
   const LT = []; for (let i = 0; i < M.days; i++) LT.push(M.dow[i] <= 5 && !M.holiday[i] ? 'П' : '');
   const tDays = wd.slice(0, 10); tDays.forEach((i, k) => { LT[i] = k < 6 ? 'ЗД/1' : '9'; });
+  const suns = []; for (let i = 0; i < M.days; i++) if (M.dow[i] === 7) suns.push(i);
+  const sDays = suns.slice(0, 2); sDays.forEach(i => { LT[i] = 'ЛД'; });   // 17.12: ЛД в неделя — 🚫, групира се
   // ЦВЕТИ — 16.12: договор без букви (6 ч.): „4“ в делниците (таблицата → Д5/1); „9“ в 3 делника (няма код → 🚫), „ЗД/1“ в 2 (няма букви за 6 ч.).
   const LC = []; for (let i = 0; i < M.days; i++) LC.push(M.dow[i] <= 5 && !M.holiday[i] ? '4' : '');
   [wd[1], wd[3], wd[5]].forEach(i => { LC[i] = '9'; }); [wd[7], wd[9]].forEach(i => { LC[i] = 'ЗД/1'; });
+  LC[suns[2]] = 'ЛД';                                                       // 17.12: втори 🚫 ред на Цвети
   // МАРИЯ и ПЕТЯ — П всеки ден: „смяна на празник“ на 26 и 28.12 и „няма 36 ч. почивка“ (не спират; над нормата — спира).
   const LH = []; for (let i = 0; i < M.days; i++) LH.push('П');
   const staff = [mk('s1', 'ТОШЕВ', 4, { pair_id: 'p-1', pair_part: 1 }), mk('s2', 'ТОШЕВ (каса)', 4, { pair_id: 'p-1', pair_part: 2, contract_title: 'касиер' }),
@@ -53,17 +59,18 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   const nm = tr => tr.children[0].textContent.replace('🚫', '').trim();
   const items = w.grWarnItems();
 
-  section('1. Групиране: двойката с 10 дни — един ред');
-  const tItems = items.filter(x => x.t === 'pair_letter');
-  ok('суровите предупреждения: 10 „pair_letter“ за Тошев (по ден)', tItems.length === 10, tItems.length);
-  const tr = rows().filter(r => r.classList.contains('gr-warn-pair_letter'));
-  ok('…в списъка — ЕДИН ред, data-n=10, 🚫', tr.length === 1 && tr[0].getAttribute('data-n') === '10' && tr[0].getAttribute('data-block') === '1' && /🚫/.test(tr[0].children[0].textContent), tr.map(r => r.outerHTML.slice(0, 200)).join(' | '));
+  section('1. Групиране: двойката — 17.12 без pair_letter; ЛД в 2 недели — един ред');
+  ok('17.12: „ЗД/1“ / „9“ на двойката — нито едно „pair_letter“', !items.some(x => x.t === 'pair_letter'), items.filter(x => x.t === 'pair_letter').length);
+  const tItems = items.filter(x => x.t === 'sunday_ld' && x.name.indexOf('ТОШЕВ') === 0);
+  ok('суровите предупреждения: 2 „sunday_ld“ за Тошев (по ден)', tItems.length === 2, tItems.length);
+  const tr = rows().filter(r => r.classList.contains('gr-warn-sunday_ld') && nm(r).indexOf('ТОШЕВ') === 0);
+  ok('…в списъка — ЕДИН ред, data-n=2, 🚫', tr.length === 1 && tr[0].getAttribute('data-n') === '2' && tr[0].getAttribute('data-block') === '1' && /🚫/.test(tr[0].children[0].textContent), tr.map(r => r.outerHTML.slice(0, 200)).join(' | '));
   const dayTxt = tr[0] && tr[0].querySelector('.gr-w-day').textContent;
-  const expDays = '10 дни: ' + tDays.map(i => String(i + 1).padStart(2, '0')).join(', ');
-  ok('Ден: „10 дни: 01, 02, …“ — всичките десет дни', dayTxt === expDays, dayTxt + ' ≠ ' + expDays);
+  const expDays = '2 дни: ' + sDays.map(i => String(i + 1).padStart(2, '0')).join(', ');
+  ok('Ден: „2 дни: 06, 13“ — и двата дни', dayTxt === expDays, dayTxt + ' ≠ ' + expDays);
   const what = tr[0] && tr[0].querySelector('.gr-w-what').textContent;
-  ok('Какво: „„ЗД/1“, „9“ не стават за човек с 2 договора (само П, О, Б, НО)“', what === '„ЗД/1“, „9“ не стават за човек с 2 договора (само П, О, Б, НО)', what);
-  ok('подсказката — веднъж на ред (празна за pair_letter, както досега, или една)', tr[0] && tr[0].querySelectorAll('.gr-w-todo').length === 1);
+  ok('Какво: „ЛД в неделя — ползвай ЗД“ веднъж', what === 'ЛД в неделя — ползвай ЗД', what);
+  ok('подсказката — веднъж на ред', tr[0] && tr[0].querySelectorAll('.gr-w-todo').length === 1);
 
   section('2. Различни причини на един човек → отделни редове');
   const cv = rows().filter(r => nm(r) === 'ЦВЕТИ');
@@ -94,7 +101,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   const sum = d.querySelector('#gr-warnings summary').textContent;
   ok('обобщението брои ХОРА: „🚫 N души спират „Подай““ (N = различните имена с 🚫)', sum.indexOf('🚫 ' + blkPeople.size + ' души спират „Подай“') >= 0 && blkPeople.size < blkDays && blkPeople.size < blkRows, sum + ' · хора ' + blkPeople.size + ', редове ' + blkRows + ', дни ' + blkDays);
   ok('…и заглавието на 🚫 групата — същото', all[0] && all[0].textContent.indexOf(blkPeople.size + ' души спират „Подай“') >= 0, all[0] && all[0].textContent);
-  ok('правилата за „Подай“ не са пипнати: grSubmitIssues има ред за всеки ден на Тошев', w.grSubmitIssues().filter(t => /не става за човек с 2 договора/.test(t)).length === 10, JSON.stringify(w.grSubmitIssues()));
+  ok('„Подай“ (17.12): нищо „не става за човек с 2 договора“; ЛД в неделя на Тошев — по ред за ден (2)', !w.grSubmitIssues().some(t => /не става за човек с 2 договора/.test(t)) && w.grSubmitIssues().filter(t => /^ТОШЕВ \(продавач\): ЛД в неделя/.test(t)).length === 2, JSON.stringify(w.grSubmitIssues()));
 
   section('4. „Почивки и празници“ — свита по подразбиране, клик я отваря');
   const hdr = () => d.querySelector('#gr-warn-tbl tr.gr-wcat[data-cat="rest"]');

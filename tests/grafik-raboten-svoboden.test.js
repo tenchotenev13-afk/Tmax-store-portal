@@ -5,7 +5,7 @@
      (8 ч.: делник Д1/З, неделя Д6/2; 4 ч.: Д5/1; празнична дата при 8 ч. — А1 / А2 / А3). После — изравняване и
      правила 1–3, „разрешено под нормата“ — без промяна.
    - Отменя grafik-chisla (11.12.2026): „число без код → грешка, „Подай“ спира“ и „буквата X няма код за този ден“.
-   - НЕ се променя: „само П, О, Б, НО за човек с 2 договора“ (чака ТРЗ); договор БЕЗ букви — пак грешка.
+   - НЕ се променя: „само П, О, Б, НО за човек с 2 договора“ (чака ТРЗ — отменено 17.12.2026, виж т.7); договор БЕЗ букви — пак грешка.
    Данни: setup на Враца 12.2026 (tests/fixtures/grafik-vratsa-2026-12.json, обезличено; З1; 05.12 — събота, 06.12 — неделя).
    Сървърът (grafik-api submitIssues / changes_save / ordinaryCode) — supabase/functions/grafik-api/handler.test.ts.
    node tests/grafik-raboten-svoboden.test.js . */
@@ -87,12 +87,12 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   const pr = E.presence(F.setup, '2026-12', [{ staff_id: 'c', hours_per_day: 4, codes: r4.codes.slice(), norm: 80 }], [{ staff_id: 'c', day: 2, actual: 'ЛД' }]).rows[0];
   ok('присъствената: ЛД при 4 ч. (промяна) → Д5/1 = 4, без проблем', pr.cells[1].v === 4 && pr.cells[1].code === 'Д5/1' && !pr.issues.length, JSON.stringify(pr.issues));
 
-  section('7. 2 договора — „само П, О, Б, НО“ още важи');
+  section('7. 2 договора — от 17.12.2026 „само П, О, Б, НО“ отпада (решение на Тенчо, сесия grafik-dva-dogovora)');
   const LP = new Array(M.days).fill(''); reg.forEach(i => { LP[i] = 'П'; }); LP[reg[0]] = 'ЗД/1'; LP[reg[1]] = '9';
   await guard('grRecalc pair', () => load([{ id: 'p1', hpd: 4, L: LP, extra: { pair_id: 'pp', pair_part: 1 } }, { id: 'p2', hpd: 4, L: [], extra: { pair_id: 'pp', pair_part: 2 } }]));
   const pi = w.grSubmitIssues().filter(t => /не става за човек с 2 договора/.test(t));
-  ok('„ЗД/1“ и „9“ на първия договор → 2 реда „не става за човек с 2 договора“, спира', pi.length === 2, JSON.stringify(w.grSubmitIssues()));
-  ok('E.pairOk: П, О, Б, НО — да; ЗД/1, 9, ЛД — не', ['П', 'О', 'Б', 'НО'].every(E.pairOk) && !['ЗД/1', '9', 'ЛД'].some(E.pairOk));
+  ok('„ЗД/1“ и „9“ на първия договор (17.12) → нищо „не става“, „Подай“ не спира заради тях', pi.length === 0, JSON.stringify(w.grSubmitIssues()));
+  ok('E.pairOk: П, О, Б, НО — да (старото разделяне); ЗД/1, 9, ЛД — нови (E.pairNew) → В на втория', ['П', 'О', 'Б', 'НО'].every(E.pairOk) && ['ЗД/1', '9', 'ЛД'].every(E.pairNew) && ['ЗД/1', '9', 'ЛД'].every(L => E.pairLetter(L) === 'В'));
 
   report();
 })().catch(e => { console.error(e); process.exit(1); });

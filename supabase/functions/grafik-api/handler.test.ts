@@ -6,7 +6,7 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
-  letterRows, letterRowError, offSeason, pairLetters, pairBadCells, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
+  letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
@@ -3158,12 +3158,14 @@ async function paired(r: MemRepo) {
   return { a, b: ((x.body.staff as Staff[])[1].id) as string };
 }
 
-Deno.test("т.5 pairLetters / pairBadCells / PAIR_SPLIT: П → В, отсъствията — същите, ЛД / ЗД / В — не", () => {
+// 17.12.2026 (решение на Тенчо, сесия grafik-dva-dogovora): „само П, О, Б, НО“ и pairBadCells отпадат — всяка
+// работна буква / число → В на втория; К и нова буква-командировка → същата; отсъствията — както досега.
+Deno.test("т.5 pairLetters / pairLetter / PAIR_SPLIT (17.12): П → В, отсъствията — същите, ЛД / ЗД / В / 9 → В, К → К", () => {
   eq(PAIR_SPLIT, { "": "", "П": "В", "О": "О", "Б": "Б", "НО": "НО" }, "разделянето");
-  eq(pairLetters(["П", "", "О", "Б", "НО", "ЛД"]), ["В", "", "О", "Б", "НО", ""], "част 2");
+  eq(pairLetters(["П", "", "О", "Б", "НО", "ЛД"]), ["В", "", "О", "Б", "НО", "В"], "част 2");
   eq(pairLetters(null), [], "не е масив");
-  const t = (n: number, v: string) => n + ": „" + v + "“ не става за човек с 2 договора (само П, О, Б, НО — до отговор от ТРЗ)";
-  eq(pairBadCells(["П", "ЛД", "", "ЗД", "В", "М", "К", "9", "О4", "О"]), [t(2, "ЛД"), t(4, "ЗД"), t(5, "В"), t(6, "М"), t(7, "К"), t(8, "9"), t(9, "О4")], "отказите по клетка");
+  eq(pairLetters(["ЛД", "ЗД", "В", "М", "К", "9", "10,5", "О4", "ЗД/1"]), ["В", "В", "В", "В", "К", "В", "В", "О", "В"], "новите → В, К → К, О4 → О (17.12, бланката на ТРЗ)");
+  eq([pairLetter("ДК", { "ДК": "trip" }), pairLetter("ДК", { "ДК": "work" }), pairLetter("ДК"), pairLetter(null)], ["ДК", "В", "В", ""], "буква-командировка (extraWork) — същата");
 });
 
 Deno.test("т.5 staff_second: нов ред със същите три имена, своята длъжност; сдвоени 1 / 2; одит", async () => {
@@ -3238,7 +3240,7 @@ Deno.test("т.5 staff_second: отказите — часове, длъжнос�
   eq((await call(r3, U.mgrK, { action: "staff_second", store: "Кърджали", id: sh, fields: SEC(), hours_first: 4 })).status, 404, "чужд обект");
 });
 
-Deno.test("т.5 save_rows: част 1 → част 2 сама (П → В, О / Б / НО — същите); част 2 не се праща; ЛД / ЗД / 🔒 — отказ", async () => {
+Deno.test("т.5 save_rows: част 1 → част 2 сама (П → В, О / Б / НО — същите); част 2 не се праща; 🔒 — отказ; ЛД / ЗД — от 17.12 да", async () => {
   const r = new MemRepo();
   const { a, b } = await paired(r);
   const x = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["", "П", "П", "О", "Б", "НО"]) }] });
@@ -3250,10 +3252,11 @@ Deno.test("т.5 save_rows: част 1 → част 2 сама (П → В, О / �
   eq(x.body.derived, [{ staff_id: b, letters: L30(["", "В", "В", "О", "Б", "НО"]) }], "отговорът казва какво е сметнато");
   const p2 = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: b, letters: L30(["П"]) }] });
   eq([p2.status, p2.body.reason], [400, "pair_part2"], "вторият ред не се пише отвън");
-  const ld = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П", "ЛД", "ЗД"]) }] });
-  eq([ld.status, ld.body.reason], [400, "bad_cells"], "ЛД / ЗД — отказ по клетка");
-  assert(JSON.stringify(ld.body).indexOf("2: „ЛД“ не става за човек с 2 договора") >= 0 && JSON.stringify(ld.body).indexOf("3: „ЗД“") >= 0, "текстът по клетка");
-  eq([row(a).letters[1], row(b).letters[1]], ["П", "В"], "нищо не е записано наполовина");
+  // 17.12.2026: ЛД / ЗД / число / К на първия — приемат се; вторият — В (К → К).
+  const ld = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П", "ЛД", "ЗД", "9", "К"]) }] });
+  eq(ld.status, 200, "ЛД / ЗД / 9 / К (17.12) — записано: " + JSON.stringify(ld.body));
+  eq([row(a).letters.slice(0, 5), row(b).letters.slice(0, 5)], [["П", "ЛД", "ЗД", "9", "К"], ["В", "В", "В", "В", "К"]], "първият — както е въведен; вторият — В, К → К");
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["", "П", "П", "О", "Б", "НО"]) }] });
   const lk = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: L30(["П"]), locked: { "1": "Д5/1" } }] });
   eq([lk.status, lk.body.reason], [400, "pair_locked"], "🔒 — не");
   const c = kStaff(r).filter((id) => id !== a && id !== b)[0];
@@ -3286,6 +3289,26 @@ Deno.test("т.5 staff_save: сборът до 8 ч.; три имена и „н�
   eq((await call(r, U.mgrK, { action: "staff_unpair", store: "Кърджали", id: a })).status, 400, "вече разделен");
   eq((await save(a, { hours_per_day: 8 })).status, 200, "разделен — пак 8 ч.");
   eq((await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: b, letters: L30(["П"]) }] })).status, 200, "вторият — вече обикновен ред");
+});
+
+// 17.12.2026 (решение на Тенчо, сесия grafik-dva-dogovora): двойка с ЗД/1 / 9 / В / К на първия — „Подай“ не спира
+// заради буквите; вторият — сметнатият (В, К → К); с ръчно разминат втори — пак спира (запис наново).
+Deno.test("т.5 submit (17.12): двойка с ЗД / 9 / В / К — подава се; разминат втори — спира", async () => {
+  const r = new MemRepo();
+  const { a, b } = await paired(r);
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
+  const ids = kStaff(r);
+  const LA = L30(["ЗД", "9", "В", "К", "О"]);                         // ЗД/1 го няма в MemRepo — ЗД е същият случай
+  const sv = await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: ids.filter((id) => id !== b).map((id) => ({ staff_id: id, letters: id === a ? LA : L30(["П"]) })) });
+  eq(sv.status, 200, "записано: " + JSON.stringify(sv.body));
+  eq(r.rows.filter((q) => q.staff_id === b)[0].letters.slice(0, 5), ["В", "В", "В", "К", "О"], "вторият — В, К → К, О → О");
+  r.rows.filter((q) => q.staff_id === b)[0].letters[3] = "В";        // разминат (К → В на ръка)
+  const x = await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
+  eq(x.body.reason, "off_norm", "разминат втори — спира");
+  assert(((x.body.issues as string[]) || []).every((t) => t.indexOf("не става за човек с 2 договора") < 0), "без „не става“: " + JSON.stringify(x.body.issues));
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: a, letters: LA }] });
+  const y = await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
+  eq(y.status, 200, "след запис — подаден: " + JSON.stringify(y.body));
 });
 
 Deno.test("т.5 submit: вторият ред трябва да е сметнатият от първия", async () => {
@@ -3387,16 +3410,26 @@ Deno.test("т.5б changes_save: почивка — огледана; втори�
   eq(PAIR_MIRROR, ["Б", "О", "Н", "Д", "А", "С", "Майч", "почивка"], "огледалните — отсъствията и „почивка“");
 });
 
-Deno.test("т.5б changes_save: работна буква — само на своя ред; от отсъствие към работа — огледалото се маха", async () => {
+// 17.12.2026 (решение на Тенчо, както pairMark в „Днес“): работна буква / „К“ на първия → на втория pairLetter (В; К → К).
+Deno.test("т.5б changes_save (17.12): работна буква на първия → В на втория; от отсъствие към работа — огледалото се сменя", async () => {
   const r = new MemRepo();
   const { a, b } = await pairedSub(r);
   r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
   const w = await chg(r, U.mgrK, { staff_id: a, day: 6, actual: "П", reason: "размяна" });
-  eq([w.status, pch(r, b).length, (w.body.pair as { row: unknown }).row], [200, 0, null], "П на първия — вторият не се пипа");
+  eq([w.status, pch(r, b).map((c) => [c.day, c.actual, c.trip_store])], [200, [[6, "В", null]]], "П на първия в почивен ден → В на втория (17.12)");
   await chg(r, U.mgrK, { staff_id: a, day: 7, actual: "О", reason: "отпуск" });
   eq(pch(r, b, 7).length, 1, "О на 7-ми — огледано");
   const back = await chg(r, U.mgrK, { id: pch(r, a, 7)[0].id, staff_id: a, day: 7, actual: "П", reason: "дойде" });
-  eq([back.status, pch(r, b, 7).length, pch(r, a, 7)[0].actual], [200, 0, "П"], "О → П: огледалото на втория е махнато");
+  eq([back.status, pch(r, b, 7).map((c) => c.actual), pch(r, a, 7)[0].actual], [200, ["В"], "П"], "О → П (събота, почивка по график): огледалото на втория става В — същият ред");
+  const k = await chg(r, U.mgrK, { staff_id: a, day: 9, actual: "К", reason: "командировка", trip_store: "Шумен" });
+  eq([k.status, pch(r, b, 9).map((c) => [c.actual, c.trip_store])], [200, [["К", "Шумен"]]], "К на първия → К на втория, същият обект (17.12): " + JSON.stringify(k.body));
+  const kz = await chg(r, U.mgrK, { id: pch(r, a, 9)[0].id, staff_id: a, day: 9, actual: "ЛД", reason: "остана" });
+  eq([kz.status, pch(r, b, 9).map((c) => [c.actual, c.planned_letter, c.trip_store])], [200, [["В", "", null]]], "К → ЛД на първия (почивен ден по график): на втория К → В, без обекта");
+  await chg(r, U.mgrK, { id: pch(r, a, 9)[0].id, staff_id: a, day: 9, actual: "К", reason: "командировка", trip_store: "Шумен" });
+  const del = await call(r, U.mgrK, { action: "changes_delete", store: "Кърджали", month: "2026-11", id: pch(r, a, 9)[0].id });
+  eq([del.status, del.body.deleted, pch(r, a, 9).length, pch(r, b, 9).length], [200, 2, 0, 0], "изтриване на К на първия — и на втория (17.12)");
+  const sb = await chg(r, U.mgrK, { staff_id: b, day: 10, actual: "ЛД", reason: "само втория" });
+  eq([sb.status, pch(r, a, 10).length], [200, 0], "работна буква на ВТОРИЯ — само на него (както досега)");
 });
 
 Deno.test("т.5б changes_save: ТРЗ на огледалото — нищо не се записва; admin — може", async () => {
@@ -3468,10 +3501,11 @@ Deno.test("т.5б pairPeople / pairMark: без двойка в деня — с�
   eq(pairMark({ staff_id: "1", state: "present" }), { staff_id: "1", state: "present" }, "дошъл");
   eq(pairMark({ state: "absent", actual: "Б", note: "n" }), { state: "absent", actual: "Б", note: "n" }, "отсъствие — същото");
   eq(pairMark({ state: "extra", actual: "П" }), { state: "extra", actual: "В" }, "дошъл извън графика с П → В");
-  eq(typeof pairMark({ state: "extra", actual: "ЛД" }), "string", "ЛД — не");
-  eq(typeof pairMark({ state: "other_shift", actual: "П" }), "string", "друга смяна — не");
-  eq(typeof pairMark({ state: "other_shift", actual: "ЛД" }), "string", "друга смяна ЛД — не");
-  eq(typeof pairMark({ state: "trip", trip_store: "Шумен" }), "string", "К — не");
+  // 17.12.2026: без откази — както графика (pairLetter).
+  eq(pairMark({ state: "extra", actual: "ЛД" }), { state: "extra", actual: "В" }, "дошъл извън графика с ЛД → В (17.12)");
+  eq(pairMark({ state: "other_shift", actual: "ЛД" }, "В"), { state: "present" }, "друга смяна ЛД, вторият по график В → „дошъл“ (17.12)");
+  eq(pairMark({ state: "other_shift", actual: "ЛД", note: "n" }, "К"), { state: "other_shift", actual: "В", note: "n" }, "друга смяна ЛД, вторият по график К → В (17.12)");
+  eq(pairMark({ state: "trip", trip_store: "Шумен" }), { state: "trip", trip_store: "Шумен" }, "К — и на втория, същият обект (17.12)");
   const m = { state: "unknown" }; const pm = pairMark(m) as Record<string, unknown>; pm.x = 1;
   eq(m, { state: "unknown" }, "копие, не същият обект");
 });
@@ -3495,12 +3529,15 @@ Deno.test("т.5б daily_save: отметката на първия — и за �
   eq([back.status, pch(r, a, 3).length, pch(r, b, 3).length], [200, 0, 0], "върнато на „дошъл“ — промените на двата са махнати");
   const two = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, {}).concat([{ staff_id: b, state: "present" }]));
   eq([two.status, two.body.reason], [400, "bad_request"], "вторият отделно — отказ");
+  // 17.12.2026 (решение на Тенчо): К и друга смяна — и при двойката.
   const tr = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "trip", trip_store: "Шумен" } }));
-  eq([tr.status, tr.body.reason], [400, "bad_marks"], "К — още не");
-  assert(JSON.stringify(tr.body).indexOf("командировка") >= 0, "с причината");
+  eq(tr.status, 200, "К (17.12) — записано: " + JSON.stringify(tr.body));
+  eq([mk(a).state, mk(b).state, pch(r, a, 3).map((c) => [c.actual, c.trip_store]), pch(r, b, 3).map((c) => [c.actual, c.trip_store])], ["trip", "trip", [["К", "Шумен"]], [["К", "Шумен"]]], "К — и на двата, същият обект");
+  // ЛД при 4 ч. — обикновената смяна по договора (П за 4 ч.); без букви за 4 ч. — letter_contract, както за всички.
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
   const os = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "other_shift", actual: "ЛД" } }));
-  eq([os.status, os.body.reason], [400, "bad_marks"], "друга смяна — още не");
-  eq([mk(a).state, mk(b).state], ["present", "present"], "отказите — нищо не е записано");
+  eq(os.status, 200, "друга смяна (17.12) — записано: " + JSON.stringify(os.body));
+  eq([mk(a).state, mk(b).state, pch(r, a, 3).map((c) => c.actual), pch(r, b, 3).length], ["other_shift", "present", ["ЛД"], 0], "ЛД на първия; вторият си е на В — „дошъл“, промяната му (К) е махната");
 });
 
 Deno.test("т.5б daily_save „дошъл извън графика“ и daily_resolve — и на двата договора", async () => {
