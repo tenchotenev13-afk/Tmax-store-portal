@@ -14,6 +14,23 @@
 //   store_open_items — Незавършено за обекта: по едно писмо на обект (v19)
 //   store_open_items_regional — Незавършено за вашите обекти: по едно писмо
 //                    на регионален, част на обект (v26)
+//   store_today_left — Какво остава за днес: по едно писмо на обект (v34)
+//
+// v34 (18.12.2026, след v33; сесия vecherno-obekt-1) — ЕДНО нещо: нова тема
+//   store_today_left „Какво остава за днес" (искане на Теодор, решения на
+//   Тенчо 18.12): всеки ден по писмо на обект до manager / sklad (STL_ROLES)
+//   с неотметнатите задачи със срок ДНЕС — buildTodayDeadlines получава
+//   allDay (без прозореца на часа) и byStore[s].items; today_deadlines —
+//   непроменен. soiRecipients получава roles (сутрешното — SOI_ROLES, както
+//   досега). Собствен крон (делник 16:50, сб–нд 16:00) с
+//   {"topic_key":"store_today_left","scheduled":true}: изключена тема →
+//   skipped; кронът на 15 мин не я пуска (STL_OWN_CRON в isDue). as_of —
+//   и за тази тема (само dry_run). Обект без неотметнато — без писмо.
+//   Не влиза САМО задачата на автоматичния модул „Вечерен оборот" — по
+//   връзката (linked_module 'oborot', STL_SKIP_LINKS), не по име; той си има
+//   свое писмо вечер. Всички други задачи за деня влизат, каквото и да е
+//   часът им (решение на Тенчо 18.12 — управителят ги възлага, преди да си
+//   тръгне).
 //
 // v33 (17.12.2026, след v32; сесия ll-pending-workdays) — ЕДНО нещо:
 //   loading_lists_pending брои РАБОТНИ дни вместо 48 календарни часа
@@ -827,7 +844,7 @@ async function reportableStores(supabase: any): Promise<string[]> {
 /* ──────────── v18: САМО ПОЛУЧАТЕЛИТЕ (recipients_only) ──────────── */
 /* Списъкът е същият като IMPLEMENTED_TOPICS (заковано в
    tests/admin-who-gets.test.js); строителят за всяка тема е в RO_BUILDERS. */
-const RO_TOPIC_KEYS = ['overdue_tasks', 'deadline_passed', 'promo_expiring', 'loading_lists_pending', 'today_deadlines', 'minus_unfilled', 'store_open_items', 'store_open_items_regional'];
+const RO_TOPIC_KEYS = ['overdue_tasks', 'deadline_passed', 'promo_expiring', 'loading_lists_pending', 'today_deadlines', 'minus_unfilled', 'store_open_items', 'store_open_items_regional', 'store_today_left'];
 
 const roAsP = (r: Recipient) => ({ email: r.email, name: r.name, channel: r.channel, scope: r.scope, stores: r.stores, groups: r.groups });
 const roIsMail = (r: Recipient) => r.channel === 'email' || r.channel === 'both';
@@ -861,6 +878,19 @@ const RO_BUILDERS: Record<string, (supabase: any, topic: any, bg: ReturnType<typ
      празно, ако матрицата не дава имейл на групата store. */
   store_open_items: async (supabase, topic) => {
     const rec = await soiRecipients(supabase, topic.key);
+    const personal: any[] = [];
+    if (rec.on) {
+      for (const st of Object.keys(rec.byStore).sort()) {
+        for (const r of rec.byStore[st]) {
+          personal.push({ email: r.email, name: r.name, role: r.role, channel: 'email', scope: 'own_stores', stores: [st], groups: ['store'] });
+        }
+      }
+    }
+    return { personal: personal, by_store: rec.on ? rec.byStore : {}, matrix_channel: rec.channel };
+  },
+  /* v34 — правилото на soiRecipients() с STL_ROLES (manager, sklad). */
+  store_today_left: async (supabase, topic) => {
+    const rec = await soiRecipients(supabase, topic.key, STL_ROLES);
     const personal: any[] = [];
     if (rec.on) {
       for (const st of Object.keys(rec.byStore).sort()) {
@@ -1293,7 +1323,11 @@ function dueTodayOneTime(t: any, todayISO: string): boolean {
    2) пропуска вече отметнатото;
    3) тръгва от крон, а не когато админ отвори портала.
    Повторенията се пазят чрез notification_log. */
-async function buildTodayDeadlines(supabase: any, bg: ReturnType<typeof bgNow>) {
+async function buildTodayDeadlines(supabase: any, bg: ReturnType<typeof bgNow>, allDay?: boolean) {
+  /* v34: allDay — store_today_left („Какво остава за днес"): ВСИЧКИ задачи
+     със срок днес, без прозореца на часа. Наборът, изключванията, „не се
+     отнася", пренесените и отметката (doneFor) — същите; затова е параметър,
+     не копие. byStore[s].items носи реда структурирано (lines — непроменени). */
   const nowMin = bg.hours * 60 + bg.minutes;
   const winStart = nowMin - 15;
   const stores = await reportableStores(supabase);
@@ -1338,6 +1372,7 @@ async function buildTodayDeadlines(supabase: any, bg: ReturnType<typeof bgNow>) 
 
   const inWindow = (t: any, isRec: boolean) => {
     const slot = slotFor(isRec ? minutesOf(t.due_time) : null);
+    if (allDay) return slot;
     return slot > winStart && slot <= nowMin ? slot : null;
   };
 
@@ -1377,6 +1412,7 @@ async function buildTodayDeadlines(supabase: any, bg: ReturnType<typeof bgNow>) 
   }
 
   if (!due.length) {
+    if (allDay) return { skip: 'Няма задачи със срок днес (' + bg.dateStr + ')' };
     return { skip: 'Няма задачи в този прозорец (' + hhmm(Math.max(0, winStart)) + '–' + hhmm(nowMin) + ')' };
   }
 
@@ -1460,7 +1496,7 @@ async function buildTodayDeadlines(supabase: any, bg: ReturnType<typeof bgNow>) 
   const naOne = await naStoresFor(supabase, 'task_id', oneIds, bg.dateStr, bg.weekdayIdx);
   const naRecD = await naStoresFor(supabase, 'recurring_task_id', recIds, bg.dateStr, bg.weekdayIdx);
 
-  const byStore: Record<string, { slot: number; lines: string[] }> = {};
+  const byStore: Record<string, { slot: number; lines: string[]; items: any[] }> = {};
   for (const d of due) {
     const naHere = d.carried ? [] : ((d.isRec ? naRecD[d.t.id] : naOne[d.t.id]) || []);
     /* Пренесеното е дължимо САМО за обектите, които са го отложили. */
@@ -1472,9 +1508,11 @@ async function buildTodayDeadlines(supabase: any, bg: ReturnType<typeof bgNow>) 
     for (const s of scope) {
       if (d.isRec && recurringIsSkipped(d.t.id, s, skips)) continue;
       if (!d.carried && doneFor(d, s)) continue;
-      if (!byStore[s]) byStore[s] = { slot: d.slot, lines: [] };
+      if (!byStore[s]) byStore[s] = { slot: d.slot, lines: [], items: [] };
       byStore[s].lines.push(d.t.title + (d.isRec && d.t.due_time ? ' (до ' + String(d.t.due_time).slice(0, 5) + ')' : '') +
         (d.carried ? ' ⏱ пренесена' : ''));
+      byStore[s].items.push({ title: d.t.title || '', isRec: d.isRec, carried: !!d.carried,
+        dueTime: d.isRec && d.t.due_time ? String(d.t.due_time).slice(0, 5) : null, link: d.t.linked_module || null });
     }
   }
 
@@ -3180,18 +3218,21 @@ function soiClassify(rows: any[], store: string, todayISO: string, limitISO: str
 }
 
 /* Получателите по обект + включена ли е темата за имейл в матрицата. */
-async function soiRecipients(supabase: any, topicKey: string) {
+async function soiRecipients(supabase: any, topicKey: string, roles?: string[]) {
+  /* v34: roles — store_today_left праща само до manager / sklad (STL_ROLES);
+     без параметър — SOI_ROLES, както досега. */
+  const R = roles || SOI_ROLES;
   const { data: mx } = await supabase.from('notification_matrix').select('channel')
     .eq('topic_key', topicKey).eq('group_key', 'store');
   const ch = ((mx || [])[0] || {}).channel;
   const on = ch === 'email' || ch === 'both';
   const { data: users } = await supabase.from('users').select('email,display_name,role,store_name')
-    .eq('active', true).in('role', SOI_ROLES);
+    .eq('active', true).in('role', R);
   const { data: ov } = await supabase.from('notification_overrides').select('user_email,mode').eq('topic_key', topicKey);
   const excluded = (ov || []).filter((o: any) => o.mode === 'exclude').map((o: any) => soiNorm(o.user_email));
   const byStore: Record<string, { email: string; name: string; role: string }[]> = {};
   for (const u of (users || [])) {
-    if (!u || !u.email || !u.store_name || SOI_ROLES.indexOf(u.role) < 0) continue;
+    if (!u || !u.email || !u.store_name || R.indexOf(u.role) < 0) continue;
     if (EXCLUDED_STORES.indexOf(u.store_name) >= 0) continue;
     const k = soiNorm(u.email);
     if (excluded.indexOf(k) >= 0) continue;
@@ -3766,6 +3807,120 @@ async function runStoreOpenItemsRegional(supabase: any, topic: any, bg: any, dry
     bez_nishto: empty.length, test_email: topic.test_email || null, errors: r.errs, bez_pismo: r.noMail, warnings: rec.warnings };
 }
 
+/* ─────── ТЕМА: КАКВО ОСТАВА ЗА ДНЕС (store_today_left, v34) ─────────
+   Искане на Теодор, решения на Тенчо (18.12.2026). ПО ЕДНО писмо на обект,
+   всеки ден, до управителя и склада на обекта (STL_ROLES — БЕЗ info, kasa и
+   регионалните): задачите от Бюлетина със срок ДНЕС (по София), които към
+   момента на пращането НЕ са отметнати за обекта.
+
+   Наборът и отметката — buildTodayDeadlines(…, allDay=true), същото като
+   напомнянето today_deadlines, без прозореца на часа: еднократни със срок днес
+   (прозоречната — само в деня на срока), многоседмичните със срок днес,
+   постоянните за днешния ден (без изключените за седмицата — глобално и за
+   обекта, bulSkipHidden), пренесените ЗА ДНЕС (postponed_to; само за
+   отложилия обект), без „не се отнася за нас". Отметнато = ред в
+   task_completions, както в Бюлетина — и за автоматичните (оборот, Стока на
+   път, За връщане, Разлики, Палети, Минуси, Зареждане): всички пишат там
+   (тригери / кронове / запис на оборота / runMinusAutoTick), Бюлетинът чете
+   само оттам. Старите просрочени и клиентските заявки — НЕ (те са в
+   сутрешното store_open_items).
+
+   Ред на задача: име (+ „до чч:мм" при час, „⏱ пренесена") и за автоматичната
+   — „отмята се от <таб>" (STL_AUTO_TAB — копие на BUL_AUTO_MODULES[…].tab от
+   bulletin.js, сверка в tests/store-today-left.test.js; Минуси — само за
+   обект от app_settings.minus_stores, иначе отметката е ръчна).
+   НЕ влиза само задачата с linked_module 'oborot' („Вечерен оборот" —
+   ключът в BUL_AUTO_MODULES; STL_SKIP_LINKS) — по връзката, не по име.
+   Всички останали задачи за деня влизат независимо от часа си (решение на
+   Тенчо 18.12: управителят трябва да ги възложи, преди да си тръгне).
+   Обект без нищо останало → БЕЗ писмо.
+
+   Час: делник 16:50, събота и неделя 16:00 — ДВА отделни крона
+   (store-today-left-weekday / -weekend, двата UTC кандидата + проверка за
+   часа в София) с тяло {"topic_key":"store_today_left","scheduled":true}.
+   Кронът на 15 мин не я пуска (STL_OWN_CRON в isDue) — 16:50 не е на мрежата
+   му. scheduled=true + active=false → skipped; ръчното пускане от портала
+   (без scheduled) минава, както при другите теми. Лог „<дата>|<обект>",
+   test_email и повторен опит — soiSendAll. Без push. */
+const STL_ROLES = ['manager', 'sklad'];
+/* Часът на пращането — същият като в кроновете (store-today-left-data.sql):
+   делник 16:50, събота и неделя 16:00. САМО за показване (dry_run
+   chas_na_prashtane); сверката с кроновете е в теста. Не филтрира нищо. */
+const STL_SEND_TIME_WEEKDAY = '16:50';
+const STL_SEND_TIME_WEEKEND = '16:00';
+function stlSendTime(bg: any): string {
+  return bg.isoWeekday === 6 || bg.isoWeekday === 7 ? STL_SEND_TIME_WEEKEND : STL_SEND_TIME_WEEKDAY;
+}
+/* Автоматичните модули, чиито задачи НЕ влизат — по връзката на задачата.
+   'oborot' = ключът на „Вечерен оборот" в BUL_AUTO_MODULES (bulletin.js). */
+const STL_SKIP_LINKS = ['oborot'];
+function stlIncluded(it: any): boolean {
+  return STL_SKIP_LINKS.indexOf(it.link || '') < 0;
+}
+const STL_AUTO_TAB: Record<string, string> = {
+  'oborot': 'Вечерен оборот',
+  'transit': 'Стока на път',
+  'stock-returns-complaint': '„За връщане"',
+  'stock-returns-diff': '„За връщане"',
+  'stock-diff': 'Разлики',
+  'supply': 'Зареждане',
+  'minusi': 'Минуси',
+  'pallets': 'Палети',
+};
+function stlItemText(it: any, minusStores: string[], store: string): string {
+  const tab = it.link ? STL_AUTO_TAB[it.link] : null;
+  const auto = !!tab && (it.link !== 'minusi' || minusStores.indexOf(store) >= 0);
+  const meta: string[] = [];
+  if (it.dueTime) meta.push('до ' + it.dueTime);
+  if (it.carried) meta.push('⏱ пренесена');
+  if (auto) meta.push('отмята се от ' + tab);
+  return (it.isRec ? '🔁 ' : '') + it.title + (meta.length ? ' — ' + meta.join(' · ') : '');
+}
+function stlSortItems(a: any[]): any[] {
+  return a.slice().sort((x, y) => String(x.dueTime || '99:99').localeCompare(String(y.dueTime || '99:99'))
+    || String(x.title).localeCompare(String(y.title), 'bg'));
+}
+function stlHtmlFor(store: string, lines: string[], bg: ReturnType<typeof bgNow>): string {
+  const rows = lines.map((l) => '<div style="padding:9px 10px;border-bottom:1px solid #E5E7EB;background:#ffffff;font-size:14px;color:#1f2937;line-height:1.45;">☐ ' + esc(l) + '</div>').join('');
+  return soiEmailShell('🕓 Какво остава за днес', esc(store) + ' · ' + esc(bgDate(bg.dateStr)),
+    soiBox('Неотметнати задачи със срок днес (' + lines.length + ')', rows, 'amber'), SOI_FOOTER);
+}
+async function runStoreTodayLeft(supabase: any, topic: any, bg: any, dryRun: boolean) {
+  const rec = await soiRecipients(supabase, topic.key, STL_ROLES);
+  if (!rec.on) {
+    return { topic: topic.key, skipped: 'Матрицата: групата store няма имейл за темата (' + (rec.channel || 'няма ред') + ')', recipients: 0 };
+  }
+  const built: any = await buildTodayDeadlines(supabase, bg, true);
+  const { data: ms } = await supabase.from('app_settings').select('key,value').eq('key', 'minus_stores');
+  const minusStores = mnuParseStores(((ms || [])[0] || {}).value);
+
+  const sendTime = stlSendTime(bg);
+  const plan: any[] = [];
+  const empty: string[] = [];
+  for (const store of Object.keys(rec.byStore).sort()) {
+    const mine = ((built.byStore && built.byStore[store]) ? built.byStore[store].items : [])
+      .filter((it: any) => stlIncluded(it));
+    if (!mine.length) { empty.push(store); continue; }
+    plan.push({ store: store, to: rec.byStore[store], lines: stlSortItems(mine).map((it) => stlItemText(it, minusStores, store)) });
+  }
+  if (dryRun) {
+    return { topic: topic.key, dry_run: true, date: bg.dateStr, chas_na_prashtane: sendTime, obekti: plan.length, bez_pismo_nishto_za_dnes: empty,
+      skip: built.skip || null, recipients: plan.reduce((a, p) => a + p.to.length, 0),
+      planned: plan.map((p) => ({ obekt: p.store, zadachi: p.lines,
+        poluchateli: p.to.map((r: any) => ({ name: r.name, email: r.email, role: r.role })) })) };
+  }
+  const items = plan.map((p) => ({
+    key: p.store, ref: bg.dateStr + '|' + p.store, to: p.to.map((r: any) => r.email),
+    banner: esc(p.store) + ': ' + p.to.map((r: any) => esc(r.name) + ' &lt;' + esc(r.email) + '&gt;').join(', '),
+    subject: 'ТеМАХ — Какво остава за днес · ' + p.store + ' (' + bgDate(bg.dateStr).slice(0, 5) + ')',
+    html: stlHtmlFor(p.store, p.lines, bg),
+    detail: p.lines.length + ' задачи · ' + p.to.length + ' адреса',
+  }));
+  const r = await soiSendAll(supabase, topic, items, 'обекта');
+  return { topic: topic.key, obekti: r.done, sent_emails: r.sent, failed_emails: r.failed, already_sent: r.already,
+    bez_zadachi: empty.length, test_email: topic.test_email || null, errors: r.errs, bez_pismo: r.noMail };
+}
+
 /* ЕДИНСТВЕНИЯТ списък с темите, които имат строител. notification_topics
    държи единайсет реда; строители тук има за петте отдолу. Останалите са редове
    в базата и нищо повече — събудят ли се, връщат skipped.
@@ -3793,6 +3948,7 @@ const IMPLEMENTED_TOPICS = [
   { key: 'minus_unfilled', run: runMinusUnfilled },
   { key: 'store_open_items', run: runStoreOpenItems },
   { key: 'store_open_items_regional', run: runStoreOpenItemsRegional },
+  { key: 'store_today_left', run: runStoreTodayLeft },
 ];
 
 async function runTopic(supabase: any, topic: any, bg: any, dryRun: boolean) {
@@ -3813,9 +3969,13 @@ async function runTopic(supabase: any, topic: any, bg: any, dryRun: boolean) {
    тоест кронът щеше да я опитва на всеки 15 минути с единствена защита
    notification_log. */
 const WINDOWED_TOPICS = ['today_deadlines', 'deadline_passed'];
+/* v34: теми със СОБСТВЕН крон (час извън мрежата на 15 мин) — кронът на 15
+   мин не ги пуска никога, каквото и да пише в scheduled_time. */
+const STL_OWN_CRON = ['store_today_left'];
 
 function isDue(topic: any, bg: any): boolean {
   if (!topic.active) return false;
+  if (STL_OWN_CRON.indexOf(topic.key) >= 0) return false;
   const weekdayOk = topic.schedule_type === 'weekly'
     ? topic.day_of_week === bg.dow
     : (Array.isArray(topic.weekdays) && topic.weekdays.length
@@ -3879,7 +4039,13 @@ Deno.serve(async (req) => {
       /* v19: {"as_of":"гггг-мм-дд"} — САМО с dry_run и САМО за
          store_open_items: какво би излязло в 08:00 на тази дата (сверка в
          почивен ден). Без dry_run се пренебрегва. */
-      const runBg = dryRun && (topics[0].key === 'store_open_items' || topics[0].key === 'store_open_items_regional') && /^\d{4}-\d{2}-\d{2}$/.test(String(body.as_of || ''))
+      /* v34: собственият крон на store_today_left праща scheduled=true —
+         изключената тема не тръгва (ръчното пускане без scheduled — да). */
+      if (body.scheduled === true && !topics[0].active) {
+        return Response.json({ ok: true, mode: 'scheduled_topic', bg_date: bg.dateStr,
+          result: { topic: topics[0].key, skipped: 'Темата е изключена (active = false)' } }, { headers: CORS });
+      }
+      const runBg = dryRun && (topics[0].key === 'store_open_items' || topics[0].key === 'store_open_items_regional' || topics[0].key === 'store_today_left') && /^\d{4}-\d{2}-\d{2}$/.test(String(body.as_of || ''))
         ? bgNow(new Date(body.as_of + 'T06:00:00Z')) : bg;
       const result = await runTopic(supabase, topics[0], runBg, dryRun);
       return Response.json({ ok: true, mode: 'manual', bg_date: runBg.dateStr, result: result }, { headers: CORS });
