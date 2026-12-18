@@ -409,7 +409,11 @@ function llPalletGroups(items){
 function llCap(t){ t = String(t == null ? '' : t); return t.charAt(0).toUpperCase() + t.slice(1); }
 function llGroupDocs(rows){
   var out = [];
+  /* Стоковата на товар от Трансфери, сложен ВЪРХУ единицата, не е изходящ
+     № на склада — тя стои в реда „+ Трансфер …" (llTrfTopRows). */
+  var tops = llTrfTopRows(rows);
   (rows || []).forEach(function(r){
+    if(tops.indexOf(r) >= 0) return;
     var d = String(r.purchase_doc || '').trim();
     if(d && out.indexOf(d) < 0) out.push(d);
   });
@@ -1351,6 +1355,7 @@ function llStoreCardHtml(l){
      заглавен ред с бутон „целия палет", а документите под него. Иначе човекът
      на рампата вижда четири отделни „палет 2 от 5" и не разбира, че е един. */
   var share = llDocShare(items);
+  var trfTops = llTrfTopMap(items);
   llPalletGroups(items).forEach(function(g){
     var multi = g.rows.length > 1;
     /* Заглавен ред при ВСЕКИ номериран палет („палет 2 от 5"), не само при
@@ -1379,7 +1384,7 @@ function llStoreCardHtml(l){
       var gCan  = g.rows.some(llOpenForStore);
       h += '<tr data-pallet-group="1" data-ll-unit-head="1"'+llHlAttrs(l.id, g)+' style="'+llHeadBg(l.id, g)+'border-bottom:1px solid #e2e8f0;">'+
         '<td colspan="4" style="padding:6px 9px;font-weight:700;font-size:11.5px;'+llStoreStripe(g.store_name)+'">'+
-          esc(llGroupHeading(g.rows, share))+' · '+g.rows.length+' документа · получени '+gGot+
+          esc(llGroupHeading(g.rows, share))+' · '+llTrfDocCountText(g.rows)+' · получени '+gGot+
           (gMiss?' · неполучени '+gMiss:'')+(gWrong?' · за друг обект '+gWrong:'')+'/'+g.rows.length+
           (g.rows.some(function(r){ return r.partial; })?' '+llPartialBadge():'')+
           /* Коментарът на ЦЕЛИЯ палет. Стои тук, а не в prompt(): обяснението
@@ -1408,7 +1413,7 @@ function llStoreCardHtml(l){
     h += '<tr'+(failed?' data-doc-failed="1"':'')+(it.missing?' data-missing="1"':'')+llWrongAttr(it)+
       (it.added_by_store?' data-ll-added="'+escAttr(it.approval_status||'')+'"':'')+
       ' style="border-bottom:1px solid #f1f5f9;'+bg+(llRowRejected(it)?'text-decoration:line-through;':'')+'">'+
-      '<td style="padding:6px 9px;font-weight:600;white-space:nowrap;'+((headed||unnum)?'padding-left:22px;color:#94a3b8;':'')+'">'+((headed||unnum)?'↳':esc(llKindLabel(it)))+
+      '<td style="padding:6px 9px;font-weight:600;white-space:nowrap;'+((headed||unnum)?'padding-left:22px;color:#94a3b8;':'')+'">'+((headed||unnum)?'↳':esc(llKindLabel(it)))+llTrfTopHtml(trfTops, it)+
         (it.added_by_store?'<div style="margin-top:3px;text-decoration:none;font-weight:400;">'+llApprovalBadge(it)+llApprovalNote(it)+llApproveBtnsHtml(l, it)+'</div>':'')+'</td>'+
       '<td style="padding:6px 9px;font-family:DM Mono,monospace;">'+(it.purchase_doc?esc(it.purchase_doc):'<span style="color:#cbd5e1;">без</span>')+
         (it.partial?' '+llPartialBadge():'')+'</td>'+
@@ -2499,6 +2504,7 @@ function llBuildPdf(list, items, storeFilter){
     y += 2;
 
     var rows = llPdfRows(items, storeFilter);
+    var trfTops = llTrfTopMap(rows);
     if(!rows.length) line('Листът няма редове.', 10, 5);
     var n = 0;
     var pdfRow = function(it, lead){
@@ -2520,7 +2526,8 @@ function llBuildPdf(list, items, storeFilter){
         line(n + '. ' + llGroupHeading(g.rows) +
           (llIsOversize(f.kind) && f.warehouse_comment ? ' — ' + f.warehouse_comment : ''), 11, 5.5);
         g.rows.forEach(function(it){
-          line('    изходящ № ' + (it.purchase_doc || 'без') + (it.partial ? '  (частично)' : ''), 10, 5);
+          if(trfTops[String(it.id)]) line('    ' + trfTops[String(it.id)] + (it.purchase_doc ? '  · стокова ' + it.purchase_doc : ''), 10, 5);
+          else line('    изходящ № ' + (it.purchase_doc || 'без') + (it.partial ? '  (частично)' : ''), 10, 5);
           pdfRow(it);
         });
         y += 1.5;
@@ -2699,6 +2706,7 @@ function llMailBtn(){
 
 /* Писмото ДО ОБЕКТА при изпращане — САМО неговите редове. */
 function llSentHtmlFor(list, store, rows, nPhotos){
+  var trfTops = llTrfTopMap(rows);
   var body = '<h2 style="color:#0f172a;margin:0 0 4px;font-size:19px;">🚛 Нов товарен лист</h2>'+
     '<p style="color:#64748b;font-size:13px;margin:0 0 16px;">За <b>'+esc(store)+'</b> · '+
       llPalletGroups(rows).length+' товарни единици ('+rows.length+' реда)</p>'+
@@ -2708,7 +2716,7 @@ function llSentHtmlFor(list, store, rows, nPhotos){
     '<th '+LL_MAIL_TH+'>Коментар склад</th></tr>';
   rows.slice().sort(llByPosition).forEach(function(it){
     body += '<tr>'+
-      '<td '+LL_MAIL_TD+'><b>'+esc(llKindLabel(it))+'</b>'+
+      '<td '+LL_MAIL_TD+'><b>'+esc(llKindLabel(it))+'</b>'+llTrfTopHtml(trfTops, it)+
         (llIsOversize(it.kind) && it.warehouse_comment
           ? '<div style="font-size:10.5px;color:#475569;font-weight:600;">'+esc(it.warehouse_comment)+'</div>' : '')+'</td>'+
       '<td '+LL_MAIL_TD+'>'+(it.purchase_doc ? esc(it.purchase_doc) : 'без')+
@@ -2740,6 +2748,7 @@ function llSentHtmlFor(list, store, rows, nPhotos){
    изпращачът: за него въпросът не е „какво получих", а „как мина курсът". */
 function llClosedHtmlFor(list, items){
   items = llLiveRows(items);   /* отхвърленият ред не влиза в писмото (Г2) */
+  var trfTops = llTrfTopMap(items);
   var c = llCounts(items);
   var miss = c.missing > 0;
   /* От 13.11.2026 листът се затваря и с извънреден ред, който чака одобрение.
@@ -2793,7 +2802,7 @@ function llClosedHtmlFor(list, items){
           (when ? ' · '+llFmtStamp(when) : '')+'</div>';
       }
       body += '<tr'+bg+'>'+
-        '<td '+LL_MAIL_TD+'><b>'+esc(llKindLabel(it))+'</b>'+
+        '<td '+LL_MAIL_TD+'><b>'+esc(llKindLabel(it))+'</b>'+llTrfTopHtml(trfTops, it)+
           (llIsOversize(it.kind) && it.warehouse_comment
             ? '<div style="font-size:10.5px;color:#475569;font-weight:600;">'+esc(it.warehouse_comment)+'</div>' : '')+'</td>'+
         '<td '+LL_MAIL_TD+'>'+(it.purchase_doc ? esc(it.purchase_doc) : 'без')+'</td>'+
@@ -3094,7 +3103,7 @@ function llBlankUnit(){
   return { kind: 'pallet', pallet_no: null, pallet_total: null,
            docs: [], clears_doc: null, store_name: '',
            warehouse_comment: '', nested_codes: '', partial: false, products: [], _rowIds: [], _spareIds: [], _docDraft: '',
-           client_order_id: null };
+           client_order_id: null, trfTop: [], _trfDel: [] };
 }
 /* Единица, която човекът НЕ е пипал: без обект, без документ и без артикули.
    Коментарът не я прави „попълнена" сама по себе си — без обект единицата
@@ -3152,7 +3161,15 @@ function llUnitsFromRows(rows){
     u.pallet_no = g.pallet_no != null ? g.pallet_no : null;
     u.pallet_total = g.pallet_total != null ? g.pallet_total : null;
     u.warehouse_comment = '';
+    /* Товарите от Трансфери ВЪРХУ единицата — свои редове със собствен
+       коментар и стокова; не са чипове на единицата (18.12.2026). */
+    var tops = llTrfTopRows(g.rows);
     g.rows.forEach(function(r){
+      if(tops.indexOf(r) >= 0){
+        u.trfTop.push({ cid: r.transfer_cargo_id, rowId: r.id || null,
+                        doc: r.purchase_doc || null, comment: r.warehouse_comment || '' });
+        return;
+      }
       /* Редът без документ (или с повторен номер) не е чип, но id-то му не
          се губи: _spareIds се преизползват при запис или се трият. */
       var doc = String(r.purchase_doc || '').trim();
@@ -3831,7 +3848,8 @@ function llRemoveRow(i){
   var it = llDraft.units[i];
   if(!it) return;
   llAcReset();
-  (it._rowIds || []).concat(it._spareIds || []).forEach(function(id){
+  (it._rowIds || []).concat(it._spareIds || [], it._trfDel || [],
+    (it.trfTop || []).map(function(t){ return t.rowId; })).forEach(function(id){
     if(id) sbDelete('loading_list_items','id=eq.'+id);
   });
   llDraft.units.splice(i, 1);
@@ -3858,6 +3876,15 @@ function llSetRowField(i, field, val){
   /* Ред от Трансфери: обектът е следващата точка на товара, видът — неговият. */
   if(it.transfer_cargo_id && (field === 'kind' || field === 'store_name')){
     toast('Редът е от Трансфери — обектът и видът не се сменят (махни реда, ако не тръгва)','#d97706');
+    renderLoadingLists();
+    return;
+  }
+  /* Товар от Трансфери ВЪРХУ единицата: обектът ѝ е следващата точка на
+     товара — заключен; видът се сменя, но не на насип (той не събира редове). */
+  if((it.trfTop || []).length && (field === 'store_name' || (field === 'kind' && !llIsNumbered(val)))){
+    toast(field === 'store_name'
+      ? 'Върху единицата има товар от Трансфери — обектът не се сменя (махни товара първо)'
+      : 'Върху единицата има товар от Трансфери — насипът не събира товари (махни товара първо)', '#d97706');
     renderLoadingLists();
     return;
   }
@@ -4900,11 +4927,12 @@ function llEditorHtml(){
       h += '<tr data-ll-unit="'+i+'" style="border-top:1px solid #f1f5f9;">'+
         '<td style="padding:3px 6px;color:#94a3b8;'+(pColor?'border-left:4px solid '+pColor+';':'')+'">'+(i+1)+'</td>'+
         '<td style="padding:3px 6px;white-space:nowrap;"><select data-i="'+i+'"'+(it.transfer_cargo_id?' disabled':'')+' onchange="llSetRowField(this.dataset.i,\'kind\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+
-          LL_KINDS.map(function(k){ return '<option value="'+k[0]+'"'+(it.kind===k[0]?' selected':'')+'>'+k[1]+'</option>'; }).join('')+
+          LL_KINDS.map(function(k){ return '<option value="'+k[0]+'"'+(it.kind===k[0]?' selected':'')+
+            (((it.trfTop || []).length && !llIsNumbered(k[0])) ? ' disabled' : '')+'>'+k[1]+'</option>'; }).join('')+
         '</select>'+
           (pColor ? ' <span data-ll-pbadge="'+i+'" style="display:inline-block;background:'+pColor+';color:#fff;border-radius:10px;padding:1px 8px;font-size:10.5px;font-weight:700;">'+
             esc(LL_KIND_WORD[it.kind] || 'палет')+' '+esc(it.pallet_no)+'</span>' : '')+'</td>'+
-        '<td style="padding:3px 6px;"><select id="ll-st-'+i+'" data-i="'+i+'"'+(it.transfer_cargo_id?' disabled':'')+' onchange="llSetRowField(this.dataset.i,\'store_name\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+llStoreOptions(it.store_name)+'</select></td>'+
+        '<td style="padding:3px 6px;"><select id="ll-st-'+i+'" data-i="'+i+'"'+((it.transfer_cargo_id || (it.trfTop || []).length)?' disabled':'')+' onchange="llSetRowField(this.dataset.i,\'store_name\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+llStoreOptions(it.store_name)+'</select></td>'+
         /* Изходящите номера са ЧИПОВЕ: Enter или запетая добавя номер, ✕ го
            маха. Единицата е един палет, а документите му — колкото са. */
         '<td style="padding:3px 6px;">'+(isPallet
@@ -4926,6 +4954,7 @@ function llEditorHtml(){
              червена рамка, докато е празно — иначе складът го подминава като
              всяко друго незадължително поле. */
           llTrfUnitBadge(it)+
+          llTrfTopEditHtml(it, i)+
           (llIsOversize(it.kind) ? '<div style="font-size:10px;font-weight:700;color:#92400e;margin-bottom:2px;">Какъв е товарът *</div>' : '')+
           /* Многоредово поле, което расте до 4 реда (18.11.2026, т.11) — дълъг
              коментар се вижда целият. oninput НЕ прерисува редактора. */
@@ -5021,6 +5050,20 @@ function llDraftFlat(){
       var tk = rowIdsK.indexOf(u._trfRowId || '__none__');
       rows[rows.length - n + (tk < 0 ? 0 : tk)].transfer_cargo_id = u.transfer_cargo_id;
     }
+    /* Товарите ВЪРХУ единицата — СЛЕД нейните редове. Вид / № / обект — на
+       единицата; коментар и стокова — свои (по коментара llTrfTopRows ги
+       различава при зареждане). */
+    (u.trfTop || []).forEach(function(t){
+      rows.push({
+        id: t.rowId || null,
+        kind: u.kind, pallet_no: u.pallet_no, pallet_total: u.pallet_total,
+        purchase_doc: t.doc || null, clears_doc: null,
+        store_name: u.store_name, warehouse_comment: t.comment, nested_codes: null,
+        partial: false, client_order_id: null, transfer_cargo_id: t.cid,
+        _unit: u, _top: t, _first: false
+      });
+    });
+    (u._trfDel || []).forEach(function(id){ if(id) del.push(id); });
     ids.slice(n).forEach(function(id){ if(id) del.push(id); });
     spare.forEach(function(id){ del.push(id); });
   });
@@ -5029,8 +5072,9 @@ function llDraftFlat(){
 /* След запис id-тата на редовете се връщат в единиците — иначе следващото
    „Запази" би вмъкнало същите редове втори път. */
 function llSyncUnitIds(flatRows){
-  llDraft.units.forEach(function(u){ u._rowIds = []; u._spareIds = []; });
+  llDraft.units.forEach(function(u){ u._rowIds = []; u._spareIds = []; u._trfDel = []; });
   flatRows.forEach(function(r){
+    if(r._top){ r._top.rowId = r.id || null; return; }
     if(!r.id) return;
     var u = r._unit;
     if(u.docs.length) u._rowIds.push(r.id); else u._spareIds.push(r.id);
@@ -5803,6 +5847,7 @@ function llViewHtml(){
      (насип); документите са под него. */
   var share = llDocShare(items);
   var headFirst = llPalletGroups(items).map(function(g){ return g.rows; });
+  var trfTops = llTrfTopMap(items);
   items.forEach(function(it){
     var isHeaded = llIsHeaded(it);
     var isUnnum = llIsUnnumberedUnit(it);
@@ -5836,13 +5881,13 @@ function llViewHtml(){
       (llRowPending(it)?'background:#fffbeb;':(llRowRejected(it)?'background:#f8fafc;color:#94a3b8;text-decoration:line-through;':
         (it.received?'background:#f0fdf4;':(it.missing?'background:#fef2f2;':(llWrongStore(it)?'background:#f5f3ff;':'')))))+'">'+
       '<td style="padding:6px 9px;color:#94a3b8;">'+(it.position!=null?it.position:'—')+'</td>'+
-      '<td style="padding:6px 9px;font-weight:600;white-space:nowrap;'+((isHeaded||isUnnum)?'padding-left:22px;color:#94a3b8;':'')+'">'+((isHeaded||isUnnum)?'↳':esc(llKindLabel(it)))+
+      '<td style="padding:6px 9px;font-weight:600;white-space:nowrap;'+((isHeaded||isUnnum)?'padding-left:22px;color:#94a3b8;':'')+'">'+((isHeaded||isUnnum)?'↳':esc(llKindLabel(it)))+llTrfTopHtml(trfTops, it)+
         (it.added_by_store?'<div style="margin-top:3px;text-decoration:none;font-weight:400;white-space:normal;">'+llApprovalBadge(it)+llApprovalNote(it)+llApproveBtnsHtml(l, it)+'</div>':'')+
         (isHeaded ? '' : opisBtn)+'</td>'+
       '<td style="padding:6px 9px;font-family:DM Mono,monospace;">'+(it.purchase_doc?esc(it.purchase_doc):'<span style="color:#cbd5e1;">без</span>')+
         (it.partial?' '+llPartialBadge():'')+'</td>'+
       /* Единственото, което остава редактируемо след изпращане. */
-      '<td style="padding:6px 9px;">'+(locked
+      '<td style="padding:6px 9px;">'+((locked && !trfTops[String(it.id)])
         ? '<textarea id="ll-vwc-'+it.id+'" data-id="'+it.id+'" rows="'+llTaRows(it.warehouse_comment)+'" oninput="llGrowTa(this)" onchange="llSaveWarehouseComment(this.dataset.id,this.value)" style="'+LL_TA_CSS+'border:1px solid #e2e8f0;">'+llAttr(it.warehouse_comment)+'</textarea>'
         : esc(it.warehouse_comment||'—'))+llNestedBadgeHtml(it.nested_codes)+'</td>'+
       '<td style="padding:6px 9px;font-weight:500;">'+esc(it.store_name||'')+'</td>'+
@@ -5936,8 +5981,9 @@ function llRenderPalletPrint(list, rows){
     ? (LL_KIND_WORD[first.kind] || 'палет').charAt(0).toUpperCase() + (LL_KIND_WORD[first.kind] || 'палет').slice(1) +
       ' ' + first.pallet_no + (first.pallet_total != null ? ' от ' + first.pallet_total : '')
     : llKindLabel(first).charAt(0).toUpperCase() + llKindLabel(first).slice(1);
-  var docs = [];
-  rows.forEach(function(r){ if(r.purchase_doc && docs.indexOf(r.purchase_doc) < 0) docs.push(r.purchase_doc); });
+  /* Товарът от Трансфери отгоре не е изходящ № — реда „+ Трансфер …" (18.12.2026). */
+  var docs = llGroupDocs(rows);
+  var trfTopTxt = llTrfTopRows(rows).map(function(r){ return llTrfTopText(r.warehouse_comment); });
   var prods = [];
   rows.forEach(function(r){ (r.products || []).forEach(function(p){ prods.push(p); }); });
   var ctn = 0, hasCtn = false;
@@ -5983,6 +6029,7 @@ function llRenderPalletPrint(list, rows){
           '<tr><td>Склад изпращач:</td><td>'+esc(list.warehouse || '—')+'</td></tr>'+
           '<tr><td>Дата на товарене:</td><td>'+fmtDate(list.list_date)+'</td></tr>'+
           '<tr><td>Изходящ №:</td><td>'+(docs.length ? docs.map(esc).join(', ') : 'без')+'</td></tr>'+
+          (trfTopTxt.length ? '<tr data-ll-trf-top="1"><td>Отгоре:</td><td>'+trfTopTxt.map(esc).join('<br>')+'</td></tr>' : '')+
         '</table>'+
         '<table class="lp-tbl">'+
           '<colgroup><col style="width:8mm;"><col style="width:26mm;"><col style="width:88mm;"><col style="width:18mm;"><col style="width:24mm;"><col style="width:26mm;"></colgroup>'+
@@ -6130,6 +6177,7 @@ function llRenderPrint(list, items, storeFilter){
   /* Под-редът с артикулите е ОТДЕЛЕН <tr> — затова rowspan-ът на „Вид"
      брои и тях. Иначе всички колони под него се изместват с една наляво. */
   var withProds = function(it){ return (it.products || []).length > 0; };
+  var trfTops = llTrfTopMap(rows);
   var bodyHtml = llPalletGroups(rows).map(function(g){
     var span = g.rows.reduce(function(a, it){ return a + 1 + (withProds(it) ? 1 : 0); }, 0);
     /* Заглавен ред за ВСЯКА единица — и без номер (насип). */
@@ -6138,6 +6186,8 @@ function llRenderPrint(list, items, storeFilter){
       n++;
       var doc = it.purchase_doc ? esc(it.purchase_doc) : '<span style="color:#777;">без</span>';
       if(it.partial)    doc += '<div class="lp-tag">частично</div>';
+      /* Товар от Трансфери върху единицата (18.12.2026). */
+      if(trfTops[String(it.id)]) doc = '<div class="lp-trf" data-ll-trf-top="1"><b>'+esc(trfTops[String(it.id)])+'</b></div>' + (it.purchase_doc ? esc(it.purchase_doc) : '');
       return '<tr class="lp-row" data-store="'+llAttr(it.store_name)+'">'+
         '<td class="lp-num">'+n+'</td>'+
         (k === 0 ? '<td class="lp-kind" rowspan="'+span+'">'+esc(llIsHeaded(g.rows[0]) ? (LL_KIND_WORD[g.rows[0].kind] || g.rows[0].kind) : llKindLabel(g.rows[0]))+
@@ -6413,7 +6463,9 @@ function llLabelUnits(items){
     return { key: llTagKey(f.kind, f.pallet_no, f.store_name), kind: f.kind, no: Number(f.pallet_no),
              total: f.pallet_total != null ? Number(f.pallet_total) : null, store: f.store_name || '',
              rows: g.rows, docs: [], products: products, seq: i + 1, seqTotal: groups.length,
-             comment: f.warehouse_comment || '' };
+             comment: f.warehouse_comment || '',
+             /* Товари от Трансфери върху единицата — ред „+ N от Трансфери“. */
+             trf: llTrfTopRows(g.rows).length };
   });
   /* Един изходящ № на няколко палета на един обект: „4600186336 (1/2)" — по
      реда на палетите (вид, №). Чиповете го позволяват и без друго. */
@@ -6426,6 +6478,7 @@ function llLabelUnits(items){
   });
   return units;
 }
+function llLabelTrfText(u){ return '+ ' + u.trf + ' от Трансфери'; }
 function llLabelDocText(d){ return d.doc + (d.n > 1 ? ' (' + d.k + '/' + d.n + ')' : ''); }
 function llLabelWord(u){
   return u.kind === 'oversize' ? 'извънгабаритен' : (u.kind === 'roll' ? 'руло' : '');
@@ -6517,6 +6570,7 @@ function llLabelHtml(list, u){
     '<div class="lt-docs">'+(u.docs.length
       ? 'Изходящи: '+u.docs.map(function(d){ return esc(llLabelDocText(d)); }).join(', ')
       : 'Без изходящ №')+'</div>'+
+    (u.trf ? '<div class="lt-docs" data-ll-label-trf="'+u.trf+'">'+esc(llLabelTrfText(u))+'</div>' : '')+
     '<div class="lt-prods">'+llLabelProdsHtml(u)+'</div>'+
     (llLabelIsDraft(list) ? '<div class="lt-wm" data-ll-wm="1">'+esc(LL_DRAFT_MARK)+'</div>' : '')+
   '</div>';
@@ -6632,6 +6686,7 @@ function llBuildLabelsPdf(list, units){
         }
       };
       put(u.docs.length ? 'Изходящи: ' + u.docs.map(llLabelDocText).join(', ') : 'Без изходящ №', 13, 6);
+      if(u.trf) put(llLabelTrfText(u), 13, 6);
       yy += 3;
       if(!u.products.length){
         put('съдържание по изходящите номера', 12, 5.5);
@@ -7086,13 +7141,118 @@ function llTrfComment(t, c){
           String(c.note || '').trim()].filter(Boolean).join(' · ');
 }
 function llTrfInDraft(cid){
-  return !!llDraft && (llDraft.units || []).some(function(u){ return String(u.transfer_cargo_id || '') === String(cid); });
+  return !!llDraft && (llDraft.units || []).some(function(u){
+    return String(u.transfer_cargo_id || '') === String(cid) ||
+      (u.trfTop || []).some(function(t){ return String(t.cid) === String(cid); });
+  });
+}
+
+/* ── Товар ВЪРХУ единица (18.12.2026, сесия ll-trf-varhu-palet) ──
+   Сигнал от склада и решение на Тенчо 18.12: кашон / насип от Трансфери се
+   слага върху вече създадена номерирана единица (палет / извънгабаритен /
+   руло) за същия обект — НОВ РЕД на единицата (нейните вид / № / обект,
+   своя стокова и коментар „Трансфер <№> · <вид> ×<брой> · <бележка>",
+   transfer_cargo_id на реда). Нов номер не се раздава. Насипът не е цел —
+   той не се групира по редове (llPalletGroups), решение 18.12. Палет и руло
+   от Трансфери — отделна единица, както досега.
+   Различаване при зареждане (схема няма) — по ВИДА НА ТОВАРА в коментара на
+   реда, не по позиция и не по сравнение с коментара на единицата: в
+   номерирана единица ред с transfer_cargo_id и коментар „Трансфер <№> ·
+   Кашон|Насип ×<брой>…" е „върху". Собственият товар на номерирана единица
+   от Трансфери е винаги палет или руло (т.1; кашон / насип като отделно
+   място стават насип — неномериран, сам за себе си), тоест коментарът му е
+   „… · Палет|Руло ×…". Първата версия (първият ред по position е на
+   единицата, „върху" = друг коментар) грешеше в два случая (проверка
+   18.12): складов коментар, съвпаднал с този на товара, и единица, чийто
+   собствен ред е изчезнал — и в двата кашонът тихо ставаше „собствен"
+   товар (заключване, коментар). Коментарът на реда отгоре не се редактира
+   никъде (редакторът показва само етикета, прегледът — само текста). */
+function llTrfTopComment(c){
+  var p = String(c || '').split(' · ');
+  return /^Трансфер /.test(p[0] || '') && /^(Кашон|Насип|carton|bulk) ×\d+$/.test(p[1] || '');
+}
+function llTrfTopRows(groupRows){
+  var rs = (groupRows || []).slice().sort(llByPosition);
+  if(!rs[0] || !llIsHeaded(rs[0])) return [];
+  return rs.filter(function(r){ return !!r.transfer_cargo_id && llTrfTopComment(r.warehouse_comment); });
+}
+/* „+ Трансфер <№> · <вид> ×<брой>" — от коментара на реда (той се пише от
+   llTrfComment, бележката е след второто „ · "). */
+function llTrfTopText(comment){
+  return '+ ' + String(comment || '').split(' · ').slice(0, 2).join(' · ');
+}
+/* id на ред → текстът „+ Трансфер …" за всички редове върху единици. */
+function llTrfTopMap(items){
+  var m = {};
+  llPalletGroups(items || []).forEach(function(g){
+    llTrfTopRows(g.rows).forEach(function(r){ m[String(r.id)] = llTrfTopText(r.warehouse_comment); });
+  });
+  return m;
+}
+/* „2 документа · + 1 от Трансфери" — редът отгоре не е документ на палета. */
+function llTrfDocCountText(rows){
+  var t = llTrfTopRows(rows).length, d = (rows || []).length - t;
+  return (d === 0 ? 'без документ' : (d === 1 ? '1 документ' : d + ' документа')) + (t ? ' · + ' + t + ' от Трансфери' : '');
+}
+function llTrfTopHtml(map, it){
+  var t = it && map[String(it.id)];
+  return t ? '<div data-ll-trf-top="1" style="font-size:11px;font-weight:700;color:#92400e;white-space:nowrap;">'+esc(t)+'</div>' : '';
+}
+/* Единиците в черновата, върху които може да легне товар за store. */
+function llTrfTargets(store){
+  var out = [];
+  (llDraft ? llDraft.units : []).forEach(function(u, i){
+    if(String(u.store_name || '') === String(store) && llIsNumbered(u.kind) && u.pallet_no != null && u.pallet_no !== '') out.push(i);
+  });
+  return out;
+}
+function llTrfTargetLabel(u){
+  var m = llNextPalletNo(llDraft.units, u.store_name, u.kind, null) - 1;
+  return llCap(LL_KIND_WORD[u.kind] || u.kind) + ' ' + u.pallet_no + ' от ' + Math.max(m, Number(u.pallet_no) || 0) +
+    ' · ' + (u.store_name || '—') + ' · ' + ((u.docs || []).length ? u.docs.join(', ') : 'без стокова');
+}
+var llTrfPick = null;   /* id на товара, за който е отворен изборът „Върху …" */
+function llTrfPickHtml(x){
+  var store = llTrfNextStore(x.c);
+  var tg = llTrfTargets(store);
+  var btn = 'border-radius:5px;padding:3px 10px;font-size:11.5px;font-weight:600;cursor:pointer;margin:0 6px 4px 0;';
+  var h = '<tr data-ll-trf-pick="'+escAttr(x.c.id)+'"><td colspan="5" style="padding:6px 6px 8px 18px;background:#fef3c7;">'+
+    '<div style="font-size:11.5px;font-weight:700;color:#92400e;margin-bottom:5px;">Къде да легне '+esc(llTrfKindWord(x.c.kind))+' ×'+(parseInt(x.c.qty, 10) || 1)+'?</div>';
+  if(!tg.length){
+    h += '<div data-ll-trf-pick-none="1" style="font-size:11.5px;color:#92400e;margin-bottom:5px;">В черновата няма палет, извънгабаритен или руло за '+esc(store)+
+      ' — товарът може да тръгне само на отделно място (насипът не събира товари).</div>';
+  }
+  tg.forEach(function(i){
+    h += '<button data-c="'+escAttr(x.c.id)+'" data-i="'+i+'" data-ll-trf-on="'+i+'" onclick="llTrfPlace(this.dataset.c,+this.dataset.i)" style="border:1px solid #fcd34d;background:#fff;color:#92400e;'+btn+'">⬆ Върху '+esc(llTrfTargetLabel(llDraft.units[i]))+'</button>';
+  });
+  h += '<button data-c="'+escAttr(x.c.id)+'" data-ll-trf-sep="1" onclick="llTrfPlace(this.dataset.c,-1)" style="border:1px solid #cbd5e1;background:#fff;color:#334155;'+btn+'">📦 Отделно място</button>'+
+    '<button onclick="llTrfPickClose()" style="border:none;background:none;color:#64748b;'+btn+'">Откажи</button>';
+  return h + '</td></tr>';
+}
+function llTrfPickClose(){ llTrfPick = null; renderLoadingLists(); }
+/* Редактор: товарите върху единицата, всеки с „✕ Махни". */
+function llTrfTopEditHtml(u, i){
+  return (u.trfTop || []).map(function(t, k){
+    return '<div data-ll-trf-top="1" style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#92400e;margin-bottom:2px;">'+
+      '<span>'+esc(llTrfTopText(t.comment))+(t.doc ? ' · стокова '+esc(t.doc) : '')+'</span>'+
+      '<button data-i="'+i+'" data-k="'+k+'" data-ll-trf-top-rm="1" onclick="llTrfTopRemove(+this.dataset.i,+this.dataset.k)" title="Махни товара от единицата — единицата остава" style="border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:4px;padding:0 6px;font-size:10.5px;cursor:pointer;">✕ Махни</button></div>';
+  }).join('');
+}
+/* „Махни" — само редът на товара; единицата и номерацията остават. */
+function llTrfTopRemove(i, k){
+  var u = llDraft && llDraft.units[i];
+  if(!u || !(u.trfTop || [])[k]) return;
+  var t = u.trfTop.splice(k, 1)[0];
+  if(t.rowId){ u._trfDel = u._trfDel || []; u._trfDel.push(t.rowId); }
+  renderLoadingLists();
+  toast('Махнат от единицата: ' + llTrfTopText(t.comment).replace(/^\+ /, ''));
 }
 
 /* Чакащите в склада wh: разтоварени там, без наследник; taken — редът от
    товарен лист, в който вече са (ако има). */
 function llTrfLoad(wh){
   llTrf = { wh: wh || '', state: 'loading', items: [], error: '' };
+  llTrfPick = null;
   if(!wh){ llTrf.state = 'ok'; return Promise.resolve(); }
   if(typeof tfCargoReshipFor !== 'function'){
     llTrf.state = 'error'; llTrf.error = 'модулът Трансфери не е зареден';
@@ -7166,6 +7326,7 @@ function llTrfBlockHtml(){
         '<td style="padding:3px 6px;white-space:nowrap;">'+(ok
           ? '<button data-c="'+escAttr(x.c.id)+'" onclick="llTrfAdd(this.dataset.c)" style="border:1px solid #fcd34d;background:#fff;color:#92400e;border-radius:5px;padding:2px 9px;font-size:11.5px;font-weight:600;cursor:pointer;">➕ Добави в листа</button>'
           : '<span data-ll-trf-other="1">вече в друг товарен лист</span>')+'</td></tr>';
+      if(ok && llTrfPick != null && String(llTrfPick) === String(x.c.id)) h += llTrfPickHtml(x);
     });
     h += '</table>';
   }
@@ -7179,6 +7340,16 @@ function llTrfAdd(cid){
   if(!llTrfFree(x)){ toast('Товарът вече е в друг товарен лист','#dc2626'); return; }
   var store = llTrfNextStore(x.c);
   if(!store || store === llActiveWarehouse()){ toast('Товарът няма следващ обект — редът не е добавен','#dc2626'); return; }
+  /* Кашон / насип — избор „Върху …" / „Отделно място"; палет и руло —
+     отделна единица без избор (решение 18.12). */
+  if(x.c.kind === 'carton' || x.c.kind === 'bulk'){
+    llTrfPick = x.c.id;
+    renderLoadingLists();
+    return;
+  }
+  llTrfAddSeparate(x, store);
+}
+function llTrfAddSeparate(x, store){
   var u = null;
   for(var i = 0; i < llDraft.units.length; i++){ if(llFreeSlot(llDraft.units[i])){ u = llDraft.units[i]; break; } }
   if(!u){ u = llBlankUnit(); llDraft.units.push(u); }
@@ -7188,13 +7359,36 @@ function llTrfAdd(cid){
   u.warehouse_comment = llTrfComment(x.t, x.c);
   u.transfer_cargo_id = x.c.id;
   llAssignPalletNo(u);
+  llTrfPick = null;
   renderLoadingLists();
   toast('Добавен: ' + ((x.t && x.t.transfer_num) || 'трансфер') + ' → ' + store);
 }
+/* Изборът: idx < 0 → „Отделно място"; иначе върху llDraft.units[idx]. */
+function llTrfPlace(cid, idx){
+  if(!llDraft || !llCanEdit()) return;
+  var x = (llTrf.items || []).filter(function(it){ return String(it.c.id) === String(cid); })[0];
+  if(!x){ toast('Товарът вече не чака в склада — опресни','#dc2626'); return; }
+  if(llTrfInDraft(cid)){ llTrfPick = null; toast('Товарът вече е в листа','#d97706'); renderLoadingLists(); return; }
+  if(!llTrfFree(x)){ toast('Товарът вече е в друг товарен лист','#dc2626'); return; }
+  var store = llTrfNextStore(x.c);
+  if(!store || store === llActiveWarehouse()){ toast('Товарът няма следващ обект — редът не е добавен','#dc2626'); return; }
+  if(idx < 0) return llTrfAddSeparate(x, store);
+  var u = llDraft.units[idx];
+  if(!u || llTrfTargets(store).indexOf(idx) < 0){ toast('Единицата вече не е за ' + store + ' — избери пак','#dc2626'); renderLoadingLists(); return; }
+  u.trfTop = u.trfTop || [];
+  u.trfTop.push({ cid: x.c.id, rowId: null, doc: x.c.goods_doc ? String(x.c.goods_doc).trim() : null,
+                  comment: llTrfComment(x.t, x.c) });
+  llTrfPick = null;
+  renderLoadingLists();
+  toast('Върху ' + llTrfTargetLabel(u).split(' · ')[0] + ' · ' + store + ': ' + ((x.t && x.t.transfer_num) || 'трансфер'));
+}
 /* Значката в реда на редактора. */
 function llTrfUnitBadge(u){
-  if(!u || !u.transfer_cargo_id) return '';
-  return '<div data-ll-trf-unit="1" style="font-size:10.5px;font-weight:700;color:#92400e;margin-bottom:2px;">🔁 от Трансфери — обектът и видът са заключени</div>';
+  if(u && u.transfer_cargo_id)
+    return '<div data-ll-trf-unit="1" style="font-size:10.5px;font-weight:700;color:#92400e;margin-bottom:2px;">🔁 от Трансфери — обектът и видът са заключени</div>';
+  if(u && (u.trfTop || []).length)
+    return '<div data-ll-trf-unit-top="1" style="font-size:10.5px;font-weight:700;color:#92400e;margin-bottom:2px;">🔁 товар от Трансфери отгоре — обектът е заключен</div>';
+  return '';
 }
 
 /* ── Изпращане → продължение на веригата ── */
