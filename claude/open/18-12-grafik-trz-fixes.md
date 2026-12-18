@@ -3,7 +3,7 @@
 Поправки на ТРЗ в официалния график — кодът е в worktree `wt-grafik-trz-korekcii` (подробно — `claude/log/2026-12-18-grafik-trz-korekcii.md`). Редът е задължителен: таблицата трябва да е в базата ПРЕДИ деплоя и push-а.
 
 1. ~~Миграция~~ — ГОТОВО 18.12: `grafik_official_fixes`, версия 20261218111403 (`supabase/migrations/20261218111403_grafik_official_fixes.sql` + `_down.sql`). Сверено в базата: таблицата (11 колони, 0 реда), уникален индекс `(month_id, staff_id, day)`, RLS включен, 0 политики, без права за anon / authenticated / mirror_reader.
-2. Деплой `grafik-api` през CLI — нов файл `fix-rule.js` (импорт в `handler.ts`); README в `supabase/functions/` — нов ред за версията и списъкът файлове (+ `fix-rule.js`).
+2. ~~Деплой~~ — ГОТОВО 18.12: `grafik-api` версия 50 през CLI от `2a869128`; живата v49 преди това — 7/7 = `origin/main`; обратно четене 8/8 байт в байт (вкл. `fix-rule.js`), `ezbr_sha256` `7780d3f2…f6a0`, `verify_jwt` true, без ключ → 401, без пропуск → 401 `session_expired`. README — обновен.
 3. Комит, push, сверка на Pages, `portal_version`.
 4. Проверка на живо (ТРЗ — Ваня): клик в официалния, Excel за ТРЗ, присъствената, управителят вижда маркировката.
 
