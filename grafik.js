@@ -90,6 +90,8 @@ var grEdit = '';            // буфер при въвеждане
 var grAnc = null;           // котвата на избора (Shift+клик / Shift+стрелки); null = само избраната клетка
 var grDrop = false;         // падащият списък в избраната клетка е отворен
 var grFill = null;          // дърпане на квадратчето: { r0, r1, d0, d1, to }
+var grDrag = null;          // маркиране с влачене (18.12.2026): { r, d, moved } — котвата е клетката на натискането
+var grDragJust = false;     // кликът веднага след влачене не нулира избора
 var grGroupBy = null;       // 'sector' (по подразбиране) | 'flat' — помни се в браузъра
 var grOrder = [];
 var grMore = null;
@@ -1825,7 +1827,7 @@ function grGridHtml(){
      на страницата, затова мрежата е кутия с височината на екрана и заглавието залепва в нейния
      горен край (index.html, .gr-grid-wrap thead th), без да закрива редове. */
   var h = '<style id="gr-stk-css">#gr-grid .gr-stk1{left:' + GR_STK_W[0] + 'px;}#gr-grid .gr-stk2{left:' + (GR_STK_W[0] + GR_STK_W[1]) + 'px;}' + GR_GRID_CSS + '</style>';
-  h += '<div class="tbl-wrap gr-grid-wrap" id="gr-grid-wrap"><table id="gr-grid" tabindex="0" onkeydown="grKey(event)" onpaste="grPaste(event)" oncopy="grCopy(event)" onmouseover="grFillOver(event)" style="border-collapse:collapse;font-size:11px;line-height:1.25;-webkit-user-select:none;user-select:none;' + grFitStyle() + '">';
+  h += '<div class="tbl-wrap gr-grid-wrap" id="gr-grid-wrap"><table id="gr-grid" tabindex="0" onkeydown="grKey(event)" onpaste="grPaste(event)" oncopy="grCopy(event)" onmousedown="grDragStart(event)" onmouseover="grFillOver(event);grDragOver(event)" style="border-collapse:collapse;font-size:11px;line-height:1.25;-webkit-user-select:none;user-select:none;' + grFitStyle() + '">';
   h += '<thead><tr><th class="gr-stk gr-stk0" style="' + grStkW(0) + '">№</th><th class="gr-stk gr-stk1" style="text-align:left;' + grStkW(1) + '">Служител</th><th class="gr-stk gr-stk2 gr-stk-last" style="' + grStkW(2) + '">Сектор</th>';
   var grp = grGroupMode() === 'sector', ctx = grRowCtx(), prevSec = null;
   for(var i = 0; i < M.days; i++) h += grDayHead(i, ctx.gaps);
@@ -2289,6 +2291,7 @@ function grSetView(v){
   grRender();
 }
 function grSelect(r, d, ev){
+  if(grDragJust){ grDragJust = false; return; }          // кликът след влачене — изборът остава
   /* Втори клик в същата избрана клетка — без рендер: двойният клик (списъкът) пада върху
      елемента от втория клик; прерисуван, той вече е откачен от страницата. */
   if(!(ev && ev.shiftKey) && !grAnc && !grDrop && !grEdit && grSel.r === r && grSel.d === d && document.getElementById('gr-c-' + r + '-' + d)){ grFocusGrid(); return; }
@@ -2296,6 +2299,46 @@ function grSelect(r, d, ev){
   if(ev && ev.shiftKey){ if(!grAnc) grAnc = { r: grSel.r, d: grSel.d }; }
   else grAnc = null;
   grSel = { r: r, d: d }; grUpdate();
+}
+/* Маркиране с мишката (като в Excel, 18.12.2026): натискане в клетка + влачене = правоъгълник между
+   клетката на натискането (grAnc) и тази под мишката (grSel); пускането приключва. Само в чернова с
+   право за писане (grCellEdit) и не на телефона. Квадратчето (grFillStart), списъкът и ▾ — свои. */
+function grDragStart(e){
+  if(!e || e.button || e.shiftKey || grFill || !grCalc || !grCellEdit() || grIsMobile()) return;
+  var t = e.target;
+  if(!t || !t.closest || t.closest('.gr-fill,.gr-drop,.gr-drop-btn')) return;
+  var td = t.closest('td.gr-c');
+  if(!td) return;
+  grDrag = { r: +td.getAttribute('data-r'), d: +td.getAttribute('data-d'), moved: false };
+  grDragJust = false;
+  document.addEventListener('mouseup', grDragEnd);
+}
+function grDragOver(e){
+  if(!grDrag) return;
+  // Пускането е изпуснато (извън прозореца, alert / модал по средата) — бутонът вече не е натиснат: край.
+  if(e.buttons === 0){ grDrag = null; document.removeEventListener('mouseup', grDragEnd); return; }
+  var td = e.target && e.target.closest ? e.target.closest('td.gr-c') : null;
+  if(!td) return;
+  var r = +td.getAttribute('data-r'), d = +td.getAttribute('data-d');
+  if(!grDrag.moved && r === grDrag.r && d === grDrag.d) return;   // още в клетката на натискането
+  if(grDrag.moved && grSel.r === r && grSel.d === d) return;       // същата клетка — без рендер
+  if(!grDrag.moved){
+    // Първото излизане от клетката: недописаното се записва (както при Shift+клик); непозната стойност — спира.
+    if(!grCommitEdit()){ grDrag = null; document.removeEventListener('mouseup', grDragEnd); grUpdate(); return; }
+    grDrop = false;
+  }
+  grDrag.moved = true;
+  grAnc = { r: grDrag.r, d: grDrag.d }; grSel = { r: r, d: d };
+  grUpdate();
+}
+function grDragEnd(){
+  document.removeEventListener('mouseup', grDragEnd);
+  var g = grDrag;
+  grDrag = null;
+  if(!g || !g.moved) return;
+  grDragJust = true;                                      // кликът (ако дойде) е от това пускане
+  setTimeout(function(){ grDragJust = false; }, 0);
+  grFocusGrid();
 }
 /* т.5: изборът — правоъгълникът между котвата и избраната клетка. */
 function grRange(){
