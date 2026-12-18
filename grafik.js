@@ -1537,7 +1537,7 @@ function grMobDayHtml(P, M){
       '<span class="gr-mob-on" style="font-weight:600;' + (bad ? 'color:#dc2626;' : 'color:#64748b;') + '">' + (bad ? 'няма човек' : 'на смяна ' + on) + '</span></div>';
     mem.forEach(function(i){
       var x = grCalc.rows[i], L = ((grRows[x.staff.id] || {}).letters || [])[d] || '';
-      var ab = grMobAbs(x.staff.id, d + 1);   // 17.12.2026: отсъствие от „Промени“ — реалната буква
+      var ab = grMobAbs(x, d + 1);   // 17.12.2026: отсъствие от „Промени“ — реалната буква
       var work = !ab && grOnShift(L) && !GrafikEngine.inMaternity(x.staff, M.dates[d]);   // 11.12.2026: и числото
       h += '<div class="gr-mob-person" style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid #f1f5f9;font-size:14px;' + (work ? '' : 'color:#94a3b8;') + '">' +
         '<span>' + escVal(x.staff.short_name || x.staff.full_name) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, L) : grMobLetter(L, x.codes[d]) + grMobCodeText(P, x, d, L)) + '</span></div>';
@@ -1560,7 +1560,7 @@ function grMobPersonHtml(P, M){
     '<span>До нормата: <b id="gr-mob-diff" style="color:' + (!er && grIntExempt(x) && !grOfficialOn() ? '#64748b' : !er && grUnormRow(x) ? GR_UNORM_COLOR : !er && grTolRow(x) ? GR_TOL_COLOR : !er && grDiffOk(x) ? '#16a34a' : '#dc2626') + ';"' + (!er && grUnormRow(x) ? ' title="' + escAttrVal(grUnormTxt(x)) + '"' : '') + (!er && grIntExempt(x) && !grOfficialOn() ? ' title="' + GR_OUT_TXT + '"' : !er && grTolRow(x) ? ' title="' + escAttrVal(GrafikEngine.TOL_TXT) + '"' : '') + '>' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
   h += '<div class="card" id="gr-mob-days" style="padding:4px 10px;">';
   for(var d = 0; d < M.days; d++){
-    var l = L[d] || '', w = M.dow[d], hol = M.holiday[d], ab = grMobAbs(x.staff.id, d + 1);
+    var l = L[d] || '', w = M.dow[d], hol = M.holiday[d], ab = grMobAbs(x, d + 1);
     var bg = ab ? GR_CH_ABS_FILL : l === 'О' ? GR_GRID_FILL.o : l === 'Б' ? GR_GRID_FILL.b : hol ? '#fee2e2' : (w >= 6 ? '#f1f5f9' : '');
     h += '<div class="gr-mob-day" style="display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-top:1px solid #f1f5f9;font-size:14px;' + (bg ? 'background:' + bg + ';' : '') + '">' +
       '<span style="white-space:nowrap;">' + escVal(grChDayLabel(d + 1)) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, l) : grMobLetter(l, x.codes[d]) + grMobCodeText(P, x, d, l)) + '</span></div>';
@@ -1877,11 +1877,15 @@ function grRowHtml(ci, r, ctx){
        назначението — сиво; после празник и събота/неделя. Автоматично сменен код — жълто, най-отгоре. */
     /* Подаден месец: денят с промяна („Промени“) — оранжев, най-отгоре (бланката: присъствената). */
     var dev = chMap[s.id + '|' + (d + 1)];
+    /* 18.12.2026 (решение на Тенчо): в ОФИЦИАЛНИЯ изглед отсъствие в ден без официален код (махнат по правило 2 и др.) не се
+       показва — там денят е почивка; в работния остава. Подсказката казва защо. */
+    var offAbs = off && !!dev && GrafikEngine.absOffDay(rmd ? '' : code || (GrafikEngine.isHours(L) ? L : ''), dev.actual, L) ? dev : null;
+    if(offAbs) dev = null;
     /* 17.12.2026 (период на отсъствие): отсъствие от „Промени“ (Б, О, Н…) — реалната буква в клетката, лилаво; планът — в подсказката. */
     var devAbs = !!dev && GR_PER_KINDS.indexOf(dev.actual) >= 0;
     var bg = devAbs ? GR_CH_ABS_FILL : dev ? GR_CH_FILL : ch ? '#fde68a' : sunLd[d + 1] || leaveBad[d + 1] ? GR_GRID_FILL.bad : L === 'О' ? GR_GRID_FILL.o : L === 'Б' ? GR_GRID_FILL.b :
       mat ? GR_GRID_FILL.maternity : outside ? GR_GRID_FILL.outside : (hol ? '#fee2e2' : (w >= 6 ? '#f1f5f9' : ''));
-    var title = M.dates[d] + (code ? ' · ' + code : '') + (dev ? (devAbs ? ' · по план: ' : ' · промяна: ') + (dev.planned_letter || 'почивка') + ' → ' + dev.actual + ' (' + dev.reason + ')' + (dev.period_id ? ' · период' : '') : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '') + (intDays[d + 1] ? ' · ' + intDays[d + 1].join('; ') : '');
+    var title = M.dates[d] + (code ? ' · ' + code : '') + (dev ? (devAbs ? ' · по план: ' : ' · промяна: ') + (dev.planned_letter || 'почивка') + ' → ' + dev.actual + ' (' + dev.reason + ')' + (dev.period_id ? ' · период' : '') : '') + (offAbs ? ' · отсъствие ' + offAbs.actual + ' (' + offAbs.reason + ') — само в работния: в официалния денят е почивка' : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '') + (intDays[d + 1] ? ' · ' + intDays[d + 1].join('; ') : '');
     var sel = (grSel.r === r && grSel.d === d);
     var inR = rg.multi && r >= rg.r0 && r <= rg.r1 && d >= rg.d0 && d <= rg.d1;
     var corner = edit && r === rg.r1 && d === rg.d1, btnDrop = edit && sel && !grEdit;
@@ -2906,10 +2910,11 @@ function grChangesHtml(){
         '<td>' + escVal((c.planned_letter || 'почивка') + (c.planned_code ? ' / ' + c.planned_code : '')) + '</td><td style="font-weight:700;">' + escVal(c.actual) + (c.trip_store ? '<div class="gr-ch-trip" style="font-weight:400;font-size:11px;color:#475569;">→ ' + escVal(c.trip_store) + '</div>' : '') +
           (c.source === 'daily' ? '<div class="gr-ch-src" style="font-weight:400;font-size:11px;color:#0369a1;" title="Въведено от „✅ Днес“ (дневната присъствена)">📱 дневна</div>' : '') +
           (c.period_id && grPerInfo(c.period_id) ? '<div class="gr-ch-per" style="font-weight:400;font-size:11px;color:#6d28d9;" title="Ден от период — удължава / съкращава се с „📅“">📅 ' +
-            escVal(grPerLabel(grPerRows(c.period_id).filter(function(x){ return x.staff_id === c.staff_id; }).map(function(x){ return x.day; }))) + '</div>' : '') + '</td>' +
+            escVal(grPerLabel(grPerRows(c.period_id).filter(function(x){ return x.staff_id === c.staff_id; }).map(function(x){ return x.day; }))) + '</div>' : '') +
+          (grChOffDay(c) ? '<div class="gr-ch-offday" style="font-weight:400;font-size:11px;color:#64748b;" title="Денят няма код в официалния график (напр. махнат по правило 2) — отсъствието е само в работния; в официалния, присъствената и „Промени за подпис“ денят е почивка">само в работния</div>' : '') + '</td>' +
         '<td style="text-align:left;">' + escVal(c.reason) + '</td><td style="font-size:11px;color:#64748b;">' + escVal(who) + '</td><td style="text-align:center;">' + tz + '</td>' +
-        (edit || adm ? '<td style="white-space:nowrap;">' + (can ? '<button class="btn-sm" onclick="grChOpen(\'' + escAttrVal(c.id) + '\')"' + (grChInWin(c.day) ? '' : ' title="Извън прозореца на обекта — само основанието"') + '>✏️</button>' +
-          (c.period_id ? '' : adm || grChInWin(c.day) ? ' <button class="btn-sm" onclick="grChDelete(\'' + escAttrVal(c.id) + '\')">✕</button>' : '')
+        (edit || adm ? '<td style="white-space:nowrap;">' + (can ? '<button class="btn-sm" onclick="grChOpen(\'' + escAttrVal(c.id) + '\')"' + (grChInWin(c.day) || grChIsAbs(c.actual) ? '' : ' title="Извън прозореца на обекта — само основанието"') + '>✏️</button>' +
+          (c.period_id ? '' : adm || grChInWin(c.day) || grChIsAbs(c.actual) ? ' <button class="btn-sm" onclick="grChDelete(\'' + escAttrVal(c.id) + '\')">✕</button>' : '')
           : '<span style="font-size:11px;color:#94a3b8;" title="Отразена в ТРЗ — само admin">🔒</span>') +
           /* Ден от период: „📅“ — целият период (удължи / съкрати / махни); ✏️ — само този ден (откъсва го при друг вид). */
           (c.period_id ? ' <button class="btn-sm gr-ch-per-btn" onclick="grPerOpen(\'' + escAttrVal(c.period_id) + '\',\'' + escAttrVal(c.staff_id) + '\')" title="Периодът — удължи / съкрати / махни">📅</button>' : '') + '</td>' : '') + '</tr>';
@@ -2925,13 +2930,13 @@ function grChOpen(id){
   if(id && !c) return;
   var M = grCalc.month, rows = grChSnapRows();
   /* Пакет 2А, решение 2: обектът — само днес и 2 дни назад; стара промяна — само основанието. Сървърът решава. */
-  var lock = !!c && !grChInWin(c.day), win = [];
+  /* 18.12.2026 (решение на Тенчо, вариант А): отсъствие — и за по-стари дни; заключено (само основанието) е само друго. */
+  var lock = !!c && !grChInWin(c.day) && !grChIsAbs(c.actual), win = [];
   grChEditId = c ? c.id : '';
   for(var w = 1; w <= M.days; w++) if(grChInWin(w)) win.push(w);
-  if(!c && !win.length){ toast('Обектът въвежда промени от днес − 2 дни нататък (и бъдещите дни) — по-старите прави регионалният.', '#dc2626'); return; }
   var tnow = new Date(), tday = grMonth === tnow.getFullYear() + '-' + grPad(tnow.getMonth() + 1) ? tnow.getDate() : 0;
-  var staffId = c ? c.staff_id : (rows[0] ? rows[0].staff_id : ''), day = c ? c.day : (win.indexOf(tday) >= 0 ? tday : win[0]);
-  var days = ''; for(var d = 1; d <= M.days; d++) if(c ? (lock ? d === c.day : grChInWin(d) || d === c.day) : grChInWin(d)) days += '<option value="' + d + '"' + (d === day ? ' selected' : '') + '>' + escVal(grChDayLabel(d)) + '</option>';
+  var staffId = c ? c.staff_id : (rows[0] ? rows[0].staff_id : ''), day = c ? c.day : (win.indexOf(tday) >= 0 ? tday : win[0] || tday || M.days);
+  var days = ''; for(var d = 1; d <= M.days; d++) if(!lock || d === c.day) days += '<option value="' + d + '"' + (d === day ? ' selected' : '') + '>' + escVal(grChDayLabel(d) + (grChInWin(d) ? '' : ' · само отсъствие')) + '</option>';
   var dis = lock ? ' disabled' : '';
   var ppl = rows.map(function(r){ return '<option value="' + escAttrVal(r.staff_id) + '"' + (r.staff_id === staffId ? ' selected' : '') + '>' + escVal(r.full_name || r.short_name || '') + '</option>'; }).join('');
   var act = grChActuals().map(function(a){ return '<option value="' + escAttrVal(a[0]) + '"' + (c && c.actual === a[0] ? ' selected' : '') + '>' + escVal(a[1]) + '</option>'; }).join('');
@@ -2968,6 +2973,11 @@ function grChSave(id){
   if(!actual){ toast('Избери какво е станало реално.', '#dc2626'); return; }
   if(actual === 'К' && !trip){ toast('При „К“ избери обекта, където е командирован човекът.', '#dc2626'); return; }
   if(!reason){ toast('Основанието / документът е задължително.', '#dc2626'); return; }
+  /* 18.12.2026: минал ден (преди днес − 2) — само отсъствие → отсъствие; заключеното (само основанието) минава. Сървърът решава. */
+  var cur = id ? (grChanges || []).filter(function(x){ return x.id === id; })[0] : null, reasonOnly = !!cur && !grChInWin(cur.day) && !grChIsAbs(cur.actual);
+  if(!reasonOnly && (!grChInWin(day) || (cur && !grChInWin(cur.day))) && !(grChIsAbs(actual) && (!cur || grChIsAbs(cur.actual)))){
+    toast('Минал ден (преди днес − 2): обектът въвежда само отсъствие (Б, О, НО, Д, А, С, Майч) с № на документа — смени, „К“ и почивка прави регионалният.', '#dc2626'); return;
+  }
   var p = grChPlanned(staffId, day);
   if(grChSame(actual, p.letter)){ toast('Няма отклонение — по график е същото (' + (p.letter || 'почивка') + ').', '#dc2626'); return; }
   if(!grChLetterOk(staffId, day, actual)){ toast('Буквата „' + actual + '“ няма код за договора на служителя в този ден — избери друга.', '#dc2626'); return; }
@@ -3005,11 +3015,23 @@ var GR_PER_KINDS = ['Б', 'О', 'Н', 'Д', 'А', 'С', 'Майч'];
 var GR_CH_ABS_FILL = '#D9C3F0';   // отсъствие от „Промени“ в клетката — лилаво (различно от О / Б по план и от оранжевото)
 /* Буквата в клетката: неплатеният в графика е „НО“, в „Промени“ — „Н“. */
 function grChAbsLetter(a){ return a === 'Н' ? 'НО' : a; }
+function grChIsAbs(a){ return GR_PER_KINDS.indexOf(a) >= 0; }
+/* 18.12.2026: отсъствие в ден без официален код по снимката — само в работния (GrafikEngine.absOffDay). */
+function grChOffDay(c){
+  var r = grChSnapRows().filter(function(x){ return x.staff_id === c.staff_id; })[0];
+  return !!r && Array.isArray(r.codes) && r.codes.length >= c.day && GrafikEngine.absOffDay(r.codes[c.day - 1] || '', c.actual, c.planned_letter);
+}
 /* Телефонът (по ден / по човек) — същото като клетката на компютъра: отсъствие от „Промени“ → реалната буква. */
-function grMobAbs(staffId, day){
+function grMobAbs(x, day){
   if(!grFiled() || !grChanges) return '';
-  var c = grChanges.filter(function(x){ return x.staff_id === staffId && x.day === day; })[0];
-  return c && GR_PER_KINDS.indexOf(c.actual) >= 0 ? grChAbsLetter(c.actual) : '';
+  var c = grChanges.filter(function(q){ return q.staff_id === x.staff.id && q.day === day; })[0];
+  if(!c || GR_PER_KINDS.indexOf(c.actual) < 0) return '';
+  /* 18.12.2026: в официалния изглед — не, ако денят е без официален код (там е почивка); както клетката на компютъра. */
+  if(grOfficialOn()){
+    var L = ((grRows[x.staff.id] || {}).letters || [])[day - 1] || '', rm = (x.removed || []).indexOf(day) >= 0, code = (x.codes || [])[day - 1] || '';
+    if(GrafikEngine.absOffDay(rm ? '' : code || (GrafikEngine.isHours(L) ? L : ''), c.actual, L)) return '';
+  }
+  return grChAbsLetter(c.actual);
 }
 function grMobAbsHtml(ab, planned){
   return '<b class="gr-mob-abs" style="color:#4c1d95;background:' + GR_CH_ABS_FILL + ';padding:0 6px;border-radius:4px;" title="' + escAttrVal('по план: ' + (planned || 'почивка')) + '">' + escVal(ab) + '</b>';
@@ -3083,10 +3105,14 @@ function grPerDelete(pid){
    официално другаде, излизат; промените на гостите (подадени от работния им обект) влизат, с името от
    снимката им и „(работи в …)“. Екранът „✎ Промени“ остава по работния обект — там се пишат и отмятат. */
 function grPrintChangesList(){
-  var gName = {};
-  grOffGuests().forEach(function(g){ (g.rows || []).forEach(function(r){ gName[r.staff_id] = (r.full_name || r.short_name || '') + ' (работи в „' + g.store + '“)'; }); });
+  var gName = {}, codes = {};
+  grOffGuests().forEach(function(g){ (g.rows || []).forEach(function(r){ gName[r.staff_id] = (r.full_name || r.short_name || '') + ' (работи в „' + g.store + '“)'; codes[r.staff_id] = r.codes; }); });
+  grChSnapRows().forEach(function(r){ codes[r.staff_id] = r.codes; });
+  /* 18.12.2026: отсъствие в ден без официален код (по снимката) не е в документа — там денят е почивка (както присъствената). */
+  var inOff = function(it){ var cd = codes[it.c.staff_id]; return !(Array.isArray(cd) && cd.length >= it.c.day && GrafikEngine.absOffDay(cd[it.c.day - 1] || '', it.c.actual, it.c.planned_letter)); };
   return grOffRows(grChanges || [], function(c){ return c.staff_id; }).map(function(c){ return { c: c, name: grChName(c.staff_id) }; })
     .concat(grOffGuestChanges().map(function(c){ return { c: c, name: gName[c.staff_id] || '—' }; }))
+    .filter(inOff)
     .sort(function(a, b){ return a.c.day - b.c.day || a.name.localeCompare(b.name, 'bg'); })
     /* 17.12.2026: периодът на отсъствие — ЕДИН ред за служител (от–до, броят работни дни), на мястото на първия му ден.
        Нов ред, ако между дните има друг ред за човека (откъснат ден) или е сменено основанието на ден —

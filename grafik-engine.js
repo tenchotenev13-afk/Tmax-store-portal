@@ -1176,6 +1176,16 @@
      и правилата по ВТР чл. 19 върху реалните дни. */
   E.PRESENCE_ABSENCE = { 'О': 'О', 'Б': 'Б', 'Н': 'Н', 'Д': 'Д', 'А': 'А', 'С': 'С', 'Майч': 'М', 'почивка': '' };
   E.PRESENCE_LETTERS = ['О', 'М', 'Б', 'Д', 'А', 'С', 'Н'];
+  /* Решение на Тенчо 18.12.2026: отсъствие (Б, О, Н… — PRESENCE_ABSENCE) в ден без код в ОФИЦИАЛНИЯ (напр. работен
+     „9“, махнат по правило 2; Албена, Козлодуй, 20.12) остава само в работния график. В официалния изглед,
+     присъствената (и Excel), „Промени за подпис“ денят е почивка. code — официалният код на деня (снимката); planned —
+     буквата по работния график (промяната я пази в planned_letter). Само когато денят е РАБОТЕН в работния: почивка и в двата
+     (празно, напр. делничен празник или събота) или отсъствие и по план — както досега (отсъствието се брои). */
+  E.ABS_PLAN = ['О', 'Б', 'НО', 'Н', 'Д', 'А', 'С', 'Майч'];
+  E.absOffDay = function (code, actual, planned) {
+    return !code && typeof actual === 'string' && Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, actual) &&
+      typeof planned === 'string' && !!planned && E.ABS_PLAN.indexOf(planned) < 0;
+  };
   // snapRows: снимката на подадения месец [{staff_id, full_name, contract_title, hours_per_day, codes, norm}];
   // changes: [{staff_id, day, actual, reason}].
   /* upTo (пакет 1, т.3, 27.11.2026) — „към днес“: само дните 1..upTo; след тях клетките са празни
@@ -1193,6 +1203,7 @@
         if (upTo && d >= upTo) { cells.push({ v: '', code: '', change: null, cut: true }); continue; }
         var ch = byKey[sr.staff_id + '|' + (d + 1)], code = ((sr.codes || [])[d]) || '', v;
         if (code === E.MATERNITY && M.dow[d] > 5) code = '';        // 11.12.2026: „М“ само в делник (и в стара снимка)
+        if (ch && (sr.codes || []).length > d && E.absOffDay(code, ch.actual, ch.planned_letter)) ch = null;   // без кода в снимката — не се крие          // 18.12.2026: отсъствие в официален почивен ден — денят е почивка
         if (ch) {
           if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = ch.actual === 'О' || ch.actual === 'Б' || ch.actual === 'Н' ? ch.actual : ''; }
           else {

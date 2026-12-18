@@ -266,17 +266,25 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     // Формулярът на обекта за стар месец.
     W2.grData = { store: 'Кърджали', month: W2.grMonth + '-01', status: 'submitted', month_row: { snapshot: { rows: [{ staff_id: 's1', full_name: 'Иван Иванов', codes: new Array(30).fill('') }] } }, setup: {} };
     W2.grCalc = { month: { month: old.getMonth() + 1, days: 30, dow: new Array(30).fill(1) }, rows: [] };
-    W2.grChanges = [{ id: 'c1', staff_id: 's1', day: 10, planned_letter: '', planned_code: '', actual: 'Б', reason: 'болничен', source: 'daily', trz_done: false }];
+    // 18.12.2026 (решение на Тенчо, вариант А): заключването важи за НЕ-отсъствие (c1 — „почивка“); отсъствието (c2 — Б) — и за стар ден.
+    W2.grChanges = [{ id: 'c1', staff_id: 's1', day: 10, planned_letter: 'П', planned_code: '', actual: 'почивка', reason: 'размяна', source: 'manual', trz_done: false },
+      { id: 'c2', staff_id: 's1', day: 12, planned_letter: '', planned_code: '', actual: 'Б', reason: 'болничен', source: 'daily', trz_done: false }];
     W2.grRows = {};
     const box = e.doc.createElement('div'); box.innerHTML = W2.grChangesHtml();
     const tr = box.querySelector('#gr-ch-c1');
-    ok('стар ред: ✏️ — да (с подсказка), ✕ — не', !!btn(tr, '✏️') && /само основанието/.test(btn(tr, '✏️').getAttribute('title')) && !btn(tr, '✕'));
+    ok('стар ред „почивка“: ✏️ — да (с подсказка), ✕ — не', !!btn(tr, '✏️') && /само основанието/.test(btn(tr, '✏️').getAttribute('title')) && !btn(tr, '✕'));
+    const tr2 = box.querySelector('#gr-ch-c2');
+    ok('стар ред „Б“ (18.12): ✏️ без „само основанието“, ✕ — да', !!btn(tr2, '✏️') && !btn(tr2, '✏️').getAttribute('title') && !!btn(tr2, '✕'));
     W2.grChOpen('c1');
     const md = e.doc.getElementById('gr-ch-modal');
     ok('✏️ на стар ред: бележка, датата / служителят / „реално“ — заключени', !!e.doc.getElementById('gr-ch-lock') && ['gr-ch-day', 'gr-ch-staff', 'gr-ch-actual', 'gr-ch-trip'].every(id => e.doc.getElementById(id).disabled) && !e.doc.getElementById('gr-ch-reason').disabled);
     md.parentNode.removeChild(md);
+    W2.grChOpen('c2');
+    ok('✏️ на стар „Б“ (18.12): не е заключено', !e.doc.getElementById('gr-ch-lock') && !e.doc.getElementById('gr-ch-actual').disabled);
+    e.doc.getElementById('gr-ch-modal').parentNode.removeChild(e.doc.getElementById('gr-ch-modal'));
     W2.grChOpen('');
-    ok('„➕ Промяна“ за стар месец → съобщение, без формуляр', !e.doc.getElementById('gr-ch-modal') && /от днес − 2 дни нататък/.test(e.calls.toast.slice(-1)[0]));
+    const opts = Array.from(e.doc.querySelectorAll('#gr-ch-day option'));
+    ok('„➕ Промяна“ за стар месец (18.12) → формуляр, всички дни — „само отсъствие“', !!e.doc.getElementById('gr-ch-modal') && opts.length === 30 && opts.every(o => /само отсъствие/.test(o.textContent)), opts.length + ' ' + (opts[0] && opts[0].textContent));
   }
 
   section('11. Ред с ✓ / ✕, бързи причини, брояч, залепен бутон „Записано ✓“ (28.11.2026)');

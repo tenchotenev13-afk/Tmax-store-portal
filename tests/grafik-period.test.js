@@ -32,7 +32,7 @@ function makeServer(opt) {
     ]
   };
   const mo = { id: 'm-1', store_name: 'Кърджали', month: '2026-11-01', status: 'submitted', submitted_by_name: 'Управител', submitted_at: '2026-10-28T10:00:00Z',
-    snapshot: { rows: S.staff.map(s => ({ staff_id: s.id, full_name: s.full_name, short_name: s.short_name, hours_per_day: 8, codes: WORK.map(L => L ? 'Д1/З' : '') })),
+    snapshot: { rows: S.staff.map(s => ({ staff_id: s.id, full_name: s.full_name, short_name: s.short_name, hours_per_day: 8, codes: WORK.map((L, i) => L && !(s.id === 'st-1' && opt.offDay === i + 1) ? 'Д1/З' : '') })),
       header: { company_name: 'ТЕМАКС ТЦД 3 ЕООД', company_eik: '207322431', company_addr: 'Варна', store_blank_name: 'Темакс – Кърджали', approver: 'Теодор Тенев' } } };
   const rows = S.staff.map(s => ({ month_id: 'm-1', staff_id: s.id, letters: WORK.slice(), locked: {} }));
   S.handle = (u, b) => {
@@ -58,6 +58,11 @@ function makeServer(opt) {
             period_id: pid, trz_done: false, created_by: 'mgr.k@temax.bg', created_at: '2026-11-02T08:00:00Z' });
         });
         return { status: 200, body: { ok: true, period_id: pid, days: Object.keys(want).length, written: Object.keys(want).length, deleted, skipped } };
+      }
+      case 'changes_save': {
+        const c = { id: 'ch-' + (++S.seq), month_id: 'm-1', staff_id: b.staff_id, day: b.day, planned_letter: 'П', planned_code: 'Д1/З', actual: b.actual, reason: b.reason, trip_store: null, source: 'manual', period_id: null, trz_done: false, created_by: 'mgr.k@temax.bg' };
+        S.changes.push(c);
+        return { status: 200, body: { ok: true, row: c } };
       }
       case 'changes_period_delete': {
         const n = S.changes.length;
@@ -94,12 +99,13 @@ function env(opt) {
   };
   h.w.matchMedia = q => ({ matches: !!opt.mobile && /max-width:\s*767px/.test(q) });
   h.w.grMonth = '2026-11';
-  h.w.grChInWin = () => true;
+  h.w.grChInWin = opt.win || (() => true);
   h.S = S;
   return h;
 }
 const calls = (h, a) => h.S.calls.filter(c => c.action === a);
 const isOpen = (h, id) => { const e = h.doc.getElementById(id); return !!e && e.classList.contains('open'); };
+const mod = h => h.doc.getElementById('mod-grafik');
 const lastToast = h => (h.calls.toast || []).slice(-1)[0] || '';
 const setVal = (h, id, val) => { h.doc.getElementById(id).value = val; };
 const cell = (h, sid, day) => { const tr = h.doc.getElementById('gr-row-' + sid); return tr ? tr.querySelectorAll('td.gr-c')[day - 1] : null; };
@@ -277,6 +283,104 @@ async function newPeriod(h, f) {
     h.w.grMob.mode = 'day'; h.w.grMob.day = 1; h.w.grRender(); await ticks(2);
     const iv = Array.from(h.doc.querySelectorAll('.gr-mob-person')).filter(p => /ИВАН/.test(p.textContent))[0];
     ok('по ден (02.11): Иван — „Б“, сив (не е на смяна)', !!iv && iv.querySelector('.gr-mob-abs') && iv.querySelector('.gr-mob-abs').textContent === 'Б' && /color:#94a3b8/.test(iv.getAttribute('style')), iv && iv.outerHTML.slice(0, 300));
+  }
+
+  // ── Решение на Тенчо 18.12.2026 (1): отсъствие в ден без код в ОФИЦИАЛНИЯ — само в работния. 03.11 при Иван: работен „П“,
+  //    в снимката без код (както махнат по правило 2). В клиента — махнатият ден (grCalc.removed), както при истинското правило 2.
+  const offRemove = h => { const x = h.w.grCalc.rows.filter(q => q.staff.id === 'st-1')[0]; x.removed = (x.removed || []).concat([3]); x.changed = (x.changed || []).concat([{ day: 3, from: 'Д1/З', to: '' }]); x.codes[2] = ''; h.w.grRender(); };
+
+  section('9. (18.12) Отсъствие в официален почивен ден: работният — „Б“; официалният — почивка');
+  {
+    const h = env({ changes: BASE, offDay: 3 });
+    await load(h);
+    await view(h, 'grid');
+    offRemove(h); await ticks(2);
+    const fill = h.w.GR_CH_ABS_FILL;
+    ok('работен: 03.11 — „Б“ (с ✂ — махнат от официалния), лилаво (остава)', cell(h, 'st-1', 3).textContent.trim() === 'Б✂' && cell(h, 'st-1', 3).getAttribute('style').indexOf(fill) >= 0, cell(h, 'st-1', 3).textContent);
+    h.w.grToggleOfficial(); await ticks(4); offRemove(h); await ticks(2);   // превключването преизчислява — махнатият ден пак
+    const c3 = cell(h, 'st-1', 3), c2 = cell(h, 'st-1', 2);
+    ok('официален: 03.11 — празно, без лилаво и без оранжево', c3.textContent.trim() === '' && c3.getAttribute('style').indexOf(fill) < 0 && c3.getAttribute('style').indexOf(h.w.GR_CH_FILL) < 0, c3.textContent + ' | ' + c3.getAttribute('style'));
+    ok('официален: подсказката казва защо', /отсъствие Б \(БЛ 77\) — само в работния: в официалния денят е почивка/.test(c3.getAttribute('title')), c3.getAttribute('title'));
+    ok('официален: 02.11 (с код) — пак „Б“ лилаво', c2.textContent.trim() === 'Б' && c2.getAttribute('style').indexOf(fill) >= 0);
+    const m = h.w.grPresenceModel(0, true), iv = m.p.rows.filter(r => r.staff_id === 'st-1')[0];
+    ok('присъствената: 03.11 — празно, без промяна; 02.11 и 04.11 — „Б“', iv.cells[2].v === '' && iv.cells[2].change === null && iv.cells[1].v === 'Б' && iv.cells[3].v === 'Б', JSON.stringify(iv.cells.slice(1, 4)));
+    ok('присъствената: Б = 2 (не 3), промени = 2', iv['Б'] === 2 && iv.changes === 2, iv['Б'] + ' / ' + iv.changes);
+    await view(h, 'changes');
+    const rows = Array.from(h.doc.querySelectorAll('#gr-ch-tbl tbody tr'));
+    ok('„✎ Промени“: 03.11 — „само в работния“; другите — не', !!rows[1].querySelector('.gr-ch-offday') && !rows[0].querySelector('.gr-ch-offday') && !rows[2].querySelector('.gr-ch-offday'));
+    await guard('печатът не хвърля', () => h.w.grPrintChanges());
+    const pr = Array.from(h.doc.querySelectorAll('#grc-tbl tbody tr')).map(tr => tr.querySelectorAll('td')[1].textContent);
+    ok('„Промени за подпис“: периодът — без 03.11 (2 раб. дни), ЛД и Н — както са', JSON.stringify(pr) === JSON.stringify(['02.11–04.11 (2 раб. дни)', '05.11 Чт', '09.11 Пн']), JSON.stringify(pr));
+  }
+
+  section('9б. (18.12) Телефон в официален режим — денят без код е почивка; в работния — „Б“');
+  {
+    const h = env({ changes: BASE, offDay: 3, mobile: true });
+    await load(h);
+    await view(h, 'grid');
+    offRemove(h);
+    h.w.grMob.mode = 'person'; h.w.grMob.staff = 'st-1'; h.w.grRender(); await ticks(2);
+    ok('работен: 3 дни с „Б“', h.doc.querySelectorAll('#gr-mob-days .gr-mob-abs').length === 3);
+    h.w.grToggleOfficial(); await ticks(2); offRemove(h); await ticks(2);
+    const days = Array.from(h.doc.querySelectorAll('#gr-mob-days .gr-mob-day'));
+    ok('официален: 2 дни с „Б“; 03.11 — без', h.doc.querySelectorAll('#gr-mob-days .gr-mob-abs').length === 2 && !days[2].querySelector('.gr-mob-abs'), days[2].outerHTML.slice(0, 200));
+  }
+
+  section('9в. (18.12) „✅ Днес“ за такъв ден — по работния: Иван е „✕ Б“, „Запиши“ го праща като отсъствие');
+  {
+    const h = env({ changes: BASE, offDay: 3 });
+    await load(h);
+    await view(h, 'att');
+    const chip = h.doc.querySelector('#gr-att-st-1 .gr-att-chip');
+    ok('Иван — absent / Б', !!chip && chip.getAttribute('data-state') === 'absent' && /болничен/.test(chip.textContent), chip && chip.textContent);
+    await clickAndWait(h, h.doc.getElementById('gr-att-save'), 'запиши');
+    const m1 = (calls(h, 'daily_save')[0] || { marks: [] }).marks.filter(m => m.staff_id === 'st-1')[0];
+    ok('daily_save: absent / Б', !!m1 && m1.state === 'absent' && m1.actual === 'Б', JSON.stringify(m1));
+  }
+
+  // ── Решение на Тенчо 18.12.2026 (2), вариант А: отсъствие — и за стари дни. Прозорецът на обекта: от 18.11 (днес 20.11).
+  const WIN = d => d >= 18;
+  section('10. (18.12) Задна дата: ➕ Промяна — стар ден само с отсъствие; ✕ и ✏️ на стари редове');
+  {
+    const h = env({ changes: BASE, win: WIN });
+    await load(h);
+    await view(h, 'changes');
+    const tr = Array.from(h.doc.querySelectorAll('#gr-ch-tbl tbody tr'));
+    const ld = tr.filter(t => /ЛД/.test(t.textContent))[0], no = tr.filter(t => t.querySelectorAll('td')[3].textContent.indexOf('Н') === 0)[0];
+    ok('стар ред „Н“ (отсъствие, не от период) — има ✕', !!btn(no, '✕'));
+    ok('стар ред „ЛД“ — без ✕, ✏️ казва „само основанието“', !btn(ld, '✕') && /само основанието/.test(btn(ld, '✏️').getAttribute('title')));
+    await clickAndWait(h, btn(mod(h), '➕ Промяна'), '➕ Промяна');
+    const opts = Array.from(h.doc.querySelectorAll('#gr-ch-day option'));
+    ok('датите — целият месец; старите със „само отсъствие“', opts.length === 30 && /само отсъствие/.test(opts[4].textContent) && !/само отсъствие/.test(opts[19].textContent), opts.length + ' | ' + opts[4].textContent);
+    setVal(h, 'gr-ch-day', '5'); setVal(h, 'gr-ch-staff', 'st-1'); setVal(h, 'gr-ch-actual', 'ЛД'); setVal(h, 'gr-ch-reason', 'размяна');
+    await clickAndWait(h, h.doc.querySelector('#gr-ch-modal .btn-green'), 'Запиши ЛД');
+    ok('стар ден + ЛД — отказ в браузъра, без заявка', calls(h, 'changes_save').length === 0 && /Минал ден/.test(lastToast(h)), lastToast(h));
+    setVal(h, 'gr-ch-day', '1'); setVal(h, 'gr-ch-actual', 'Б'); setVal(h, 'gr-ch-reason', 'БЛ № 5');
+    await clickAndWait(h, h.doc.querySelector('#gr-ch-modal .btn-green'), 'Запиши Б');
+    const sv = calls(h, 'changes_save')[0];
+    ok('първият ден на месеца + Б — заявката тръгва', !!sv && sv.day === 1 && sv.actual === 'Б', JSON.stringify(sv));
+    await clickAndWait(h, btn(ld, '✏️'), '✏️ ЛД');
+    ok('✏️ на стар „ЛД“ — заключено (само основанието)', !!h.doc.getElementById('gr-ch-lock') && h.doc.getElementById('gr-ch-actual').disabled);
+    h.w.closeModal('gr-ch-modal');
+    const no2 = Array.from(h.doc.querySelectorAll('#gr-ch-tbl tbody tr')).filter(t => t.querySelectorAll('td')[3].textContent.indexOf('Н') === 0)[0];
+    await clickAndWait(h, btn(no2, '✏️'), '✏️ Н');
+    ok('✏️ на стар „Н“ — не е заключено', !h.doc.getElementById('gr-ch-lock') && !h.doc.getElementById('gr-ch-actual').disabled);
+  }
+
+  section('9г. (18.12) Два договора: правилото е по реда на всеки договор (кодът на неговия ден)');
+  {
+    const setup = Object.assign({}, SETUP11, { extra_days: [] });
+    const codesA = WORK.map((L, i) => L && i !== 2 ? 'Д1/З' : ''), codesB = WORK.map(L => L ? 'Д1/З' : '');
+    const rows = [{ staff_id: 'a', full_name: 'Иван', hours_per_day: 4, codes: codesA }, { staff_id: 'b', full_name: 'Иван', hours_per_day: 4, codes: codesB }];
+    const ch = [{ staff_id: 'a', day: 3, actual: 'Б', planned_letter: 'П' }, { staff_id: 'b', day: 3, actual: 'Б', planned_letter: 'В' }];
+    const p = E.presence(setup, '2026-11', rows, ch, 0);
+    ok('първият договор (без код на 03.11) — почивка; вторият (с код) — „Б“', p.rows[0].cells[2].v === '' && p.rows[0].cells[2].change === null && p.rows[1].cells[2].v === 'Б', JSON.stringify([p.rows[0].cells[2], p.rows[1].cells[2].v]));
+    ok('E.absOffDay: работен по план + без код + отсъствие → да („9“ и П)', E.absOffDay('', 'О', '9') && E.absOffDay('', 'Майч', 'П') && E.absOffDay('', 'Б', 'К'));
+    ok('E.absOffDay: с код / смяна / почивка и в двата („“) / отсъствие и по план (О, НО) → не', !E.absOffDay('Д1/З', 'Б', 'П') && !E.absOffDay('', 'ЛД', 'П') && !E.absOffDay('', 'К', 'П') && !E.absOffDay('', 'Б', '') && !E.absOffDay('', 'Б', 'О') && !E.absOffDay('', 'Н', 'НО') && !E.absOffDay('', 'Б', undefined));
+    const pr = E.presence(setup, '2026-11', [{ staff_id: 'a', hours_per_day: 8, codes: codesA }], [{ staff_id: 'a', day: 1, actual: 'Б', planned_letter: '' }], 0).rows[0];
+    ok('почивка и в двата графика (01.11, неделя) + Б — пак се брои, както досега', pr.cells[0].v === 'Б' && !!pr.cells[0].change, JSON.stringify(pr.cells[0]));
+    const pn = E.presence(setup, '2026-11', [{ staff_id: 'a', hours_per_day: 8, codes: [] }], [{ staff_id: 'a', day: 3, actual: 'Б', planned_letter: 'П' }], 0).rows[0];
+    ok('снимка без кодове (кодът за деня го няма) — не се крие: „Б“', pn.cells[2].v === 'Б' && !!pn.cells[2].change, JSON.stringify(pn.cells[2]));
   }
 
   report();

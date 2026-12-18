@@ -2638,32 +2638,38 @@ Deno.test("т.5 unknownList: човек с 2 договора — веднъж; 
     .map((x) => x.date + " " + x.staff_id), ["2026-11-02 b", "2026-11-05 c", "2026-11-05 a"], "вторият — само без първия в деня");
 });
 
-Deno.test("2А „✎ Промени“ (решение 2): обектът — само днес и 2 назад; основанието — и по-късно; офисът — без промяна", async () => {
+Deno.test("2А „✎ Промени“ (решение 2 + 18.12 вариант А): обектът — днес и 2 назад, отсъствие — и по-старо; основанието — и по-късно; офисът — без промяна", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   const at = (d: number) => ({ now: dayClock("2026-11", d) });
   const save = (who: User, f: Record<string, unknown>, d: number) => call(r, who, { action: "changes_save", store: "Кърджали", month: "2026-11", ...f }, at(d));
   eq((await save(U.mgrK, { staff_id: ids[0], day: 3, actual: "Б", reason: "x" }, 5)).status, 200, "2 дни назад — да");
   const id = r.changes[0].id;
-  eq((await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "Б", reason: "x" }, 5)).body.reason, "window", "3 дни назад — не");
+  eq((await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "почивка", reason: "x" }, 5)).body.reason, "window", "3 дни назад — „почивка“ (не е отсъствие): не");
   // Решение на Тенчо 28.11: бъдещ ден — ДА (планиран отпуск); заключени са само дните преди днес − 2.
   const fut = await save(U.mgrK, { staff_id: ids[0], day: 9, actual: "О", reason: "молба за отпуск № 4" }, 5);
   eq([fut.status, fut.body.row && fut.body.row.source], [200, "manual"], "бъдещ ден (планиран отпуск) — да");
   const fid = fut.body.row.id;
   eq((await save(U.mgrK, { id: fid, staff_id: ids[0], day: 10, actual: "О", reason: "молба № 4 — преместена" }, 5)).status, 200, "бъдещ — преместване в друг бъдещ ден: да");
   eq((await call(r, U.mgrK, { action: "changes_delete", store: "Кърджали", month: "2026-11", id: fid }, at(5))).status, 200, "бъдещ — триене: да");
-  const msg = (await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "Б", reason: "x" }, 5)).body.message;
-  assert(/от 03\.11 нататък/.test(msg) && /бъдещите дни/.test(msg), "съобщението казва откъде нататък: " + msg);
+  const msg = (await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "почивка", reason: "x" }, 5)).body.message;
+  assert(/от 03\.11 нататък/.test(msg) && /бъдещите дни/.test(msg) && /Отсъствие \(Б, О, Н, Д, А, С, Майч\) — и за по-стари дни/.test(msg), "съобщението казва откъде нататък и за отсъствията: " + msg);
   eq((await dsave(r, U.mgrK, "2026-11-09", [{ staff_id: ids[0], state: "absent", actual: "О" }, { staff_id: ids[1], state: "off" }], {}, dayClock("2026-11", 5))).body.reason, "future", "„✅ Днес“ — бъдещ ден пак не");
   eq((await save(U.mgrK, { id, staff_id: ids[0], day: 3, actual: "Б", reason: "болничен лист № 9" }, 20)).status, 200, "по-късно — само основанието: да");
   eq(r.changes[0].reason, "болничен лист № 9", "основанието е сменено");
-  eq((await save(U.mgrK, { id, staff_id: ids[0], day: 3, actual: "О", reason: "x" }, 20)).body.reason, "window", "по-късно — „реално“ не");
-  eq((await save(U.mgrK, { id, staff_id: ids[0], day: 20, actual: "Б", reason: "x" }, 20)).body.reason, "window", "преместване от стар ден в днешния — не");
-  eq((await call(r, U.mgrK, { action: "changes_delete", store: "Кърджали", month: "2026-11", id }, at(20))).body.reason, "window", "по-късно — триене не");
-  eq((await save(U.admin, { id, staff_id: ids[0], day: 3, actual: "О", reason: "поправка" }, 20)).status, 200, "admin — да");
+  eq((await save(U.mgrK, { id, staff_id: ids[0], day: 3, actual: "почивка", reason: "x" }, 20)).body.reason, "window", "по-късно — отсъствие → „почивка“: не");
+  // 18.12.2026 (вариант А): отсъствие → отсъствие и за стар ден — да; и преместване между стари дни.
+  eq((await save(U.mgrK, { id, staff_id: ids[0], day: 3, actual: "О", reason: "молба № 12" }, 20)).status, 200, "по-късно — Б → О: да (18.12)");
+  eq((await save(U.mgrK, { id, staff_id: ids[0], day: 2, actual: "О", reason: "молба № 12" }, 20)).status, 200, "по-късно — преместване в друг стар ден, пак отсъствие: да");
+  const nb = await save(U.admin, { staff_id: ids[0], day: 3, actual: "почивка", reason: "размяна" }, 20);
+  eq(nb.status, 200, "admin — стара „почивка“");
+  eq((await save(U.mgrK, { id: nb.body.row.id, staff_id: ids[0], day: 3, actual: "Б", reason: "БЛ" }, 20)).body.reason, "window", "стара „почивка“ → Б: не (старото не е отсъствие)");
+  eq((await call(r, U.mgrK, { action: "changes_delete", store: "Кърджали", month: "2026-11", id: nb.body.row.id }, at(20))).body.reason, "window", "по-късно — триене на „почивка“: не");
+  eq((await save(U.admin, { id, staff_id: ids[0], day: 2, actual: "О", reason: "поправка" }, 20)).status, 200, "admin — да");
+  eq((await call(r, U.mgrK, { action: "changes_delete", store: "Кърджали", month: "2026-11", id }, at(20))).status, 200, "по-късно — триене на отсъствие: да (18.12)");
   const reg = regK(r);
   eq((await save(reg, { staff_id: ids[0], day: 25, actual: "О", reason: "предварително" }, 3)).status, 200, "регионален — и бъдещ ден");
-  eq((await call(r, reg, { action: "changes_delete", store: "Кърджали", month: "2026-11", id }, at(28))).status, 200, "регионален трие стар");
+  eq((await call(r, reg, { action: "changes_delete", store: "Кърджали", month: "2026-11", id: nb.body.row.id }, at(28))).status, 200, "регионален трие стара „почивка“");
 });
 
 Deno.test("2А „Днес“ върху ръчна промяна: старото „реално“ и документът остават в основанието; ръчна редакция → source manual", async () => {
@@ -3942,18 +3948,35 @@ Deno.test("период: отразените в ТРЗ не се пипат —
   eq((await perDel(r, U.admin, pid)).body.reason, "trz_done", "изтриване — отказ (и за admin: първо ТРЗ махат отметката)");
 });
 
-Deno.test("период: прозорецът на обекта — управителят не пипа дни преди днес − 2; регионалният — да", async () => {
+// 18.12.2026 (решение на Тенчо, вариант А): отсъствието (и периодът) — без прозореца на обекта, и за минал месец.
+Deno.test("период (18.12, вариант А): задна дата — 3 дни назад, първи ден, минал месец; ТРЗ не се пипа; бъдещите — да", async () => {
   const r = new MemRepo();
   const ids = await periodSub(r);
-  const late = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ" }, dayClock("2026-11", 6));
-  eq([late.status, late.body.reason, /02\.11, 03\.11/.test(String(late.body.message))], [409, "window", true], "2-ри и 3-ти са извън прозореца: " + late.body.message);
-  eq(r.changes.length, 0, "нищо");
+  const back = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ № 1" }, dayClock("2026-11", 6));
+  eq([back.status, days(r, ids[0])], [200, [2, 3, 4, 5, 6]], "днес 06.11: 02–03.11 са преди днес − 2 — пак да: " + JSON.stringify(back.body));
+  const pid = back.body.period_id as string;
+  const sh = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-04", reason: "БЛ № 1" }, dayClock("2026-11", 20));
+  eq([sh.status, days(r, ids[0])], [200, [2, 3, 4]], "днес 20.11: съкращаване на стар период — да");
+  const ex = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-10", reason: "БЛ № 1 + № 2" }, dayClock("2026-11", 20));
+  eq([ex.status, days(r, ids[0])], [200, [2, 3, 4, 5, 6, 9, 10]], "днес 20.11: удължаване в стари дни — да");
+  r.rows.filter((q) => q.staff_id === ids[1])[0].letters[0] = "П";
+  const d1 = await per(r, U.mgrK, { staff_id: ids[1], actual: "О", from: "2026-11-01", to: "2026-11-01", reason: "молба № 3" }, dayClock("2026-11", 20));
+  eq([d1.status, days(r, ids[1])], [200, [1]], "първият ден на месеца, днес 20.11 — да");
+  r.changes.filter((c) => c.staff_id === ids[0] && c.day === 2)[0].trz_done = true;
+  eq((await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-03", to: "2026-11-10", reason: "БЛ" }, dayClock("2026-11", 20))).body.reason, "trz_done", "отразеният в ТРЗ 02.11 не излиза от периода");
+  eq((await perDel(r, U.mgrK, pid, dayClock("2026-11", 20))).body.reason, "trz_done", "и периодът с него не се маха");
+  // Минал месец: днес 05.12, болничен за 23–27.11, донесен сега.
+  const dec = dayClock("2026-12", 5);
+  const pm = await per(r, U.mgrK, { staff_id: ids[1], actual: "Б", from: "2026-11-23", to: "2026-11-27", reason: "БЛ № 77 (донесен 05.12)" }, dec);
+  eq([pm.status, days(r, ids[1])], [200, [1, 23, 24, 25, 26, 27]], "минал месец — да: " + JSON.stringify(pm.body));
+  eq((await perDel(r, U.mgrK, pm.body.period_id as string, dec)).status, 200, "минал месец — махане: да");
+  const one = await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 30, actual: "Б", reason: "БЛ № 78" }, { now: dec });
+  eq(one.status, 200, "единично отсъствие в минал месец — да");
+  eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 27, actual: "почивка", reason: "размяна" }, { now: dec })).body.reason, "window", "„почивка“ в минал месец — не (прозорецът остава)");
+  eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 4, actual: "ЗД", reason: "смяна" }, { now: dayClock("2026-11", 20) })).body.reason, "window", "смяна 16 дни назад — не");
+  eq((await dsave(r, U.mgrK, "2026-11-30", [], {}, dec)).body.reason, "daily_locked", "„✅ Днес“ — прозорецът остава (минал месец — не)");
   const fut = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-16", to: "2026-11-20", reason: "отпуск" }, dayClock("2026-11", 6));
-  eq(fut.status, 200, "бъдещ отпуск — да");
-  const reg = regK(r);
-  const rg = await per(r, reg, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ" }, dayClock("2026-11", 20));
-  eq(rg.status, 200, "регионалният — и назад: " + JSON.stringify(rg.body));
-  eq((await perDel(r, U.mgrK, rg.body.period_id as string, dayClock("2026-11", 20))).body.reason, "window", "управителят не трие стар период");
+  eq(fut.status, 200, "бъдещ отпуск — както досега");
 });
 
 Deno.test("период т.5б: човек с 2 договора — огледално на втория ред, същият period_id; изтриването — и двата", async () => {

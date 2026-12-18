@@ -1066,8 +1066,13 @@ export function windowMessage(today: string): string {
 // „✎ Промени“ (решение на Тенчо 28.11.2026): обектът въвежда и бъдещ ден (напр. планиран отпуск) —
 // заключени са само дните преди прозореца (по-стари от днес − STORE_BACK_DAYS). „✅ Днес“ остава до днес.
 export function changesOpen(date: string, today: string): boolean { return date >= shiftDate(today, -STORE_BACK_DAYS); }
+// Решение на Тенчо 18.12.2026 (вариант А): ОТСЪСТВИЕ (Б, О, Н, Д, А, С, Майч — PERIOD_ACTUALS) обектът въвежда, удължава,
+// съкращава и маха за всеки ден от месеца до днес и назад — и от минал месец (болничен за 28–31.12, донесен на 5.01) —
+// с основание (№ на документа, задължително навсякъде). Прозорецът от STORE_BACK_DAYS остава за всичко друго (смени, „К“,
+// „почивка“) и за „✅ Днес“. Бъдещите дни — както досега; отразените в ТРЗ — само admin, както досега.
+export const isAbsence = (a: unknown): boolean => typeof a === "string" && PERIOD_ACTUALS.indexOf(a) >= 0;
 export function changesMessage(today: string): string {
-  return "Обектът променя „Промени“ от " + ddmm(shiftDate(today, -STORE_BACK_DAYS)) + " нататък (днес и " + STORE_BACK_DAYS + " дни назад, и бъдещите дни). По-старите дни — регионалният или admin.";
+  return "Обектът променя „Промени“ от " + ddmm(shiftDate(today, -STORE_BACK_DAYS)) + " нататък (днес и " + STORE_BACK_DAYS + " дни назад, и бъдещите дни). Отсъствие (Б, О, Н, Д, А, С, Майч) — и за по-стари дни, с № на документа. Останалото за по-старите дни — регионалният или admin.";
 }
 // Смяна по график: работна буква (вкл. К — командировка) или число (0,5–24 през 0,5; от 16.12.2026).
 export const DAILY_ON_SHIFT = ["ЛД", "ЗД", "П", "В", "М", "К"];
@@ -2170,7 +2175,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const today = sofiaToday(nowS);
         const open = changesOpen(addDay(m.start, b.day as number), today) && (!cur || changesOpen(addDay(m.start, cur.day), today));
         const reasonOnly = !!cur && cur.staff_id === ch.sid && cur.day === b.day && cur.actual === b.actual && (cur.trip_store || null) === (ch.trip || null);
-        if (!open && !reasonOnly) throw new HttpError(409, "window", changesMessage(today));
+        // 18.12.2026: отсъствие → отсъствие (или ново отсъствие) — и извън прозореца.
+        const absBack = isAbsence(b.actual) && (!cur || isAbsence(cur.actual));
+        if (!open && !reasonOnly && !absBack) throw new HttpError(409, "window", changesMessage(today));
       }
       // Решение б: отразената в ТРЗ се пипа само от admin.
       if (cur && cur.trz_done && !acc.canAdmin) throw new HttpError(409, "trz_done", "Промяната е отразена в ТРЗ — само admin може да я променя.");
@@ -2221,7 +2228,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const id = uuid(b.id, "id");
       const cur = (await repo.listChanges(month.id)).filter((c) => c.id === id)[0];
       if (!cur) throw new HttpError(404, "not_found", "Промяната не е намерена в този месец.");
-      if (!isOffice(acc) && !changesOpen(addDay(m.start, cur.day), sofiaToday(nowS))) throw new HttpError(409, "window", changesMessage(sofiaToday(nowS)));
+      // 18.12.2026: отсъствие се маха и извън прозореца на обекта (решение на Тенчо, вариант А).
+      if (!isOffice(acc) && !isAbsence(cur.actual) && !changesOpen(addDay(m.start, cur.day), sofiaToday(nowS))) throw new HttpError(409, "window", changesMessage(sofiaToday(nowS)));
       if (cur.trz_done && !acc.canAdmin) throw new HttpError(409, "trz_done", "Промяната е отразена в ТРЗ — само admin може да я трие.");
       // Т.5б: отсъствие на човек с 2 договора — изтрива се и същото на другия ред (същият ден и „реално“).
       // 17.12.2026: и огледаното от работна буква / „К“ на първия (pairMirrorOf).
@@ -2271,11 +2279,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (plan.conflicts.length) throw new HttpError(409, "period_conflict", "Периодът не е записан — в тези дни вече има друга промяна (редактирай / махни я първо):\n· " + plan.conflicts.join("\n· "), { days: plan.conflicts });
       if (plan.trzLocked.length) throw new HttpError(409, "trz_done", "Периодът не е записан — тези дни излизат от периода, а са отразени в ТРЗ (първо ТРЗ махат отметката): " + plan.trzLocked.join(", ") + ".");
       if (!plan.mainDays) throw new HttpError(409, "empty_period", "В периода няма работен ден по график — няма какво да се запише.");
-      if (!isOffice(acc)) {
-        const today = sofiaToday(nowS);
-        const late = plan.added.concat(plan.removed).filter((d) => !changesOpen(d, today));
-        if (late.length) throw new HttpError(409, "window", changesMessage(today) + " Извън прозореца: " + late.map(ddmm).join(", ") + ".");
-      }
+      // 18.12.2026 (решение на Тенчо, вариант А): периодът е само отсъствие — без прозореца на обекта (и задна дата).
       const id = pid || crypto.randomUUID();
       await repo.periodSave({ store_name: store, month_id: month.id, period_id: id, actor: acc.email, delete_ids: plan.deleteIds, upsert: plan.upsert });
       const mainUp = plan.upsert.filter((u) => u.staff_id === sid).map((u) => u.day);
@@ -2295,11 +2299,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!rows.length) throw new HttpError(404, "not_found", "Периодът не е намерен в този месец — презареди.");
       const trz = rows.filter((c) => c.trz_done);
       if (trz.length) throw new HttpError(409, "trz_done", "Периодът не е махнат — дни от него са отразени в ТРЗ (първо ТРЗ махат отметката): " + trz.map((c) => ddmm(addDay(m.start, c.day))).join(", ") + ".");
-      if (!isOffice(acc)) {
-        const today = sofiaToday(nowS);
-        const late = rows.filter((c) => !changesOpen(addDay(m.start, c.day), today));
-        if (late.length) throw new HttpError(409, "window", changesMessage(today) + " Извън прозореца: " + late.map((c) => ddmm(addDay(m.start, c.day))).join(", ") + ".");
-      }
+      // 18.12.2026: махането на период (отсъствие) — също без прозореца на обекта.
       await repo.periodSave({ store_name: store, month_id: month.id, period_id: pid, actor: acc.email, delete_ids: rows.map((c) => c.id), upsert: [] });
       await audit(repo, acc, "grafik_period_delete", store, { month: m.start, period_id: pid, actual: rows[0].actual, reason: rows[0].reason,
         rows: rows.map((c) => ({ staff_id: c.staff_id, day: c.day })) });
