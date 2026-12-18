@@ -436,7 +436,10 @@ var DIFF_BKT = 'bulletin-files'; /* преизползваме съществу�
    ред + „За връщане“ + бланка в една транзакция), autoCreateReturnFromDiff
    (line_return_add), D14 sdToggleCreditNote, D16 sdSkipDiffEmail, D17
    sendDiffEmail (отбелязването; самото писмо — sendEmail, както досега).
-   Останалите (D15, D22, D24-admin — Р3б; D25–D29 — Р4).
+   Етап Р3б (18.12.2026, сесия razliki-r3b): D15 submitSDMove (report_move),
+   D22 sdDelete (line_delete), D24 sdDeleteReport на admin (report_delete) —
+   всяко в една транзакция на сървъра; файловете — след успеха, по адресите
+   от сървъра. Останалите (D25–D29) — Р4.
    Връща {ok, status, data}. 401 session_expired → модалът за повторен вход
    (kasaReauth) и една повторна заявка; формата остава отворена и попълнена.
    Двоен клик: докато заявка със същото действие + id тече, второто
@@ -3361,17 +3364,28 @@ function sdConfirmInterstore(lineId, as){
   });
 }
 
+/* D22 ✕ на ред (офисът). Р3б (18.12.2026, razliki-r3b): записът — през
+   razliki-api (line_delete, rpc razliki_line_delete): правото (canReviewDiff),
+   отказът при размяна / взето връщане (409) и чакащото връщане на реда — в
+   ЕДНА транзакция там. Файловете на реда се трият от Storage СЛЕД успеха —
+   само адресите, които сървърът върне (не стоят другаде). */
 function sdDelete(id) {
-  if (isLogisticsWarehouseUser()) { toast('Нямаш права за това действие','#dc2626'); return; }
+  if (!canReviewDiff()) { toast('Нямаш права за това действие','#dc2626'); return; }
   if (!confirm('Изтрий записа?')) return;
-  sbDelete('stock_differences','id=eq.'+id).then(function(res){
+  return razlikiApi('line_delete', {id: id}).then(function(res){
     if(!res.ok){
-      console.error('sdDelete: записът НЕ беше изтрит',id,res.error);
-      toast('⚠️ Записът НЕ беше изтрит: '+sbErrMsg(res),'#dc2626');
+      if(res.busy) return;
+      if(res.status===404){ toast('Нямаше какво да се изтрие — списъкът е опреснен','#64748b'); loadStockDiff(); return; }
+      razlikiFail('⚠️ Записът НЕ беше изтрит', res);
       loadStockDiff(); return;
     }
-    if(res.count===0){ toast('Нямаше какво да се изтрие — списъкът е опреснен','#64748b'); loadStockDiff(); return; }
-    toast('✓ Изтрит'); loadStockDiff();
+    return sdDeleteStorageFiles(res.data.files || []).then(function(failedFiles){
+      var tail = failedFiles
+        ? ' — '+(failedFiles===1 ? '1 файл не беше изтрит' : failedFiles+' файла не бяха изтрити')
+        : '';
+      toast('✓ Изтрит'+(res.data.report_closed ? ' — бланката е приключена' : '')+tail, failedFiles ? '#d97706' : '#16a34a');
+      loadStockDiff();
+    });
   });
 }
 
@@ -3477,7 +3491,9 @@ function sdStoreDeleteLine(lineId){
       razlikiFail('⚠️ Редът НЕ беше изтрит', res);
       loadStockDiff(); return;
     }
-    toast('✓ Редът е изтрит'); loadStockDiff();
+    /* Р3б2 (18.12.2026): останалите редове са всички „Приети“ → сървърът
+       затваря бланката в същата транзакция (Троян, e78b28fd…, 16.12). */
+    toast(res.data.report_closed ? '✓ Редът е изтрит — бланката е приключена' : '✓ Редът е изтрит'); loadStockDiff();
   });
 }
 
@@ -3533,29 +3549,36 @@ function sdDeleteReport(reportId){
     'Файлове: '+urls.length)) return;
   if(!confirm('Действието е НЕОБРАТИМО. Файловете също се изтриват.')) return;
 
-  /* (0) Съобщение от счетоводството, пуснато за сторно с ТАЗИ бланка, се
-     връща в „Отворено" ПРЕДИ всичко необратимо - иначе остава „🧾 Пуснато за
-     сторно" със счупен линк (Цветелина, 23.10.2026). Филтър по report_id, не
-     по заредения списък: той може да не е зареден. Провал → бланката НЕ се
-     трие (правило 13). Само за сторна - другите посоки не се свързват. */
-  var unlink = rep.direction === 'wrong_receipt'
-    ? sbPatch('storno_notes', 'report_id=eq.'+encodeURIComponent(reportId), { status:'open', report_id:null })
-    : Promise.resolve({ ok:true });
-  return unlink.then(function(res){
+  /* Р3б (18.12.2026, razliki-r3b): през razliki-api (report_delete, rpc
+     razliki_report_delete_admin) — в ЕДНА транзакция: съобщението от
+     счетоводството, вързано за бланката, се връща в „Отворено" (иначе остава
+     „🧾 Пуснато за сторно" със счупен линк — Цветелина, 23.10.2026), чакащите
+     връщания на редовете, редовете и бланката. Размяна / взето връщане → 409,
+     нищо не е пипнато. Файловете — от Storage СЛЕД успеха (досега ПРЕДИ
+     редовете), само адресите, които сървърът върне (не стоят другаде). */
+  return razlikiApi('report_delete', {id: reportId}).then(function(res){
     if(!res.ok){
-      toast('⚠️ Съобщението от счетоводството, свързано с бланката, НЕ е върнато в „Отворено": '+sbErrMsg(res)+' — бланката НЕ е изтрита','#dc2626');
+      if(res.busy) return;
+      razlikiFail('⚠️ Бланката НЕ е изтрита', res);
+      loadStockDiff();
       return;
     }
     sdNotes.forEach(function(n){ if(String(n.report_id) === String(reportId)){ n.status = 'open'; n.report_id = null; } });
     Object.keys(sdStornoNoteFail).forEach(function(k){ if(String(sdStornoNoteFail[k]) === String(reportId)) delete sdStornoNoteFail[k]; });
-    return sdDeleteReportFiles(reportId, urls);
+    return sdDeleteStorageFiles(res.data.files || []).then(function(failedFiles){
+      var tail = failedFiles
+        ? ' — '+(failedFiles===1 ? '1 файл не беше изтрит' : failedFiles+' файла не бяха изтрити')
+        : '';
+      toast('✓ Бланката е изтрита'+tail, failedFiles ? '#d97706' : '#16a34a');
+      loadStockDiff();
+    });
   });
 }
-/* (а)-(в) от sdDeleteReport - само след успешното (0). */
 /* Триене на файловете от Storage с публичния ключ (решение 9 — отделна
    точка). Провал по един файл НЕ спира нищо — файл-сирак в Storage е
-   безобиден. → Promise<брой неизтрити>. Общо за admin (sdDeleteReportFiles,
-   ПРЕДИ редовете) и за обекта (submitSDStoreDeleteReport, СЛЕД записа). */
+   безобиден. → Promise<брой неизтрити>. Общо за D22 (sdDelete), D24 на admin
+   (sdDeleteReport) и на обекта (submitSDStoreDeleteReport) — винаги СЛЕД
+   успешния запис, по адресите от сървъра. */
 function sdDeleteStorageFiles(urls){
   var failedFiles = 0;
   var fileJobs = (urls||[]).map(function(u){
@@ -3579,39 +3602,6 @@ function sdDeleteStorageFiles(urls){
     });
   });
   return Promise.all(fileJobs).then(function(){ return failedFiles; });
-}
-function sdDeleteReportFiles(reportId, urls){
-  /* (а) Файловете. Провал по един файл НЕ спира процеса — файл-сирак в
-     Storage е безобиден, докато редове-сираци в базата не са. Броим ги и ги
-     казваме накрая, вместо да мълчим. */
-  var failedFiles = 0;
-  return sdDeleteStorageFiles(urls).then(function(n){
-    failedFiles = n;
-    /* (б) Редовете. count===0 е законен изход — бланка без редове. */
-    return sbDelete('stock_differences','report_id=eq.'+reportId);
-  }).then(function(res){
-    if(!res.ok){
-      try{ console.error('sdDeleteReport: редовете НЕ бяха изтрити',reportId,res.error); }catch(e){}
-      toast('⚠️ Редовете НЕ бяха изтрити: '+sbErrMsg(res)+' — бланката остава','#dc2626');
-      loadStockDiff();
-      return null; /* СПИРАМЕ: бланка без редове е по-малкото зло от редове-сираци */
-    }
-    /* (в) Самата бланка — само след успешно (б). */
-    return sbDelete('differences_reports','id=eq.'+reportId);
-  }).then(function(res){
-    if(res===null) return;
-    if(!res.ok){
-      try{ console.error('sdDeleteReport: бланката НЕ беше изтрита',reportId,res.error); }catch(e){}
-      toast('⚠️ Редовете са изтрити, но бланката НЕ: '+sbErrMsg(res),'#dc2626');
-      loadStockDiff();
-      return;
-    }
-    var tail = failedFiles
-      ? ' — '+(failedFiles===1 ? '1 файл не беше изтрит' : failedFiles+' файла не бяха изтрити')
-      : '';
-    toast('✓ Бланката е изтрита'+tail, failedFiles ? '#d97706' : '#16a34a');
-    loadStockDiff();
-  });
 }
 
 /* ── ОБЕКТЪТ ТРИЕ ЦЯЛАТА СИ БЛАНКА ── (решение А на Тенчо, 19.11.2026;
@@ -5841,9 +5831,12 @@ function openSDCorrectModal(lineId){
    Само НЕДОКОСНАТА бланка: нито ред с тип, нито запис в „За връщане". Решен
    ред би сменил думите на статуса („Взета" → „Изчистена"), би станал само за
    четене за магазина и би останал с връщане, което не е на мястото си.
-   Ред на записа: категории + номер на редовете → посоката → audit_log и
-   push. Падне ли редът, посоката не се пипа и всичко може да се пусне пак.
-   Падне ли audit_log/push - преместването остава, но жълт toast го казва.
+   Р3б (18.12.2026, razliki-r3b): записът — през razliki-api (report_move,
+   rpc razliki_report_move): категориите + номерът на редовете + посоката +
+   audit_log (diff_report_moved) — в ЕДНА транзакция на сървъра, с
+   проверката за тип и „За връщане" вътре (досега — sbGet, N PATCH-а и
+   отделен PATCH на посоката). Push-ът до магазина остава тук, след успеха;
+   падне ли — преместването остава, жълт toast го казва.
    created_at не се мени: седмичният отчет и чек листът броят по нея, тоест
    бланката остава в седмицата, в която е подадена. */
 function sdMoveTarget(rep){
@@ -5907,7 +5900,7 @@ function submitSDMove(rid){
   /* Втора ключалка - модалът може да е отворен преди някой да реши ред. */
   if(!canReviewDiff()){ toast('Посоката на бланка се сменя само от Контролинга/admin','#dc2626'); return; }
   if(!sdCanMoveReport(rep)){ toast('Бланката има решен ред — първо върни типа, после смени посоката','#dc2626'); return; }
-  var from = rep.direction || 'supplier', target = sdMoveTarget(rep);
+  var target = sdMoveTarget(rep);
   var lines = sdData.filter(function(l){ return l.report_id===rep.id; });
   var picks = {}, missing = [];
   lines.forEach(function(l, i){
@@ -5920,57 +5913,34 @@ function submitSDMove(rid){
   var ordEl = document.getElementById('sdm-order');
   var ord = ordEl ? String(ordEl.value||'').trim() : '';
   if(!diffOrderNumValid(ord)){ toast('Поръчка №: впиши номер на поръчка 41… или 43…, не входяща доставка','#dc2626'); if(ordEl) ordEl.focus(); return; }
-  var ids = lines.map(function(l){ return l.id; });
-  /* „За връщане" не е в sdData - проверява се в базата преди първия запис. */
-  var retCheck = ids.length ? sbGet('stock_returns','diff_line_id=in.('+ids.join(',')+')&select=id&limit=1') : Promise.resolve([]);
-  retCheck.then(function(ret){
-    if(!Array.isArray(ret)){ toast('Не успях да проверя „За връщане" — нищо не е сменено','#dc2626'); return; }
-    if(ret.length){ toast('Бланката има запис в „За връщане" — посоката не може да се смени','#dc2626'); return; }
-    var before = {};
-    lines.forEach(function(l){ before[l.id] = l.difference_category || null; });
-    Promise.all(lines.map(function(l){
-      return sbPatch('stock_differences','id=eq.'+l.id,{difference_category:picks[l.id], order_number:ord});
-    })).then(function(res){
-      if(res.some(function(x){ return !x || !x.ok; })){
-        toast('Грешка при запис на редовете — посоката НЕ е сменена, опитай пак','#dc2626');
-        loadStockDiff();
-        return;
-      }
-      lines.forEach(function(l){ l.difference_category = picks[l.id]; l.order_number = ord; });
-      return sbPatch('differences_reports','id=eq.'+rep.id,{direction:target}).then(function(r2){
-        if(!r2 || !r2.ok){
-          toast('Редовете са обновени, но посоката НЕ е сменена — опитай пак','#dc2626');
-          return;
-        }
-        rep.direction = target;
-        var toWr = target==='wrong_receipt';
-        var when = sdFmtDateLocal(rep.created_at), who = rep.counterpart || '';
-        var audit = sbPost('audit_log',{
-          event:'diff_report_moved', user_email:currentUser.email||null, user_role:currentUser.role||null,
-          store_name:currentUser.store_name||null, success:true,
-          details:{report_id:rep.id, from:from, to:target, store:rep.store_name, counterpart:who,
-                   lines:ids.length, order_number:ord, categories_before:before, categories_after:picks}
-        }).then(function(x){ return !!(x && x.ok); }, function(){ return false; });
-        var push = (typeof pushInterstoreDiff==='function')
-          ? Promise.resolve().then(function(){
-              return pushInterstoreDiff(rep.store_name,
-                toWr ? '🧾 Бланка прехвърлена в Сторна' : '📦 Бланка върната в Разлики',
-                'Бланката от '+when+(who?' ('+who+')':'')+(toWr?' е прехвърлена в „Сторна по грешен прием".':' е върната в „Разлики от доставчици".'));
-            }).then(function(x){ return !!(x && x.ok); }, function(){ return false; })
-          : Promise.resolve(false);
-        return Promise.all([audit, push]).then(function(r3){
-          closeSDMoveModal();
-          if(sdDirTabsActive()){ sdDirTab = target; sdOnlyWaiting = false; sdOnlyCOTurn = false; }
-          sdWhChip = '';
-          renderStockDiff();
-          /* Жълтото е ПОСЛЕДНО - toast() пише в един и същ елемент. */
-          var lost = [];
-          if(!r3[0]) lost.push('следата (audit_log)');
-          if(!r3[1]) lost.push('известието до магазина');
-          if(lost.length) toast('⚠️ Посоката е сменена, но '+lost.join(' и ')+' не '+(lost.length>1?'са записани':'е записано'),'#d97706');
-          else toast(toWr?'✅ Бланката е в „Сторна по грешен прием"':'✅ Бланката е върната в „Разлики от доставчици"');
-        });
-      });
+  /* Проверките за тип и „За връщане", трите записа и audit_log — на сървъра
+     (report_move), в една транзакция. Отказ → червен тост, нищо не е сменено. */
+  return razlikiApi('report_move', {id: rep.id, picks: picks, order: ord}).then(function(res){
+    if(!res.ok){
+      if(res.busy) return;
+      razlikiFail('⚠️ Посоката НЕ е сменена', res);
+      loadStockDiff();
+      return;
+    }
+    lines.forEach(function(l){ l.difference_category = picks[l.id]; l.order_number = ord; });
+    rep.direction = target;
+    var toWr = target==='wrong_receipt';
+    var when = sdFmtDateLocal(rep.created_at), who = rep.counterpart || '';
+    var push = (typeof pushInterstoreDiff==='function')
+      ? Promise.resolve().then(function(){
+          return pushInterstoreDiff(rep.store_name,
+            toWr ? '🧾 Бланка прехвърлена в Сторна' : '📦 Бланка върната в Разлики',
+            'Бланката от '+when+(who?' ('+who+')':'')+(toWr?' е прехвърлена в „Сторна по грешен прием".':' е върната в „Разлики от доставчици".'));
+        }).then(function(x){ return !!(x && x.ok); }, function(){ return false; })
+      : Promise.resolve(false);
+    return push.then(function(pushed){
+      closeSDMoveModal();
+      if(sdDirTabsActive()){ sdDirTab = target; sdOnlyWaiting = false; sdOnlyCOTurn = false; }
+      sdWhChip = '';
+      renderStockDiff();
+      /* Жълтото е ПОСЛЕДНО - toast() пише в един и същ елемент. */
+      if(!pushed) toast('⚠️ Посоката е сменена, но известието до магазина не е записано','#d97706');
+      else toast(toWr?'✅ Бланката е в „Сторна по грешен прием"':'✅ Бланката е върната в „Разлики от доставчици"');
     });
   });
 }
@@ -9218,7 +9188,7 @@ function submitSDPa(id){
   var unlock = function(){ if(sv) sv.disabled = false; };
   /* Снимките първо: новите се качват, тези от бланката се КОПИРАТ на нов път
      (изтриване на бланката от обекта или от admin трие файловете ѝ —
-     sdDeleteReportFiles; „✕“ на обекта — също). Паднало качване или копие →
+     sdDeleteStorageFiles; „✕“ на обекта — също). Паднало качване или копие →
      червен toast, записът НЕ тръгва; качените дотук се трият. */
   var jobs = sdPaPending.map(function(f){ return sdPaUploadFile(f.file); })
     .concat(srcFiles.map(function(f){ return sdPaCopyFile(f); }));

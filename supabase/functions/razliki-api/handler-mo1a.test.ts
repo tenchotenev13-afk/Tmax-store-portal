@@ -97,7 +97,7 @@ class MemRepo implements Repo {
   async updateReport(): Promise<WriteFail> { throw new Error("не се ползва"); }
   async audit(e: AuditEntry) { this.audits.push(e); }
   async receiveLine(): Promise<null> { throw new Error("МО1а ползва closeBsLine, не razliki_line_receive"); }
-  async deleteLine(): Promise<number> { throw new Error("не се ползва"); }
+  async deleteLineOwn(): Promise<null> { throw new Error("D23: виж handler-r2.test.ts / handler-r3b.test.ts"); }
   async deleteReport(): Promise<null> { throw new Error("не се ползва"); }
   async setting(key: string) { return key in this.settings ? this.settings[key] : null; }
   async storeNameList() { return STORES.slice(); }
@@ -117,6 +117,9 @@ class MemRepo implements Repo {
   async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async closeBsLine(lid: string, patch: Row) {
     const l = this.lines.find((x) => x.id === lid);
     if (!l) return null;

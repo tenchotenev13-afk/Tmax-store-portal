@@ -38,6 +38,9 @@
         diffLineResolveButtons (типовете по посоката) + diffResolvedQty /
         diffQtyLooksLikeDocNum, D14 (бутонът при „Липса“), D16 / D17 (бутоните
         в картата), „↩️ Добави в За връщане“, srConfirmedActor.
+    10. Р3б (razliki-r3b, 18.12.2026): D15 sdMoveTarget / sdCanMoveReport,
+        категориите на модала (DIFF_CATEGORIES без pallet_inbound), diffOrderNumValid,
+        D22 ✕ (isAdmin && !склад) и пазачът на sdDelete, D24 🗑 sdCanDeleteReport.
    Пада ли — синхронизирай rules.js ПРЕДИ деплоя на razliki-api.
 
    Пускане:  node tests/razliki-rules-sync.test.js .
@@ -665,6 +668,68 @@ section('9. Р3а — офисът: браузър (правилата и бут
   ok('Р3а: текстът за изпълнено връщане = RZ_RETURN_DONE_MSG', doneMsg === R.RZ_RETURN_DONE_MSG, doneMsg);
   ok('Р3а: DIFF_QTY_MAX = RZ_QTY_MAX', w.DIFF_QTY_MAX === R.RZ_QTY_MAX);
   ok('Р3а: handler.ts — line_resolve смята „За връщане“ от реда СЛЕД решението', /rzReturnRow\(u, \{ \.\.\.line, \.\.\.patch \}, rep/.test(HANDLER));
+}
+
+section('10. Р3б — D15, D22, D24-admin: браузър (правилата и бутоните) срещу rules.js');
+{
+  const U10 = [...USERS, ...BSU,
+    { email: 'wa@x', display_name: 'Склад admin', role: 'admin', store_name: WH, assigned_stores: null }].map(uWith);
+  const REPS10 = [];
+  ['supplier', 'wrong_receipt', 'interstore', 'between_stores', null].forEach(d => [0, 1, 2].forEach(k =>
+    REPS10.push({ id: 'p' + REPS10.length, direction: d, store_name: 'Враца', counterpart: d === 'interstore' ? WH : 'ДОСТ', reviewed: false,
+      created_at: '2026-12-14T08:00:00Z', photos: [] })));
+  /* k: 0 — без тип; 1 — ред с тип; 2 — бланка без редове. */
+  const LINES10 = [];
+  REPS10.forEach((rp, i) => {
+    const k = i % 3;
+    if (k === 2) return;
+    LINES10.push({ id: rp.id + '_a', report_id: rp.id, store_name: 'Враца', status: 'pending', type: null, difference_category: 'excess' });
+    LINES10.push({ id: rp.id + '_b', report_id: rp.id, store_name: 'Враца', status: 'pending', type: k === 1 ? 'missing' : null, difference_category: 'damaged' });
+  });
+  w.diffReports = REPS10; w.sdData = LINES10; w.sdSwaps = [];
+  const before10 = diffs.length;
+  let n10 = 0;
+  const same10 = (label, a, b) => { n10++; same(label, a, b); };
+  const seen10 = { move: 0, noMove: 0, del: 0, noDel: 0, bin: 0, noBin: 0 };
+  REPS10.forEach(rp => same10('sdMoveTarget ' + rp.id, w.sdMoveTarget(rp), R.rzMoveTarget(rp)));
+  U10.forEach(u => {
+    asUser(u);
+    REPS10.forEach(rp => {
+      const br = B(w.sdCanMoveReport(rp));
+      same10('D15 sdCanMoveReport ' + u.email + ' ' + rp.id, br, R.rzCanMoveReport(u, rp, LINES10.filter(l => l.report_id === rp.id)));
+      if (br) seen10.move++; else seen10.noMove++;
+    });
+    /* D22 ✕ — изразът на бутона в главната таблица (isAdmin && !склад) и пазачът на sdDelete. */
+    const isAdminExpr = ['admin', 'accounting', 'logistics'].indexOf(u.role) >= 0;
+    const xBtn = B(isAdminExpr && !w.isLogisticsWarehouseUser());
+    same10('D22 ✕ ' + u.email, xBtn, R.rzCanReviewDiff(u));
+    same10('D22 пазач sdDelete ' + u.email, B(w.canReviewDiff()), R.rzCanReviewDiff(u));
+    if (xBtn) seen10.del++; else seen10.noDel++;
+    const bin = B(w.sdCanDeleteReport());
+    same10('D24 🗑 ' + u.email, bin, R.rzCanDeleteReport(u));
+    if (bin) seen10.bin++; else seen10.noBin++;
+  });
+  ok('Р3б: ' + n10 + ' проверки (D15 sdMoveTarget / sdCanMoveReport, D22 ✕ и пазачът, D24 🗑) — съвпадат', diffs.length === before10, diffs.slice(before10, before10 + 15).join('\n'));
+  ok('Р3б: матрицата покрива „да“ и „не“ (D15 ' + seen10.move + '/' + seen10.noMove + ', D22 ' + seen10.del + '/' + seen10.noDel + ', D24 ' + seen10.bin + '/' + seen10.noBin + ')',
+    seen10.move > 0 && seen10.noMove > 0 && seen10.del > 0 && seen10.noDel > 0 && seen10.bin > 0 && seen10.noBin > 0);
+  ['supplier', 'wrong_receipt'].forEach(t => {
+    const br = w.DIFF_CATEGORIES.filter(c => c[2].indexOf(t) >= 0 && c[0] !== 'pallet_inbound').map(c => c[0]);
+    ok('Р3б: категориите на модала за „' + t + '“ = RZ_MOVE_CATS', JSON.stringify(br) === JSON.stringify(R.RZ_MOVE_CATS[t]), br.join(',') + ' ≠ ' + R.RZ_MOVE_CATS[t].join(','));
+    const all = w.DIFF_CATEGORIES.map(c => c[0]).concat(['', null, undefined, 'xx']);
+    const bad = all.filter(v => (v !== 'pallet_inbound' && w.DIFF_CATEGORIES.some(c => c[0] === v && c[2].indexOf(t) >= 0)) !== R.rzMoveCatOk(t, v));
+    ok('Р3б: проверката на категорията в submitSDMove = rzMoveCatOk („' + t + '“)', bad.length === 0, bad.join(','));
+  });
+  const OV = [null, undefined, '', '4100135756', ' 4100135756 ', '4300000001', '4200000001', '410013575', '41001357561', '180486328', 4100135756, 'abc'];
+  const obad = OV.filter(v => B(w.diffOrderNumValid(v)) !== R.rzOrderNumValid(v));
+  ok('Р3б: diffOrderNumValid = rzOrderNumValid (' + OV.length + ' случая)', obad.length === 0, obad.map(x => JSON.stringify(x)).join(','));
+  const msgOf = re => (SD.match(re) || [])[1];
+  ok('Р3б: текстът за решен ред = RZ_MOVE_TYPED_MSG', msgOf(/toast\('(Бланката има решен ред[^']*)'/) === R.RZ_MOVE_TYPED_MSG);
+  ok('Р3б: текстът за поръчката = RZ_MOVE_ORDER_MSG', msgOf(/toast\('(Поръчка №: впиши[^']*)'/) === R.RZ_MOVE_ORDER_MSG);
+  ok('Р3б: текстът за „За връщане“ — в rules.js (браузърът вече не проверява сам)', /За връщане" — посоката не може да се смени$/.test(R.RZ_MOVE_RETURN_MSG));
+  ok('Р3б: handler.ts — D22 и D15 пазят rzCanReviewDiff, D24 — rzCanDeleteReport',
+    /case "line_delete": \{[\s\S]*?if \(!rzCanReviewDiff\(u\)\) throw forbidden/.test(HANDLER) &&
+    /case "report_move": \{[\s\S]*?if \(!rzCanReviewDiff\(u\)\) throw forbidden/.test(HANDLER) &&
+    /case "report_delete": \{[\s\S]*?if \(!rzCanDeleteReport\(u\)\) throw forbidden/.test(HANDLER));
 }
 
 report();

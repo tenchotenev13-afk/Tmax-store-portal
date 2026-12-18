@@ -7,7 +7,11 @@
        „Поръчка №" 41… — и в двете посоки;
      · ред на записа: редовете (категория + номер) → посоката → audit_log
        (diff_report_moved) + push до магазина;
-     · падне ли audit_log/push — посоката остава, но излиза ЖЪЛТ toast.
+     · падне ли push — посоката остава, но излиза ЖЪЛТ toast.
+   Р3б (18.12.2026, razliki-r3b): записът — през razliki-api (report_move):
+   редовете + посоката + audit_log в ЕДНА транзакция на сървъра (емулацията
+   в harness-а смята по rules.js); браузърът не пише в audit_log. Падне ли
+   който и да е запис — нищо (нито редовете, нито посоката).
 
    Пускане:  node tests/sd-move-direction.test.js .
 */
@@ -71,6 +75,7 @@ const ov = h => h.doc.getElementById('sdm-ov');
 const cat = (h, id) => h.doc.querySelector('#sdm-ov .sdm-cat[data-id="' + id + '"]');
 const patches = (h, re) => h.calls.patch.filter(p => re.test(p.url));
 const audits = h => h.calls.post.filter(p => p.table === 'audit_log');
+const moves = h => (h.calls.razliki || []).filter(b => b.action === 'report_move');
 const lastToast = h => String(h.calls.toast[h.calls.toast.length - 1] || '');
 async function openMove(h, id) { realClick(h.w, moveBtn(h, id)); await settle(); }
 async function confirmMove(h) { realClick(h.w, btn(ov(h), h.w.sdMoveTarget(h.w.diffReports.find(r => r.id === ov(h).querySelector('[data-rid]').dataset.rid)) === 'wrong_receipt' ? '🧾 Премести' : '📦 Върни')); await settle(); }
@@ -158,11 +163,11 @@ async function confirmMove(h) { realClick(h.w, btn(ov(h), h.w.sdMoveTarget(h.w.d
       JSON.stringify(rp.map(p => p.body)));
     const order = h.calls.patch.map(p => p.table);
     ok('редовете са ПРЕДИ бланката', order.lastIndexOf('stock_differences') < order.indexOf('differences_reports'), order.join(','));
-    const a = audits(h);
-    ok('POST в audit_log: diff_report_moved supplier → wrong_receipt',
-      a.length === 1 && a[0].body.event === 'diff_report_moved' && a[0].body.details.from === 'supplier' &&
-      a[0].body.details.to === 'wrong_receipt' && a[0].body.details.report_id === 'rep-s' &&
-      a[0].body.details.categories_before['l-2'] === 'damaged', JSON.stringify(a.map(x => x.body)));
+    const mv = moves(h);
+    ok('една заявка report_move с категориите и номера (audit_log — на сървъра)',
+      mv.length === 1 && mv[0].id === 'rep-s' && mv[0].order === '4100135756' &&
+      mv[0].picks['l-1'] === 'unbilled_received' && mv[0].picks['l-2'] === 'billed_not_received', JSON.stringify(mv));
+    ok('браузърът НЕ пише в audit_log', audits(h).length === 0);
     ok('push до магазина с текста за сторната', h.pushes.length === 1 && h.pushes[0].t === 'Кърджали' &&
       /Сторна по грешен прием/.test(h.pushes[0].msg), JSON.stringify(h.pushes));
     ok('зелен toast', /Сторна по грешен прием/.test(lastToast(h)) && !/⚠️/.test(lastToast(h)), lastToast(h));
@@ -189,22 +194,22 @@ async function confirmMove(h) { realClick(h.w, btn(ov(h), h.w.sdMoveTarget(h.w.d
       ok('PATCH на реда: wrong_item + номера', lp.length === 1 && lp[0].body.difference_category === 'wrong_item' && lp[0].body.order_number === '4100135756',
         JSON.stringify(lp.map(p => p.body)));
       ok('PATCH на бланката: direction = supplier', rp.length === 1 && rp[0].body.direction === 'supplier');
-      ok('audit_log: wrong_receipt → supplier', audits(h).length === 1 && audits(h)[0].body.details.to === 'supplier');
+      ok('report_move за rep-w, без audit_log от браузъра', moves(h).length === 1 && moves(h)[0].id === 'rep-w' && audits(h).length === 0);
       ok('push с текста за връщане', h.pushes.length === 1 && /Разлики от доставчици/.test(h.pushes[0].msg), JSON.stringify(h.pushes));
       ok('подтабът е „Доставчици" и бланката е там', h.w.sdDirTab === 'supplier' && !!card(h, 'rep-w'));
     }
     h.close();
   }
 
-  section('5. audit_log/push падат → посоката остава, жълт toast');
+  section('5. push пада → посоката остава, жълт toast; запис пада → нищо');
   {
-    const h = env(CVETI, { fail: { POST: /audit_log/ }, pushOk: false });
+    const h = env(CVETI, { pushOk: false });
     await openMove(h, 'rep-s');
     cat(h, 'l-2').value = 'billed_not_received';
     h.doc.getElementById('sdm-order').value = '4100135756';
     await confirmMove(h);
     ok('посоката е сменена (PATCH на бланката)', patches(h, /differences_reports/).length === 1);
-    ok('жълт toast за двете', /⚠️/.test(lastToast(h)) && /audit_log/.test(lastToast(h)) && /известието/.test(lastToast(h)), lastToast(h));
+    ok('жълт toast за известието', /⚠️/.test(lastToast(h)) && /известието/.test(lastToast(h)), lastToast(h));
     ok('бланката е в „Сторна"', h.w.diffReports.find(r => r.id === 'rep-s').direction === 'wrong_receipt');
     h.close();
   }
@@ -214,7 +219,8 @@ async function confirmMove(h) { realClick(h.w, btn(ov(h), h.w.sdMoveTarget(h.w.d
     cat(h, 'l-2').value = 'billed_not_received';
     h.doc.getElementById('sdm-order').value = '4100135756';
     await confirmMove(h);
-    ok('PATCH на бланката пада → червен toast', /посоката НЕ е сменена/.test(lastToast(h)), lastToast(h));
+    ok('PATCH на бланката пада → червен toast', /Посоката НЕ е сменена/.test(lastToast(h)), lastToast(h));
+    ok('… и редовете НЕ са пипнати (една транзакция)', patches(h, /stock_differences/).length === 0, JSON.stringify(h.calls.patch.map(p => p.url)));
     ok('… без audit_log и без push', audits(h).length === 0 && h.pushes.length === 0);
     ok('… бланката остава „Доставчик"', h.w.diffReports.find(r => r.id === 'rep-s').direction === 'supplier');
     h.close();

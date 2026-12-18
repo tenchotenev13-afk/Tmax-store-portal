@@ -936,7 +936,39 @@ function rzCanMarkDiffEmail(u, rep) {
   return d !== 'wrong_receipt' && d !== RZ_BS;
 }
 
+/* ══ Р3б (сесия razliki-r3b, 18.12.2026) — D15, D22, D24-admin ══
+   Синхронът — tests/razliki-rules-sync.test.js, секция 10. D22 (✕ на ред) е
+   rzCanReviewDiff — бутонът е isAdmin && !isLogisticsWarehouseUser(). */
+/* DIFF_CATEGORIES по посока (c[2]), без „Входяща за палет“ — openSDMoveModal / submitSDMove. */
+var RZ_MOVE_CATS = {
+  supplier: ['undelivered', 'excess', 'wrong_item', 'damaged', 'wrong_barcode'],
+  wrong_receipt: ['unbilled_received', 'billed_not_received']
+};
+var RZ_MOVE_TYPED_MSG = 'Бланката има решен ред — първо върни типа, после смени посоката';        /* = submitSDMove */
+var RZ_MOVE_RETURN_MSG = 'Бланката има запис в „За връщане" — посоката не може да се смени';      /* = submitSDMove */
+var RZ_MOVE_ORDER_MSG = 'Поръчка №: впиши номер на поръчка 41… или 43…, не входяща доставка';     /* = submitSDMove */
+/* sdMoveTarget */
+function rzMoveTarget(rep) {
+  var d = (rep && rep.direction) || 'supplier';
+  return d === 'supplier' ? 'wrong_receipt' : (d === 'wrong_receipt' ? 'supplier' : null);
+}
+/* sdCanMoveReport — lines = редовете на бланката (в браузъра — sdData). */
+function rzCanMoveReport(u, rep, lines) {
+  if (!rzCanReviewDiff(u) || !rep || !rzMoveTarget(rep)) return false;
+  return !(lines || []).some(function (l) { return l.report_id === rep.id && !!l.type; });
+}
+/* Изборът в select-а на модала: категория на посоката, не pallet_inbound. */
+function rzMoveCatOk(target, v) {
+  return typeof v === 'string' && (RZ_MOVE_CATS[target] || []).indexOf(v) >= 0;
+}
+/* diffOrderNumValid */
+function rzOrderNumValid(v) { return /^4[13]\d{8}$/.test(String(v == null ? '' : v).trim()); }
+/* sdCanDeleteReport — само роля admin. */
+function rzCanDeleteReport(u) { return !!u && u.role === 'admin'; }
+
 export {
+  RZ_MOVE_CATS, RZ_MOVE_TYPED_MSG, RZ_MOVE_RETURN_MSG, RZ_MOVE_ORDER_MSG,
+  rzMoveTarget, rzCanMoveReport, rzMoveCatOk, rzOrderNumValid, rzCanDeleteReport,
   RZ_EMAIL_SENDER, RZ_QTY_MAX, RZ_CO_GROUP, RZ_BARCODE_GROUP, RZ_RETURN_DONE_MSG, RZ_DOCNUM_MSG,
   rzCanSendDiffEmail, rzStoreLockedMissing, rzIsCOCloser, rzCanCloseRouted, rzCanCloseInterstore, rzRouteClosePatch,
   rzBlankQty, rzQtyLooksLikeDocNum, rzResolvedQty, rzResolveTypes, rzCanResolve, rzResolvePatch, rzConfirmedActor,

@@ -118,6 +118,9 @@ class MemRepo implements Repo {
   async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
   // rpc razliki_line_receive — снимка преди и връщане при провал на втория запис.
   async receiveLine(lid: string, patch: Row) {
@@ -136,7 +139,23 @@ class MemRepo implements Repo {
     }
     return { line: this.clone(l), report: rep };
   }
-  async deleteLine(lid: string) { this.calls.push("deleteLine"); const n = this.lines.length; this.lines = this.lines.filter((x) => x.id !== lid); return n - this.lines.length; }
+  // rpc razliki_line_delete_own (Р3б2): редът + затварянето по посоката (razliki_report_close_if_done).
+  closeOnDelete = true;
+  async deleteLineOwn(lid: string) {
+    this.calls.push("deleteLineOwn");
+    const l = this.lines.find((x) => x.id === lid);
+    if (!l) return null;
+    this.lines = this.lines.filter((x) => x.id !== lid);
+    let rep: Row | null = null;
+    const rest = this.lines.filter((x) => x.report_id === l.report_id);
+    const r = this.reports.find((x) => x.id === l.report_id);
+    if (this.closeOnDelete && r && rest.length && ((r.direction === "interstore" || r.direction === "between_stores") ? rest.every((x) => x.status === "received") : rest.every((x) => !!x.type)) && r.reviewed !== true) {
+      r.reviewed = true;
+      if (r.direction !== "interstore" && r.direction !== "wrong_receipt" && r.direction !== "between_stores" && !r.email_sent_at) r.email_pending = true;
+      rep = JSON.parse(JSON.stringify(r));
+    }
+    return { line: JSON.parse(JSON.stringify(l)), report: rep };
+  }
   // rpc razliki_report_delete — редовете и бланката, или нищо.
   async deleteReport(rid: string) {
     this.calls.push("deleteReport");
@@ -376,4 +395,57 @@ Deno.test("D24: паднал запис в rpc → нито ред, нито б�
   assert(!("files" in r.body), "без адреси на файлове");
   eq([repo.reports.some((x) => x.id === RD), repo.lines.filter((l) => l.report_id === RD).length], [true, 2], "всичко е на място");
   eq(repo.audits.length, 0, "без одит");
+});
+
+// ── Р3б2 (сесия razliki-r3b, 18.12.2026; находка Троян e78b28fd…) — D23 затваря бланката ──
+Deno.test("Р3б2 D23: изтрит последният отворен ред, останалите 'received' → бланката е затворена (interstore — без имейл)", async () => {
+  const repo = new MemRepo();
+  const RX = id("10000000", 9);
+  repo.reports.push({ id: RX, direction: "interstore", store_name: "Враца", counterpart: WH, submitted_by: "Управител Враца", photos: [], reviewed: false, email_pending: false, created_at: H1, doc_date: "2026-12-15" });
+  const base = { report_id: RX, store_name: "Враца", difference_category: "undelivered", type: null, warehouse_response: null, store_response: null, attachments: [] };
+  repo.lines.push(Object.assign({ id: L(40), material_name: "A40", status: "received", created_by: "Управител Враца" }, base),
+    Object.assign({ id: L(41), material_name: "A41", status: "received", created_by: "Управител Враца" }, base),
+    Object.assign({ id: L(42), material_name: "A42", status: "new", created_by: "Управител Враца" }, base));
+  const r = await call(repo, U.skl, { action: "line_delete_own", id: L(42) });
+  eq([r.status, r.body.report_closed], [200, true], "отговорът");
+  const rep = repo.reports.find((x) => x.id === RX) as Row;
+  eq([rep.reviewed, rep.email_pending], [true, false], "бланката: прегледана, email_pending — без промяна (interstore)");
+  eq(repo.audits[repo.audits.length - 1].details.report_closed, true, "одитът");
+  eq(repo.calls.filter((c) => c === "deleteLineOwn").length, 1, "една rpc");
+});
+
+Deno.test("Р3б2 D23: остава отворен ред → бланката НЕ се затваря", async () => {
+  const repo = new MemRepo();
+  const RX = id("10000000", 9);
+  repo.reports.push({ id: RX, direction: "interstore", store_name: "Враца", counterpart: WH, submitted_by: "Управител Враца", photos: [], reviewed: false, email_pending: false, created_at: H1, doc_date: "2026-12-15" });
+  const base = { report_id: RX, store_name: "Враца", difference_category: "undelivered", type: null, warehouse_response: null, store_response: null, attachments: [], created_by: "Управител Враца" };
+  repo.lines.push(Object.assign({ id: L(40), material_name: "A40", status: "received" }, base),
+    Object.assign({ id: L(41), material_name: "A41", status: "new" }, base),
+    Object.assign({ id: L(42), material_name: "A42", status: "new" }, base));
+  const r = await call(repo, U.skl, { action: "line_delete_own", id: L(42) });
+  eq([r.status, r.body.report_closed], [200, false], "отговорът");
+  eq((repo.reports.find((x) => x.id === RX) as Row).reviewed, false, "бланката остава отворена");
+});
+
+Deno.test("Р3б2 D23: доставчик — изтрит последният нерешен ред, останалите с тип → затворена, email_pending по правилото", async () => {
+  const repo = new MemRepo();
+  repo.line(31).type = "writein"; repo.line(31).status = "pending";
+  const r = await call(repo, U.mgr, { action: "line_delete_own", id: L(30) });
+  eq([r.status, r.body.report_closed], [200, true], "отговорът");
+  const rep = repo.reports.find((x) => x.id === RD) as Row;
+  eq([rep.reviewed, rep.email_pending], [true, true], "прегледана, чака имейл (доставчик, без пратен имейл)");
+});
+
+Deno.test("Р3б2 D23: доставчик — остава нерешен ред → НЕ се затваря", async () => {
+  const repo = new MemRepo();
+  const r = await call(repo, U.mgr, { action: "line_delete_own", id: L(30) });
+  eq([r.status, r.body.report_closed], [200, false], "L(31) е без тип");
+  eq((repo.reports.find((x) => x.id === RD) as Row).reviewed, false, "отворена");
+});
+
+Deno.test("Р3б2 D23: доставчик — „received“ без тип НЕ затваря (правилото е по посоката)", async () => {
+  const repo = new MemRepo();
+  repo.line(31).status = "received";
+  const r = await call(repo, U.mgr, { action: "line_delete_own", id: L(30) });
+  eq([r.status, r.body.report_closed], [200, false], "доставчик се затваря по типа, не по статуса");
 });

@@ -74,7 +74,7 @@ class ChainRepo implements Repo {
   async updateReport(): Promise<WriteFail> { throw new Error("не се ползва"); }
   async audit(_e: AuditEntry) {}
   async receiveLine(): Promise<null> { throw new Error("не се ползва"); }
-  async deleteLine(): Promise<number> { throw new Error("не се ползва"); }
+  async deleteLineOwn(): Promise<null> { throw new Error("D23: виж handler-r2.test.ts / handler-r3b.test.ts"); }
   async deleteReport(): Promise<null> { throw new Error("не се ползва"); }
   async setting(key: string) { return key === "between_stores_stores" ? "Търговище,Сливен" : null; }
   async storeNameList() { return STORES.slice(); }
@@ -85,6 +85,9 @@ class ChainRepo implements Repo {
   async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("не се ползва"); }
 }
 

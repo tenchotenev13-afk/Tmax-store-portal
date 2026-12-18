@@ -113,7 +113,7 @@ class MemRepo implements Repo {
   async updateReport(): Promise<null> { throw new Error("Р3а не пише бланката с updateReport"); }
   async audit(e: AuditEntry) { this.audits.push(e); }
   async receiveLine(): Promise<null> { throw new Error("не се ползва"); }
-  async deleteLine(): Promise<WriteFail> { throw new Error("не се ползва"); }
+  async deleteLineOwn(): Promise<null> { throw new Error("D23: виж handler-r2.test.ts / handler-r3b.test.ts"); }
   async deleteReport(): Promise<null> { throw new Error("не се ползва"); }
   async setting(): Promise<null> { throw new Error("не се ползва"); }
   async storeNameList(): Promise<string[]> { throw new Error("не се ползва"); }
@@ -174,6 +174,9 @@ class MemRepo implements Repo {
     Object.assign(r, this.clone(patch));
     return this.clone(r);
   }
+  async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
 }
 
 async function call(repo: MemRepo, user: User, body: Row) {

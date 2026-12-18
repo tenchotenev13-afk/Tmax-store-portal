@@ -103,10 +103,13 @@ class MemRepo implements Repo {
   async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("МО1а: виж handler-mo1a.test.ts"); }
   // Р2 — покрити в handler-r2.test.ts.
   async receiveLine(): Promise<null> { throw new Error("Р2: виж handler-r2.test.ts"); }
-  async deleteLine(): Promise<number> { throw new Error("Р2: виж handler-r2.test.ts"); }
+  async deleteLineOwn(): Promise<null> { throw new Error("D23: виж handler-r2.test.ts / handler-r3b.test.ts"); }
   async deleteReport(): Promise<null> { throw new Error("Р2: виж handler-r2.test.ts"); }
 }
 
@@ -138,7 +141,7 @@ Deno.test("неактивен потребител → 403", async () => {
 });
 Deno.test("непознато действие / непозволен ключ → 400", async () => {
   const repo = new MemRepo();
-  eq((await call(repo, U.admin, { action: "line_delete", id: L1 })).status, 400, "непознато");
+  eq((await call(repo, U.admin, { action: "line_nuke", id: L1 })).status, 400, "непознато (line_delete е действие от Р3б)");
   eq((await call(repo, U.admin, Object.assign(sub("Враца"), { reviewed: true }))).status, 400, "ключ извън списъка");
   const s = sub("Враца"); (s.report as Row).reviewed = true;
   eq((await call(repo, U.admin, s)).status, 400, "поле извън списъка на бланката");

@@ -6,6 +6,10 @@
      · двете потвърждения трябва да спират ПРЕДИ първата мрежова заявка;
      · провален DELETE на редовете НЕ бива да пуска DELETE на бланката —
        иначе остават редове-сираци, сочещи към несъществуваща бланка.
+   Р3б (18.12.2026, razliki-r3b): записът — през razliki-api (report_delete,
+   една транзакция; емулацията в harness-а). Ред: редовете → бланката →
+   файловете (досега файловете ПЪРВИ); провал на записа → нито бланката,
+   нито файловете не се пипат.
 
    transport.js се зарежда заедно със stock-differences.js (редът от
    index.html) — шапката ползва getStoreInfo() оттам.
@@ -216,7 +220,7 @@ section('5. отказ на confirm #1 → нула мрежови заявки'
   }
 
   /* ══════════════════════════════════════════════════════════════════ */
-  section('7. пълен успех — файлове, после редове, после бланка');
+  section('7. пълен успех — редове, после бланка, после файлове');
   {
     const h3 = env('admin');
     guard('рендер', () => h3.w.renderStockDiff());
@@ -238,8 +242,8 @@ section('5. отказ на confirm #1 → нула мрежови заявки'
     ok('изтрит е и файл от attachments на реда', storage.some(u => u.indexOf('1786112461999_zzz111.png') >= 0));
     ok('редовете са изтрити по report_id', lineDel >= 0, dels.join(' | '));
     ok('бланката е изтрита по id', repDel >= 0, dels.join(' | '));
-    ok('редът на заявките е: файлове → редове → бланка',
-       storage.length === 3 && lineDel === 3 && repDel === 4,
+    ok('редът на заявките е: редове → бланка → файлове',
+       storage.length === 3 && lineDel === 0 && repDel === 1,
        'lineDel=' + lineDel + ' repDel=' + repDel);
     ok('зелен toast за успех',
        h3.calls.toast.some(t => t.indexOf('Бланката е изтрита') >= 0), h3.calls.toast.join(' | '));
@@ -250,7 +254,7 @@ section('5. отказ на confirm #1 → нула мрежови заявки'
   }
 
   /* ══════════════════════════════════════════════════════════════════ */
-  section('8. провален DELETE на редовете → бланката НЕ се пипа');
+  section('8. провален DELETE на редовете → нито бланката, нито файловете');
   {
     const h4 = env('admin', {
       fail: { DELETE: { status: 409, body: { message: 'нарушение на външен ключ' },
@@ -261,13 +265,13 @@ section('5. отказ на confirm #1 → нула мрежови заявки'
     guard('клик', () => realClick(h4.w, delBtns(card(h4.doc))[0]));
     await ticks();
     const dels = h4.calls.del.slice();
-    ok('DELETE на редовете е опитан',
-       dels.some(u => u.indexOf('stock_differences?report_id=eq.rep-a') >= 0), dels.join(' | '));
+    ok('заявката е report_delete за rep-a', (h4.calls.razliki || []).some(b => b.action === 'report_delete' && b.id === 'rep-a'));
     ok('DELETE на differences_reports НЕ е изпратен',
        !dels.some(u => u.indexOf('differences_reports') >= 0), dels.join(' | '));
+    ok('файлове НЕ са трити', !dels.some(u => u.indexOf('/storage/') >= 0), dels.join(' | '));
     const t = h4.calls.toast.join(' | ');
-    ok('червен toast за неизтритите редове', t.indexOf('Редовете НЕ бяха изтрити') >= 0, t);
-    ok('toast-ът носи причината от PostgREST', t.indexOf('нарушение на външен ключ') >= 0, t);
+    ok('червен toast „Бланката НЕ е изтрита"', t.indexOf('Бланката НЕ е изтрита') >= 0, t);
+    ok('toast-ът носи причината от сървъра', t.indexOf('нарушение на външен ключ') >= 0, t);
     ok('няма фалшив toast за успех', t.indexOf('Бланката е изтрита') < 0, t);
     h4.close();
   }

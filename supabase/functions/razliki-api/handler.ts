@@ -48,7 +48,20 @@
 //   line_credit_note      D14 — кредитното известие (тип „Липса“)
 //   report_email_skip     D16 — „✓ Без имейл“ (условен запис: още чака имейл)
 //   report_email_mark     D17 — имейлът до доставчика е пратен
-// Р3б (D15, D22, D24-admin) — следваща част; замените (D25–D29) — Р4. Правата на
+// Р3б (сесия razliki-r3b, 18.12.2026) — действията на офиса, част втора:
+//   report_move           D15 — Доставчик ↔ Сторна: категориите + № поръчка на
+//                               редовете + посоката (rpc razliki_report_move)
+//   line_delete           D22 — ✕ на ред от офиса (rpc razliki_line_delete)
+//   report_delete         D24 — 🗑 цяла бланка, само admin; съобщенията от
+//                               счетоводството → „Отворено“, редовете и
+//                               бланката (rpc razliki_report_delete_admin)
+// При триенето: размяна → 409; взето / приключено връщане → 409; чакащото
+// връщане на реда се трие в същата транзакция (като D13). Файловете трие
+// браузърът СЛЕД успеха — само адресите, които сървърът върне (не се ползват
+// другаде). Р3б2 (18.12.2026, находка Троян e78b28fd…): триенето на ред (D22 и
+// D23 — line_delete_own вече през rpc razliki_line_delete_own) затваря бланката,
+// ако останалите редове са всички 'received' (report_closed в отговора).
+// Замените (D25–D29) — Р4. Правата на
 // anon върху трите таблици НЕ се отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
 // Самите файлове в bucket bulletin-files — с публичния ключ (решение 9,
 // отделна точка); тук се пише само JSON-ът на колоната.
@@ -74,6 +87,8 @@ import {
   RZ_WH_VALUES, rzCanEditSD, rzIsInterstoreStoreSide, rzIsMyWarehouse,
   rzCanCloseInterstore, rzRouteClosePatch, rzCanResolve, rzResolveTypes, rzResolvePatch, rzReturnRow, rzCanAddReturn,
   rzCanCreditNote, rzCanSendDiffEmail, rzCanSkipDiffEmail, rzCanMarkDiffEmail, RZ_RETURN_DONE_MSG,
+  RZ_MOVE_TYPED_MSG, RZ_MOVE_RETURN_MSG, RZ_MOVE_ORDER_MSG, rzMoveTarget, rzCanMoveReport, rzMoveCatOk, rzOrderNumValid,
+  rzCanDeleteReport,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
   rzLineCorrect, rzLineSave, rzReportFileRequired, rzReportRows, rzStoreReportDeletable, rzSubmitCheck,
 } from "./rules.js";
@@ -109,8 +124,9 @@ export interface Repo {
   // rpc razliki_line_receive — ред 'received' + бланката, ако е последният (една
   // транзакция). null = редът вече е 'received' или го няма.
   receiveLine(id: string, patch: Row): Promise<{ line: Row; report: Row | null } | null | WriteFail>;
-  // Брой изтрити (0 = няма такъв ред).
-  deleteLine(id: string): Promise<number | WriteFail>;
+  // rpc razliki_line_delete_own (Р3б2) — редът + затварянето на бланката, ако
+  // останалите редове са всички 'received' (една транзакция); null = няма ред.
+  deleteLineOwn(id: string): Promise<{ line: Row; report: Row | null } | null | WriteFail>;
   // rpc razliki_report_delete — редовете + бланката в една транзакция; null = няма бланка.
   deleteReport(id: string): Promise<{ report: Row; lines: Row[] } | null | WriteFail>;
   // ── МО1а ──
@@ -136,6 +152,15 @@ export interface Repo {
   insertReturn(row: Row): Promise<Row | WriteFail>;
   // update на бланката where id = $1 and <всяко от eq>; null = нищо не е обновено.
   updateReportIf(id: string, patch: Row, eq: Row): Promise<Row | null | WriteFail>;
+  // ── Р3б ── (null = няма бланка / ред; {blocked} = отказ без запис)
+  // rpc razliki_report_move — категориите + № поръчка + посоката (всичко или нищо).
+  moveReport(id: string, from: string, to: string, picks: Record<string, string>, order: string):
+    Promise<{ report: Row; lines: Row[]; before: Row } | { blocked: string } | null | WriteFail>;
+  // rpc razliki_line_delete — редът (+ чакащото му връщане); files = адресите, които не се ползват другаде.
+  // report — бланката, ако с триенето е затворена (Р3б2), иначе null.
+  deleteLineOffice(id: string): Promise<{ line: Row; report: Row | null; returnsDropped: number; files: string[] } | { blocked: string } | null | WriteFail>;
+  // rpc razliki_report_delete_admin — съобщенията → 'open', връщанията, редовете, бланката.
+  deleteReportAdmin(id: string): Promise<{ report: Row; lines: Row[]; returnsDropped: number; notesReopened: number; files: string[] } | { blocked: string } | null | WriteFail>;
 }
 
 export class HttpError extends Error {
@@ -147,7 +172,8 @@ export const ACTIONS = ["report_submit", "line_save", "line_correct", "line_atta
   "line_store_response", "line_sent_back", "line_late_receive", "line_confirm", "line_mark_taken", "line_wh_response",
   "line_stock_fixed", "line_to_co", "line_delete_own", "report_delete_own",
   "bs_sender_respond", "bs_receiver_confirm", "bs_close",
-  "route_close", "line_resolve", "line_return_add", "line_credit_note", "report_email_skip", "report_email_mark"];
+  "route_close", "line_resolve", "line_return_add", "line_credit_note", "report_email_skip", "report_email_mark",
+  "report_move", "line_delete", "report_delete"];
 export const BODY_KEYS: Record<string, string[]> = {
   report_submit: ["report", "lines"],
   line_save: ["id", "fields"],
@@ -173,6 +199,9 @@ export const BODY_KEYS: Record<string, string[]> = {
   line_credit_note: ["id", "value"],
   report_email_skip: ["id"],
   report_email_mark: ["id"],
+  report_move: ["id", "picks", "order"],
+  line_delete: ["id"],
+  report_delete: ["id"],
 };
 export const REPORT_FIELDS = ["direction", "store_name", "counterpart", "document_number", "outbound_doc", "doc_date",
   "general_comment", "photos", "no_document", "no_inbound", "transfer_id", "transfer_cargo_id"];
@@ -199,6 +228,15 @@ export const LINE_DEL_MSG = "Този ред вече не може да се и
 export const REPORT_DEL_MSG = "Някой вече е действал по бланката — не може да се изтрие";
 export const BS_STATE_MSG = "Някой вече е отговорил по реда — списъкът е опреснен";
 export const EMAIL_STATE_MSG = "Бланката вече не чака имейл — списъкът е опреснен";
+// Р3б
+export const MOVE_RIGHTS_MSG = "Посоката на бланка се сменя само от Контролинга/admin";   // = openSDMoveModal
+export const MOVE_DIR_MSG = "Посоката на тази бланка не се сменя";
+export const MOVE_STATE_MSG = "Посоката или редовете на бланката вече са сменени — списъкът е опреснен";
+export const DELETE_REPORT_RIGHTS_MSG = "⛔ Само администратор може да трие цяла бланка";   // = sdDeleteReport
+export const LINE_SWAP_MSG = "Редът участва в размяна — първо махни размяната";
+export const REPORT_SWAP_MSG = "Бланката има ред в размяна — първо махни размяната";
+export const LINE_RETURN_MSG = "Връщането по реда вече е взето — редът не може да се изтрие";
+export const REPORT_RETURN_MSG = "Бланката има взето връщане — не може да се изтрие";
 
 // ── Часът на обекта (Europe/Sofia): днешната дата, обядът на ден, дд.мм ──
 const SOFIA = "Europe/Sofia";
@@ -306,6 +344,9 @@ function failOf(r: WriteFail): never {
   throw new HttpError(400, "check", "Базата отказа стойностите — провери ги.");
 }
 function isFail(r: unknown): r is WriteFail { return r === "conflict" || r === "fk" || r === "check"; }
+function blockedOf(r: unknown): string | null {
+  return r && typeof r === "object" && typeof (r as Row).blocked === "string" ? String((r as Row).blocked) : null;
+}
 function notFound(m = "Записът вече го няма — списъкът е опреснен"): never { throw new HttpError(404, "not_found", m); }
 function ruleErr(e: { status: number; msg: string }): never {
   throw new HttpError(e.status, e.status === 403 ? "forbidden" : e.status === 409 ? "conflict" : "bad_request", e.msg);
@@ -717,12 +758,13 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const siblings = (await repo.linesOfReport(String(line.report_id))).length;
       if (siblings <= 1) throw new HttpError(409, "last_line", LAST_LINE_MSG);
       if (!rzCanStoreDeleteLine(u, line, rep, names, swaps, siblings)) throw new HttpError(409, "conflict", LINE_DEL_MSG);
-      const n = await repo.deleteLine(id);
-      if (isFail(n)) failOf(n);
-      if (!n) notFound("Нямаше какво да се изтрие — списъкът е опреснен");
+      // Р3б2: редът и затварянето на бланката (останалите — всички 'received') — една транзакция.
+      const del = await repo.deleteLineOwn(id);
+      if (isFail(del)) failOf(del);
+      if (!del) notFound("Нямаше какво да се изтрие — списъкът е опреснен");
       await auditSafe(repo, { event: "diff_line_delete", user_email: u.email, user_role: u.role, store_name: String(line.store_name || "") || null,
-        details: { ...lineDetails(line, action), material_name: line.material_name ?? null, quantity: line.quantity ?? null } });
-      return { deleted: n };
+        details: { ...lineDetails(line, action), material_name: line.material_name ?? null, quantity: line.quantity ?? null, report_closed: !!del.report } });
+      return { deleted: 1, report_closed: !!del.report };
     }
 
     // ── D24 (обектът) ──
@@ -884,6 +926,84 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       if (isFail(row)) failOf(row);
       if (!row) notFound("Бланката вече я няма — списъкът е опреснен");
       return { report: row };
+    }
+
+    // ── Р3б: D15 Доставчик ↔ Сторна ──
+    case "report_move": {
+      const id = needUuid(b.id);
+      if (!isObj(b.picks)) throw bad("Невалидни категории (picks).");
+      const order = (text(b.order, "order") || "").trim();
+      if (!rzCanReviewDiff(u)) throw forbidden(MOVE_RIGHTS_MSG);
+      const rep = await repo.getReport(id);
+      if (!rep) notFound("Бланката вече я няма — списъкът е опреснен");
+      const target = rzMoveTarget(rep) as string | null;
+      if (!target) throw forbidden(MOVE_DIR_MSG);
+      const lines = await repo.linesOfReport(id);
+      if (!rzCanMoveReport(u, rep, lines)) throw new HttpError(409, "typed", RZ_MOVE_TYPED_MSG);
+      const pk = b.picks as Row;
+      const keys = Object.keys(pk);
+      for (const k of keys) needUuid(k);
+      if (keys.length !== lines.length || lines.some((l) => !(String(l.id) in pk))) throw new HttpError(409, "conflict", MOVE_STATE_MSG);
+      const picks: Record<string, string> = {};
+      const missing: number[] = [];
+      lines.forEach((l, i) => {
+        const v = pk[String(l.id)];
+        if (rzMoveCatOk(target, v)) picks[String(l.id)] = String(v); else missing.push(i + 1);
+      });
+      if (missing.length) throw bad((missing.length === 1 ? "Ред " : "Редове ") + missing.join(", ") + ": избери категория");
+      if (!rzOrderNumValid(order)) throw bad(RZ_MOVE_ORDER_MSG);
+      const from = String(rep.direction || "supplier");
+      const res = await repo.moveReport(id, from, target, picks, order);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound("Бланката вече я няма — списъкът е опреснен");
+      const blk = blockedOf(res);
+      if (blk === "typed") throw new HttpError(409, "typed", RZ_MOVE_TYPED_MSG);
+      if (blk === "return") throw new HttpError(409, "return_linked", RZ_MOVE_RETURN_MSG);
+      if (blk) throw new HttpError(409, "conflict", MOVE_STATE_MSG);
+      const done = res as { report: Row; lines: Row[]; before: Row };
+      await auditSafe(repo, { event: "diff_report_moved", user_email: u.email, user_role: u.role, store_name: String(rep.store_name || "") || null,
+        details: { report_id: id, from, to: target, store: rep.store_name ?? null, counterpart: rep.counterpart ?? null,
+          lines: done.lines.length, order_number: order, categories_before: done.before, categories_after: picks, via: action } });
+      return { report: done.report, lines: done.lines };
+    }
+
+    // ── Р3б: D22 ✕ на ред (офисът) ──
+    case "line_delete": {
+      const id = needUuid(b.id);
+      if (!rzCanReviewDiff(u)) throw forbidden(NO_RIGHTS);
+      const res = await repo.deleteLineOffice(id);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound("Нямаше какво да се изтрие — списъкът е опреснен");
+      const blk = blockedOf(res);
+      if (blk === "swap") throw new HttpError(409, "swap", LINE_SWAP_MSG);
+      if (blk === "return") throw new HttpError(409, "return_done", LINE_RETURN_MSG);
+      if (blk) throw new HttpError(409, "conflict", LINE_DEL_MSG);
+      const done = res as { line: Row; report: Row | null; returnsDropped: number; files: string[] };
+      await auditSafe(repo, { event: "diff_line_delete", user_email: u.email, user_role: u.role, store_name: String(done.line.store_name || "") || null,
+        details: { ...lineDetails(done.line, action), material_name: done.line.material_name ?? null, quantity: done.line.quantity ?? null,
+          type: done.line.type ?? null, status: done.line.status ?? null, returns_dropped: done.returnsDropped, files: done.files.length,
+          report_closed: !!done.report } });
+      return { deleted: 1, files: done.files, returns_dropped: done.returnsDropped, report_closed: !!done.report };
+    }
+
+    // ── Р3б: D24 🗑 цяла бланка (admin) ──
+    case "report_delete": {
+      const id = needUuid(b.id);
+      if (!rzCanDeleteReport(u)) throw forbidden(DELETE_REPORT_RIGHTS_MSG);
+      const res = await repo.deleteReportAdmin(id);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound("Бланката вече я няма — списъкът е опреснен");
+      const blk = blockedOf(res);
+      if (blk === "swap") throw new HttpError(409, "swap", REPORT_SWAP_MSG);
+      if (blk === "return") throw new HttpError(409, "return_done", REPORT_RETURN_MSG);
+      if (blk) throw new HttpError(409, "conflict", REPORT_DEL_MSG);
+      const done = res as { report: Row; lines: Row[]; returnsDropped: number; notesReopened: number; files: string[] };
+      await auditSafe(repo, { event: "diff_report_delete", user_email: u.email, user_role: u.role, store_name: String(done.report.store_name || "") || null,
+        details: { report_id: id, direction: done.report.direction ?? null, counterpart: done.report.counterpart ?? null,
+          document_number: done.report.document_number ?? null, submitted_by: done.report.submitted_by ?? null,
+          created_at: done.report.created_at ?? null, lines: done.lines.length, files: done.files.length,
+          returns_dropped: done.returnsDropped, notes_reopened: done.notesReopened, via: action } });
+      return { lines: done.lines.length, files: done.files, returns_dropped: done.returnsDropped, notes_reopened: done.notesReopened };
     }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");

@@ -99,7 +99,23 @@ class MemRepo implements Repo {
   }
   async audit(e: AuditEntry) { this.audits.push(e); }
   async receiveLine(): Promise<null> { throw new Error("не се ползва"); }
-  async deleteLine(lid: string) { this.calls.push("deleteLine"); const n = this.lines.length; this.lines = this.lines.filter((x) => x.id !== lid); return n - this.lines.length; }
+  // rpc razliki_line_delete_own (Р3б2): редът + затварянето по посоката (razliki_report_close_if_done).
+  closeOnDelete = true;
+  async deleteLineOwn(lid: string) {
+    this.calls.push("deleteLineOwn");
+    const l = this.lines.find((x) => x.id === lid);
+    if (!l) return null;
+    this.lines = this.lines.filter((x) => x.id !== lid);
+    let rep: Row | null = null;
+    const rest = this.lines.filter((x) => x.report_id === l.report_id);
+    const r = this.reports.find((x) => x.id === l.report_id);
+    if (this.closeOnDelete && r && rest.length && ((r.direction === "interstore" || r.direction === "between_stores") ? rest.every((x) => x.status === "received") : rest.every((x) => !!x.type)) && r.reviewed !== true) {
+      r.reviewed = true;
+      if (r.direction !== "interstore" && r.direction !== "wrong_receipt" && r.direction !== "between_stores" && !r.email_sent_at) r.email_pending = true;
+      rep = JSON.parse(JSON.stringify(r));
+    }
+    return { line: JSON.parse(JSON.stringify(l)), report: rep };
+  }
   async deleteReport(rid: string) {
     this.calls.push("deleteReport");
     const r = this.reports.find((x) => x.id === rid);
@@ -118,6 +134,9 @@ class MemRepo implements Repo {
   async resolveLine(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async insertReturn(): Promise<WriteFail> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
   async updateReportIf(): Promise<null> { throw new Error("Р3а: виж handler-r3a.test.ts"); }
+  async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("не се ползва"); }
 }
 
@@ -160,7 +179,7 @@ Deno.test("МО1б D23 🗑 ред: след отговора — 403 с при�
   const repo = new MemRepo();
   const r = await call(repo, U.tg, { action: "line_delete_own", id: L(3) });
   eq([r.status, r.body.message], [403, RZ_BS_LOCKED_MSG], "след отговора");
-  eq(repo.calls.indexOf("deleteLine"), -1, "нищо не е изтрито");
+  eq(repo.calls.indexOf("deleteLineOwn"), -1, "нищо не е изтрито");
   const ok = await call(repo, U.tg, { action: "line_delete_own", id: L(1) });
   eq(ok.status, 200, "преди отговора");
   eq(repo.line(1), undefined, "изтрит");

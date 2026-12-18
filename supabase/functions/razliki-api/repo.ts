@@ -3,7 +3,9 @@
 // deleteLine, deleteReport, 16.12.2026; МО1а — setting, storeNameList, getCargo,
 // getTransfer, updateLineIfNull, closeBsLine, 16.12.2026; МО1в — getCargo чете и
 // prev_cargo_id за веригата на прехвърления товар, 17.12.2026; Р3а —
-// routeCloseLine, resolveLine, insertReturn, updateReportIf, 17.12.2026). Отделно от
+// routeCloseLine, resolveLine, insertReturn, updateReportIf, 17.12.2026; Р3б — moveReport,
+// deleteLineOffice, deleteReportAdmin, 18.12.2026; Р3б2 — deleteLineOwn през rpc вместо
+// deleteLine, 18.12.2026). Отделно от
 // index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
@@ -18,6 +20,10 @@ export const DELETE_REPORT_RPC = "razliki_report_delete";   // Р2: D24 (обе�
 export const BS_CLOSE_RPC = "razliki_bs_line_close";         // МО1а: bs_receiver_confirm, bs_close
 export const ROUTE_CLOSE_RPC = "razliki_line_route_close";   // Р3а: D12
 export const RESOLVE_RPC = "razliki_line_resolve";           // Р3а: D13
+export const MOVE_RPC = "razliki_report_move";               // Р3б: D15
+export const LINE_DELETE_RPC = "razliki_line_delete";        // Р3б: D22
+export const ADMIN_DELETE_RPC = "razliki_report_delete_admin"; // Р3б: D24 (admin)
+export const OWN_DELETE_RPC = "razliki_line_delete_own";     // Р3б2: D23 (обектът) + затварянето
 
 function guardId(id: unknown) {
   // Запис без конкретен id би бил „поправи всичко“ — не тръгва.
@@ -28,6 +34,13 @@ export function failOf(err: { message: string; code?: string }): WriteFail {
   if (err.code === "23503") return "fk";
   if (err.code === "23514" || err.code === "22P02" || err.code === "23502" || err.code === "22007" || err.code === "22008" || err.code === "22023") return "check";
   throw new Error(err.message);
+}
+function strs(v: unknown): string[] {
+  return Array.isArray(v) ? (v.filter((x) => typeof x === "string" && x !== "") as string[]) : [];
+}
+function blocked(d: unknown): { blocked: string } | null {
+  const b = d && typeof d === "object" ? (d as { blocked?: unknown }).blocked : undefined;
+  return typeof b === "string" ? { blocked: b } : null;
 }
 function rows(r: { data: unknown; error: { message: string } | null }): Row[] {
   if (r.error) throw new Error(r.error.message);
@@ -108,11 +121,14 @@ export function makeRepo(): Repo {
       if (!d.line) throw new Error(RECEIVE_RPC + ": неочакван отговор");
       return { line: d.line, report: d.report || null };
     },
-    async deleteLine(id) {
+    async deleteLineOwn(id) {
       guardId(id);
-      const r = await db.from(LINES).delete().eq("id", id).select("id");
+      const r = await db.rpc(OWN_DELETE_RPC, { p_line_id: id });
       if (r.error) return failOf(r.error);
-      return ((r.data as Row[]) || []).length;
+      if (r.data === null || r.data === undefined) return null;
+      const d = r.data as { line?: Row; report?: Row | null };
+      if (!d.line) throw new Error(OWN_DELETE_RPC + ": неочакван отговор");
+      return { line: d.line, report: d.report || null };
     },
     async deleteReport(id) {
       guardId(id);
@@ -192,6 +208,40 @@ export function makeRepo(): Repo {
       const r = await q.select("*").maybeSingle();
       if (r.error) return failOf(r.error);
       return (r.data as Row | null) || null;
+    },
+    async moveReport(id, from, to, picks, order) {
+      guardId(id);
+      const r = await db.rpc(MOVE_RPC, { p_report_id: id, p_from: from, p_to: to, p_picks: picks, p_order: order });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const bl = blocked(r.data);
+      if (bl) return bl;
+      const d = r.data as { report?: Row; lines?: Row[]; before?: Row };
+      if (!d.report || !Array.isArray(d.lines)) throw new Error(MOVE_RPC + ": неочакван отговор");
+      return { report: d.report, lines: d.lines, before: d.before || {} };
+    },
+    async deleteLineOffice(id) {
+      guardId(id);
+      const r = await db.rpc(LINE_DELETE_RPC, { p_line_id: id });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const bl = blocked(r.data);
+      if (bl) return bl;
+      const d = r.data as { line?: Row; report?: Row | null; returns_dropped?: number; files?: unknown };
+      if (!d.line) throw new Error(LINE_DELETE_RPC + ": неочакван отговор");
+      return { line: d.line, report: d.report || null, returnsDropped: Number(d.returns_dropped || 0), files: strs(d.files) };
+    },
+    async deleteReportAdmin(id) {
+      guardId(id);
+      const r = await db.rpc(ADMIN_DELETE_RPC, { p_report_id: id });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const bl = blocked(r.data);
+      if (bl) return bl;
+      const d = r.data as { report?: Row; lines?: Row[]; returns_dropped?: number; notes_reopened?: number; files?: unknown };
+      if (!d.report || !Array.isArray(d.lines)) throw new Error(ADMIN_DELETE_RPC + ": неочакван отговор");
+      return { report: d.report, lines: d.lines, returnsDropped: Number(d.returns_dropped || 0),
+        notesReopened: Number(d.notes_reopened || 0), files: strs(d.files) };
     },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });

@@ -517,7 +517,10 @@ async function reply(h, id, text) {
     h.close();
   }
 
-  section('м) изтрита бланка за сторно → съобщението обратно в „Отворено" ПРЕДИ триенето');
+  /* Р3б (18.12.2026, razliki-r3b): съобщението, редовете и бланката — в ЕДНА
+     транзакция на сървъра (razliki-api report_delete, емулацията в harness-а);
+     провал → нищо. Затова тук се гледат calls.*, не редът на заявките. */
+  section('м) изтрита бланка за сторно → съобщението обратно в „Отворено" в същата транзакция');
   const REP_SN = { id: 'rep-sn', direction: 'wrong_receipt', store_name: 'Троян', counterpart: 'ТЕСИ ООД', document_number: 'ФК-111',
     doc_date: '2026-10-23', submitted_by: 'Управител Троян', general_comment: '', created_at: '2026-10-23T10:00:00Z', reviewed: false, photos: [] };
   async function delRep(h) {
@@ -532,13 +535,14 @@ async function reply(h, id, text) {
   {
     const h = env(CVETI); await settle();
     await delRep(h);
-    const pi = h.seq.findIndex(s => /^PATCH storno_notes\?report_id=eq\.rep-sn$/.test(s));
-    const di = h.seq.findIndex(s => /^DELETE differences_reports\?id=eq\.rep-sn$/.test(s));
-    const si = h.seq.findIndex(s => /^DELETE stock_differences\?report_id=eq\.rep-sn$/.test(s));
-    ok('PATCH storno_notes по report_id', pi >= 0, h.seq.join(' | '));
+    const pn = h.calls.patch.find(p => p.table === 'storno_notes' && /storno_notes\?report_id=eq\.rep-sn&/.test(p.url));
+    const di = h.calls.del.some(u => /differences_reports\?id=eq\.rep-sn&/.test(u));
+    const si = h.calls.del.some(u => /stock_differences\?report_id=eq\.rep-sn&/.test(u));
+    ok('PATCH storno_notes по report_id', !!pn, JSON.stringify(h.calls.patch.map(p => p.url)));
     const pb = (h.calls.patch.find(p => p.table === 'storno_notes') || {}).body || {};
     ok('PATCH тяло {status:open, report_id:null}', pb.status === 'open' && pb.report_id === null && Object.keys(pb).length === 2, JSON.stringify(pb));
-    ok('PATCH ПРЕДИ двата DELETE', pi >= 0 && si > pi && di > si, h.seq.join(' | '));
+    ok('една заявка report_delete; в нея и двата DELETE', (h.calls.razliki || []).filter(b => b.action === 'report_delete').length === 1 && si && di, h.calls.del.join(' | '));
+    ok('браузърът НЕ праща PATCH по storno_notes сам', !h.seq.some(x => /^PATCH storno_notes/.test(x)), h.seq.join(' | '));
     const n = h.w.sdNotes.find(x => x.id === 'n-troyan');
     ok('съобщението е отворено в паметта', n.status === 'open' && n.report_id === null);
     h.close();
@@ -547,12 +551,14 @@ async function reply(h, id, text) {
     const h = env(CVETI, { fail: { PATCH: /storno_notes/ } }); await settle();
     await delRep(h);
     ok('провал на PATCH: нито един DELETE', h.calls.del.length === 0, h.calls.del.join(' | '));
-    ok('провал на PATCH: червен toast „НЕ е изтрита"', h.calls.toast.some(t => /бланката НЕ е изтрита/.test(t)), h.calls.toast.join(' | '));
-    ok('провал на PATCH: съобщението остава пуснато', h.w.sdNotes.find(x => x.id === 'n-troyan').status === 'storno');
+    ok('провал на PATCH: червен toast „НЕ е изтрита"', h.calls.toast.some(t => /Бланката НЕ е изтрита/.test(t)), h.calls.toast.join(' | '));
+    /* След отказа списъкът се презарежда от „базата“ (loadStockDiff) — там
+       съобщението е непроменено; проверката е, че запис по него няма. */
+    ok('провал на PATCH: по съобщението нищо не е записано', !h.calls.patch.some(p => p.table === 'storno_notes'), JSON.stringify(h.calls.patch.map(p => p.url)));
     h.close();
   }
   {
-    /* Бланка от друга посока — без PATCH по storno_notes. */
+    /* Бланка от друга посока, без свързано съобщение — без PATCH по storno_notes. */
     const h = env(CVETI, { dir: 'supplier' }); await settle();
     h.w.diffReports = [Object.assign({}, REP_SN, { id: 'rep-sup', direction: 'supplier' })];
     seqOf(h);

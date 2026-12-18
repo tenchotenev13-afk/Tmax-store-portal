@@ -125,9 +125,12 @@ const after = start(); run(after, statements(UP));
 ok('anon: insert остава', after.anon.has('insert') && after.anon.size === 1, snap(after));
 ok('authenticated: insert остава', after.authenticated.has('insert') && after.authenticated.size === 1, snap(after));
 ok('mirror_reader след миграцията: SELECT остава', after.mirror_reader.has('select'));
-/* Двете известни места на запис — живи, иначе „браузърът пише“ е неверно. */
+/* Известното място на запис от браузъра — живо, иначе „браузърът пише“ е неверно.
+   diff_report_moved (смяна на посоката) от Р3б (18.12.2026) пише razliki-api
+   със service ключа, не браузърът. */
 ok("shared.js: logAudit пише със sbPost('audit_log')", /sbPost\('audit_log',payload\)/.test(FILES['shared.js']));
-ok("stock-differences.js: diff_report_moved пише със sbPost('audit_log')", /sbPost\('audit_log',\{\s*event:'diff_report_moved'/.test(FILES['stock-differences.js']));
+ok("stock-differences.js: diff_report_moved вече НЕ се пише от браузъра", !/event:'diff_report_moved'/.test(FILES['stock-differences.js']));
+ok("razliki-api: diff_report_moved се пише от handler.ts", /event: "diff_report_moved"/.test(read(path.join(ROOT, 'supabase/functions/razliki-api/handler.ts'))));
 
 section('4. Едж функциите, които пипат audit_log — със service ключа');
 const FN_DIR = path.join(ROOT, 'supabase', 'functions');
