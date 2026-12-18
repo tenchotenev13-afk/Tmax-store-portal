@@ -171,6 +171,9 @@ export interface Repo {
   // Регионалните на обекта (is_regional + обектът в assigned_stores) — за имейла при връщане (03.12.2026).
   regionalUsers(store: string): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
   sendMail(to: string[], subject: string, html: string): Promise<boolean>;
+  // 18.12.2026: известие в портала (push през resend-email, таг display_name) и хората по имейл (за ТРЗ).
+  sendPush(names: string[], title: string, message: string): Promise<boolean>;
+  usersByEmails(emails: string[]): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
   getStaff(ids: string[]): Promise<Staff[]>;
   insertStaff(fields: Record<string, unknown>): Promise<Staff>;
   updateStaff(id: string, fields: Record<string, unknown>): Promise<Staff | null>;
@@ -1440,6 +1443,95 @@ async function notifyReturned(repo: Repo, acc: Access, store: string, start: str
   }
 }
 
+// ── Известия при „📤 Подай“ и „✔ Одобри работния“ (решение на Тенчо 18.12.2026) ──────────────
+// Подаване → регионалният на обекта (is_regional + обектът в assigned_stores, роля в графика edit —
+// тоест този, който реално одобрява стъпка 1). Admin без is_regional — не.
+// Одобрение от регионалния → всички с роля trz в grafik_access; няколко обекта наведнъж — ЕДНО писмо.
+// Имейл И push (resend-email type push, таг display_name — както revaluation-action). Без изпращача.
+// Паднало не отменя подаването / одобрението, но не се поглъща: одит success=false и отговор към браузъра.
+export type NotifyResult = { to: number; mail: boolean; push: boolean; ok: boolean; error?: boolean };
+type Person = { email: string | null; display_name?: string | null; active: boolean | null };
+export function notifyTargets(people: Person[], senderEmail: string, keep: (email: string) => boolean): { email: string; name: string }[] {
+  const seen: Record<string, 1> = {};
+  const out: { email: string; name: string }[] = [];
+  people.forEach((u) => {
+    if (u.active === false || typeof u.email !== "string" || !u.email) return;
+    const e = u.email.trim().toLowerCase();
+    if (!e || seen[e] || e === senderEmail || !keep(e)) return;
+    seen[e] = 1; out.push({ email: e, name: String(u.display_name || "").trim() });
+  });
+  return out;
+}
+export function submitMail(store: string, start: string, by: string): { subject: string; html: string; push: string } {
+  const mt = monthText(start);
+  return {
+    subject: "График за " + mt + " — " + store + ": подаден, чака одобрението ти",
+    html: "<p>Графикът на обект <b>" + htmlEsc(store) + "</b> за <b>" + htmlEsc(mt) + "</b> е подаден от <b>" + htmlEsc(by) + "</b> и чака одобрението ти (стъпка 1 — работният график).</p>" +
+      "<p><a href=\"" + PORTAL_URL + "\">Отвори портала → „📆 График“</a></p>" +
+      "<p style=\"color:#64748b;font-size:12px;\">Писмото е автоматично от „Работен график“.</p>",
+    push: store + " подаде графика за " + mt + " — чака одобрението ти",
+  };
+}
+export function regionalApprovedMail(stores: string[], start: string, by: string): { subject: string; html: string; push: string } {
+  const mt = monthText(start);
+  const one = stores.length === 1;
+  return {
+    subject: "График за " + mt + " — " + (one ? stores[0] : stores.length + " обекта") + ": одобрен от регионалния, чака ТРЗ",
+    html: "<p>Регионалният <b>" + htmlEsc(by) + "</b> одобри работния график за <b>" + htmlEsc(mt) + "</b> на " + (one ? "обект" : "обектите") + ":</p>" +
+      "<ul>" + stores.map((s) => "<li><b>" + htmlEsc(s) + "</b></li>").join("") + "</ul>" +
+      "<p>Чака одобрението на ТРЗ (стъпка 2 — официалният график и присъствената).</p>" +
+      "<p><a href=\"" + PORTAL_URL + "\">Отвори портала → „📆 График“</a></p>" +
+      "<p style=\"color:#64748b;font-size:12px;\">Писмото е автоматично от „Работен график“.</p>",
+    push: (one ? stores[0] : stores.length + " обекта") + " — одобрен от регионалния за " + mt + ", чака ТРЗ",
+  };
+}
+// Одитът на известията — с обекта и месеца в колоните (не само в details), за да излиза до grafik_submit /
+// grafik_approve_regional при филтър по обект / месец. Много обекти наведнъж — без обект (списъкът е в details).
+const naudit = (repo: Repo, acc: Access, event: string, store: string | null, start: string, details: unknown, success: boolean) =>
+  repo.gAudit(gEntry(acc, event, store, start.slice(0, 7), success, details, null)).catch(() => {});
+async function sendBoth(repo: Repo, to: { email: string; name: string }[], m: { subject: string; html: string; push: string }): Promise<{ mail: boolean; push: boolean }> {
+  const names = Array.from(new Set(to.map((t) => t.name).filter(Boolean)));
+  const [mail, push] = await Promise.all([
+    repo.sendMail(to.map((t) => t.email), m.subject, m.html).catch(() => false),
+    names.length ? repo.sendPush(names, "📆 График", m.push).catch(() => false) : Promise.resolve(false),
+  ]);
+  return { mail, push };
+}
+async function notifySubmitted(repo: Repo, acc: Access, store: string, start: string): Promise<NotifyResult> {
+  const det = { store, month: start.slice(0, 7) };
+  try {
+    const [rows, regional] = await Promise.all([repo.listAccess(), repo.regionalUsers(store)]);
+    const to = notifyTargets(regional, acc.email, (e) => roleOf(rows, e) === "edit");
+    if (!to.length) { await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
+    const r = await sendBoth(repo, to, submitMail(store, start, acc.name));
+    const ok = r.mail && r.push;
+    await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, to: to.length, mail: r.mail, push: r.push }, ok);
+    return { to: to.length, ...r, ok };
+  } catch (e) {
+    console.error("grafik_submit_notify: " + ((e as Error).message || String(e)));
+    await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, error: true }, false);
+    return { to: 0, mail: false, push: false, ok: false, error: true };
+  }
+}
+async function notifyRegionalApproved(repo: Repo, acc: Access, stores: string[], start: string): Promise<NotifyResult> {
+  const det = { stores, month: start.slice(0, 7) };
+  try {
+    const rows = await repo.listAccess();
+    const trzEmails = Array.from(new Set(rows.filter((r) => r.list === "trz").map((r) => String(r.email || "").trim().toLowerCase()).filter(Boolean)));
+    const people = trzEmails.length ? await repo.usersByEmails(trzEmails) : [];
+    const to = notifyTargets(people, acc.email, (e) => roleOf(rows, e) === "trz");
+    if (!to.length) { await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
+    const r = await sendBoth(repo, to, regionalApprovedMail(stores, start, acc.name));
+    const ok = r.mail && r.push;
+    await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to: to.length, mail: r.mail, push: r.push }, ok);
+    return { to: to.length, ...r, ok };
+  } catch (e) {
+    console.error("grafik_approve_regional_notify: " + ((e as Error).message || String(e)));
+    await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, error: true }, false);
+    return { to: 0, mail: false, push: false, ok: false, error: true };
+  }
+}
+
 // ── Одит на четенето (етап В, решение на Тенчо 27.11.2026) ───────────────────
 // Кой, роля, обект, месец, действие и кога — без съдържанието. Едно и също четене от един човек
 // се пише веднъж на 10 мин (dedup_key, unique в базата; повторът е „on conflict do nothing“).
@@ -2092,7 +2184,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       for (const c of stale) await repo.deleteChange(c.id);
       await audit(repo, acc, "grafik_submit", store, { month: m.start, rows: inMonthIds.length, skipped_out_of_month: rows.filter((r) => inMonthIds.indexOf(r.staff_id) < 0).length,
         changes_removed: stale.map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })) });
-      return { status: "submitted", submitted_at: at, submitted_by_name: acc.name, changes_removed: stale.length };
+      return { status: "submitted", submitted_at: at, submitted_by_name: acc.name, changes_removed: stale.length, notify: await notifySubmitted(repo, acc, store, m.start) };
     }
 
     case "reopen": {
@@ -2152,7 +2244,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         await audit(repo, acc, "grafik_approve_regional", s, { month: m.start, step: 1, scope: "работен график", submitted_by: month.submitted_by, submitted_at: month.submitted_at });
         results.push({ store: s, ok: true });
       }
-      return { month: m.start, results, approved: results.filter((r) => r.ok).length };
+      // 18.12.2026: ЕДНО известие до ТРЗ за всички одобрени сега (нито едно одобрено — без известие).
+      const done = results.filter((r) => r.ok).map((r) => r.store);
+      return { month: m.start, results, approved: done.length, ...(done.length ? { notify: await notifyRegionalApproved(repo, acc, done, m.start) } : {}) };
     }
 
     case "approve": {

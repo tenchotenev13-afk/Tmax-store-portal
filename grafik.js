@@ -668,8 +668,12 @@ function grApproveSelected(){
   if(!sel.length){ toast('Отметни поне един подаден обект.', '#dc2626'); return; }
   var reg = sel.filter(function(s){ return s.can_approve_regional; }).map(function(s){ return s.store; });
   var trz = sel.filter(function(s){ return s.can_approve && !s.can_approve_regional; }).map(function(s){ return s.store; });
+  grApproveNote = '';
   return (reg.length ? grApprove(reg, 'approve_regional') : Promise.resolve(0))
-    .then(function(){ return trz.length ? grApprove(trz, 'approve') : 0; })
+    .then(function(){ var note = grApproveNote; return (trz.length ? grApprove(trz, 'approve') : Promise.resolve(0)).then(function(){
+      // 18.12.2026: втората стъпка презаписва toast-а — предупреждението за известието до ТРЗ се показва пак накрая.
+      if(note && trz.length) toast('⚠ Одобрените от регионалния' + note, '#d97706');
+    }); })
     .then(function(){ return grLoadOverview(); });
 }
 function grApproveAt(i){
@@ -2711,7 +2715,8 @@ function grSubmitGo(){
         var d = res.data || {};
         if(!res.ok && d.reason === 'off_norm' && d.issues && d.issues.length){ grSubmitBlocked(d.issues); return; }
         if(!res.ok){ toast('Не е подаден: ' + grErrText(res), '#dc2626'); return; }
-        toast('✔ Графикът е подаден.');
+        var nn = grNotifyNote(d.notify, 'регионалния', 'Няма регионален за ' + grStore);
+        toast(nn ? 'Подаден' + nn : '✔ Графикът е подаден.', nn ? '#d97706' : undefined);
         return grLoadMonth();
       });
     });
@@ -2774,6 +2779,16 @@ function grApproveOne(){
   if(!grData || !(grData.can_approve || grData.can_approve_regional)) return;
   return grApprove([grStore], grData.can_approve_regional ? 'approve_regional' : 'approve').then(function(n){ if(n) return grLoadMonth(); });
 }
+/* Известието при „📤 Подай“ / „✔ Одобри работния“ (решение на Тенчо 18.12.2026): grafik-api връща
+   notify {to, mail, push, ok}. Паднало → „но известието до <кого> не е изпратено“; 0 получатели →
+   „<none> — никой не е уведомен“; всичко наред (или стар сървър без notify) → ''. */
+var grApproveNote = '';     // бележката за известието от последното grApprove (за масовото одобрение)
+function grNotifyNote(nt, who, none){
+  if(!nt) return '';
+  if(nt.ok === false) return ', но известието до ' + who + ' не е изпратено';
+  if(!nt.to) return '. ' + none + ' — никой не е уведомен';
+  return '';
+}
 // stores — имената; action — approve_regional (стъпка 1) или approve (стъпка 2, по подразбиране);
 // връща броя одобрени. Отказ за някой обект — в съобщението, другите минават.
 function grApprove(stores, action){
@@ -2782,8 +2797,10 @@ function grApprove(stores, action){
     if(!res.ok){ toast('Не е одобрено: ' + grErrText(res), '#dc2626'); return 0; }
     var bad = (res.data.results || []).filter(function(r){ return !r.ok; });
     var n = res.data.approved || 0;
-    toast(n ? (reg ? '✔ Одобрени от регионалния: ' : '✔ Одобрени: ') + n + (bad.length ? ' · без ' + bad.length + ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '') : 'Нищо не е одобрено' + (bad.length ? ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '.'),
-      bad.length ? '#d97706' : undefined);
+    var nn = reg && n ? grNotifyNote(res.data.notify, 'ТРЗ', 'Няма ТРЗ в графика') : '';
+    grApproveNote = nn;
+    toast((n ? (reg ? '✔ Одобрени от регионалния: ' : '✔ Одобрени: ') + n + (bad.length ? ' · без ' + bad.length + ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '') : 'Нищо не е одобрено' + (bad.length ? ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '.')) +
+      nn, bad.length || nn ? '#d97706' : undefined);
     return n;
   });
 }
@@ -5098,7 +5115,7 @@ var GR_AUDIT_LABEL = {
   // 03.12.2026 — всички събития на grafik-api с етикет (tests/grafik-audit-labels.test.js сверява списъка)
   grafik_view_daily_range: '👁 лист за подпис', grafik_print_daily: '🖨 лист за подпис', grafik_print_presence_today: '🖨 присъствена към днес',
   grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение', grafik_report_people: '📤 отчет по хора',
-  grafik_submit: '📤 подаде графика', grafik_approve_regional: '✔ одобри работния (стъпка 1)', grafik_approve: '✔✔ одобри официалния и присъствената (стъпка 2)', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане',
+  grafik_submit: '📤 подаде графика', grafik_approve_regional: '✔ одобри работния (стъпка 1)', grafik_approve: '✔✔ одобри официалния и присъствената (стъпка 2)', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане', grafik_submit_notify: '📧 известие до регионалния (подаден)', grafik_approve_regional_notify: '📧 известие до ТРЗ (одобрен от регионалния)',
   grafik_change_create: '✎ нова промяна', grafik_change_update: '✎ смени промяна', grafik_change_delete: '✎ махна промяна',
   grafik_period_create: '📅 нов период на отсъствие', grafik_period_update: '📅 смени период на отсъствие', grafik_period_delete: '📅 махна период на отсъствие',
   grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',

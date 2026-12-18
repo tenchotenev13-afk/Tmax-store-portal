@@ -210,6 +210,27 @@ export function makeRepo(client?: any): Repo {
         return res.ok;
       } catch (e) { console.error("resend-email: " + ((e as Error).message || String(e))); return false; }
     },
+    // 18.12.2026 — известие в портала при подаване / одобрение от регионалния (както revaluation-action).
+    async sendPush(names, title, message) {
+      const filters: unknown[] = [];
+      names.forEach((n, i) => {
+        if (i > 0) filters.push({ operator: "OR" });
+        filters.push({ field: "tag", key: "display_name", relation: "=", value: n });
+      });
+      try {
+        const res = await fetch(Deno.env.get("SUPABASE_URL") + "/functions/v1/resend-email", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Authorization": "Bearer " + Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") },
+          body: JSON.stringify({ type: "push", title, message, filters }),
+        });
+        if (!res.ok) console.error("push HTTP " + res.status + ": " + (await res.text().catch(() => "")));
+        return res.ok;
+      } catch (e) { console.error("push: " + ((e as Error).message || String(e))); return false; }
+    },
+    async usersByEmails(emails) {
+      if (!emails.length) return [];
+      return await inChunks(emails, async (p) => ok(await db.from("users").select("email,display_name,active").in("email", p)));
+    },
     async getStaff(ids) {
       if (!ids.length) return [];
       return await inChunks(ids, async (p) => ok<Staff[]>(await db.from("grafik_staff").select("*").in("id", p)));
