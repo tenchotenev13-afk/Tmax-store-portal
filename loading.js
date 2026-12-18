@@ -1437,6 +1437,7 @@ function llStoreCardHtml(l){
               ' <button data-id="'+it.id+'" onclick="llWrongOpenModal(this.dataset.id)" title="Стоката на реда е за друг обект — складът научава веднага" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#6d28d9;border-radius:5px;padding:3px 9px;font-size:11.5px;font-weight:600;cursor:pointer;">'+LL_WRONG_LABEL+'</button>'+llDiffBtn(it.id)
             : '<span style="color:#cbd5e1;">—</span>')))+
       (failed?'<div style="margin-top:3px;font-size:10px;color:#b45309;font-weight:600;">⚠️ документът не е затворен</div>':'')+
+      llTrfFailHtml(it)+
       '</td></tr>';
     /* Какво има на палета — само за четене. Отмятането остава по ред/палет
        както в Пакет А; по артикул е следващата стъпка (В2). 6 колони: първата
@@ -1849,12 +1850,13 @@ function llMarkMissing(itemId){
      значели, че липсата може да се запише, а обяснението ѝ — не. */
   var body = { missing:true, missing_by:by, missing_at:at };
   if(txt !== String(it.store_comment == null ? '' : it.store_comment)) body.store_comment = txt;
-  sbPatch('loading_list_items','id=eq.'+itemId, body).then(function(res){
+  return sbPatch('loading_list_items','id=eq.'+itemId, body).then(function(res){
     if(!res.ok){ toast('Грешка при отмятане: '+sbErrMsg(res),'#dc2626'); return; }
     it.missing = true; it.missing_by = by; it.missing_at = at;
     if(body.store_comment !== undefined) it.store_comment = txt;
     toast('⛔ Отбелязано като неполучено','#dc2626');
     renderLoadingLists();
+    return llTrfOnStoreMark([it], 'missing', txt);
   });
 }
 /* Целият палет наведнъж — човекът на рампата вижда ЕДНА липсваща единица,
@@ -1884,6 +1886,7 @@ function llMarkPalletMissing(listId, palletNo, kind){
     all.filter(function(r){ return r.res.ok; }).forEach(function(r){
       r.it.missing = true; r.it.missing_by = by; r.it.missing_at = at; r.it.store_comment = txt;
     });
+    llTrfOnStoreMark(all.filter(function(r){ return r.res.ok; }).map(function(r){ return r.it; }), 'missing', txt);
     if(bad.length){
       console.error('llMarkPalletMissing: '+bad.length+' реда не бяха отбелязани', bad[0].res.error);
       toast('⚠️ '+bad.length+' реда НЕ бяха отбелязани: '+sbErrMsg(bad[0].res),'#dc2626');
@@ -1899,12 +1902,13 @@ function llUnmarkMissing(itemId){
   var it = llStoreItems.find(function(x){ return String(x.id) === String(itemId); });
   if(!it || !it.missing) return;
   if(!llCanReceive(it)){ toast('Само обектът получател може да отмята','#dc2626'); return; }
-  sbPatch('loading_list_items','id=eq.'+itemId,
+  return sbPatch('loading_list_items','id=eq.'+itemId,
     { missing:false, missing_by:null, missing_at:null }).then(function(res){
     if(!res.ok){ toast('Отмяната НЕ беше записана: '+sbErrMsg(res),'#dc2626'); return; }
     it.missing = false; it.missing_by = null; it.missing_at = null;
     toast('↩ Върнато в изчакване');
     renderLoadingLists();
+    return llTrfOnStoreMark([it], 'unmissing');
   });
 }
 /* ═══ „🔀 ЗА ДРУГ ОБЕКТ" (17.11.2026, сесия ll-wrong-store) ═══════════
@@ -2229,6 +2233,8 @@ function llItemDocKey(it){
 }
 function llAfterReceive(items){
   if(!items || !items.length){ renderLoadingLists(); return; }
+  /* Ред от Трансфери → „Получен" и там (18.12.2026). Не спира затварянето. */
+  llTrfOnStoreMark(items, 'received');
   var listId = items[0].list_id;
   var seen = {}, docs = [];
   items.forEach(function(it){
@@ -3156,6 +3162,8 @@ function llUnitsFromRows(rows){
       /* Връзката със заявка (етап 2) — на всичките редове на единицата е
          една и съща; първият ред с нея я дава. */
       if(!u.client_order_id && r.client_order_id) u.client_order_id = r.client_order_id;
+      /* Товар от Трансфери — на ЕДИН ред от единицата (уникален индекс). */
+      if(!u.transfer_cargo_id && r.transfer_cargo_id){ u.transfer_cargo_id = r.transfer_cargo_id; u._trfRowId = r.id; }
       /* Ред отпреди колоната (LL_CO_LINK_SINCE) без връзка се брои по
          текста „КЗ <№>" в коментара, както в етап 1. */
       if(r.created_at && String(r.created_at) < LL_CO_LINK_SINCE) u._coLegacy = true;
@@ -3611,6 +3619,8 @@ function llLoadEditorData(){
   llLoadClientOrders(wh).then(function(){ if(llView === 'edit') renderLoadingLists(); });
   /* Етап 2: в кой ДРУГ неприключен лист на склада е всяка заявка. */
   llLoadCoOther(wh, llCurrentId).then(function(){ if(llView === 'edit') renderLoadingLists(); });
+  /* Чакащите от Трансфери в този склад (18.12.2026) — без флаг. */
+  llTrfLoad(wh).then(function(){ if(llView === 'edit') renderLoadingLists(); });
   /* Флаговете се четат ПРЕДИ снимката, не успоредно с нея: при изключен блок
      заявката към goods_transit изобщо не бива да тръгва — тя е най-скъпата
      в модула (хиляди реда) и без блок никой няма да види резултата ѝ. */
@@ -3845,6 +3855,12 @@ function llMoveRow(i, dir){
 function llSetRowField(i, field, val){
   if(!llDraft || !llDraft.units[i]) return;
   var it = llDraft.units[i];
+  /* Ред от Трансфери: обектът е следващата точка на товара, видът — неговият. */
+  if(it.transfer_cargo_id && (field === 'kind' || field === 'store_name')){
+    toast('Редът е от Трансфери — обектът и видът не се сменят (махни реда, ако не тръгва)','#d97706');
+    renderLoadingLists();
+    return;
+  }
   if(field === 'kind'){
     it.kind = val;
     /* Рулото и насипът нямат номерация — „палет 2 от 5" там не значи нищо. */
@@ -4855,6 +4871,9 @@ function llEditorHtml(){
   /* 📋 Дължими клиентски заявки — над единиците, винаги (без флаг). */
   h += llCoBlockHtml();
 
+  /* ⏳ Чакат в склада от Трансфери — винаги, и при 0 (18.12.2026). */
+  h += llTrfBlockHtml();
+
   /* ⚡ Бързо добавяне — над „Редове", в карта като заглавието. */
   h += llQuickBarHtml();
 
@@ -4880,12 +4899,12 @@ function llEditorHtml(){
       var hasDocs = (it.docs || []).length > 0;
       h += '<tr data-ll-unit="'+i+'" style="border-top:1px solid #f1f5f9;">'+
         '<td style="padding:3px 6px;color:#94a3b8;'+(pColor?'border-left:4px solid '+pColor+';':'')+'">'+(i+1)+'</td>'+
-        '<td style="padding:3px 6px;white-space:nowrap;"><select data-i="'+i+'" onchange="llSetRowField(this.dataset.i,\'kind\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+
+        '<td style="padding:3px 6px;white-space:nowrap;"><select data-i="'+i+'"'+(it.transfer_cargo_id?' disabled':'')+' onchange="llSetRowField(this.dataset.i,\'kind\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+
           LL_KINDS.map(function(k){ return '<option value="'+k[0]+'"'+(it.kind===k[0]?' selected':'')+'>'+k[1]+'</option>'; }).join('')+
         '</select>'+
           (pColor ? ' <span data-ll-pbadge="'+i+'" style="display:inline-block;background:'+pColor+';color:#fff;border-radius:10px;padding:1px 8px;font-size:10.5px;font-weight:700;">'+
             esc(LL_KIND_WORD[it.kind] || 'палет')+' '+esc(it.pallet_no)+'</span>' : '')+'</td>'+
-        '<td style="padding:3px 6px;"><select id="ll-st-'+i+'" data-i="'+i+'" onchange="llSetRowField(this.dataset.i,\'store_name\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+llStoreOptions(it.store_name)+'</select></td>'+
+        '<td style="padding:3px 6px;"><select id="ll-st-'+i+'" data-i="'+i+'"'+(it.transfer_cargo_id?' disabled':'')+' onchange="llSetRowField(this.dataset.i,\'store_name\',this.value)" style="border:1px solid #e2e8f0;border-radius:5px;padding:2px 4px;font-size:12px;">'+llStoreOptions(it.store_name)+'</select></td>'+
         /* Изходящите номера са ЧИПОВЕ: Enter или запетая добавя номер, ✕ го
            маха. Единицата е един палет, а документите му — колкото са. */
         '<td style="padding:3px 6px;">'+(isPallet
@@ -4906,6 +4925,7 @@ function llEditorHtml(){
              встрани, а ОПИСАНИЕТО на товара. Затова получава заглавие и
              червена рамка, докато е празно — иначе складът го подминава като
              всяко друго незадължително поле. */
+          llTrfUnitBadge(it)+
           (llIsOversize(it.kind) ? '<div style="font-size:10px;font-weight:700;color:#92400e;margin-bottom:2px;">Какъв е товарът *</div>' : '')+
           /* Многоредово поле, което расте до 4 реда (18.11.2026, т.11) — дълъг
              коментар се вижда целият. oninput НЕ прерисува редактора. */
@@ -4950,7 +4970,7 @@ function llEditorHtml(){
    съвпадат до милисекунда. */
 function llBuildItemRows(listId, items){
   return (items || []).map(function(it, i){
-    return {
+    var row = {
       list_id: listId,
       position: i + 1,
       kind: it.kind,
@@ -4966,6 +4986,9 @@ function llBuildItemRows(listId, items){
          базата при PATCH, не да остане старата. */
       client_order_id: it.client_order_id || null
     };
+    /* Само когато го има: редът от Трансфери се маха с реда, не с null. */
+    if(it.transfer_cargo_id) row.transfer_cargo_id = it.transfer_cargo_id;
+    return row;
   });
 }
 /* Единиците → редове за базата. Единица с N документа е N реда със СЪЩИТЕ
@@ -4978,9 +5001,14 @@ function llDraftFlat(){
     var spare = (u._spareIds || []).slice();
     var ids = u._rowIds || [];
     var n = Math.max(1, (u.docs || []).length);
+    /* Товарът от Трансфери стои на ЕДИН ред (уникален индекс): на реда, който
+       вече го носи, иначе на първия. */
+    var rowIdsK = [];
     for(var k = 0; k < n; k++){
+      var rid = ids[k] || spare.shift() || null;
+      rowIdsK.push(rid);
       rows.push({
-        id: ids[k] || spare.shift() || null,
+        id: rid,
         kind: u.kind, pallet_no: u.pallet_no, pallet_total: u.pallet_total,
         purchase_doc: (u.docs || [])[k] || null, clears_doc: u.clears_doc || null,
         store_name: u.store_name, warehouse_comment: u.warehouse_comment, nested_codes: u.nested_codes,
@@ -4988,6 +5016,10 @@ function llDraftFlat(){
         client_order_id: u.client_order_id || null,
         _unit: u, _first: k === 0
       });
+    }
+    if(u.transfer_cargo_id){
+      var tk = rowIdsK.indexOf(u._trfRowId || '__none__');
+      rows[rows.length - n + (tk < 0 ? 0 : tk)].transfer_cargo_id = u.transfer_cargo_id;
     }
     ids.slice(n).forEach(function(id){ if(id) del.push(id); });
     spare.forEach(function(id){ del.push(id); });
@@ -5267,11 +5299,15 @@ function llSendList(id){
   if(noProd && !confirm(noProd + (noProd === 1 ? ' ред е без артикули.' : ' реда са без артикули.') +
      ' Изпращаш ли така?')) return;
   if(!confirm('Изпрати товарния лист към обектите?')) return;
-  sbPatch('loading_lists','id=eq.'+id,{status:'sent', sent_at:new Date().toISOString()}).then(function(res){
+  var sentAt = new Date().toISOString();
+  return sbPatch('loading_lists','id=eq.'+id,{status:'sent', sent_at:sentAt}).then(function(res){
     if(!res.ok){ toast('Грешка при изпращане: '+sbErrMsg(res),'#dc2626'); return; }
     toast('📤 Товарният лист е изпратен');
     var l = llLists.find(function(x){ return String(x.id) === String(id); });
-    if(l) l.status = 'sent';
+    if(l){ l.status = 'sent'; l.sent_at = sentAt; }
+    /* Товарите от Трансфери продължават веригата там (18.12.2026). Провалът
+       не връща листа в draft — банер и „🔁 Продължи в Трансфери". */
+    var trfP = llTrfContinue(l || { id: id, warehouse: llActiveWarehouse(), sent_at: sentAt }, rows);
     /* Fire-and-forget: провалът не връща листа в draft — той ВЕЧЕ е изпратен. */
     if(l) llNotifySent(l, rows);
     /* Етап 2: свързаните клиентски заявки → „Изпратена". Докато върви,
@@ -5283,6 +5319,7 @@ function llSendList(id){
       if(llView === 'view' && String(llCurrentId) === String(id)) renderLoadingLists();
     });
     loadLoadingLists();
+    return trfP;
   });
 }
 /* Редовете, по които обектът още не се е произнесъл. Отхвърленият ред не
@@ -5709,6 +5746,8 @@ function llViewHtml(){
   if(l.comment) h += '<div style="font-size:12px;color:#374151;background:#f8fafc;border-radius:6px;padding:6px 8px;margin-bottom:10px;">💬 '+esc(l.comment)+'</div>';
   /* Етап 2: свързана заявка, която не стана „Изпратена" (само sent / partial). */
   h += llCoSyncHtml(l);
+  /* Товарите от Трансфери, които не са продължени там (18.12.2026). */
+  h += llTrfChainHtml(l);
 
   /* Обобщението по обект — СМЯТА СЕ от редовете, не от заглавието. */
   var sum = llSummaryByStore(items);
@@ -6948,6 +6987,8 @@ function llDeepLinkApply(final){
       return false;
     }
     llDeepLink = null;
+    /* noHl — отваряне от картата в Трансфери: листът, без единица. */
+    if(tag.noHl){ llHighlight = null; llOpenView(wl.id); return true; }
     llHighlight = { listId: wl.id, key: llTagKey(tag.kind, tag.no, tag.store) };
     llOpenView(wl.id);
     var wrap = document.getElementById('mod-loading');
@@ -6957,9 +6998,19 @@ function llDeepLinkApply(final){
     return true;
   }
   var l = llStoreLists.find(function(x){ return String(x.id) === String(tag.listId); });
+  /* От Трансфери (noHl) се вика чак след зареждането — няма ли го листът,
+     той не е на този обект. */
+  if(!l && tag.noHl){ llDeepLink = null; toast('Товарният лист не е сред листите на обекта','#d97706'); return false; }
   if(!l) return false;   /* данните още не са дошли — ще се опита пак след зареждането */
   llDeepLink = null;
   llCollapsed[l.id] = false;
+  if(tag.noHl){
+    llHighlight = null;
+    renderLoadingLists();
+    var cardL = document.getElementById('ll-card-' + l.id);
+    if(cardL && cardL.scrollIntoView) cardL.scrollIntoView({ block: 'start' });
+    return true;
+  }
   llHighlight = { listId: l.id, key: llTagKey(tag.kind, tag.no, tag.store) };
   renderLoadingLists();
   var card = document.getElementById('ll-card-' + l.id);
@@ -6977,4 +7028,374 @@ function llDeepLinkApply(final){
   if(b && b.focus) b.focus();
   if(head.scrollIntoView) head.scrollIntoView({ block: 'center' });
   return true;
+}
+
+/* ═══ ЧАКАЩИ ОТ ТРАНСФЕРИ (18.12.2026, сесия ll-chakashti-transferi) ═══════
+   Решение на Тенчо 18.12.2026: товарният лист е мястото на склада. Товар от
+   Трансфери, разтоварен в логистичния склад и чакащ прехвърляне, се вижда в
+   редактора на черновата и се добавя като обикновен ред на листа
+   (loading_list_items.transfer_cargo_id; уникален — веднъж в един лист).
+
+   · „Чакащ" е СЪЩИЯТ предикат като „⏳ Чакащи прехвърляне" в Трансфери —
+     tfCargoReshipFor() от transfers.js. Той се зарежда СЛЕД този файл, но
+     се вика чак при клик / зареждане, тоест винаги е налице; без него
+     блокът казва, че не може да провери, вместо да покаже грешен списък.
+   · Видът: pallet / roll / bulk 1:1, carton → bulk (loading_list_items.kind
+     няма carton).
+   · При изпращане на листа: ЕДИН транспорт на лист (transfers.loading_list_id)
+     — камион без рег. номер (решение 18.12), тръгнал в sent_at, и по
+     товар-наследник за всеки ред (prev_cargo_id, оставащите точки се пазят,
+     loading_item_id = редът). Провал → червен toast + банер с
+     „🔁 Продължи в Трансфери" в прегледа; повторението е безопасно (пропуска
+     вече продължените, преизползва транспорта на листа).
+   · Обектът отмята реда → отметка в Трансфери върху наследника („Получен",
+     или „Разтоварен", ако обектът е пак точка на прехвърляне); „Неполучено"
+     → „Проблем" (Липсва) с текста; отмяна на „Неполучено" → „Решен" (решение
+     18.12 — anon няма DELETE върху transfer_cargo_events). Провал → червен
+     toast + маркер на реда (llTrfRowFail), не тихо. */
+var llTrf = { wh: '', state: 'idle', items: [], error: '' };
+var llTrfChain = {};    /* listId -> {state:'sending'|'ok'|'failed'|'missing'|'checking', msg} */
+var llTrfRowFail = {};  /* id на ред от листа -> текст на провала към Трансфери */
+var LL_TRF_CHUNK = 50;  /* id-та в един in.(…) — дълъг URL дава 400 (виж sbGetOk) */
+
+function llTrfUniq(a){ return (a || []).filter(function(x, i){ return x && a.indexOf(x) === i; }); }
+/* sbGetOk на парчета по LL_TRF_CHUNK id-та; паднало парче → {ok:false}. */
+function llTrfGetIn(table, col, ids, extra){
+  ids = llTrfUniq(ids);
+  if(!ids.length) return Promise.resolve({ ok: true, rows: [] });
+  var parts = [];
+  for(var i = 0; i < ids.length; i += LL_TRF_CHUNK) parts.push(ids.slice(i, i + LL_TRF_CHUNK));
+  return Promise.all(parts.map(function(p){
+    return sbGetOk(table, col + '=in.(' + p.join(',') + ')' + (extra ? '&' + extra : ''));
+  })).then(function(rs){
+    var bad = rs.filter(function(r){ return !r || !r.ok; })[0];
+    if(bad) return bad;
+    return { ok: true, rows: rs.reduce(function(a, r){ return a.concat(r.rows); }, []) };
+  });
+}
+function llTrfKind(k){ return (k === 'pallet' || k === 'roll' || k === 'bulk') ? k : 'bulk'; }
+/* Следващият обект: първата ОСТАВАЩА точка (след склада) или получателят. */
+function llTrfNextStore(c){
+  var p = (c && c.transfer_points) || [];
+  return p[1] || (c && c.recipient_store) || '';
+}
+function llTrfKindWord(k){ return typeof tfKindLabel === 'function' ? tfKindLabel(k) : (k || ''); }
+function llTrfComment(t, c){
+  return ['Трансфер ' + ((t && t.transfer_num) || '—'),
+          llTrfKindWord(c.kind) + ' ×' + (parseInt(c.qty, 10) || 1),
+          String(c.note || '').trim()].filter(Boolean).join(' · ');
+}
+function llTrfInDraft(cid){
+  return !!llDraft && (llDraft.units || []).some(function(u){ return String(u.transfer_cargo_id || '') === String(cid); });
+}
+
+/* Чакащите в склада wh: разтоварени там, без наследник; taken — редът от
+   товарен лист, в който вече са (ако има). */
+function llTrfLoad(wh){
+  llTrf = { wh: wh || '', state: 'loading', items: [], error: '' };
+  if(!wh){ llTrf.state = 'ok'; return Promise.resolve(); }
+  if(typeof tfCargoReshipFor !== 'function'){
+    llTrf.state = 'error'; llTrf.error = 'модулът Трансфери не е зареден';
+    return Promise.resolve();
+  }
+  var mine = llTrf;
+  var fail = function(r){ throw new Error((r && r.error) || 'грешка при зареждане'); };
+  /* Самостоятелен филтър (col=cs.{…}), не tfArrCs — той е за вътрешността на or=(…). */
+  var cs = 'transfer_points=cs.' + encodeURIComponent('{"' + String(wh).replace(/"/g, '\\"') + '"}');
+  return sbGetOk('transfer_cargo', cs + '&order=created_at.asc').then(function(r){
+    if(!r.ok) fail(r);
+    var cargo = r.rows.filter(function(c){ return c && (c.transfer_points || [])[0] === wh; });
+    if(!cargo.length) return [];
+    var cids = cargo.map(function(c){ return c.id; });
+    return Promise.all([
+      llTrfGetIn('transfers', 'id', cargo.map(function(c){ return c.transfer_id; }), 'select=id,transfer_num,from_store,mode'),
+      llTrfGetIn('transfer_cargo_events', 'cargo_id', cids, 'order=created_at.asc'),
+      llTrfGetIn('transfer_cargo', 'prev_cargo_id', cids, 'select=id,prev_cargo_id'),
+      llTrfGetIn('loading_list_items', 'transfer_cargo_id', cids, 'select=id,list_id,transfer_cargo_id')
+    ]).then(function(x){
+      x.forEach(function(rr){ if(!rr.ok) fail(rr); });
+      var tById = {}, succ = {}, taken = {};
+      x[0].rows.forEach(function(t){ tById[t.id] = t; });
+      x[2].rows.forEach(function(s){ if(s.prev_cargo_id) succ[s.prev_cargo_id] = 1; });
+      x[3].rows.forEach(function(it){ if(it.transfer_cargo_id) taken[it.transfer_cargo_id] = it; });
+      var out = [];
+      cargo.forEach(function(c){
+        var ev = tfCargoReshipFor(c, x[1].rows, [wh], !!succ[c.id]);
+        if(ev) out.push({ c: c, t: tById[c.transfer_id] || null, ev: ev, taken: taken[c.id] || null });
+      });
+      return out;
+    });
+  }).then(function(items){
+    if(llTrf !== mine) return;
+    llTrf.items = items || []; llTrf.state = 'ok';
+  }).catch(function(e){
+    if(llTrf !== mine) return;
+    llTrf.state = 'error'; llTrf.error = String((e && e.message) || e);
+    console.error('llTrfLoad', e);
+  });
+}
+/* Свободен ли е товарът за ТОЗИ лист: не е в черновата и не е в друг лист. */
+function llTrfFree(x){
+  if(llTrfInDraft(x.c.id)) return false;
+  return !x.taken || String(x.taken.list_id) === String(llCurrentId);
+}
+function llTrfBlockHtml(){
+  if(!llCanEdit() || !llDraft) return '';
+  var free = (llTrf.items || []).filter(llTrfFree);
+  var other = (llTrf.items || []).filter(function(x){ return !llTrfInDraft(x.c.id) && !llTrfFree(x); });
+  var h = '<div id="ll-trf-block" style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px;margin-bottom:12px;">'+
+    '<div style="font-size:13px;font-weight:700;color:#92400e;margin-bottom:8px;">⏳ Чакат в склада от Трансфери ('+
+      (llTrf.state === 'ok' ? free.length : '…')+')</div>';
+  if(llTrf.state === 'loading' || llTrf.state === 'idle'){
+    h += '<div style="font-size:12px;color:#92400e;">⏳ Зареждане…</div>';
+  } else if(llTrf.state === 'error'){
+    h += '<div data-ll-trf-error="1" style="font-size:12px;color:#dc2626;font-weight:600;">⚠️ Чакащите от Трансфери не се заредиха: '+esc(llTrf.error)+'</div>';
+  } else if(!free.length && !other.length){
+    h += '<div data-ll-trf-empty="1" style="font-size:12px;color:#92400e;">Няма чакащи товари от Трансфери в '+esc(llTrf.wh)+'.</div>';
+  } else {
+    h += '<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="color:#92400e;text-align:left;">'+
+      '<th style="padding:3px 6px;">Трансфер</th><th style="padding:3px 6px;">Вид</th><th style="padding:3px 6px;">Следващ обект</th>'+
+      '<th style="padding:3px 6px;">Бележка</th><th style="padding:3px 6px;"></th></tr>';
+    free.concat(other).forEach(function(x){
+      var ok = llTrfFree(x);
+      h += '<tr data-ll-trf="'+escAttr(x.c.id)+'" style="border-top:1px solid #fde68a;'+(ok?'':'color:#94a3b8;')+'">'+
+        '<td style="padding:3px 6px;white-space:nowrap;font-weight:600;">'+esc((x.t && x.t.transfer_num) || '—')+' #'+esc(x.c.position || '?')+'</td>'+
+        '<td style="padding:3px 6px;white-space:nowrap;">'+esc(llTrfKindWord(x.c.kind))+' ×'+(parseInt(x.c.qty, 10) || 1)+'</td>'+
+        '<td style="padding:3px 6px;">'+esc(llTrfNextStore(x.c) || '—')+'</td>'+
+        '<td style="padding:3px 6px;">'+(x.c.note ? esc(x.c.note) : '<span style="color:#cbd5e1;">—</span>')+'</td>'+
+        '<td style="padding:3px 6px;white-space:nowrap;">'+(ok
+          ? '<button data-c="'+escAttr(x.c.id)+'" onclick="llTrfAdd(this.dataset.c)" style="border:1px solid #fcd34d;background:#fff;color:#92400e;border-radius:5px;padding:2px 9px;font-size:11.5px;font-weight:600;cursor:pointer;">➕ Добави в листа</button>'
+          : '<span data-ll-trf-other="1">вече в друг товарен лист</span>')+'</td></tr>';
+    });
+    h += '</table>';
+  }
+  return h + '</div>';
+}
+function llTrfAdd(cid){
+  if(!llDraft || !llCanEdit()) return;
+  var x = (llTrf.items || []).filter(function(it){ return String(it.c.id) === String(cid); })[0];
+  if(!x){ toast('Товарът вече не чака в склада — опресни','#dc2626'); return; }
+  if(llTrfInDraft(cid)){ toast('Товарът вече е в листа','#d97706'); return; }
+  if(!llTrfFree(x)){ toast('Товарът вече е в друг товарен лист','#dc2626'); return; }
+  var store = llTrfNextStore(x.c);
+  if(!store || store === llActiveWarehouse()){ toast('Товарът няма следващ обект — редът не е добавен','#dc2626'); return; }
+  var u = null;
+  for(var i = 0; i < llDraft.units.length; i++){ if(llFreeSlot(llDraft.units[i])){ u = llDraft.units[i]; break; } }
+  if(!u){ u = llBlankUnit(); llDraft.units.push(u); }
+  u.kind = llTrfKind(x.c.kind);
+  u.store_name = store;
+  u.docs = x.c.goods_doc ? [String(x.c.goods_doc).trim()] : [];
+  u.warehouse_comment = llTrfComment(x.t, x.c);
+  u.transfer_cargo_id = x.c.id;
+  llAssignPalletNo(u);
+  renderLoadingLists();
+  toast('Добавен: ' + ((x.t && x.t.transfer_num) || 'трансфер') + ' → ' + store);
+}
+/* Значката в реда на редактора. */
+function llTrfUnitBadge(u){
+  if(!u || !u.transfer_cargo_id) return '';
+  return '<div data-ll-trf-unit="1" style="font-size:10.5px;font-weight:700;color:#92400e;margin-bottom:2px;">🔁 от Трансфери — обектът и видът са заключени</div>';
+}
+
+/* ── Изпращане → продължение на веригата ── */
+function llTrfLocalHM(iso){
+  var d = new Date(iso);
+  if(isNaN(d.getTime())) return null;
+  var p = function(n){ return String(n).padStart(2, '0'); };
+  return p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function llTrfSuccRow(c, row, transferId, position){
+  return {
+    transfer_id: transferId, position: position,
+    kind: c.kind, qty: parseInt(c.qty, 10) || 1,
+    recipient_store: c.recipient_store,
+    transfer_points: (c.transfer_points || []).slice(1),
+    note: c.note || null,
+    client_order_ids: (c.client_order_ids || []).slice(),
+    transport_order_ids: (c.transport_order_ids || []).slice(),
+    claim_numbers: (c.claim_numbers || []).slice(),
+    goods_doc: c.goods_doc || null,
+    loading_item_id: row.id || null,
+    prev_cargo_id: c.id
+  };
+}
+/* list: {id, warehouse, list_date, executed_by, sent_at}; rows — редовете на
+   листа. Безопасно при повторение. Връща Promise<{ok, n, msg}>. */
+function llTrfContinue(list, rows){
+  var tr = (rows || []).filter(function(r){ return r && r.transfer_cargo_id; }).sort(llByPosition);
+  if(!list || !tr.length) return Promise.resolve({ ok: true, n: 0 });
+  var lid = String(list.id);
+  llTrfChain[lid] = { state: 'sending' };
+  var ids = tr.map(function(r){ return r.transfer_cargo_id; });
+  var err = function(r, what){ throw new Error(what + ': ' + ((r && (r.error && (r.error.message || r.error))) || (r && sbErrMsg ? sbErrMsg(r) : 'грешка'))); };
+  var tnum = '';
+  return Promise.all([
+    llTrfGetIn('transfer_cargo', 'id', ids),
+    llTrfGetIn('transfer_cargo', 'prev_cargo_id', ids, 'select=id,prev_cargo_id,transfer_id'),
+    sbGetOk('transfers', 'loading_list_id=eq.' + encodeURIComponent(list.id))
+  ]).then(function(r){
+    if(!r[0].ok) err(r[0], 'товарите'); if(!r[1].ok) err(r[1], 'наследниците'); if(!r[2].ok) err(r[2], 'транспортът');
+    var prev = {}, succ = {};
+    r[0].rows.forEach(function(c){ prev[c.id] = c; });
+    r[1].rows.forEach(function(s){ succ[s.prev_cargo_id] = s; });
+    /* Товар, прехвърлен в Трансфери по ДРУГ транспорт, докато листът е бил
+       чернова (Трансфери не знае за черновите) — казва се на глас. */
+    var own = r[2].rows[0] ? r[2].rows[0].id : null;
+    var clash = tr.filter(function(row){ var s = succ[row.transfer_cargo_id]; return s && s.transfer_id !== own; });
+    if(clash.length) toast('⚠️ ' + clash.length + (clash.length === 1 ? ' ред от листа вече е прехвърлен' : ' реда от листа вече са прехвърлени') +
+      ' в Трансфери с друг транспорт — провери ги (обект: ' + llTrfUniq(clash.map(function(x){ return x.store_name; })).join(', ') + ')', '#dc2626');
+    var todo = tr.filter(function(row){ return prev[row.transfer_cargo_id] && !succ[row.transfer_cargo_id]; });
+    if(!todo.length) return 0;
+    var route = llTrfUniq(tr.filter(function(row){ return prev[row.transfer_cargo_id]; })
+      .map(function(row){ return llTrfNextStore(prev[row.transfer_cargo_id]); }));
+    var by = llActor() || null;
+    var sentAt = list.sent_at || new Date().toISOString();
+    var listDate = list.list_date || toLocalISO(new Date(sentAt));
+    var tP = r[2].rows[0] ? Promise.resolve(r[2].rows[0]) : sbPostReturn('transfers', {
+      from_store: list.warehouse, mode: 'truck',
+      depart_date: listDate, depart_time: llTrfLocalHM(sentAt),
+      driver: list.executed_by || null, plate_no: null,
+      stops: route.slice(0, -1), end_store: route[route.length - 1],
+      courier_company: null, waybill_no: null,
+      status: 'sent', departed_at: sentAt, departed_by: by,
+      note: 'По товарен лист ' + fmtDate(listDate),
+      created_by: by, loading_list_id: list.id
+    }).then(function(res){
+      if(!res || !res.ok || !res.row || !res.row.id) err(res, 'транспортът не е създаден');
+      return res.row;
+    });
+    return tP.then(function(t){
+      tnum = t.transfer_num || '';
+      return sbGetOk('transfer_cargo', 'transfer_id=eq.' + t.id + '&select=position').then(function(pr){
+        if(!pr.ok) err(pr, 'позициите');
+        var max = pr.rows.reduce(function(m, x){ return Math.max(m, parseInt(x.position, 10) || 0); }, 0);
+        var body = todo.map(function(row, i){ return llTrfSuccRow(prev[row.transfer_cargo_id], row, t.id, max + i + 1); });
+        return sbPost('transfer_cargo', body).then(function(res){
+          if(!res || !res.ok) err(res, 'товарите не са продължени');
+          return todo.length;
+        });
+      });
+    });
+  }).then(function(n){
+    llTrfChain[lid] = { state: 'ok', n: n, num: tnum };
+    if(n) toast('🔁 ' + n + (n === 1 ? ' товар продължава' : ' товара продължават') + ' в Трансфери' + (tnum ? ' · ' + tnum : ''));
+    if(llView === 'view' && String(llCurrentId) === lid) renderLoadingLists();
+    return { ok: true, n: n };
+  }).catch(function(e){
+    var msg = String((e && e.message) || e);
+    llTrfChain[lid] = { state: 'failed', msg: msg };
+    console.error('llTrfContinue', e);
+    toast('Листът е изпратен, но товарите от Трансфери НЕ са продължени (' + msg + ') — „🔁 Продължи в Трансфери" в прегледа', '#dc2626');
+    if(llView === 'view' && String(llCurrentId) === lid) renderLoadingLists();
+    return { ok: false, msg: msg };
+  });
+}
+/* Прегледът на изпратен лист проверява веднъж от базата дали веригата е
+   продължена — провал отпреди презареждане не остава скрит. */
+function llTrfCheck(l){
+  var lid = String(l.id);
+  var tr = llItemsOf(l.id).filter(function(r){ return r.transfer_cargo_id; });
+  if(!tr.length || llTrfChain[lid]) return;
+  llTrfChain[lid] = { state: 'checking' };
+  llTrfGetIn('transfer_cargo', 'prev_cargo_id', tr.map(function(r){ return r.transfer_cargo_id; }), 'select=id,prev_cargo_id').then(function(r){
+    if(!r.ok){ delete llTrfChain[lid]; return; }
+    var have = {};
+    r.rows.forEach(function(s){ have[s.prev_cargo_id] = 1; });
+    var miss = tr.filter(function(x){ return !have[x.transfer_cargo_id]; }).length;
+    llTrfChain[lid] = miss ? { state: 'missing', msg: miss + (miss === 1 ? ' товар не е продължен' : ' товара не са продължени') + ' в Трансфери' } : { state: 'ok' };
+    if(miss && llView === 'view' && String(llCurrentId) === lid) renderLoadingLists();
+  });
+}
+function llTrfChainHtml(l){
+  if(!l || l.status === 'draft') return '';
+  if(!llItemsOf(l.id).some(function(r){ return r.transfer_cargo_id; })) return '';
+  llTrfCheck(l);
+  var s = llTrfChain[String(l.id)];
+  if(!s || (s.state !== 'failed' && s.state !== 'missing')) return '';
+  return '<div data-ll-trf-chain="'+s.state+'" style="background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:13px;font-weight:600;">'+
+    '⚠️ Товарите от Трансфери в този лист не са продължени в Трансфери'+(s.msg ? ' — '+esc(s.msg) : '')+'.'+
+    (llCanEdit() ? ' <button data-id="'+escAttr(l.id)+'" onclick="llTrfRetry(this.dataset.id)" style="border:1px solid #fecaca;background:#fff;color:#b91c1c;border-radius:6px;padding:3px 10px;font-size:12px;font-weight:600;cursor:pointer;">🔁 Продължи в Трансфери</button>' : '')+
+    '</div>';
+}
+function llTrfRetry(id){
+  if(!llCanEdit()) return;
+  var l = llLists.find(function(x){ return String(x.id) === String(id); });
+  if(!l || l.status === 'draft') return;
+  return llTrfContinue(l, llItemsOf(l.id));
+}
+
+/* ── Отметките на обекта → Трансфери ── */
+function llTrfFailHtml(it){
+  var m = it && llTrfRowFail[it.id];
+  return m ? '<div data-ll-trf-fail="1" style="margin-top:3px;font-size:10.5px;color:#dc2626;font-weight:600;">⚠️ Трансфери НЕ е обновен: '+esc(m)+'</div>' : '';
+}
+/* kind: 'received' | 'missing' | 'unmissing'. Вика се СЛЕД записания ред в
+   листа; провалът тук не връща отметката в листа назад. */
+function llTrfOnStoreMark(items, kind, text){
+  var rows = (items || []).filter(function(it){ return it && it.transfer_cargo_id; });
+  if(!rows.length || typeof tfCargoTarget !== 'function') return Promise.resolve();
+  return Promise.all(rows.map(function(it){ return llTrfMarkOne(it, kind, text); })).then(function(res){
+    var bad = res.filter(function(x){ return x !== true; });
+    if(bad.length){
+      toast('⚠️ Отметката е в листа, но Трансфери НЕ е обновен: ' + bad[0], '#dc2626');
+      renderLoadingLists();
+    }
+  });
+}
+function llTrfMarkOne(it, kind, text){
+  var by = llActor() || null, store = it.store_name;
+  var fail = function(m){ llTrfRowFail[it.id] = m; return m; };
+  return sbGetOk('transfer_cargo', 'prev_cargo_id=eq.' + encodeURIComponent(it.transfer_cargo_id)).then(function(r){
+    if(!r.ok) return fail('наследникът не се зареди (' + r.error + ')');
+    var c = r.rows[0];
+    if(!c) return fail('товарът още не е продължен в Трансфери');
+    return sbGetOk('transfer_cargo_events', 'transfer_id=eq.' + c.transfer_id + '&order=created_at.asc').then(function(er){
+      if(!er.ok) return fail('отметките не се заредиха (' + er.error + ')');
+      var evs = er.rows, tg = tfCargoTarget(c), body;
+      var base = { cargo_id: c.id, transfer_id: c.transfer_id, store_name: store, problem_kind: null,
+                   comment: null, photos: [], waybill_no: null, resolves_id: null, created_by: by, unit: null };
+      if(kind === 'received'){
+        if(tg.store !== store) return fail('товарът в Трансфери е за ' + tg.store + ', не за ' + store);
+        var left = tfUnitsState(c, evs, tg.event, tg.store).left;
+        body = left.map(function(u){ return Object.assign({}, base, { event: tg.event, unit: u, comment: 'От товарния лист' }); });
+      } else if(kind === 'missing'){
+        body = [Object.assign({}, base, { event: 'problem', problem_kind: 'missing', comment: String(text || '').trim() || 'Неполучено по товарния лист' })];
+      } else {
+        body = tfOpenProblems(c, evs).filter(function(e){ return e.store_name === store; }).map(function(e){
+          return Object.assign({}, base, { event: 'resolved', resolves_id: e.id, comment: 'Отменено в товарния лист — липсата е отменена от обекта' });
+        });
+      }
+      if(!body.length){ delete llTrfRowFail[it.id]; return true; }
+      return sbPost('transfer_cargo_events', body).then(function(res){
+        if(!res || !res.ok) return fail('отметката не е записана (' + sbErrMsg(res) + ')');
+        delete llTrfRowFail[it.id];
+        return llTrfSyncStatus(c.transfer_id, evs.concat(body)).then(function(ok){
+          return ok === true ? true : fail(ok);
+        });
+      });
+    });
+  });
+}
+/* Статусът на транспорта — като tfSyncStatus, но от прочетени от базата данни. */
+function llTrfSyncStatus(tid, evs){
+  return Promise.all([
+    sbGetOk('transfers', 'id=eq.' + tid + '&select=id,status,departed_at'),
+    sbGetOk('transfer_cargo', 'transfer_id=eq.' + tid)
+  ]).then(function(r){
+    if(!r[0].ok || !r[1].ok || !r[0].rows[0]) return 'статусът на транспорта не се провери';
+    var t = r[0].rows[0];
+    var st = tfComputeStatus(t, r[1].rows, evs).status;
+    if(st === t.status) return true;
+    return sbPatch('transfers', 'id=eq.' + tid, { status: st }).then(function(res){
+      return (res && res.ok) ? true : 'статусът на транспорта не е записан (' + sbErrMsg(res) + ')';
+    });
+  });
+}
+
+/* Отваряне на товарен лист отвън (картата в Трансфери). */
+function llOpenListById(listId){
+  if(!listId) return;
+  llDeepLink = { listId: String(listId), noHl: true, wh: llCanEdit() };
+  showModule('loading');
+  if(llCanEdit()) llDeepLinkWarehouse();
 }

@@ -40,6 +40,10 @@
 (grafik-period-schema.sql — период на отсъствие в графика; миграция grafik_period, версия 20261217191656, приложена 17.12.2026 — колоната е в базата; сесия grafik-otsastvia-period. САМО ЗА СВЕДЕНИЕ — grafik_changes не е в огледалото, без anon и без mirror_reader)
 - 17.12 · grafik_changes.period_id — uuid, NULL, без default
 
+(loading-transfer-cargo-schema.sql — товарни листи ↔ Трансфери; миграция loading_transfer_cargo, версия 20261218064910, приложена 18.12.2026 — колоните са в базата; сесия ll-chakashti-transferi)
+- 18.12 · loading_list_items.transfer_cargo_id — uuid, NULL, без default
+- 18.12 · transfers.loading_list_id — uuid, NULL, без default
+
 ## Потвърдено 16.12.2026
 
 Живко, потвърждение 16.12: pallet_pickups и pallet_pickup_lines са в огледалото и се теглят (засега без редове); двата изтрити тестови реда (09.12) никога не са стигали до огледалото — няма какво да се маха; таблиците са 96; графикът (grafik_*) и portal_version не изискват промяна при него.

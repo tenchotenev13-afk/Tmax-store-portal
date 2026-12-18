@@ -1,6 +1,13 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v83 (18.12.2026) — ЕДНО нещо (копие от report.js, сесия
+      ll-chakashti-transferi): „📦 Товарни листи — стока без документ“ не брои
+      ред с loading_list_items.transfer_cargo_id (товар от Трансфери,
+      добавен в товарния лист; документът му е транспортът в Трансфери).
+      Заявката r[19] чете и transfer_cargo_id. Тест:
+      tests/ll-chakashti-transferi.test.js (л), report-edge-sync.
+
    v82 (09.12.2026) — копие от report.js, сесия pallets-pickup-2 („Теглене на
       палети“ етап 2, решение на Тенчо 09.12): писмото „Палети за прибиране“
       (type pallets) — три неща:
@@ -3182,7 +3189,7 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
     /* 📦 „Товарни листи — стока без документ" (03.12.2026, Теодор) — само в
        седмичния отчет (W.toISO): листовете с list_date в отчетната седмица,
        без черновите, заедно с редовете им. Правилото е reportLlNoDoc(). r[19]. */
-    W.toISO ? reportGetAll('loading_lists','list_date=gte.'+W.fromISO+'&list_date=lte.'+W.toISO+'&status=neq.draft&select=id,warehouse,list_date,status,loading_list_items(store_name,kind,purchase_doc,clears_doc,added_by_store,approval_status)&order=id.asc') : Promise.resolve([])
+    W.toISO ? reportGetAll('loading_lists','list_date=gte.'+W.fromISO+'&list_date=lte.'+W.toISO+'&status=neq.draft&select=id,warehouse,list_date,status,loading_list_items(store_name,kind,purchase_doc,clears_doc,added_by_store,approval_status,transfer_cargo_id)&order=id.asc') : Promise.resolve([])
   ]).then(function(r){
     /* Всеки набор минава през ЕДИН предикат — отделни филтри на отделни
        места се разминават. */
@@ -4423,6 +4430,10 @@ var REPORT_LL_KINDS = [
 ];
 function reportLlRowNoDoc(it){
   if (!it || it.added_by_store || it.approval_status === 'rejected') return false;
+  /* Товар от Трансфери (transfer_cargo_id, 18.12.2026) не е „стока без
+     документ": документът му е транспортът в Трансфери, стокова обикновено
+     няма (22 от 24 чакащи в Търговище към 18.12.2026). */
+  if (it.transfer_cargo_id) return false;
   var doc = String(it.purchase_doc == null ? '' : it.purchase_doc).trim();
   var clr = String(it.clears_doc == null ? '' : it.clears_doc).trim();
   return !doc && !clr;

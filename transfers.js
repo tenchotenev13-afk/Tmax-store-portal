@@ -1539,8 +1539,19 @@ function tfValidateEvent(kind, f, t) {
 }
 
 /* Статус и прогрес на транспорта. */
+/* Отметките, които движат статуса: без „Решен" и без решените с него
+   проблеми — отмененият проблем (напр. „↩ Отмени“ на „Неполучено“ в товарния
+   лист, 18.12.2026) не прави транспорта „Частично изпълнен". */
+function tfStatusEvents(evs) {
+  var closed = {};
+  (evs || []).forEach(function (e) { if (e && e.event === 'resolved' && e.resolves_id) closed[e.resolves_id] = 1; });
+  return (evs || []).filter(function (e) {
+    return e && e.event !== 'resolved' && !(e.event === 'problem' && closed[e.id]);
+  });
+}
 function tfComputeStatus(t, cargo, evs) {
   cargo = cargo || [];
+  evs = tfStatusEvents(evs);
   var done = cargo.filter(function (c) { return tfCargoDone(c, evs); }).length;
   /* Без отметки: „Изпратен" след „🚚 Тръгна" (departed_at), иначе „Планиран". */
   var status = !(evs && evs.length) ? (t && t.departed_at ? 'sent' : 'planned') : (cargo.length && done === cargo.length ? 'done' : 'partial');
@@ -2554,6 +2565,16 @@ function deleteTransfer(id) {
   }).catch(function () { toast('Грешка при изтриване', '#dc2626'); });
 }
 
+/* Транспорт, създаден от изпратен товарен лист (loading.js llTrfContinue,
+   18.12.2026): „📋 По товарен лист <дата>" с линк към листа. Датата е
+   depart_date — при създаването тя е list_date на листа. */
+function tfLoadingListHtml(t) {
+  if (!t || !t.loading_list_id) return '';
+  var txt = '📋 По товарен лист ' + fmtDate(t.depart_date || String(t.created_at || '').slice(0, 10));
+  if (typeof llOpenListById !== 'function') return ' · <span class="trf-ll">' + escVal(txt) + '</span>';
+  return ' · <a href="#" class="trf-ll" data-l="' + tfAttr(t.loading_list_id) + '" onclick="event.preventDefault();llOpenListById(this.getAttribute(\'data-l\'))">' + escVal(txt) + '</a>';
+}
+
 function renderTransferCard() {
   var wrap = document.getElementById('mod-transfers');
   var t = tfFindTransfer(tfCardId);
@@ -2577,7 +2598,7 @@ function renderTransferCard() {
     '</div>' +
     '<div style="font-size:13px;color:#334155;margin-bottom:12px;">' + escVal(tfModeLabel(t)) + ' · ' + escVal(tfDateLabel(t)) +
       (t.driver ? ' · шофьор ' + escVal(t.driver) : '') + (t.mode !== 'courier' && t.departed_at ? ' · <span class="trf-departed">🚚 тръгна ' + escVal(tfFmtTs(t.departed_at)) + '</span>' : '') +
-      (t.waybill_no ? ' · № ' + escVal(t.waybill_no) : '') +
+      (t.waybill_no ? ' · № ' + escVal(t.waybill_no) : '') + tfLoadingListHtml(t) +
       '<div style="margin-top:2px;">' + escVal(tfRouteText(t)) + '</div></div>';
   cargo.forEach(function (c, i) {
     var mine = tfCargoEvents(evs, c.id);
