@@ -8,7 +8,7 @@ import {
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
-  type GAuditEntry, type PinState, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
+  type GAuditEntry, type PinState, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
@@ -105,6 +105,12 @@ class MemRepo implements Repo {
   async insertChange(f: Record<string, unknown>) { const c = { id: nid(), trz_done: false, ...f } as ChangeRow; this.changes.push(c); return { ...c }; }
   async updateChange(id: string, f: Record<string, unknown>) { const c = this.changes.filter((x) => x.id === id)[0]; if (!c) return null; Object.assign(c, f); return { ...c }; }
   async deleteChange(id: string) { const n = this.changes.length; this.changes = this.changes.filter((c) => c.id !== id); return this.changes.length < n; }
+  // Поправки на ТРЗ (18.12.2026).
+  fixes: FixRow[] = [];
+  async listFixes(ids: string[]) { return this.fixes.filter((f) => ids.indexOf(f.month_id) >= 0).map((f) => ({ ...f })); }
+  async insertFix(f: Record<string, unknown>) { const x = { id: nid(), prev_code: null, ...f } as FixRow; this.fixes.push(x); return { ...x }; }
+  async updateFix(id: string, f: Record<string, unknown>) { const x = this.fixes.filter((y) => y.id === id)[0]; if (!x) return null; Object.assign(x, f); return { ...x }; }
+  async deleteFix(id: string) { const n = this.fixes.length; this.fixes = this.fixes.filter((f) => f.id !== id); return this.fixes.length < n; }
   // ── Пакет 2А: „✅ Днес“ — dailySave повтаря функцията grafik_daily_save (една транзакция).
   dailies: (DailyRow & { marks: MarkRow[] })[] = []; dailyCalls: DailySave[] = [];
   async getDaily(store: string, day: string) { const d = this.dailies.filter((x) => x.store_name === store && x.day === day)[0]; if (!d) return null; const { marks: _m, ...rest } = d; return { ...rest }; }
@@ -4023,4 +4029,119 @@ Deno.test("periodPlan: прескочени дни — не е на работа
     changes: [], snap: [{ staff_id: "s", codes: [] }], rows: [{ staff_id: "s", letters: L } as RowRec], staff: st });
   eq(pl.upsert.map((u) => u.day), [3, 5], "3 и 5");
   eq(pl.skipped.map((s) => s.date.slice(8) + ":" + s.why), ["01:не е на работа", "02:не е на работа", "04:по график е Б", "06:не е на работа"], "защо");
+});
+
+// ── Поправки на ТРЗ в официалния (решение на Тенчо 18.12.2026, сесия grafik-trz-korekcii) ─────────────
+// Ноември 2026 = З1; 1.11 — неделя. Кодовете: Д1/З (П, 8 ч.), Д5/З (ЛД), Д6/2 (П в неделя), К (командировка),
+// Д5/1 (П, 4 ч.), О / Б (отсъствия). ids[1] — договор 4 ч. (снимката).
+class FixRepo extends MemRepo {
+  override async setupRaw(store: string): Promise<SetupRaw> {
+    const s = await super.setupRaw(store);
+    const c = (code: string, hours: number | null, kind: string) => ({ vtr_id: VTR, code, hours, kind, seasons: null, legend: null, sort_order: 90, valid_from: null, valid_to: null });
+    s.codes = s.codes.concat([c("Д6/2", 8, "work"), c("К", null, "trip"), c("Д5/1", 4, "work"), c("О", null, "absence"), c("Б", null, "absence")] as SetupRaw["codes"]);
+    const l = (letter: string, day_kind: string, code: string, hours_per_day: number | null = null) => ({ vtr_id: VTR, letter, day_kind, code, hours_per_day, valid_from: null, valid_to: null });
+    s.letterMap = [l("П", "З1", "Д1/З"), l("ЛД", "З1", "Д5/З"), l("П", "Н", "Д6/2"), l("К", "З1", "К"), l("К", "Н", "К"), l("П", "З1", "Д5/1", 4)] as SetupRaw["letterMap"];
+    return s;
+  }
+}
+async function fixReady(status: MonthRow["status"] = "approved_regional") {
+  const r = new FixRepo();
+  const ids = await submittedK(r);
+  (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[1].hours_per_day = 4;
+  r.months[0].status = status;
+  return { r, ids };
+}
+const fx = (r: MemRepo, who: User, f: Record<string, unknown>) => call(r, who, { action: "fix_set", store: "Кърджали", month: "2026-11", ...f });
+
+Deno.test("fix_set: кой (ТРЗ и admin) и кога (одобрен от регионалния / одобрен)", async () => {
+  for (const st of ["approved_regional", "approved"] as const) {
+    const { r, ids } = await fixReady(st);
+    const f = { staff_id: ids[0], day: 2, code: "Д5/З", reason: "смяна по молба" };
+    eq((await fx(r, U.mgrK, f)).status, 403, st + ": управителят — не");
+    eq((await fx(r, U.regSh, f)).status, 403, st + ": регионалният — не");
+    eq((await fx(r, U.admReg, f)).status, 403, st + ": регионален с роля admin в портала, но без canAdmin в Кърджали — не");
+    const t = await fx(r, U.trz, f);
+    eq([t.status, t.body.row.code, t.body.row.prev_code, t.body.row.created_by], [200, "Д5/З", "Д1/З", "trz@temax.bg"], st + ": ТРЗ — да (стар код от снимката)");
+    eq((await fx(r, U.admin, { ...f, day: 3, code: "" })).status, 200, st + ": admin — да, и почивка");
+    eq(r.rows.length > 0 && JSON.stringify((r.months[0].snapshot as { rows: { codes: string[] }[] }).rows[0].codes.slice(1, 3)), '["Д1/З","Д1/З"]', st + ": снимката не е пипана");
+  }
+  for (const st of ["submitted", "draft"] as const) {
+    const { r, ids } = await fixReady(st);
+    const a = await fx(r, U.trz, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "x" });
+    eq([a.status, a.body.reason], [409, "fix_status"], st + ": ТРЗ — не");
+    eq((await fx(r, U.admin, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "x" })).body.reason, "fix_status", st + ": admin — също не");
+  }
+});
+
+Deno.test("fix_set: код за договора и деня, причина, същият код, денят, човекът", async () => {
+  const { r, ids } = await fixReady();
+  const bad = async (f: Record<string, unknown>) => { const x = await fx(r, U.trz, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "x", ...f }); return x.status + ":" + x.body.reason; };
+  eq(await bad({ code: "Д99" }), "400:bad_code", "непознат код");
+  eq(await bad({ code: "Д6/2" }), "400:bad_code", "неделният код в делник — не");
+  eq(await bad({ code: "Д5/1" }), "400:bad_code", "кодът на 4-часовия договор на 8-часов — не");
+  eq(await bad({ code: 5 }), "400:bad_request", "код не-текст");
+  eq(await bad({ reason: "   " }), "400:reason", "празна причина");
+  eq(await bad({ reason: undefined }), "400:reason", "без причина");
+  eq(await bad({ reason: "x".repeat(301) }), "400:reason", "301 знака");
+  eq(await bad({ reason: "x".repeat(300) }), "200:undefined", "точно 300 знака — да");
+  eq(await bad({ code: "Д1/З", day: 3 }), "400:same", "същият като в графика — няма какво");
+  eq(await bad({ day: 31 }), "400:bad_request", "31 ноември");
+  eq(await bad({ day: 0 }), "400:bad_request", "ден 0");
+  eq(await bad({ staff_id: nid() }), "400:not_in_schedule", "човек извън снимката");
+  eq((await fx(r, U.trz, { staff_id: ids[0], day: 1, code: "Д6/2", reason: "неделя" })).status, 200, "неделя — неделният код");
+  eq((await fx(r, U.trz, { staff_id: ids[0], day: 4, code: "К", reason: "командировка" })).status, 200, "командировка");
+  eq((await fx(r, U.trz, { staff_id: ids[0], day: 5, code: "О", reason: "отпуск" })).status, 200, "отсъствие");
+  const e = await fx(r, U.trz, { staff_id: ids[0], day: 6, code: "Д99", reason: "x" });
+  assert(/Може: почивка, Д1\/З, Д5\/З, К, О, Б/.test(e.body.message), "текстът казва какво може — " + e.body.message);
+});
+
+Deno.test("fix_set: два договора — по реда на всеки договор поотделно (4 ч.)", async () => {
+  const { r, ids } = await fixReady();
+  eq((await fx(r, U.trz, { staff_id: ids[1], day: 5, code: "Д1/З", reason: "x" })).body.reason, "bad_code", "4 ч.: кодът на 8 ч. — не");
+  const a = await fx(r, U.trz, { staff_id: ids[1], day: 5, code: "Д5/1", reason: "работила" });
+  eq([a.status, a.body.row.staff_id], [200, ids[1]], "4 ч.: Д5/1 — да, на неговия ред");
+  eq(r.fixes.filter((f) => f.staff_id === ids[0]).length, 0, "другият договор — непипнат");
+  eq((await fx(r, U.trz, { staff_id: ids[1], day: 1, code: "Д5/1", reason: "неделя" })).status, 200, "4 ч. без ред за неделя — кодовете за сезона");
+});
+
+Deno.test("fix_set / fix_delete: промяна, махане, одит", async () => {
+  const { r, ids } = await fixReady("approved");
+  const a = await fx(r, U.trz, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "първо" });
+  const b = await fx(r, U.admin, { staff_id: ids[0], day: 2, code: "", reason: "второ" });
+  eq([b.status, b.body.row.id, b.body.row.code, b.body.row.reason, b.body.row.updated_by, r.fixes.length], [200, a.body.row.id, "", "второ", "ten.tenev@temax.bg", 1], "същата клетка — промяна, не втори ред");
+  eq((await fx(r, U.trz, { staff_id: ids[0], day: 2, code: "Д1/З", reason: "обратно" })).status, 200, "при съществуваща — и към стария код (махането е отделно)");
+  const del = (who: User, id: string) => call(r, who, { action: "fix_delete", store: "Кърджали", month: "2026-11", id });
+  eq((await del(U.mgrK, a.body.row.id)).status, 403, "управителят не маха");
+  eq((await del(U.regSh, a.body.row.id)).status, 403, "регионалният не маха");
+  eq([(await del(U.trz, a.body.row.id)).status, r.fixes.length], [200, 0], "ТРЗ маха");
+  eq((await del(U.trz, a.body.row.id)).status, 404, "втори път — 404");
+  eq(r.audits.filter((x) => /official_fix/.test(x.event)).map((x) => x.event),
+    ["grafik_official_fix_create", "grafik_official_fix_update", "grafik_official_fix_update", "grafik_official_fix_delete"], "одит: добавяне, промяна, махане");
+  const last = r.audits.filter((x) => /official_fix_update/.test(x.event))[0] as unknown as { details: Record<string, unknown> };
+  eq([last.details.code, last.details.calc_code, (last.details.was as Record<string, unknown>).code], ["", "Д1/З", "Д5/З"], "одитът — нов, изчислен и предишният код");
+});
+
+Deno.test("load_month: поправките за всички, can_fix само за ТРЗ / admin; върнат — остават, без поправка (решение Д)", async () => {
+  const { r, ids } = await fixReady();
+  await fx(r, U.trz, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "смяна" });
+  const lm = (who: User) => call(r, who, { action: "load_month", store: "Кърджали", month: "2026-11" });
+  const t = await lm(U.trz), m = await lm(U.mgrK);
+  eq([t.status, t.body.fixes.length, t.body.can_fix, t.body.fix_names["trz@temax.bg"]], [200, 1, true, "ТРЗ"], "ТРЗ: поправката, може, името");
+  eq([m.body.fixes.length, m.body.can_fix], [1, false], "управителят вижда, не поправя (т.6)");
+  eq((await lm(U.regSh)).status, 403, "регионален на друг обект — не вижда изобщо");
+  const ro = await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "оправи 5-и" });
+  eq(ro.status, 200, "ТРЗ връща");
+  eq(r.fixes.length, 1, "поправките остават (т.9)");
+  const t2 = await lm(U.trz);
+  eq([t2.body.fixes.length, t2.body.can_fix], [1, false], "върнат: ТРЗ вижда последното подаване с поправката, без поправка");
+  eq((await lm(U.mgrK)).body.fixes.length, 0, "управителят в черновата — без поправки (снимката не се показва)");
+  eq((await fx(r, U.trz, { staff_id: ids[0], day: 3, code: "", reason: "x" })).body.reason, "fix_status", "в чернова — не");
+});
+
+Deno.test("report_people: поправките идват със снимката", async () => {
+  const { r, ids } = await fixReady("approved");
+  await fx(r, U.trz, { staff_id: ids[0], day: 2, code: "", reason: "почивка" });
+  const rp = await call(r, U.trz, { action: "report_people", month: "2026-11" });
+  const k = rp.body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0];
+  eq(k.fixes, [{ staff_id: ids[0], day: 2, code: "" }], "staff_id, day, code");
 });

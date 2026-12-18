@@ -18,6 +18,8 @@
 import { verifySession } from "../_shared/session.ts";
 import { signPinToken, verifyPinToken } from "./pin-token.ts";
 import { egnClean, egnDecrypt, egnEncrypt, egnKey, egnMask, egnValid } from "./egn.ts";
+// Поправки на ТРЗ (18.12.2026): допустимите кодове — копие текст в текст на grFixCodes от grafik.js.
+import { grFixCodes } from "./fix-rule.js";
 
 // ── Типове ────────────────────────────────────────────────────────────────
 export type User = {
@@ -52,6 +54,12 @@ export type ChangeRow = {
   trz_done: boolean; trz_done_at?: string | null; trz_done_by?: string | null;
   source?: "manual" | "daily";   // пакет 2А (миграция grafik_daily): „✎ Промени“ / „✅ Днес“
   period_id?: string | null;     // 17.12.2026 (миграция grafik_period): дните на един период на отсъствие; NULL — единична промяна
+};
+// Поправка на ТРЗ в официалния (18.12.2026, grafik_official_fixes): код в клетка за служител (по договор) и ден,
+// '' = почивка; prev_code — официалният код от снимката в момента на поправката. Работният и снимката — без промяна.
+export type FixRow = {
+  id: string; month_id: string; staff_id: string; day: number; code: string; prev_code: string | null; reason: string;
+  created_at?: string; created_by?: string | null; updated_at?: string; updated_by?: string | null;
 };
 // Период на отсъствие (17.12.2026) — записът през функцията grafik_changes_period_save (една транзакция).
 export type PeriodSave = {
@@ -122,6 +130,11 @@ export interface Repo {
   insertChange(fields: Record<string, unknown>): Promise<ChangeRow>;
   updateChange(id: string, fields: Record<string, unknown>): Promise<ChangeRow | null>;
   deleteChange(id: string): Promise<boolean>;
+  // Поправки на ТРЗ (18.12.2026); без таблицата (преди миграцията) — [].
+  listFixes(monthIds: string[]): Promise<FixRow[]>;
+  insertFix(fields: Record<string, unknown>): Promise<FixRow>;
+  updateFix(id: string, fields: Record<string, unknown>): Promise<FixRow | null>;
+  deleteFix(id: string): Promise<boolean>;
   // Пакет 2А: денят на обекта, отметките му и записът (функцията grafik_daily_save — една транзакция).
   getDaily(store: string, day: string): Promise<DailyRow | null>;
   listMarks(dailyId: string): Promise<MarkRow[]>;
@@ -417,7 +430,9 @@ export async function officialOf(repo: Repo, acc: Access, store: string, m: { st
     if (!rows.length) continue;
     const ids = rows.map((r) => String(r.staff_id));
     const ch = (await repo.listChanges(mo.id)).filter((c) => ids.indexOf(c.staff_id) >= 0);
-    guests.push({ store: mo.store_name, status: mo.status, submitted_by_name: mo.submitted_by_name ?? null, rows, changes: ch });
+    // Поправките на ТРЗ (18.12.2026) — пазят се в месеца на работния обект (решение В), идват с госта.
+    const fx = (await repo.listFixes([mo.id])).filter((f) => ids.indexOf(f.staff_id) >= 0);
+    guests.push({ store: mo.store_name, status: mo.status, submitted_by_name: mo.submitted_by_name ?? null, rows, changes: ch, fixes: fx });
   }
   const filedStores = filed.map((x) => x.store_name);
   live.filter((g) => g.store_name !== store && staffInMonth(g, m.start, m.end) && filedStores.indexOf(g.store_name) < 0)
@@ -826,6 +841,11 @@ export function canApproveRegionalMonth(acc: Access, store: string, month: Month
 export function canApproveMonth(acc: Access, month: MonthRow | null | undefined): boolean {
   return !!month && month.status === "approved_regional" && canApprove(acc);
 }
+// Поправка на ТРЗ в официалния (решение на Тенчо 18.12.2026): ТРЗ и admin; при „одобрен от регионалния“ и „одобрен“.
+// Чернова (вкл. върнат) и „подаден“ — не (решение Д). Регионалният и обектът — не.
+export function canFixMonth(acc: Access, month: MonthRow | null | undefined): boolean {
+  return !!month && (month.status === "approved_regional" || month.status === "approved") && (acc.kind === "trz" || acc.canAdmin);
+}
 export function reopenedOf(month: MonthRow | null | undefined): Reopened | null {
   if (!month || month.status !== "draft" || !isObj(month.snapshot) || !isObj(month.snapshot.reopened)) return null;
   return month.snapshot.reopened as Reopened;
@@ -880,6 +900,15 @@ async function submittedMonth(repo: Repo, store: string, ym: unknown, allowReope
   const month = await repo.getMonth(store, m.start);
   if (!month || !(isFiled(month) || (allowReopened && reopenedOf(month)))) throw new HttpError(409, "not_submitted", "Промените се въвеждат след подаване на графика.");
   return { m, month };
+}
+// Поправка на ТРЗ (18.12.2026): ролята — първо (без да издава месеца), после обектът и статусът му.
+async function fixMonth(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  if (acc.kind !== "trz" && !acc.canAdmin) throw new HttpError(403, "forbidden", "Официалния график поправят ТРЗ и admin.");
+  const store = await needStore(repo, acc, b.store, "read");
+  const m = needMonth(b.month);
+  const month = await repo.getMonth(store, m.start);
+  if (!canFixMonth(acc, month)) throw new HttpError(409, "fix_status", "Поправка — само след одобрението на регионалния (и след това на ТРЗ). Черновата и подаденият не се поправят.");
+  return { store, m, month: month! };
 }
 // Всички проверки на един ред „Промени“ → „по график“ (буква и официален код).
 async function checkChange(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, staffId: unknown, day: unknown, actual: unknown, reason: unknown, tripStore?: unknown) {
@@ -1707,8 +1736,16 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const pmRow = pView ? pView.month_row : (pm && reopenedOf(pm) ? { ...pm, snapshot: null } : pm);
       const setup = resolveSetup(raw, m.start, m.end);
       const official = await officialOf(repo, acc, store, m, staff, view ? view.month_row : month, nowS);
+      // Поправките на ТРЗ (18.12.2026) — на всички, които виждат подадения месец (управителят и регионалният — само
+      // маркировката, т.6); черновата — без (там снимката не се показва). Имената — за подсказката „кой“.
+      const fixes = month && (view || isFiled(month)) ? await repo.listFixes([month.id]) : [];
+      const gFix = official ? (official.guests as { fixes?: FixRow[] }[]).flatMap((g) => g.fixes || []) : [];
+      const fixEmails = Array.from(new Set(fixes.concat(gFix).flatMap((f) => [f.created_by, f.updated_by]).filter((e): e is string => typeof e === "string" && !!e).map((e) => e.toLowerCase())));
+      const fixNames = fixEmails.length ? await repo.userNames(fixEmails) : {};
       return {
         ...(official ? { official } : {}),
+        fixes, fix_names: fixNames,
+        can_fix: canFixMonth(acc, month),
         store, month: m.start, days: m.days, can_edit: canEdit(acc, store) && (!month || month.status === "draft"),
         can_reopen: acc.canReopen && canEdit(acc, store) && canReturn(acc, store, month),
         // Две одобрения (16.12.2026): „✔ Одобри работния“ — регионален / admin на подаден (стъпка 1);
@@ -2320,6 +2357,51 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       return { row };
     }
 
+    // ── Поправки на ТРЗ в официалния (решение на Тенчо 18.12.2026) ─────────────────────────
+    // Код в клетка на официалния (служител — по договор, ден) или '' (почивка). Работният график и снимката не се
+    // пипат; поправката е в grafik_official_fixes на месеца на работния обект (решение В). Норма извън — само
+    // предупреждение в екрана (т.8), не отказ.
+    case "fix_set": {
+      const { store, m, month } = await fixMonth(repo, acc, b);
+      const sid = uuid(b.staff_id, "служител");
+      if (typeof b.day !== "number" || !Number.isInteger(b.day) || b.day < 1 || b.day > m.days) throw new HttpError(400, "bad_request", "Денят не е в месеца.");
+      const day = b.day as number;
+      if (typeof b.code !== "string" || b.code.length > 12) throw new HttpError(400, "bad_request", "Кодът е текст (празно — почивка).");
+      if (typeof b.reason !== "string" || !b.reason.trim()) throw new HttpError(400, "reason", "Причината е задължителна.");
+      if (b.reason.trim().length > 300) throw new HttpError(400, "reason", "Причината е до 300 знака.");
+      const sr = (snapRows(month) || []).filter((r) => r.staff_id === sid)[0];
+      if (!sr) throw new HttpError(400, "not_in_schedule", "Служителят не е в подадения график.");
+      const date = addDay(m.start, day), hpd = +(sr.hours_per_day as number) || 8;
+      const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
+      const allowed = grFixCodes(setup, hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0, date) as string[];
+      const code = b.code;
+      if (allowed.indexOf(code) < 0) {
+        throw new HttpError(400, "bad_code", "„" + code + "“ не е код за договора (" + hpd + " ч.) и деня по „Смени и букви“. Може: " + allowed.map((c) => c || "почивка").join(", ") + ".");
+      }
+      const snapCode = Array.isArray(sr.codes) ? String((sr.codes as unknown[])[day - 1] || "") : "";
+      const all = await repo.listFixes([month.id]);
+      const cur = all.filter((f) => f.staff_id === sid && f.day === day)[0] || null;
+      if (!cur && code === snapCode) throw new HttpError(400, "same", "Кодът е същият като в графика — няма какво да се поправя.");
+      const at = new Date().toISOString(), reason = b.reason.trim();
+      const row = cur
+        ? await repo.updateFix(cur.id, { code, reason, prev_code: snapCode, updated_at: at, updated_by: acc.email })
+        : await repo.insertFix({ month_id: month.id, staff_id: sid, day, code, prev_code: snapCode, reason, created_by: acc.email, updated_by: acc.email });
+      await audit(repo, acc, cur ? "grafik_official_fix_update" : "grafik_official_fix_create", store, {
+        month: m.start, id: row ? row.id : null, staff_id: sid, day, code, calc_code: snapCode, reason, status: month.status,
+        ...(cur ? { was: { code: cur.code, reason: cur.reason } } : {}) });
+      return { row };
+    }
+
+    case "fix_delete": {
+      const { store, m, month } = await fixMonth(repo, acc, b);
+      const id = uuid(b.id, "id");
+      const cur = (await repo.listFixes([month.id])).filter((f) => f.id === id)[0];
+      if (!cur) throw new HttpError(404, "not_found", "Поправката не е намерена в този месец.");
+      await repo.deleteFix(id);
+      await audit(repo, acc, "grafik_official_fix_delete", store, { month: m.start, id, staff_id: cur.staff_id, day: cur.day, code: cur.code, calc_code: cur.prev_code ?? null, reason: cur.reason, status: month.status });
+      return { deleted: true };
+    }
+
     // ── „✅ Днес“ — дневна присъствена (пакет 2А) ─────────────────────────────
     case "daily_get": {
       const store = await needStore(repo, acc, b.store, "read");
@@ -2762,8 +2844,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         if (filed) {
           const snap = snapRow && isObj(snapRow.snapshot) ? snapRow.snapshot as Record<string, unknown> : {};
           const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null }));
+          // Поправките на ТРЗ (18.12.2026) — отчетът по хора брои като Excel за ТРЗ.
+          const fixes = (await repo.listFixes([mo!.id])).map((f) => ({ staff_id: f.staff_id, day: f.day, code: f.code }));
           return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
-            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null }, changes };
+            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null }, changes, fixes };
         }
         const [staff, rows] = await Promise.all([repo.listStaff(n), mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[])]);
         return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,

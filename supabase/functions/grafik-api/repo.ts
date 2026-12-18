@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -59,6 +59,21 @@ export function makeRepo(client?: any): Repo {
     },
     async deleteChange(id) {
       const rows = ok<unknown[]>(await db.from("grafik_changes").delete().eq("id", id).select("id"));
+      return rows.length > 0;
+    },
+    // Поправки на ТРЗ в официалния (18.12.2026, миграция grafik_official_fixes). Без таблицата — [] (деплой преди миграцията).
+    async listFixes(monthIds) {
+      if (!monthIds.length) return [];
+      return await inChunks(monthIds, async (p) => okOrMissing<FixRow[]>(await db.from("grafik_official_fixes").select("*").in("month_id", p).order("day"), []));
+    },
+    async insertFix(fields) {
+      return ok<FixRow>(await db.from("grafik_official_fixes").insert(fields).select("*").single());
+    },
+    async updateFix(id, fields) {
+      return ok<FixRow | null>(await db.from("grafik_official_fixes").update(fields).eq("id", id).select("*").maybeSingle());
+    },
+    async deleteFix(id) {
+      const rows = ok<unknown[]>(await db.from("grafik_official_fixes").delete().eq("id", id).select("id"));
       return rows.length > 0;
     },
     // ── Пакет 2А: „✅ Днес“ (миграция grafik_daily). Записът — само през функцията (една транзакция).

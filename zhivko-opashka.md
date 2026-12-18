@@ -14,6 +14,9 @@
 
 ## Чака изпращане
 
+(grafik-official-fixes-schema.sql — поправки на ТРЗ в официалния график; миграция grafik_official_fixes, версия 20261218111403, приложена 18.12.2026 — таблицата е в базата; сесия grafik-trz-korekcii. САМО ЗА СВЕДЕНИЕ — grafik_official_fixes не е в огледалото, без anon и без mirror_reader)
+- 18.12 · нова таблица grafik_official_fixes — id uuid, month_id uuid NOT NULL, staff_id uuid NOT NULL, day int NOT NULL, code text NOT NULL default '', prev_code text, reason text NOT NULL, created_at timestamptz NOT NULL default now(), created_by text, updated_at timestamptz NOT NULL default now(), updated_by text
+
 (loading-shared-truck-schema.sql — Товарни листи, „Общ камион“; миграция loading_shared_truck, версия 20261218084604, приложена 18.12.2026 — колоната е в базата; сесия ll-obsht-kamion)
 - 18.12 · loading_lists.shared_truck_list_id — uuid, NULL, без default
 
