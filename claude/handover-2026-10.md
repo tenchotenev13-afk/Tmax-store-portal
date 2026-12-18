@@ -930,7 +930,10 @@ claude/log/2026-12-18-vecherno-obekt-1.md). Всеки ден по ЕДНО пи
 (16:50) и `store-today-left-weekend` (сб–нд 16:00), тяло с `scheduled:true` —
 изключена тема → skipped; крон 15 не я пуска (`STL_OWN_CRON`). Данни:
 `store-today-left-data.sql` (тема `active=false`, test_email Тенчо, матрица
-store/email, двата крона). Включването — claude/open/18-12-vecherno-obekt-vklyuchvane.md.
+store/email, двата крона; миграция `20261218140318`), bulletin-notify версия 52 от
+`a4c1e7be`. ВКЛЮЧЕНА 18.12 (миграция `20261218142311`, след тестовото писмо);
+първо пращане 18.12 16:50 — 6 писма, = dry_run. Отворено (празници, първа
+събота) — claude/open/18-12-vecherno-obekt-vklyuchvane.md.
 
 **Зареждане (supply.js, под-таб „🎨 Зареждане“ в „🔎 Ревизии и преоценка“ от 15.11.2026, `d3fa8a7`; дотогава в Транспорт)** — живо: бланки „Подови
 настилки (линейни метри)“ и „Кабели на макара“ (със снимки) за всички
