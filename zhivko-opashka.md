@@ -14,6 +14,9 @@
 
 ## Чака изпращане
 
+(loading-shared-truck-schema.sql — Товарни листи, „Общ камион“; миграция loading_shared_truck, версия 20261218084604, приложена 18.12.2026 — колоната е в базата; сесия ll-obsht-kamion)
+- 18.12 · loading_lists.shared_truck_list_id — uuid, NULL, без default
+
 (grafik-under-norm-schema.sql — миграция grafik_under_norm, версия 20261216104923, приложена 16.12.2026; изключение „разрешено под нормата“ в графика. САМО ЗА СВЕДЕНИЕ — grafik_staff не е в огледалото, без anon и без mirror_reader)
 - 16.12 · grafik_staff.under_norm_ok — boolean, NULL, без default
 - 16.12 · grafik_staff.under_norm_reason — text, NULL, без default

@@ -590,7 +590,9 @@ function loadLoadingLists(){
           llItems = llNormProducts(Array.isArray(items) ? items : []);
           /* Снимките на всички листи наведнъж — картите ги искат при първото
              рисуване, а заявка на карта би била N+1. */
-          return llLoadPhotos(ids);
+          /* Снимките и връзките „Общ камион" — паралелно; провал на втората
+             не спира листа (llTruckLoad връща празно). */
+          return Promise.all([llLoadPhotos(ids), llTruckLoad()]);
         })
         .then(function(){ renderLoadingLists(); llDeepLinkApply(true); });
     });
@@ -661,7 +663,7 @@ function llLoadStoreSide(){
            приемането", има какво да се прави в него — свиването го скрива
            заедно с единствения бутон, който го придвижва. Дотук условието
            беше „всички received" и точно този случай не съществуваше. */
-        llLoadPhotos(keys).then(function(){ renderLoadingLists(); llDeepLinkApply(); });
+        Promise.all([llLoadPhotos(keys), llTruckLoad()]).then(function(){ renderLoadingLists(); llDeepLinkApply(); });
         llStoreLists.forEach(function(l){
           if(llCollapsed[l.id] !== undefined) return;
           if(l.status !== 'done' && l.status !== 'partial') return;
@@ -1334,6 +1336,7 @@ function llStoreCardHtml(l){
         '<button data-id="'+l.id+'" onclick="llToggleCard(this.dataset.id)" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:6px 13px;font-size:12px;cursor:pointer;">'+(open?'▲ Свий':'▼ Разгъни')+'</button>'+
       '</div>'+
     '</div>';
+  h += llTruckBannerHtml(l);
   if(l.comment) h += '<div style="font-size:11.5px;color:#374151;background:#f8fafc;border-radius:6px;padding:5px 8px;margin-top:8px;">💬 '+esc(l.comment)+'</div>';
   if(!open) return h + '</div>';
 
@@ -2485,6 +2488,8 @@ function llBuildPdf(list, items, storeFilter){
     line('Дата на товарене: ' + fmtDate(list.list_date), 10, 5);
     line('Товарил: ' + (list.executed_by || '—'), 10, 5);
     if(list.comment) line('Коментар: ' + list.comment, 10, 5);
+    /* „Общ камион“ (18.12.2026) — същият текст като в печата. */
+    if(llTruckPartner(list)) line(llTruckText(llTruckPartner(list).other), 10, 5);
     y += 2;
 
     var rows = llPdfRows(items, storeFilter);
@@ -5416,6 +5421,248 @@ function llDeleteDraft(listId){
   });
 }
 
+/* ─── ОБЩ КАМИОН (18.12.2026, сесия ll-obsht-kamion) ─────────
+   Стоката от двата логистични склада понякога пътува в ЕДИН камион.
+   Решение на Тенчо 18.12: видима връзка между два товарни листа, БЕЗ да се
+   сменя изпращачът. Колоната loading_lists.shared_truck_list_id се пише САМО
+   от собственика на листа, който я носи (PATCH на собствения ред).
+   Показването е симетрично: A е свързан с B, ако A сочи към B ИЛИ B към A.
+   Имейлите (llNotifyClosed, bulletin-notify) и седмичният отчет НЕ показват
+   връзката — решение 18.12, записано в handover-а. */
+var LL_TRUCK_DAYS = 3;    /* изборът: list_date в ±3 дни от този лист */
+var LL_TRUCK_COLS = 'id,warehouse,list_date,status,shared_truck_list_id';
+var llTruckRows = {};     /* {id: ред} — листите с връзка и тези, към които сочат */
+var llTruckPick = null;   /* {listId, cands:[…], stores:{id:[обекти]}} — отвореният избор */
+var llTruckBusy = false;
+/* Всички връзки наведнъж — малко редове. Втората заявка дава склада и датата
+   на листите, към които се сочи. Провал → празно: банерът не се показва,
+   но собствената колона на листа (l.shared_truck_list_id) пак го държи. */
+function llTruckLoad(){
+  return sbGet('loading_lists','shared_truck_list_id=not.is.null&select='+LL_TRUCK_COLS, true).then(function(rows){
+    var map = {}, need = [];
+    (Array.isArray(rows) ? rows : []).forEach(function(r){ map[r.id] = r; });
+    Object.keys(map).forEach(function(k){
+      var t = map[k].shared_truck_list_id;
+      if(t && !map[t] && need.indexOf(t) < 0) need.push(t);
+    });
+    if(!need.length){ llTruckRows = map; return map; }
+    return sbGet('loading_lists','id=in.('+need.join(',')+')&select='+LL_TRUCK_COLS, true).then(function(r2){
+      (Array.isArray(r2) ? r2 : []).forEach(function(r){ map[r.id] = r; });
+      llTruckRows = map;
+      return map;
+    });
+  });
+}
+/* {other, carrier} — другият лист и този, който носи колоната; null без връзка.
+   Собствената колона печели: при двойна връзка (едновременен запис от двата
+   склада) се показва тя. */
+function llTruckPartner(l){
+  if(!l) return null;
+  if(l.shared_truck_list_id){
+    var t = l.shared_truck_list_id;
+    return { other: llTruckRows[t] || { id: t }, carrier: l };
+  }
+  var keys = Object.keys(llTruckRows);
+  for(var i = 0; i < keys.length; i++){
+    var r = llTruckRows[keys[i]];
+    if(r && String(r.shared_truck_list_id) === String(l.id) && String(r.id) !== String(l.id)) return { other: r, carrier: r };
+  }
+  return null;
+}
+/* Лист, който вече участва във връзка (в която и да е посока). */
+function llTruckLinked(r){
+  if(!r) return false;
+  if(r.shared_truck_list_id) return true;
+  return Object.keys(llTruckRows).some(function(k){
+    return String(llTruckRows[k].shared_truck_list_id) === String(r.id);
+  });
+}
+/* Свързва / развързва само складът-собственик, докато листът е отворен
+   (draft / sent; done и partial — не). Същото правило като писането по листа:
+   складовият акаунт — своя склад, admin / logistics — избрания. */
+function llTruckCanEdit(l){
+  if(!l || !llCanEdit()) return false;
+  if(l.status === 'done' || l.status === 'partial') return false;
+  return LOGISTICS_WAREHOUSES.indexOf(l.warehouse) >= 0 && llActiveWarehouse() === l.warehouse;
+}
+function llTruckDayDiff(a, b){
+  var pa = String(a || '').split('-'), pb = String(b || '').split('-');
+  if(pa.length < 3 || pb.length < 3) return NaN;
+  return Math.round((Date.UTC(+pa[0], +pa[1] - 1, +pa[2]) - Date.UTC(+pb[0], +pb[1] - 1, +pb[2])) / 86400000);
+}
+function llTruckShift(iso, d){
+  /* UTC и нищо от bulletin.js: чиста дата ± дни, без часова зона. */
+  var p = String(iso || '').split('-');
+  return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + d)).toISOString().slice(0, 10);
+}
+/* Линкът към другия лист: складът / admin — винаги (преглед в модал);
+   обектът — само ако има редове и в другия лист (той е в llStoreLists). */
+function llTruckCanOpen(o){
+  if(!o || !o.id) return false;
+  if(llCanEdit()) return true;
+  return llStoreLists.some(function(x){ return String(x.id) === String(o.id); });
+}
+function llTruckText(o){
+  return 'Общ камион с '+((o && o.warehouse) || 'друг склад')+(o && o.list_date ? ' · лист от '+fmtDate(o.list_date) : '');
+}
+function llTruckBannerHtml(l){
+  var p = llTruckPartner(l);
+  var canEdit = llTruckCanEdit(l);
+  if(!p){
+    if(!canEdit) return '';
+    return '<div style="margin-bottom:10px;"><button data-id="'+l.id+'" data-ll-truck-pick="1" onclick="llTruckPickOpen(this.dataset.id)" title="Стоката пътува в един камион с лист на другия склад" style="border:1px solid #c7d2fe;background:#eef2ff;color:#3730a3;border-radius:8px;padding:6px 13px;font-size:12px;font-weight:600;cursor:pointer;">🚛 Общ камион с…</button></div>';
+  }
+  var o = p.other, txt = '🚛 '+esc(llTruckText(o));
+  var label = llTruckCanOpen(o)
+    ? '<button data-id="'+escAttr(String(o.id))+'" data-ll-truck-open="1" onclick="llTruckOpen(this.dataset.id)" style="border:none;background:none;padding:0;color:#3730a3;font-size:12.5px;font-weight:700;text-decoration:underline;cursor:pointer;">'+txt+'</button>'
+    : '<span style="font-weight:700;">'+txt+'</span>';
+  var unlink = (canEdit && p.carrier === l)
+    ? ' <button data-id="'+l.id+'" data-ll-truck-unlink="1" onclick="llTruckUnlink(this.dataset.id)" style="border:1px solid #fecaca;background:#fff;color:#dc2626;border-radius:8px;padding:3px 10px;font-size:11.5px;font-weight:600;cursor:pointer;margin-left:6px;">✕ Махни връзката</button>'
+    : '';
+  return '<div data-ll-truck-banner="'+escAttr(String(o.id))+'" style="background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;border-radius:8px;padding:7px 10px;font-size:12.5px;margin:8px 0 10px;">'+label+unlink+'</div>';
+}
+function llTruckPickOpen(listId){
+  var l = llLists.find(function(x){ return String(x.id) === String(listId); });
+  if(!l || !llTruckCanEdit(l)){ toast('Само складът на листа може да го свърже, докато е отворен','#dc2626'); return Promise.resolve(false); }
+  var others = LOGISTICS_WAREHOUSES.filter(function(w){ return w !== l.warehouse; });
+  var from = llTruckShift(l.list_date, -LL_TRUCK_DAYS), to = llTruckShift(l.list_date, LL_TRUCK_DAYS);
+  return llTruckLoad().then(function(){
+    /* Междувременно другият склад може да е свързал своя лист с този. */
+    if(llTruckPartner(l)){ toast('Листът вече е свързан','#d97706'); renderLoadingLists(); return null; }
+    return sbGet('loading_lists','warehouse=in.('+others.map(function(w){ return encodeURIComponent('"'+w+'"'); }).join(',')+')'+
+      '&status=neq.draft&list_date=gte.'+from+'&list_date=lte.'+to+'&order=list_date.asc,created_at.asc&select='+LL_TRUCK_COLS);
+  }).then(function(rows){
+    if(rows === null) return false;
+    /* Филтърът се прилага и тук — заявката е само стеснение. */
+    var cands = (Array.isArray(rows) ? rows : []).filter(function(r){
+      var d = llTruckDayDiff(r.list_date, l.list_date);
+      return others.indexOf(r.warehouse) >= 0 && r.status !== 'draft' &&
+        String(r.id) !== String(l.id) && !isNaN(d) && Math.abs(d) <= LL_TRUCK_DAYS && !llTruckLinked(r);
+    });
+    var done = function(stores){
+      llTruckPick = { listId: String(l.id), cands: cands, stores: stores };
+      llTruckRender();
+      return true;
+    };
+    if(!cands.length) return done({});
+    return sbGet('loading_list_items','list_id=in.('+cands.map(function(c){ return c.id; }).join(',')+')&select=list_id,store_name,approval_status').then(function(items){
+      var stores = {};
+      llLiveRows(Array.isArray(items) ? items : []).forEach(function(i){
+        var a = stores[i.list_id] || (stores[i.list_id] = []);
+        if(i.store_name && a.indexOf(i.store_name) < 0) a.push(i.store_name);
+      });
+      return done(stores);
+    });
+  });
+}
+function llTruckClose(){
+  llTruckPick = null;
+  var m = document.getElementById('ll-truck-modal');
+  if(m && m.parentNode) m.parentNode.removeChild(m);
+}
+function llTruckModal(inner){
+  var m = document.getElementById('ll-truck-modal');
+  if(!m){
+    m = document.createElement('div');
+    m.id = 'll-truck-modal';
+    m.style.cssText = 'position:fixed;inset:0;z-index:380;background:rgba(15,23,42,.6);display:flex;align-items:flex-start;justify-content:center;padding:14px;overflow-y:auto;';
+    document.body.appendChild(m);
+  }
+  m.innerHTML = '<div style="width:100%;max-width:560px;background:#fff;border-radius:12px;padding:14px;">'+inner+'</div>';
+  return m;
+}
+function llTruckRender(){
+  if(!llTruckPick) return;
+  var l = llLists.find(function(x){ return String(x.id) === llTruckPick.listId; });
+  if(!l){ llTruckClose(); return; }
+  var rows = llTruckPick.cands.map(function(c){
+    var st = (llTruckPick.stores[c.id] || []).slice().sort();
+    return '<button data-id="'+escAttr(String(c.id))+'" data-ll-truck-cand="1" onclick="llTruckLink(this.dataset.id)" style="display:block;width:100%;text-align:left;border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:8px 10px;font-size:12.5px;margin-bottom:6px;cursor:pointer;">'+
+      '<b>'+esc(c.warehouse || '')+'</b> · '+fmtDate(c.list_date)+' · '+(st.length ? esc(st.join(', ')) : '<span style="color:#94a3b8;">без обекти</span>')+'</button>';
+  }).join('');
+  llTruckModal(
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">'+
+      '<div style="font-size:15px;font-weight:700;">🚛 Общ камион с…</div>'+
+      '<button onclick="llTruckClose()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer;">✕</button>'+
+    '</div>'+
+    '<div style="font-size:12px;color:#475569;margin-bottom:10px;">Листи на другия склад от '+fmtDate(llTruckShift(l.list_date, -LL_TRUCK_DAYS))+' до '+fmtDate(llTruckShift(l.list_date, LL_TRUCK_DAYS))+' (без чернови и без вече свързани). Изпращачът не се сменя.</div>'+
+    (rows || '<div data-ll-truck-none="1" style="text-align:center;padding:16px;color:#94a3b8;">Няма подходящ лист на другия склад.</div>'));
+}
+function llTruckLink(otherId){
+  if(llTruckBusy || !llTruckPick) return Promise.resolve(false);
+  var l = llLists.find(function(x){ return String(x.id) === llTruckPick.listId; });
+  var cand = llTruckPick.cands.find(function(c){ return String(c.id) === String(otherId); });
+  if(!l || !cand || !llTruckCanEdit(l)) return Promise.resolve(false);
+  llTruckBusy = true;
+  /* PATCH САМО на собствения лист — другият склад не се пипа. */
+  return sbPatch('loading_lists','id=eq.'+encodeURIComponent(l.id), { shared_truck_list_id: cand.id }).then(function(res){
+    llTruckBusy = false;
+    if(!res || !res.ok){
+      toast('Връзката НЕ е записана: '+sbErrMsg(res),'#dc2626');
+      return false;
+    }
+    l.shared_truck_list_id = cand.id;
+    llTruckRows[l.id] = { id: l.id, warehouse: l.warehouse, list_date: l.list_date, status: l.status, shared_truck_list_id: cand.id };
+    llTruckRows[cand.id] = cand;
+    llTruckClose();
+    toast('🚛 '+llTruckText(cand));
+    renderLoadingLists();
+    return true;
+  });
+}
+function llTruckUnlink(listId){
+  var l = llLists.find(function(x){ return String(x.id) === String(listId); });
+  if(!l || !l.shared_truck_list_id || !llTruckCanEdit(l)){ toast('Връзката може да махне само складът на листа, докато е отворен','#dc2626'); return Promise.resolve(false); }
+  if(llTruckBusy) return Promise.resolve(false);
+  llTruckBusy = true;
+  return sbPatch('loading_lists','id=eq.'+encodeURIComponent(l.id), { shared_truck_list_id: null }).then(function(res){
+    llTruckBusy = false;
+    if(!res || !res.ok){
+      toast('Връзката НЕ е махната: '+sbErrMsg(res),'#dc2626');
+      return false;
+    }
+    l.shared_truck_list_id = null;
+    delete llTruckRows[l.id];
+    toast('Връзката е махната');
+    renderLoadingLists();
+    return true;
+  });
+}
+/* Обектът — разгъва картата на другия лист (тя е при него). Складът / admin —
+   преглед само за четене: другият лист е на чужд склад и не се отваря за писане. */
+function llTruckOpen(otherId){
+  if(!llCanEdit()){
+    var sl = llStoreLists.find(function(x){ return String(x.id) === String(otherId); });
+    if(!sl) return Promise.resolve(false);
+    llCollapsed[sl.id] = false;
+    renderLoadingLists();
+    var card = document.getElementById('ll-card-' + sl.id);
+    if(card && card.scrollIntoView) card.scrollIntoView({ block: 'start' });
+    return Promise.resolve(true);
+  }
+  return sbGet('loading_lists','id=eq.'+encodeURIComponent(otherId)).then(function(rows){
+    var o = Array.isArray(rows) && rows[0];
+    if(!o){ toast('Другият лист не е намерен','#d97706'); return false; }
+    return sbGetAll('loading_list_items','list_id=eq.'+encodeURIComponent(o.id)+'&order=position.asc,id.asc&select='+LL_ITEM_SELECT).then(function(items){
+      llWarnPartial(items);
+      var sum = llSummaryByStore(llLiveRows(llNormProducts(Array.isArray(items) ? items.slice() : [])));
+      llTruckModal(
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">'+
+          '<div data-ll-truck-view="'+escAttr(String(o.id))+'" style="font-size:15px;font-weight:700;">🚛 '+esc(o.warehouse || '')+' · '+fmtDate(o.list_date)+' '+llStatusBadge(o.status)+'</div>'+
+          '<button onclick="llTruckClose()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 13px;font-size:13px;cursor:pointer;">✕</button>'+
+        '</div>'+
+        '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Само за преглед'+(o.executed_by ? ' · Товарил: '+esc(o.executed_by) : '')+(o.sent_at ? ' · Изпратен: '+llFmtStamp(o.sent_at) : '')+'</div>'+
+        (o.comment ? '<div style="font-size:12px;background:#f8fafc;border-radius:6px;padding:6px 8px;margin-bottom:8px;">💬 '+esc(o.comment)+'</div>' : '')+
+        '<table style="width:100%;border-collapse:collapse;font-size:12px;"><tr style="color:#94a3b8;text-align:left;"><th style="padding:3px 6px;">Обект</th><th style="padding:3px 6px;text-align:right;">Палети</th><th style="padding:3px 6px;text-align:right;">Извънгаб.</th><th style="padding:3px 6px;text-align:right;">Рула</th><th style="padding:3px 6px;text-align:right;">Насип</th></tr>'+
+        (sum.length ? sum.map(function(s){
+          return '<tr style="border-top:1px solid #f1f5f9;"><td style="padding:3px 6px;font-weight:600;">'+esc(s.store)+'</td><td style="padding:3px 6px;text-align:right;">'+s.pallet+'</td><td style="padding:3px 6px;text-align:right;">'+s.oversize+'</td><td style="padding:3px 6px;text-align:right;">'+s.roll+'</td><td style="padding:3px 6px;text-align:right;">'+s.bulk+'</td></tr>';
+        }).join('') : '<tr><td colspan="5" style="padding:8px;color:#94a3b8;text-align:center;">Листът няма редове.</td></tr>')+
+        '</table>');
+      return true;
+    });
+  });
+}
+
 /* ─── ПРЕГЛЕД НА ЛИСТ ───────────────────────────────────────── */
 function llOpenView(id){
   llCurrentId = id;
@@ -5454,6 +5701,7 @@ function llViewHtml(){
     '</div></div>';
 
   if(l.status === 'draft') h += llDraftNoticeHtml();
+  h += llTruckBannerHtml(l);
   h += '<div style="font-size:12px;color:#64748b;margin-bottom:10px;">🏭 '+esc(l.warehouse||'')+
     (l.executed_by?' · Товарил: '+esc(l.executed_by):'')+
     (l.sent_at?' · Изпратен: '+llFmtStamp(l.sent_at):'')+
@@ -5916,6 +6164,7 @@ function llRenderPrint(list, items, storeFilter){
         '</div>'+
         '<div class="lp-title">ТОВАРЕН ЛИСТ'+(storeFilter ? ' — '+esc(storeFilter) : '')+'</div>'+
         '<div class="lp-sub">Протокол за товарене</div>'+
+        (llTruckPartner(list) ? '<div class="lp-truck" data-ll-truck-print="1" style="font-size:10.5pt;font-weight:700;border:0.3mm solid #000;padding:1.2mm 2mm;margin-bottom:2.5mm;">'+esc(llTruckText(llTruckPartner(list).other))+'</div>' : '')+
         '<table class="lp-meta">'+
           '<tr><td>Склад изпращач:</td><td>'+esc(list.warehouse || '—')+'</td></tr>'+
           '<tr><td>Дата на товарене:</td><td>'+fmtDate(list.list_date)+'</td></tr>'+
