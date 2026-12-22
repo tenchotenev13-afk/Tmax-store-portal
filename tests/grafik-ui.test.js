@@ -320,6 +320,13 @@ const lastSave = h => h.S.calls.filter(c => c.action === 'save_rows').slice(-1)[
 // Ред от таблицата „⚠ Предупреждения“ (А3, 23.11.2026): името без 🚫 и „име: какво“ — както беше в списъка.
 const wName = tr => tr.children[0].textContent.replace('🚫', '').trim();
 const wtxt = tr => wName(tr) + ': ' + tr.querySelector('.gr-w-what').textContent;
+/* 22.12.2026 (grafik-pechat-raboten): „🖨 Печат“ печата гледания изглед — официалният се печата от „👁 Официален график“.
+   Работният печат е в grafik-pechat-raboten.test.js. */
+async function printOfficial(h) {
+  realClick(h.w, h.doc.getElementById('gr-official-btn')); await ticks(2);
+  realClick(h.w, h.doc.getElementById('gr-print-btn')); await ticks(4);
+  realClick(h.w, h.doc.getElementById('gr-official-btn')); await ticks(2);
+}
 async function load(h) { await guard('loadGrafik() не хвърля', () => h.w.loadGrafik()); await ticks(6); }
 
 (async () => {
@@ -833,7 +840,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('…служител с поне един ден не е „празен“ (Иван), а без ред — е (Мария)', !ew.some(t => /^ИВАН/.test(t)) && ew.indexOf('МАРИЯ: няма ред в графика за месеца (0 ч. вместо 168 ч.)') >= 0, ew.join(' | '));
 
     // Печат на черновата.
-    realClick(x.w, btn(mod(x), 'Печат')); await ticks(4);
+    await printOfficial(x);
     const pr = x.doc.getElementById('mod-print'), tbl = x.doc.getElementById('grp-tbl');
     ok('печат: показан е #mod-print с таблицата', pr.style.display === 'block' && !!tbl);
     ok('печат: колони — №, имена, длъжност, 30 дни, после чов. дни, чов. часове, „Запознат / подпис“, О, Б, Н, общо (както AI–AO в бланката)', tbl.querySelectorAll('colgroup col').length === 3 + 30 + 7 &&
@@ -917,7 +924,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const ws2 = (await readBack(got2[0].buf)).worksheets[0];
       ok('подаден: заглавката е от СНИМКАТА (замразена), без „ЧЕРНОВА“', ws2.getCell('A1').value === 'Предприятие: Д, ЕИК 1' && ws2.getCell('D1').value === 'График за явяване на работа 21 раб.дни/ 168 часа');
     }
-    realClick(x.w, btn(mod(x), 'Печат')); await ticks(4);
+    await printOfficial(x);
     ok('печат на подаден: без „ЧЕРНОВА“, „Изготвил: Управител Кърджали“', !x.doc.getElementById('grp-draft') && /^Изготвил: Управител Кърджали /.test(x.doc.getElementById('grp-made').textContent));
 
     // Липсващи данни за дружеството и код извън ВТР → без файл и в черновата.
@@ -927,7 +934,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('липсващ адрес и ЕИК → без файл: „Липсват данни за дружеството — админ: адрес на дружеството, ЕИК на дружеството.“', got3.length === 0 &&
       /Липсват данни за дружеството — админ: адрес на дружеството, ЕИК на дружеството\./.test(y.doc.getElementById('gr-export-issues').textContent));
     realClick(y.w, btn(y.doc.getElementById('gr-export-modal'), 'Затвори'));
-    realClick(y.w, btn(mod(y), 'Печат')); await ticks(4);
+    await printOfficial(y);
     ok('…и печатът също спира', y.doc.getElementById('mod-print').innerHTML.indexOf('grp-tbl') < 0 && !!y.doc.getElementById('gr-export-modal'));
     const z = env(MGR);
     await load(z); const got4 = []; setupX(z, got4);

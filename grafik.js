@@ -1344,7 +1344,7 @@ function grRecalc(){
   });
   grFixOverlay();   // 18.12.2026: поправките на ТРЗ — само подаден месец (официалният изглед)
   /* Групите по сектор са САМО на екрана: grCalc.rows остава по sort_order, затова снимката при
-     „Подай“, Excel за ТРЗ и печатът не се променят. grVisible / grSel.r са по реда на екрана. */
+     „Подай“, Excel за ТРЗ и официалният печат не се променят (работният печат следва екрана). grVisible / grSel.r са по реда на екрана. */
   grOrder = grViewOrder();
   grVisible = grOrder.map(function(i){ return grCalc.rows[i].staff; });
   if(grSel.r >= grVisible.length) grSel.r = Math.max(0, grVisible.length - 1);
@@ -1768,9 +1768,9 @@ function grGridPageHtml(){
   h += grApproveButtonsHtml();
   /* 1д: файл за ТРЗ и печат — за всеки, който вижда графика (засега само beta списъка). */
   h += '<button class="btn-sm" id="gr-fit-btn" onclick="grToggleFit()" title="Смалява мрежата до височината на екрана (не под ' + Math.round(GR_FIT_MIN * 100) + '%)">' + (grFitOn() ? '⤡ Нормален размер' : '⤢ Събери на екрана') + '</button>';
-  if(!grOfficialOn()) h += '<button class="btn-sm" id="gr-group-btn" onclick="grToggleGroup()" title="Редовете — по сектори или един общ списък (само на екрана; „👁 Официален график“, печатът, Excel и присъствената — по азбучен ред)">' + (grGroupMode() === 'sector' ? '☰ Плосък списък' : '▤ По сектори') + '</button>';
+  if(!grOfficialOn()) h += '<button class="btn-sm" id="gr-group-btn" onclick="grToggleGroup()" title="Редовете — по сектори или един общ списък (на екрана и в печата на работния; „👁 Официален график“ и печатът му, Excel и присъствената — по азбучен ред)">' + (grGroupMode() === 'sector' ? '☰ Плосък списък' : '▤ По сектори') + '</button>';
   h += '<button class="btn-sm" onclick="grExportTrz()" title="Excel файл по образеца на ТРЗ">📥 Excel за ТРЗ</button>';
-  h += '<button class="btn-sm" onclick="grPrintGrafik()" title="График за явяване на работа — A4 хоризонтално, с подписи">🖨 Печат</button>';
+  h += '<button class="btn-sm" id="gr-print-btn" onclick="grPrintView()" title="' + (grOfficialOn() ? 'Печата ОФИЦИАЛНИЯ график — за явяване на работа, кодовете по ВТР, A4 хоризонтално, с подписи' : 'Печата РАБОТНИЯ график — буквите, както са на екрана, A4 хоризонтално (не е за ТРЗ). За официалния — първо „👁 Официален график“') + '">🖨 Печат</button>';
   if(grFiled()) h += grPresenceButtons();
   h += '</div>';
   h += grReturnBannerHtml();
@@ -4958,6 +4958,101 @@ function grPrintGrafik(){
             return (g.title ? '<div class="grp-leg-title">' + escVal(g.title) + '</div>' : '') + g.items.map(function(t){ return '<div>' + escVal(t) + '</div>'; }).join('');
           }).join('') + '</div>' +
         '</div>' +
+      '</div>' +
+    '</div>';
+  grLogOut('print_grafik');
+  showModule('print');
+}
+
+/* ─── Печат на РАБОТНИЯ график (22.12.2026, сесия grafik-pechat-raboten) ───────────
+   „🖨 Печат“ печата това, което се гледа: работният изглед — буквите, официалният — grPrintGrafik (без промяна).
+   Работният не е за ТРЗ: печата се и чернова, и с проблеми (grExportModel / blocking не се викат). */
+function grPrintView(){ return grOfficialOn() ? grPrintGrafik() : grPrintWork(); }
+/* Стойността на клетката — като `shown` в grRowHtml за работния изглед (отсъствие и реални часове от „Промени“,
+   „Майч“, иначе буквата). Тестът ги сверява клетка по клетка с мрежата. */
+function grWorkCellTxt(x, d, chMap){
+  var L = ((grRows[x.staff.id] || {}).letters || [])[d] || '', dev = chMap[x.staff.id + '|' + (d + 1)];
+  if(dev && GR_PER_KINDS.indexOf(dev.actual) >= 0) return grChAbsLetter(dev.actual);
+  if(dev && GrafikEngine.isHours(dev.actual)) return dev.actual;
+  if(x.codes[d] === GrafikEngine.MATERNITY) return L || x.codes[d];
+  // Заключен код без буква: часовете му са в „Часове“ — 🔒, както на екрана, а не празно (почивка).
+  return L || (((grRows[x.staff.id] || {}).locked || {})[d + 1] ? '🔒' : '');
+}
+/* „Часове“ и „Цел“ — както в мрежата; 2 договора → сборът (grPairSum). Празен ред — цел нормата, не 0. */
+function grPrintWorkHours(x){
+  var y = grPairSum(x);
+  return { hours: grHrsTxt(y.internal), target: grHrsTxt(grEmptyRow(x) ? y.normInternal : y.intTarget) };
+}
+function grPrintStatusTxt(){
+  var m = grData.month_row || {}, by = function(n, at){ return (n ? ' от ' + n : '') + (at ? ' · ' + fmtDate(String(at).slice(0, 10)) : ''); };
+  if(grData.status === 'approved') return 'одобрен' + by(m.approved_by_name, m.approved_at);
+  if(grData.status === 'approved_regional') return 'одобрен от регионалния' + (m.regional_approved_by_name ? ' (' + m.regional_approved_by_name + ')' : '') + by('', m.regional_approved_at);
+  if(grData.status === 'submitted') return 'подаден' + by(m.submitted_by_name, m.submitted_at);
+  return 'чернова';
+}
+/* Правило 12: както grPrintCss — white-space, последната рамка и box-sizing са изрично; ширините се събират в 277 мм. */
+function grPrintWorkCss(){
+  return '@page{size:A4 landscape;margin:8mm 10mm;}' +
+    '#grw-wrap{font-family:Arial,sans-serif;color:#000;width:277mm;}' +
+    '.grw-title{text-align:center;font-size:14px;font-weight:700;margin:0 0 1mm;}' +
+    '.grw-sub{text-align:center;font-size:10px;margin-bottom:2mm;}' +
+    '.grw-tbl{width:277mm;border-collapse:collapse;table-layout:fixed;font-size:8px;line-height:1.15;}' +
+    '.grw-tbl th,.grw-tbl td{box-sizing:border-box;border:1px solid #333;padding:0.3mm 0.2mm;white-space:normal;word-wrap:break-word;text-align:center;vertical-align:middle;overflow:hidden;}' +
+    '.grw-tbl tr:last-child td{border-bottom:1px solid #333;}' +
+    '.grw-tbl th{background:#f1f5f9;color:#000;font-size:8px;font-weight:700;}' +
+    '.grw-tbl td.grw-name{text-align:left;}' +
+    '.grw-tbl tr.grw-sec td{text-align:left;font-weight:700;background:#e5e7eb;}' +
+    '.grw-tbl .grw-we{background:#e2e8f0;}.grw-tbl .grw-hol{background:#fecaca;}.grw-tbl .grw-out{background:#d9d9d9;}.grw-tbl .grw-mat{background:#e5e7eb;}.grw-tbl td.grw-leaving{background:#bdd7ee;}' +
+    '.grw-tbl td.grw-hours{white-space:nowrap;}.grw-no{font-size:6px;}' +
+    '#grw-mat{font-size:9px;margin-top:2mm;}' +
+    '@media print{html,body{background:#fff !important;}#grw-page{padding:0 !important;}#grw-wrap,.grw-tbl{-webkit-print-color-adjust:exact;print-color-adjust:exact;}.grw-tbl tr{page-break-inside:avoid;}.grw-tbl tr.grw-sec{page-break-after:avoid;break-after:avoid;}}';
+}
+function grPrintWork(){
+  if(!grData || !grCalc) return;
+  if(!grCommitEdit()) return;                               // непозната стойност в отворената клетка — съобщението е от там
+  var wrap = document.getElementById('mod-print');
+  if(!wrap) return;
+  if(!grCalc.rows.length){ toast('Няма служители в графика за месеца.', '#dc2626'); return; }
+  var M = grCalc.month, nd = M.days, setup = grData.setup || {}, chMap = grChMap(), grp = grGroupMode() === 'sector';
+  /* Редът на екрана — всички хора, и от сгънатите сектори (сгъването е само на екрана). */
+  var order = grOrderAll, dc = function(d){ return M.holiday[d] ? 'grw-hol' : M.dow[d] >= 6 ? 'grw-we' : ''; };
+  var fixed = grp ? [5, 36] : [5, 32, 20], tail = [13, 9], dayW = (277 - fixed.concat(tail).reduce(function(a, b){ return a + b; }, 0)) / nd;
+  var col = function(w){ return '<col style="width:' + (Math.round(w * 1000) / 1000) + 'mm;">'; };
+  var cols = fixed.map(col).join('') + new Array(nd + 1).join(col(dayW)) + tail.map(col).join('');
+  var head = '<tr><th rowspan="2">№</th><th rowspan="2">Служител</th>' + (grp ? '' : '<th rowspan="2">Сектор</th>'), d;
+  for(d = 0; d < nd; d++) head += '<th class="' + dc(d) + '">' + (d + 1) + '</th>';
+  head += '<th rowspan="2">Часове</th><th rowspan="2">Цел</th></tr><tr>';
+  for(d = 0; d < nd; d++) head += '<th class="' + dc(d) + '">' + GR_DOW1[M.dow[d]] + '</th>';
+  head += '</tr>';
+  var prev = null, body = order.map(function(ci, i){
+    var x = grCalc.rows[ci], s = x.staff, two = grPairSecond(x), hrs = grPrintWorkHours(x), h = '', hpd = +s.hours_per_day || 8;
+    if(grp){
+      var sk = grGroupKey(x);
+      if(sk !== prev){ h += '<tr class="grw-sec"><td colspan="' + (fixed.length + nd + tail.length) + '">' + escVal(sk) + '</td></tr>'; prev = sk; }
+    }
+    var leaving = s.left_on && s.left_on >= M.start && s.left_on <= M.end;
+    var tag = two ? ' (' + grHrsTxt(hpd) + '+' + grHrsTxt(+two.staff.hours_per_day) + ' ч.)' : hpd !== 8 ? ' (' + grHrsTxt(hpd) + ' ч.)' : '';
+    h += '<tr class="grw-row"><td>' + (i + 1) + '</td><td class="grw-name' + (leaving ? ' grw-leaving' : '') + '">' + escVal((s.short_name || s.full_name || '') + tag) + '</td>' + (grp ? '' : '<td>' + escVal(s.sector_id ? grSector(s) : '') + '</td>');
+    for(var d = 0; d < nd; d++){
+      var out = (s.hired_on && M.dates[d] < s.hired_on) || (s.left_on && M.dates[d] > s.left_on);
+      h += '<td class="' + (x.codes[d] === GrafikEngine.MATERNITY ? 'grw-mat' : out ? 'grw-out' : dc(d)) + '">' + escVal(grWorkCellTxt(x, d, chMap)) + '</td>';
+    }
+    return h + '<td class="grw-hours">' + escVal(hrs.hours) + (x.noDays ? ' <span class="grw-no">НО ' + x.noDays + '</span>' : '') + '</td><td class="grw-target">' + escVal(hrs.target) + '</td></tr>';
+  }).join('');
+  var mat = grCalc.rows.filter(grMatFull), season = grSeasonLabel(setup);
+  if(setup.season && setup.season !== season) season += ' (' + setup.season + ')';
+  wrap.innerHTML = '<style>' + grPrintWorkCss() + '</style>' +
+    '<div id="grw-page" style="padding:12px 12px 30px;">' +
+      '<div class="no-print" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;">' +
+        '<b style="font-size:16px;">🖨 Работен график</b><span style="flex:1"></span>' +
+        '<button onclick="window.print()" style="border:none;border-radius:8px;padding:8px 16px;background:#16a34a;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">🖨 Принтирай / Запази PDF</button>' +
+        '<button onclick="showModule(\'grafik\')" style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 14px;background:#fff;font-size:13px;cursor:pointer;">← Назад</button>' +
+      '</div>' +
+      '<div id="grw-wrap">' +
+        '<div class="grw-title" id="grw-title">Работен график — не е за ТРЗ</div>' +
+        '<div class="grw-sub" id="grw-sub">Обект: <b>' + escVal(grStore) + '</b> · ' + escVal(grMonthLabel(grMonth)) + ' · режим: ' + escVal(season) + ' · статус: <b>' + escVal(grPrintStatusTxt()) + '</b></div>' +
+        '<table class="grw-tbl" id="grw-tbl"><colgroup>' + cols + '</colgroup><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
+        (mat.length ? '<div id="grw-mat">В майчинство (' + mat.length + '): ' + mat.map(function(x){ return escVal(x.staff.short_name || x.staff.full_name || ''); }).join(', ') + '</div>' : '') +
       '</div>' +
     '</div>';
   grLogOut('print_grafik');

@@ -669,6 +669,7 @@ const TESTS = [
   'grafik-vlachene.test.js',
   'grafik-broshuri.test.js',
   'grafik-oficialen-azbuka.test.js',
+  'grafik-pechat-raboten.test.js',
   'grafik-norma-pochiven-den.test.js',
   'grafik-regime.test.js',
   'grafik-raboten-kato-excel.test.js',
