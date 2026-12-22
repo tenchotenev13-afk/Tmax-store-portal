@@ -19,6 +19,7 @@ var rsShowPast = false;
 var rsEditId = null;   /* null = няма форма, 'new' = нова седмица, иначе id */
 var rsForm = null;     /* {starts_on, ends_on, kind, note, groups:[{code,name}]} */
 var rsLoadSeq = 0;
+var rsImp = null;      /* преглед на импорта: {file, weeks:[…], problems:[…]} — виж rsImpOpenSheets */
 var RS_KIND_LABEL = { groups: 'Ревизия на групи', none: 'Няма ревизии', movements: 'Движения' };
 
 function rsCanSee(){
@@ -94,6 +95,8 @@ function rsWeekHtml(w, isCurrent){
   else if(w.kind === 'movements') h += '<div style="margin-top:6px;font-weight:600;">Движения</div>';
   if(w.note && w.kind !== 'none') h += '<div class="rs-note" style="margin-top:6px;font-size:12px;color:#92400e;">📝 ' + esc(w.note) + '</div>';
   if(w.kind === 'groups'){
+    var dup = edit ? rsDupCodes(g) : [];
+    if(dup.length) h += '<div class="rs-dup" style="margin-top:6px;font-size:12px;color:#b45309;">⚠ Повторен код: ' + esc(dup.join(', ')) + '</div>';
     if(!g.length) h += '<div style="margin-top:6px;font-size:12px;color:#94a3b8;">Няма въведени групи.</div>';
     else {
       h += '<div class="tbl-wrap tbl-compact" style="margin-top:6px;"><table><thead><tr><th>Код</th><th>Група</th></tr></thead><tbody>';
@@ -109,7 +112,10 @@ function rsRender(){
   var parts = rsSplit(rsWeeks, today());
   var h = '<div class="pg-title">📅 График ревизии</div>';
   if(rsCanEdit()){
-    h += '<div style="margin-bottom:10px;"><button class="btn-sm" onclick="rsOpenNew()" style="background:#2563eb;color:#fff;">＋ Седмица</button></div>';
+    h += '<div style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap;"><button class="btn-sm" onclick="rsOpenNew()" style="background:#2563eb;color:#fff;">＋ Седмица</button>' +
+      '<button class="btn-sm" id="rs-imp-btn" onclick="document.getElementById(\'rs-imp-file\').click()">📥 Импорт от Excel</button>' +
+      '<input type="file" id="rs-imp-file" accept=".xlsx,.xls" style="display:none;" onchange="rsImpFile(this)"></div>';
+    if(rsImp) h += rsImpHtml();
     if(rsEditId === 'new') h += rsFormHtml();
   }
   if(!rsWeeks.length) h += '<div class="card" style="color:#94a3b8;">Графикът е празен.</div>';
@@ -160,12 +166,16 @@ function rsFormHtml(){
     '</div>';
   if(f.kind === 'groups'){
     h += '<div style="margin-top:8px;">';
+    var last = f.groups.length - 1;
     f.groups.forEach(function(g, i){
       h += '<div class="rs-g-row" style="display:flex;gap:6px;margin-bottom:4px;">' +
         '<input id="rs-g-code-' + i + '" type="text" placeholder="Код" value="' + escAttrVal(g.code) + '" data-i="' + i + '" onchange="rsGroupSet(+this.dataset.i,\'code\',this.value)" style="width:110px;">' +
         '<input id="rs-g-name-' + i + '" type="text" placeholder="Група" value="' + escAttrVal(g.name) + '" data-i="' + i + '" onchange="rsGroupSet(+this.dataset.i,\'name\',this.value)" style="width:240px;">' +
+        '<button class="btn-sm" id="rs-g-up-' + i + '" data-i="' + i + '" onclick="rsGroupMove(+this.dataset.i,-1)" title="Нагоре"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button class="btn-sm" id="rs-g-down-' + i + '" data-i="' + i + '" onclick="rsGroupMove(+this.dataset.i,1)" title="Надолу"' + (i === last ? ' disabled' : '') + '>↓</button>' +
         '<button class="btn-sm" data-i="' + i + '" onclick="rsGroupDel(+this.dataset.i)" title="Махни групата">–</button></div>';
     });
+    h += '<div id="rs-dup-warn" style="font-size:12px;color:#b45309;margin:4px 0;">' + rsDupWarnText(f.groups) + '</div>';
     h += '<button class="btn-sm" onclick="rsGroupAdd()">＋ Група</button></div>';
   }
   h += '<div style="margin-top:10px;display:flex;gap:6px;">' +
@@ -178,9 +188,39 @@ function rsFormSet(field, val){
   rsForm[field] = val;
   if(field === 'kind') rsRender();
 }
-function rsGroupSet(i, field, val){ if(rsForm && rsForm.groups[i]) rsForm.groups[i][field] = val; }
+/* Кодът на групата не се пипа при рендер (фокусът остава) — само лентата
+   с предупреждението за повторен код се обновява. */
+function rsGroupSet(i, field, val){
+  if(!rsForm || !rsForm.groups[i]) return;
+  rsForm.groups[i][field] = val;
+  if(field === 'code'){ var el = document.getElementById('rs-dup-warn'); if(el) el.innerHTML = rsDupWarnText(rsForm.groups); }
+}
 function rsGroupAdd(){ if(!rsForm) return; rsForm.groups.push({ code: '', name: '' }); rsRender(); }
 function rsGroupDel(i){ if(!rsForm) return; rsForm.groups.splice(i, 1); rsRender(); }
+function rsGroupMove(i, d){
+  if(!rsForm) return;
+  var j = i + d, g = rsForm.groups;
+  if(i < 0 || j < 0 || i >= g.length || j >= g.length) return;
+  var t = g[i]; g[i] = g[j]; g[j] = t;
+  rsRender();
+}
+/* Кодове, които са повече от веднъж в седмицата (след trim, без празните).
+   Само предупреждение — записът не се спира (решение 22.12.2026: във файла
+   на Контролинга 30122112 е два пъти на 01–03.02.2027 и така е в базата). */
+function rsDupCodes(groups){
+  var seen = {}, out = [];
+  (groups || []).forEach(function(g){
+    var c = String(g && g.code != null ? g.code : '').trim();
+    if(!c) return;
+    seen[c] = (seen[c] || 0) + 1;
+    if(seen[c] === 2) out.push(c);
+  });
+  return out;
+}
+function rsDupWarnText(groups){
+  var d = rsDupCodes(groups);
+  return d.length ? '⚠ Повторен код в седмицата: ' + esc(d.join(', ')) + ' — записът е разрешен' : '';
+}
 
 /* Проверка + тяло за запис; null = невалидно (toast вече е показан). */
 function rsFormBody(){
@@ -210,6 +250,8 @@ function rsSave(){
   var body = rsFormBody();
   if(!body) return Promise.resolve(false);
   var who = currentUser.display_name || currentUser.email;
+  var dup = rsDupCodes(body.groups);
+  if(dup.length) toast('⚠ Повторен код в седмицата: ' + dup.join(', ') + ' — записвам', '#d97706');
   if(rsEditId === 'new'){
     body.created_by = who;
     return sbPostReturn('revision_schedule', body).then(function(res){
@@ -244,5 +286,354 @@ function rsDelete(id){
     rsWeeks = rsWeeks.filter(function(x){ return x.id !== id; });
     toast('Седмицата е изтрита');
     rsRender(); return true;
+  });
+}
+
+/* ─── Импорт от Excel (admin / accounting, 22.12.2026) ──────────────────
+   Файлът на Контролинга: лист с колони „Срок“, „групи“, „Име на групата“.
+   Всичко се подрежда по КАЛЕНДАРНА седмица (понеделник–неделя):
+   - срок („04-06.01.2027“, „31.05-02.06.2027“) → седмица, вид groups;
+   - кодовете под него (и на реда със срока) → групите на седмицата; кодът е
+     винаги текст с trim, числото 30121510 и низът „30121510“ са едно;
+   - текст С ДАТА („въпреки, че е старт брошура 08.01.2027“,
+     „03.03.2027-сряда почивен ден“) → седмицата на датата. Има ли тя срок
+     или групи — бележка към нея; няма ли — седмица „Няма ревизии“
+     понеделник–сряда. „старт брошура ДД.ММ.ГГГГ“ в празна седмица дава
+     бележка „старт брошура ДД.ММ-няма ревизии“. Текст, който ЗАПОЧВА с
+     датата, става „ДД.ММ остатък“ (частите след датата — с „ - “);
+   - кодове на ред с текст с дата → седмицата на датата
+     („24.05.2027-понеделник-празник“ + групата на 25–26.05);
+   - текст БЕЗ дата („празници“) → празна календарна седмица между съседите
+     става „Няма ревизии“ пон–сря с този текст; няма ли празна — бележка към
+     следващата седмица.
+   Решение на Тенчо 22.12.2026 (не „към следващата седмица“, както в
+   tools/revision-schedule-2026.js). Еталон: tests/revision-schedule-import.test.js
+   срещу 23-те реда „импорт: график_2027.xlsx“ в базата. */
+var RS_IMP_RANGE_RE = /^(\d{1,2})(?:\.(\d{1,2}))?\.?\s*-\s*(\d{1,2})\.(\d{1,2})\.?(?:(\d{4})\.?)?$/;
+var RS_IMP_DATE_RE = /(^|[^\d])(\d{1,2})\.(\d{1,2})(?:\.(\d{4}))?(?!\d)/;
+function rsImpPad(n){ return (n < 10 ? '0' : '') + n; }
+function rsImpIso(y, m, d){ return y + '-' + rsImpPad(m) + '-' + rsImpPad(d); }
+function rsImpValid(y, m, d){
+  var t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+function rsImpAddDays(iso, n){
+  var t = new Date(iso + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+function rsImpMonday(iso){
+  var t = new Date(iso + 'T00:00:00Z');
+  return rsImpAddDays(iso, -((t.getUTCDay() + 6) % 7));
+}
+function rsImpDM(iso){ return iso.slice(8, 10) + '.' + iso.slice(5, 7); }
+/* Клетка → текст. Цяло число → без „.0“; дата от Excel (сериен номер в „Срок“) → ДД.ММ.ГГГГ. */
+function rsImpCell(v, isDateCol){
+  if(v == null) return '';
+  if(typeof v === 'number'){
+    if(isDateCol && v > 20000 && v < 80000){
+      var t = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5);
+      return rsImpPad(t.getUTCDate()) + '.' + rsImpPad(t.getUTCMonth() + 1) + '.' + t.getUTCFullYear();
+    }
+    return String(v);
+  }
+  if(v instanceof Date && !isNaN(v)) return rsImpPad(v.getDate()) + '.' + rsImpPad(v.getMonth() + 1) + '.' + v.getFullYear();
+  return String(v).trim();
+}
+/* Заглавният ред: {row, a, b, c} или null. „Срок“ е задължителна. */
+function rsImpHeader(aoa){
+  for(var r = 0; r < Math.min(aoa.length, 10); r++){
+    var row = aoa[r] || [], a = -1, b = -1, c = -1;
+    for(var i = 0; i < row.length; i++){
+      var t = String(row[i] == null ? '' : row[i]).trim().toLowerCase();
+      if(t === 'срок') a = i;
+      else if(t === 'групи' || t === 'група' || t === 'код') b = i;
+      else if(t === 'име на групата') c = i;
+    }
+    if(a >= 0) return { row: r, a: a, b: b >= 0 ? b : a + 1, c: c >= 0 ? c : (b >= 0 ? b + 1 : a + 2) };
+  }
+  return null;
+}
+/* aoa → {weeks:[{starts_on, ends_on, kind, note, groups, rows, noteRows}], problems:[{level, text}], year} */
+function rsImpParse(aoa){
+  var problems = [];
+  function err(t){ problems.push({ level: 'error', text: t }); }
+  function warn(t){ problems.push({ level: 'warn', text: t }); }
+  var hd = rsImpHeader(aoa || []);
+  if(!hd){ err('Няма колона „Срок“ в първите 10 реда'); return { weeks: [], problems: problems, year: null }; }
+
+  /* 1. Редове → елементи (срок / текст с дата / текст) и групи. */
+  var items = [], curDated = null;
+  for(var r = hd.row + 1; r < aoa.length; r++){
+    var row = aoa[r] || [], n = r + 1;
+    var a = rsImpCell(row[hd.a], true), b = rsImpCell(row[hd.b], false), c = rsImpCell(row[hd.c], false);
+    if(!a && !b && !c) continue;
+    if(a){
+      var m = RS_IMP_RANGE_RE.exec(a), it;
+      if(m) it = { type: 'range', row: n, text: a, d1: +m[1], m1: m[2] ? +m[2] : +m[4], d2: +m[3], m2: +m[4], y: m[5] ? +m[5] : null, groups: [], movements: !b && c.toLowerCase() === 'движения' };
+      else {
+        var dm = RS_IMP_DATE_RE.exec(a);
+        if(dm) it = { type: 'dated', row: n, text: a, d: +dm[2], m: +dm[3], y: dm[4] ? +dm[4] : null, at: dm.index + dm[1].length, len: dm[0].length - dm[1].length, groups: [] };
+        else it = { type: 'text', row: n, text: a };
+      }
+      items.push(it);
+      if(it.type !== 'text') curDated = it;
+      if(it.movements) continue;
+    }
+    if(b){
+      if(!curDated){ err('Ред ' + n + ': група „' + b + '“ преди първия срок'); continue; }
+      curDated.groups.push({ code: b, name: c, row: n });
+    } else if(c && !a){
+      warn('Ред ' + n + ': „' + c + '“ е без код — пропуснат');
+    }
+  }
+
+  /* 2. Година: най-честата от сроковете с година; срок с друга — предлага се тя. */
+  var cnt = {}, year = null;
+  items.forEach(function(it){ if(it.type === 'range' && it.y) cnt[it.y] = (cnt[it.y] || 0) + 1; });
+  if(!Object.keys(cnt).length) items.forEach(function(it){ if(it.type === 'dated' && it.y) cnt[it.y] = (cnt[it.y] || 0) + 1; });
+  Object.keys(cnt).forEach(function(y){ if(year === null || cnt[y] > cnt[year]) year = y; });
+  year = year === null ? new Date().getFullYear() : +year;
+  items.forEach(function(it){
+    if(it.type === 'text') return;
+    if(it.y && it.y !== year) warn('Ред ' + it.row + ': „' + it.text + '“ — година ' + it.y + ', различна от останалите (' + year + '); предложено ' + year + ', провери датите');
+    it.y = year;
+  });
+
+  /* 3. Дати и ключ (понеделник). */
+  var good = [];
+  items.forEach(function(it){
+    if(it.type === 'range'){
+      var y1 = it.m1 > it.m2 ? it.y - 1 : it.y;
+      if(!rsImpValid(y1, it.m1, it.d1) || !rsImpValid(it.y, it.m2, it.d2)){ err('Ред ' + it.row + ': неразпознат срок „' + it.text + '“'); return; }
+      it.from = rsImpIso(y1, it.m1, it.d1); it.to = rsImpIso(it.y, it.m2, it.d2);
+      if(it.to < it.from){ err('Ред ' + it.row + ': „до“ е преди „от“ в „' + it.text + '“'); return; }
+      it.key = rsImpMonday(it.from);
+    } else if(it.type === 'dated'){
+      if(!rsImpValid(it.y, it.m, it.d)){ err('Ред ' + it.row + ': неразпозната дата в „' + it.text + '“'); return; }
+      it.date = rsImpIso(it.y, it.m, it.d);
+      it.key = rsImpMonday(it.date);
+    }
+    good.push(it);
+  });
+
+  /* 4. Седмици от сроковете. */
+  var weeks = {};
+  function mkWeek(key, from, to, kind, row){
+    weeks[key] = { starts_on: from, ends_on: to, kind: kind, notes: [], noteRows: [], groups: [], rows: [row] };
+    return weeks[key];
+  }
+  good.forEach(function(it){
+    if(it.type !== 'range') return;
+    if(weeks[it.key]){ err('Ред ' + it.row + ': втори срок в календарната седмица на ' + fmtDate(weeks[it.key].starts_on) + ' („' + it.text + '“)'); return; }
+    mkWeek(it.key, it.from, it.to, it.movements ? 'movements' : 'groups', it.row);
+  });
+  /* 5. Групи по седмица на елемента, в реда на файла. */
+  good.forEach(function(it){
+    if(it.type === 'text' || !it.groups.length) return;
+    var w = weeks[it.key];
+    if(!w){
+      w = mkWeek(it.key, it.key, rsImpAddDays(it.key, 2), 'groups', it.row);
+      warn('Ред ' + it.row + ': групи без срок — седмица ' + rsImpDM(w.starts_on) + '–' + rsImpDM(w.ends_on) + ' (пон–сря), провери датите');
+    }
+    if(w.kind !== 'groups'){ warn('Ред ' + it.row + ': групи в седмица „' + RS_KIND_LABEL[w.kind] + '“ — видът става „' + RS_KIND_LABEL.groups + '“'); w.kind = 'groups'; }
+    it.groups.forEach(function(g){ w.groups.push({ code: g.code, name: g.name }); });
+  });
+  /* 6. Текст с дата. */
+  function addNote(w, text, row){ w.notes.push(text); w.noteRows.push(row); }
+  good.forEach(function(it){
+    if(it.type !== 'dated') return;
+    var brochure = /^старт брошура/i.test(it.text);
+    var w = weeks[it.key];
+    if(w){
+      var t = it.text;
+      if(it.at === 0){
+        var rest = t.slice(it.len).split('-').map(function(s){ return s.trim(); }).filter(Boolean);
+        t = rsImpDM(it.date) + (rest.length ? ' ' + rest.join(' - ') : '');
+      }
+      addNote(w, t, it.row);
+      return;
+    }
+    w = mkWeek(it.key, it.key, rsImpAddDays(it.key, 2), 'none', it.row);
+    addNote(w, brochure ? 'старт брошура ' + rsImpDM(it.date) + '-няма ревизии' : it.text, it.row);
+  });
+  /* 7. Текст без дата: празна седмица между съседите → „Няма ревизии“; иначе — към следващата. */
+  items.forEach(function(it, idx){
+    if(it.type !== 'text') return;
+    var prev = null, next = null, k;
+    for(k = idx - 1; k >= 0 && !prev; k--) if(items[k].key) prev = items[k].key;
+    for(k = idx + 1; k < items.length && !next; k++) if(items[k].key) next = items[k].key;
+    if(prev && next){
+      for(var d = rsImpAddDays(prev, 7); d < next; d = rsImpAddDays(d, 7)){
+        if(!weeks[d]){ addNote(mkWeek(d, d, rsImpAddDays(d, 2), 'none', it.row), it.text, it.row); return; }
+      }
+    }
+    if(next && weeks[next]){ addNote(weeks[next], it.text, it.row); return; }
+    if(prev && weeks[prev]){ addNote(weeks[prev], it.text, it.row); warn('Ред ' + it.row + ': „' + it.text + '“ след последната седмица — бележка към нея'); return; }
+    err('Ред ' + it.row + ': „' + it.text + '“ — няма седмица, към която да отиде');
+  });
+
+  var out = Object.keys(weeks).sort().map(function(k){
+    var w = weeks[k];
+    return { starts_on: w.starts_on, ends_on: w.ends_on, kind: w.kind, note: w.notes.join('; ') || null,
+      groups: w.kind === 'groups' ? w.groups : [], rows: w.rows, noteRows: w.noteRows };
+  });
+  if(!out.length && !problems.some(function(p){ return p.level === 'error'; })) err('Във файла няма нито една седмица');
+  return { weeks: out, problems: problems, year: year };
+}
+/* Проблеми, които зависят от прегледа (датите може да са поправени) и от базата. */
+function rsImpLiveProblems(imp, existing){
+  var out = [], seen = {}, byStart = {}, byMon = {};
+  (existing || []).forEach(function(w){ byStart[w.starts_on] = w; byMon[rsImpMonday(w.starts_on)] = w; });
+  imp.weeks.forEach(function(w){
+    var lbl = rsImpDM(w.starts_on || '0000-00-00') + '–' + rsImpDM(w.ends_on || '0000-00-00');
+    if(!w.starts_on || !w.ends_on) out.push({ level: 'error', text: lbl + ': липсва дата' });
+    else if(w.ends_on < w.starts_on) out.push({ level: 'error', text: lbl + ': „до“ е преди „от“' });
+    if(w.starts_on && seen[w.starts_on]) out.push({ level: 'error', text: lbl + ': две седмици от ' + fmtDate(w.starts_on) + ' във файла' });
+    seen[w.starts_on] = 1;
+    var dup = w.kind === 'groups' ? rsDupCodes(w.groups) : [];
+    if(dup.length) out.push({ level: 'warn', text: lbl + ': повторен код ' + dup.join(', ') });
+    if(w.kind === 'groups' && !w.groups.length) out.push({ level: 'warn', text: lbl + ': „Ревизия на групи“ без групи' });
+    if(byStart[w.starts_on]) out.push({ level: 'exists', text: lbl + ': седмицата вече съществува — ' + (w.action === 'replace' ? 'ЗАМЕНИ' : 'пропусни') });
+    else if(w.starts_on && byMon[rsImpMonday(w.starts_on)]) out.push({ level: 'warn', text: lbl + ': в същата календарна седмица вече има седмица от ' + fmtDate(byMon[rsImpMonday(w.starts_on)].starts_on) });
+  });
+  return out;
+}
+function rsImpExisting(w){ return rsWeeks.filter(function(x){ return x.starts_on === w.starts_on; })[0] || null; }
+
+function rsWithXlsx(cb){
+  if(window.XLSX){ cb(); return; }
+  var sc = document.createElement('script');
+  sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+  sc.onload = cb;
+  sc.onerror = function(){ toast('Грешка при зареждане на SheetJS', '#dc2626'); };
+  document.head.appendChild(sc);
+}
+function rsImpFile(input){
+  var f = input && input.files && input.files[0];
+  if(!f) return;
+  input.value = '';
+  if(!rsCanEdit()){ toast('Импортът е само за admin / accounting', '#dc2626'); return; }
+  rsWithXlsx(function(){
+    var rd = new FileReader();
+    rd.onload = function(e){
+      var sheets;
+      try {
+        var wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+        sheets = wb.SheetNames.map(function(n){ return { name: n, aoa: XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, defval: '', raw: true }) }; });
+      } catch(err){ toast('Файлът не може да се прочете: ' + err.message + ' — нищо не е записано', '#dc2626'); return; }
+      rsImpOpenSheets(sheets, f.name);
+    };
+    rd.readAsArrayBuffer(f);
+  });
+}
+/* Първият лист с колона „Срок“ → преглед. Нищо не се пише. */
+function rsImpOpenSheets(sheets, fileName){
+  if(!rsCanEdit()) return null;
+  var sh = (sheets || []).filter(function(s){ return !!rsImpHeader(s.aoa || []); })[0];
+  var p = sh ? rsImpParse(sh.aoa) : { weeks: [], problems: [{ level: 'error', text: 'Нито един лист няма колона „Срок“' }], year: null };
+  p.weeks.forEach(function(w){ w.action = 'skip'; });
+  rsImp = { file: String(fileName || ''), sheet: sh ? sh.name : null, weeks: p.weeks, problems: p.problems, year: p.year };
+  rsEditId = null; rsForm = null;
+  rsRender();
+  return rsImp;
+}
+function rsImpErrors(){
+  if(!rsImp) return [];
+  return rsImp.problems.concat(rsImpLiveProblems(rsImp, rsWeeks)).filter(function(p){ return p.level === 'error'; });
+}
+function rsImpHtml(){
+  var imp = rsImp, nG = 0;
+  imp.weeks.forEach(function(w){ nG += w.groups.length; });
+  var probs = imp.problems.concat(rsImpLiveProblems(imp, rsWeeks));
+  var nErr = probs.filter(function(p){ return p.level === 'error'; }).length;
+  var plan = rsImpPlan();
+  var h = '<div class="card" id="rs-imp" style="border:2px solid #7c3aed;">';
+  h += '<div style="font-weight:700;margin-bottom:4px;">📥 Импорт: ' + esc(imp.file) + (imp.sheet ? ' · лист „' + esc(imp.sheet) + '“' : '') + '</div>';
+  h += '<div id="rs-imp-sum" style="font-size:13px;color:#475569;margin-bottom:8px;">' + imp.weeks.length + ' седмици, ' + nG + ' групи · ще се запишат ' + plan.insert.length + ' нови, ' + plan.replace.length + ' замени, ' + plan.skip.length + ' пропуснати</div>';
+  if(probs.length){
+    var col = { error: '#b91c1c', warn: '#b45309', exists: '#1d4ed8' }, ic = { error: '⛔', warn: '⚠', exists: 'ℹ' };
+    h += '<ul id="rs-imp-problems" style="margin:0 0 8px 18px;padding:0;font-size:12px;">';
+    probs.forEach(function(p){ h += '<li class="rs-imp-' + p.level + '" style="color:' + col[p.level] + ';">' + ic[p.level] + ' ' + esc(p.text) + '</li>'; });
+    h += '</ul>';
+  } else h += '<div id="rs-imp-problems" style="font-size:12px;color:#15803d;margin-bottom:8px;">✓ Няма проблеми</div>';
+  h += '<div class="tbl-wrap tbl-compact"><table><thead><tr><th>От</th><th>До</th><th>Вид</th><th>Бележка</th><th>Групи</th><th>В базата</th></tr></thead><tbody>';
+  imp.weeks.forEach(function(w, i){
+    var ex = rsImpExisting(w), dup = rsDupCodes(w.groups);
+    h += '<tr class="rs-imp-row" id="rs-imp-w-' + i + '">' +
+      '<td><input id="rs-imp-from-' + i + '" type="date" value="' + escAttrVal(w.starts_on) + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'starts_on\',this.value)"></td>' +
+      '<td><input id="rs-imp-to-' + i + '" type="date" value="' + escAttrVal(w.ends_on) + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'ends_on\',this.value)"></td>' +
+      '<td><select id="rs-imp-kind-' + i + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'kind\',this.value)">' +
+      ['groups', 'none', 'movements'].map(function(k){ return '<option value="' + k + '"' + (w.kind === k ? ' selected' : '') + '>' + RS_KIND_LABEL[k] + '</option>'; }).join('') + '</select></td>' +
+      '<td><input id="rs-imp-note-' + i + '" type="text" value="' + escAttrVal(w.note) + '" placeholder="—" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'note\',this.value)" style="width:230px;">' +
+      (w.noteRows && w.noteRows.length ? '<div style="font-size:11px;color:#7c3aed;">📝 от ред ' + w.noteRows.join(', ') + '</div>' : '') + '</td>' +
+      '<td style="font-size:12px;">' + (w.kind === 'groups'
+        ? w.groups.map(function(g){ return '<div' + (dup.indexOf(g.code) >= 0 ? ' class="rs-imp-dup" style="color:#b45309;font-weight:700;"' : '') + '><span style="font-family:DM Mono,monospace;">' + esc(g.code) + '</span> ' + esc(g.name) + '</div>'; }).join('')
+        : '<span style="color:#94a3b8;">—</span>') + '</td>' +
+      '<td>' + (ex
+        ? '<select id="rs-imp-act-' + i + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'action\',this.value)"><option value="skip"' + (w.action !== 'replace' ? ' selected' : '') + '>Пропусни</option><option value="replace"' + (w.action === 'replace' ? ' selected' : '') + '>Замени</option></select>'
+        : '<span style="font-size:12px;color:#15803d;">нова</span>') + '</td></tr>';
+  });
+  h += '</tbody></table></div>';
+  h += '<div style="margin-top:10px;display:flex;gap:6px;align-items:center;">' +
+    '<button class="btn-sm" id="rs-imp-save" onclick="rsImpSave()" style="background:#7c3aed;color:#fff;"' + (nErr || !(plan.insert.length + plan.replace.length) ? ' disabled' : '') + '>✅ Запиши</button>' +
+    '<button class="btn-sm" id="rs-imp-cancel" onclick="rsImpCancel()">Откажи</button>' +
+    (nErr ? '<span style="font-size:12px;color:#b91c1c;">Има ⛔ — поправи ги в прегледа или във файла.</span>' : '') + '</div>';
+  return h + '</div>';
+}
+function rsImpSet(i, field, val){
+  if(!rsImp || !rsImp.weeks[i]) return;
+  var w = rsImp.weeks[i];
+  if(field === 'note') w.note = String(val || '').trim() || null;
+  else w[field] = val;
+  rsRender();
+}
+function rsImpCancel(){ rsImp = null; rsRender(); }
+function rsImpPlan(){
+  var plan = { insert: [], replace: [], skip: [] };
+  if(!rsImp) return plan;
+  rsImp.weeks.forEach(function(w){
+    var ex = rsImpExisting(w);
+    if(!ex) plan.insert.push(w);
+    else if(w.action === 'replace') plan.replace.push({ w: w, id: ex.id });
+    else plan.skip.push(w);
+  });
+  return plan;
+}
+function rsImpBody(w){
+  return { starts_on: w.starts_on, ends_on: w.ends_on, kind: w.kind, note: w.note ? String(w.note).trim() || null : null,
+    groups: w.kind === 'groups' ? w.groups.map(function(g){ return { code: String(g.code).trim(), name: String(g.name || '').trim() }; }) : [] };
+}
+/* Нови → една POST заявка (всичко или нищо); замени → PATCH по id. */
+function rsImpSave(){
+  if(!rsCanEdit() || !rsImp) return Promise.resolve(false);
+  var errs = rsImpErrors();
+  if(errs.length){ toast('Има проблеми, които спират записа: ' + errs[0].text, '#dc2626'); return Promise.resolve(false); }
+  var plan = rsImpPlan(), by = 'импорт: ' + rsImp.file;
+  var who = currentUser.display_name || currentUser.email;
+  if(!plan.insert.length && !plan.replace.length){ toast('Няма какво да се запише', '#d97706'); return Promise.resolve(false); }
+  var btn = document.getElementById('rs-imp-save'); if(btn) btn.disabled = true;
+  var ins = plan.insert.map(function(w){ var b = rsImpBody(w); b.created_by = by; return b; });
+  var first = ins.length ? sbPostReturn('revision_schedule', ins) : Promise.resolve({ ok: true });
+  return first.then(function(res){
+    if(!res.ok){
+      if(btn) btn.disabled = false;
+      toast('Импортът не е записан: ' + rsSaveErr(res, ins[0] && ins[0].starts_on) + ' — нищо не е записано', '#dc2626');
+      return false;
+    }
+    var failed = [], chain = Promise.resolve();
+    plan.replace.forEach(function(x){
+      chain = chain.then(function(){
+        var b = rsImpBody(x.w);
+        b.updated_by = who + ' (' + by + ')';
+        b.updated_at = new Date().toISOString();
+        return sbPatch('revision_schedule', 'id=eq.' + x.id, b).then(function(r){ if(!r.ok) failed.push(rsImpDM(x.w.starts_on)); });
+      });
+    });
+    return chain.then(function(){
+      rsImp = null;
+      if(failed.length) toast('Записани ' + ins.length + ' нови; НЕ са заменени: ' + failed.join(', '), '#dc2626');
+      else toast('Импорт: ' + ins.length + ' нови, ' + plan.replace.length + ' заменени, ' + plan.skip.length + ' пропуснати');
+      return loadRevSchedule().then(function(){ return !failed.length; });
+    });
   });
 }

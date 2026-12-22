@@ -101,6 +101,7 @@ const TESTS = [
   'odobri-page.test.js',
   'xlsx-real-datenf.test.js',
   'revision-schedule.test.js',
+  'revision-schedule-import.test.js',
   'minusi.test.js',
   'minusi-reasons-v2.test.js',
   'minusi-co-values.test.js',

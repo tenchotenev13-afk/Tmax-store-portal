@@ -1,0 +1,3 @@
+Отворено: 22.12 · Кой чака: Тенчо · Сесия: revision-import
+
+- **`revision_schedule` — anon може да пише.** Политиките `revision_schedule_insert` / `_update` / `_delete` са `to anon` с `using (true)` / `with check (true)` (`revision-schedule-schema.sql`). „Пише само admin / accounting“ е проверка в `revisions.js` (`rsCanEdit`), не в базата — с публичния ключ всеки може да добавя, сменя и трие седмици. Импортът от 22.12 не го променя (пак през `sbPostReturn` / `sbPatch`). Не е поправяно — решение на Тенчо 22.12 („не го поправяй сега“). Вариант: запис през едж функция (образец `notify-admin`) + revoke от anon, както при Справочниците.
