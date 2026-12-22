@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type PinState, type Position, type PositionStore, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -13,6 +13,7 @@ const ACCESS_COLS = "id,list,email,note,can_reset_pin,created_at,created_by";
 // grafik_pin без хеша (той — само в pinReserve, през функцията grafik_pin_reserve).
 const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
 const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
+const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";   // grafik_store_regime (22.12.2026)
 
 // deno-lint-ignore no-explicit-any
 type R = { data: any; error: { message: string; code?: string } | null };
@@ -242,7 +243,7 @@ export function makeRepo(client?: any): Repo {
       return ok<Staff | null>(await db.from("grafik_staff").update(fields).eq("id", id).select("*").maybeSingle());
     },
     async setupRaw(store) {
-      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst, pos, pst, hcs] = await Promise.all([
+      const [sc, co, te, cd, se, lm, ex, secs, dcs, csecs, sst, pos, pst, hcs, reg] = await Promise.all([
         db.from("grafik_store_company").select("*").eq("store_name", store),
         db.from("companies").select("id,name,eik,mol,addr"),
         db.from("grafik_company_terms").select("*"),
@@ -259,6 +260,8 @@ export function makeRepo(client?: any): Repo {
         db.from("grafik_positions").select("id,name,sort_order,daily_group_id,active"),
         db.from("grafik_position_store").select("position_id,store_name,hidden").eq("store_name", store),
         db.from("app_settings").select("value").eq("key", "grafik_hours_codes").maybeSingle(),
+        // Режим по заповед (22.12.2026): без таблицата (преди миграцията grafik_store_regime) — [] → подразбирането.
+        db.from("grafik_store_regime").select(REGIME_COLS).eq("store_name", store),
       ]);
       // Празничните смени (01.12.2026): JSON [{day, code}]; липсва / повреден → без тях (буквите — по сезона).
       let dayCodes: { day: string; code: string }[] = [];
@@ -287,7 +290,22 @@ export function makeRepo(client?: any): Repo {
         positionStore: okOrMissing<PositionStore[]>(pst, []),
         dayCodes,
         hoursCodes,
+        regimes: okOrMissing<RegimeRow[]>(reg, []),
       };
+    },
+    // Режим по заповед (22.12.2026, grafik_store_regime).
+    async listRegimes(from, to) {
+      return okOrMissing<RegimeRow[]>(await db.from("grafik_store_regime").select(REGIME_COLS).gte("month", from).lte("month", to), []);
+    },
+    async upsertRegimes(rows) {
+      return ok<RegimeRow[]>(await db.from("grafik_store_regime").upsert(rows, { onConflict: "store_name,month" }).select(REGIME_COLS));
+    },
+    async deleteRegimes(stores, month) {
+      if (!stores.length) return [];
+      return ok<RegimeRow[]>(await db.from("grafik_store_regime").delete().in("store_name", stores).eq("month", month).select(REGIME_COLS));
+    },
+    async listSeasons() {
+      return ok<SetupRaw["seasons"]>(await db.from("grafik_vtr_seasons").select("*"));
     },
     async getSector(id) {
       return ok<Sector | null>(await db.from("grafik_sectors").select("id,store_name,name,sort_order,active,track_coverage").eq("id", id).maybeSingle());

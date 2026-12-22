@@ -584,6 +584,15 @@ function grSectorTracked(name){
 }
 /* Пълното име на сезона (grafik_vtr_seasons.labels) — „З1“ се чете като „31“. */
 function grSeasonLabel(setup){ return (setup && (setup.season_label || setup.season)) || '—'; }
+/* Откъде е режимът (ВТР чл. 18, 22.12.2026; setup.season_source от grafik-api): заповед (с основанието), подаденият
+   график (снимката пази режима), по подразбиране. Вижда го всеки, който отваря графика. */
+function grSeasonSrc(setup){
+  var s = setup || {}, b = s.season_basis || {};
+  if(s.season_source === 'order') return 'по заповед' + (b.basis ? ': ' + b.basis : '');
+  if(s.season_source === 'snapshot') return 'от подадения график';
+  if(s.season_source === 'default') return 'по подразбиране';
+  return '';
+}
 /* Нов сектор — admin и регионалният (сървърът проверява същото). */
 function grCanAddSector(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'regional') && grCanEditStaff(); }
 
@@ -1699,7 +1708,10 @@ function grGridPageHtml(){
   }
   var off = grOffCount();
   h += '<div class="card" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;">' + grStatusBadge() +
-    '<span>Работни дни: <b>' + M.workDays + '</b> · норма <b>' + M.norm + ' ч.</b> · <b id="gr-season">' + escVal(grSeasonLabel(setup)) + '</b></span>' +
+    '<span>Работни дни: <b>' + M.workDays + '</b> · норма <b>' + M.norm + ' ч.</b> · <b id="gr-season">' + escVal(grSeasonLabel(setup)) + '</b>' +
+      (grSeasonSrc(setup) ? ' <span id="gr-season-src" style="font-size:12px;color:' + (setup.season_source === 'order' ? '#1d4ed8' : '#64748b') + ';"' +
+        (setup.season_basis && setup.season_basis.set_by_name ? ' title="' + escAttrVal('Записал: ' + setup.season_basis.set_by_name + (setup.season_basis.set_at ? ', ' + grFmtAt(setup.season_basis.set_at) : '')) + '"' : '') +
+        '>(' + escVal(grSeasonSrc(setup)) + ')</span>' : '') + '</span>' +
     '<span id="gr-offnorm" style="color:' + grColorOff(off) + ';font-weight:600;">' + escVal(grOffText(off)) + '</span>' +
     '<span id="gr-save" style="color:#64748b;font-size:12px;">' + escVal(grSaveState) + '</span><span style="flex:1"></span>';
   if(grCellEdit()){
@@ -2764,6 +2776,8 @@ function grSnapshot(){
      ги пропуска при сверката (handler.ts, submit). */
   var M = grCalc.month;
   return {
+    // Режимът, с който са сметнати кодовете (22.12.2026) — сървърът отказва подаването, ако заповедта е сменена междувременно.
+    season: (grData && grData.setup && grData.setup.season) || null,
     rows: grCalc.rows.map(function(x){
       return { staff_id: x.staff.id, short_name: x.staff.short_name, full_name: x.staff.full_name, contract_title: x.staff.contract_title || '',
         hours_per_day: +x.staff.hours_per_day || 8, codes: x.codes.slice(0, M.days), official: x.official, target: x.target, diff: x.diff, norm: x.norm,
@@ -4618,7 +4632,8 @@ function grExportModel(){
       under: und ? grOffHrs(T.hours, T.holHours) + ' вместо ' + grHrsTxt(r.target) + ' ч. — под нормата по разрешение: ' + r.under_norm : '',
       total: T.total, off: r.empty ? r.empty : off ? (grOffHrs(T.hours, T.holHours) + ' вместо ' + grHrsTxt(r.target) + ' ч. — извън нормата' + (fixd ? ' (след поправка на ТРЗ)' : '')) : '', fixedN: fixd ? r.fixed.length : 0 };
   });
-  var season = setup.season || (h.season || ''), sl = (setup.season_label || season);
+  // Подаденият — режимът от снимката (22.12.2026; grafik-api вече го подава като setup.season — тук е втората защита).
+  var season = (snap && h.season) || setup.season || '', sl = (season === setup.season && setup.season_label) || season;
   /* Легендата — за ДВАТА сезона, както под графика в бланката (решение 05.11.2026): лятото и
      зимата поотделно (кодовете без сезон — и в двете), после О / Н / Б. */
   /* Код от другия сезон, ползван в месеца (изключение „⚠ извън сезона“ — Д4/Л за Монтана през зимата,
@@ -4856,7 +4871,8 @@ function grShiftsShow(seq){
   seq = seq || ++grLoadSeq;
   var el = document.getElementById('mod-grafik');
   if(el) el.innerHTML = grTitle() + grToolbar() + '<div class="card" style="color:#94a3b8;">⏳ Зареждане...</div>';
-  return grApi('shifts_get', {}).then(function(res){
+  return Promise.all([grApi('shifts_get', {}), grRegimeLoad()]).then(function(all){
+    var res = all[0];
     if(seq !== grLoadSeq) return;
     if(!res.ok){ if(el) el.innerHTML = grTitle() + grToolbar() + '<div class="card" id="gr-shifts-error" style="color:#dc2626;">' + escVal(grErrText(res)) + '</div>'; return; }
     grShifts = res.data;
@@ -4911,7 +4927,7 @@ function grShYesNo(v, def){ return v === true ? 'да' : v === false ? 'не' : 
 function grShiftsHtml(){
   if(!grShifts) return '<div class="card" style="color:#94a3b8;">⏳</div>';
   var can = !!grShifts.can_edit, stores = grShifts.stores || [];
-  var h = '<div class="card" id="gr-shifts">' +
+  var h = grRegimeHtml() + '<div class="card" id="gr-shifts">' +
     '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Буквите в графика → официалният код на ТРЗ, вътрешните часове и от–до. ' +
     '<b>Общо</b> важи за всички магазини; ред <b>за магазин</b> бие общия за същата буква, вид ден и договор. ' +
     'Вътрешните часове може да са повече от часовете на кода (ЛД 11 ч. върху Д5/З 10,5 ч.) — работният график брои вътрешните, официалният — кода. Кодът трябва да е за сезона на деня (изключение — само admin, за отделен магазин и с причина: <b>⚠ извън сезона</b>). ' +
@@ -4952,6 +4968,132 @@ function grShiftsHtml(){
         '<td style="white-space:nowrap;">' + escVal(grAdmPeriod(c)) + '</td><td>' + (can ? '<button class="btn-sm" onclick="grShCodeEdit(\'' + escAttrVal(c.id) + '\')">✏️</button>' : '') + '</td></tr>';
     }));
   return h + '</div>';
+}
+/* ─── „📅 Режим по обекти“ (ВТР чл. 18, решение на Тенчо 22.12.2026) ─────────────────────────────
+   Лято (май–октомври) е едно; през зимата режимът за всеки обект е по заповед за месеца — Зима I (до 19:30) или
+   Зима II (до 19:00). Таблица обекти × месеци: удебелено — по заповед (основанието в подсказката), сиво — по
+   подразбиране. Масов запис: месец + режим + обекти (или „всички от дружеството“) + основание. Пишат admin и ТРЗ
+   (grafik-api regime_save / regime_clear); регионалният и „преглед“ само гледат. Подадените графици не се
+   променят — снимката пази режима; новото важи за черновата и при следващото подаване. */
+var grRegime = null;          // regime_list: { months, stores: [{ store, company_id, company, cells }], can_edit }
+var grRegimeFrom = '';        // ГГГГ-ММ — първата колона; празно → текущият месец
+var grRegimeErr = '';
+var grRgSel = { month: '', regime: '', basis: '', stores: {} };
+var GR_RG_COUNT = 6;
+function grRegimeLoad(){
+  if(!grRegimeFrom) grRegimeFrom = grShToday().slice(0, 7);
+  return grApi('regime_list', { from: grRegimeFrom, count: GR_RG_COUNT }).then(function(res){
+    if(!res.ok){ grRegime = null; grRegimeErr = grErrText(res); return; }
+    grRegime = res.data; grRegimeErr = '';
+    if(grRegime.months.indexOf(grRgSel.month) < 0) grRgSel.month = grRegime.months.filter(function(k){ return grRgAllowed(k).length > 1; })[0] || grRegime.months[0];
+    grRgFixRegime();
+  });
+}
+function grRgMonthText(k){ return GR_MONTHS[+k.slice(5, 7) - 1].slice(0, 3) + ' ' + k.slice(0, 4); }
+/* Режимите за месеца (от първия обект с ВТР) — [{code, label}]; само те се записват. */
+function grRgAllowed(k){
+  var st = ((grRegime && grRegime.stores) || []).filter(function(x){ return x.cells[k] && x.cells[k].labels && x.cells[k].labels.length; })[0];
+  return st ? st.cells[k].labels : [];
+}
+function grRgFixRegime(){
+  var al = grRgAllowed(grRgSel.month).map(function(x){ return x.code; });
+  if(al.indexOf(grRgSel.regime) < 0) grRgSel.regime = al[0] || '';
+}
+function grRgCompanies(){
+  var seen = {}, out = [];
+  ((grRegime && grRegime.stores) || []).forEach(function(x){ if(x.company_id && !seen[x.company_id]){ seen[x.company_id] = 1; out.push({ id: x.company_id, name: x.company || x.company_id }); } });
+  return out.sort(function(a, b){ return String(a.name).localeCompare(String(b.name), 'bg'); });
+}
+function grRegimeHtml(){
+  if(grRegimeErr) return '<div class="card" id="gr-regime" style="color:#dc2626;">📅 Режим по обекти: ' + escVal(grRegimeErr) + '</div>';
+  if(!grRegime) return '';
+  var R = grRegime, can = !!R.can_edit, comps = grRgCompanies();
+  var h = '<div class="card" id="gr-regime"><div style="font-weight:600;margin-bottom:4px;">📅 Режим по обекти</div>' +
+    '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">По ВТР чл. 18: лято (май–октомври) — до 20:00; зима (ноември–април) — <b>Зима I</b> (до 19:30) или <b>Зима II</b> (до 19:00) по заповед за обекта и месеца. ' +
+    '<b>Удебеленото</b> е по заповед (основанието — при посочване), <span style="color:#94a3b8;">сивото</span> — по подразбиране. 📤 — подаден график: пази режима, с който е подаден; новото важи за черновата и при следващото подаване.' +
+    (can ? '' : ' <b>Само преглед.</b>') + '</div>' +
+    '<div style="display:flex;gap:6px;align-items:center;margin-bottom:6px;"><button class="btn-sm" id="gr-rg-prev" onclick="grRgShift(-1)">◀</button>' +
+    '<span style="font-size:12px;">' + escVal(grRgMonthText(R.months[0]) + ' – ' + grRgMonthText(R.months[R.months.length - 1])) + '</span>' +
+    '<button class="btn-sm" id="gr-rg-next" onclick="grRgShift(1)">▶</button></div>';
+  var rows = [], last = null;
+  R.stores.forEach(function(x){
+    if(x.company !== last){ last = x.company; rows.push('<tr class="gr-rg-co"><td colspan="' + (R.months.length + 1) + '" style="background:#f1f5f9;font-weight:600;font-size:12px;">' + escVal(x.company || 'без дружество') + '</td></tr>'); }
+    rows.push('<tr class="gr-rg-row" data-store="' + escAttrVal(x.store) + '"><td>' + escVal(x.store) + '</td>' + R.months.map(function(k){
+      var c = x.cells[k] || {}, ord = c.source === 'order', b = c.basis || {};
+      var fs0 = c.filed && c.filed_season && c.filed_season !== c.season ? c.filed_season : '';   // подаден с друг режим
+      var tip = (c.label || '—') + ' · ' + (ord ? 'по заповед: ' + (b.basis || '') + (b.set_by_name ? ' (' + b.set_by_name + (b.set_at ? ', ' + grFmtAt(b.set_at) : '') + ')' : '') : 'по подразбиране') +
+        (c.filed ? ' · подаден' + (c.filed_season ? ' със ' + c.filed_season : '') + ' — пази режима от снимката до връщане' : '');
+      var pick = can && c.labels && c.labels.length > 1 ? ' onclick="grRgPick(\'' + escAttrVal(x.store) + '\',\'' + k + '\')" style="cursor:pointer;' : ' style="';
+      return '<td class="gr-rg-cell' + (ord ? ' gr-rg-ord' : ' gr-rg-def') + '" data-month="' + k + '" data-season="' + escAttrVal(c.season || '') + '" title="' + escAttrVal(tip) + '"' + pick +
+        (ord ? 'font-weight:700;background:#eff6ff;' : 'color:#94a3b8;') + 'white-space:nowrap;">' + escVal(c.season || '—') + (ord ? '' : ' <span style="font-size:10px;">по подр.</span>') + (c.filed ? ' <span class="gr-rg-filed" style="font-size:11px;' + (fs0 ? 'color:#b45309;font-weight:600;' : '') + '">📤' + (fs0 ? ' подаден със ' + escVal(fs0) : '') + '</span>' : '') + '</td>';
+    }).join('') + '</tr>');
+  });
+  h += grAdmTable('gr-rg-tbl', ['Обект'].concat(R.months.map(grRgMonthText)), rows);
+  if(can){
+    var al = grRgAllowed(grRgSel.month), nSel = Object.keys(grRgSel.stores).filter(function(n){ return grRgSel.stores[n]; }).length;
+    h += '<div id="gr-rg-form" style="border:1px solid #e2e8f0;border-radius:6px;padding:8px;margin-top:8px;">' +
+      '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-size:12px;">' +
+      'Месец <select class="fi" id="gr-rg-month" style="flex:0 0 auto;" onchange="grRgSet(\'month\', this.value)">' + R.months.map(function(k){
+        return '<option value="' + k + '"' + (k === grRgSel.month ? ' selected' : '') + '>' + escVal(grRgMonthText(k)) + '</option>'; }).join('') + '</select>' +
+      'Режим <select class="fi" id="gr-rg-regime" style="flex:0 0 auto;" onchange="grRgSet(\'regime\', this.value)">' + al.map(function(x){
+        return '<option value="' + escAttrVal(x.code) + '"' + (x.code === grRgSel.regime ? ' selected' : '') + '>' + escVal(x.label) + '</option>'; }).join('') + '</select>' +
+      'Всички от <select class="fi" id="gr-rg-company" style="flex:0 0 auto;" onchange="grRgCompany(this.value)"><option value="">— дружество —</option>' + comps.map(function(c){
+        return '<option value="' + escAttrVal(c.id) + '">' + escVal(c.name) + '</option>'; }).join('') + '</select>' +
+      '<input class="fi" id="gr-rg-basis" maxlength="200" style="flex:1;min-width:200px;" placeholder="Основание * — напр. Заповед № 32 / 22.12.2026" value="' + escAttrVal(grRgSel.basis) + '" oninput="grRgSel.basis = this.value">' +
+      '</div>' +
+      (al.length < 2 ? '<div style="font-size:12px;color:#b45309;margin-top:4px;">' + escVal(grRgMonthText(grRgSel.month)) + ' е летен месец — режимът е един (Лято), заповед не се записва.</div>' : '') +
+      '<div style="display:flex;gap:4px 12px;flex-wrap:wrap;margin:6px 0;font-size:12px;">' + R.stores.map(function(x){
+        return '<label style="white-space:nowrap;"><input type="checkbox" class="gr-rg-st" value="' + escAttrVal(x.store) + '"' + (grRgSel.stores[x.store] ? ' checked' : '') + ' onchange="grRgTick(this.value, this.checked)"> ' + escVal(x.store) + '</label>';
+      }).join('') + '</div>' +
+      '<div style="display:flex;gap:6px;align-items:center;"><button class="btn btn-green" id="gr-rg-save" onclick="grRegimeSave()"' + (al.length < 2 ? ' disabled' : '') + '>💾 Запиши за ' + nSel + ' обекта</button>' +
+      '<button class="btn-sm" id="gr-rg-clear" onclick="grRegimeClear()" title="Маха заповедта за избраните обекти и месеца — важи подразбирането">↩ По подразбиране</button>' +
+      '<button class="btn-sm" id="gr-rg-none" onclick="grRgSel.stores = {}; grRender();">Изчисти избора</button></div></div>';
+  }
+  return h + '</div>';
+}
+function grRgShift(d){
+  var y = +grRegimeFrom.slice(0, 4), m = +grRegimeFrom.slice(5, 7) + d * GR_RG_COUNT;
+  while(m < 1){ m += 12; y--; } while(m > 12){ m -= 12; y++; }
+  grRegimeFrom = y + '-' + (m < 10 ? '0' : '') + m;
+  return grRegimeLoad().then(function(){ grRender(); });
+}
+function grRgSet(k, val){ grRgSel[k] = val; if(k === 'month') grRgFixRegime(); grRender(); }
+function grRgTick(store, on){ if(on) grRgSel.stores[store] = true; else delete grRgSel.stores[store]; grRender(); }
+function grRgCompany(id){
+  if(!id) return;
+  ((grRegime && grRegime.stores) || []).forEach(function(x){ if(x.company_id === id) grRgSel.stores[x.store] = true; });
+  grRender();
+}
+/* Клик по клетка: месецът и само този обект (режимът — текущият му). */
+function grRgPick(store, k){
+  var x = ((grRegime && grRegime.stores) || []).filter(function(s){ return s.store === store; })[0];
+  grRgSel.month = k; grRgSel.stores = {}; grRgSel.stores[store] = true;
+  grRgSel.regime = x && x.cells[k] ? x.cells[k].season || '' : '';
+  grRgFixRegime(); grRender();
+}
+function grRgPicked(){ return Object.keys(grRgSel.stores).filter(function(n){ return grRgSel.stores[n]; }).sort(function(a, b){ return a.localeCompare(b, 'bg'); }); }
+function grRgDone(res, what){
+  if(!res.ok){ toast(grErrText(res), '#dc2626'); return; }
+  var f = (res.data && res.data.filed) || [];
+  toast(what + (f.length ? ' · подадени (не се променят до връщане): ' + f.join(', ') : ''), f.length ? '#b45309' : undefined);
+  grRgSel.stores = {};
+  return grRegimeLoad().then(function(){ grRender(); });
+}
+function grRegimeSave(){
+  var st = grRgPicked(), basis = String(grRgSel.basis || '').trim();
+  if(!st.length){ toast('Избери поне един обект.', '#dc2626'); return; }
+  if(!grRgSel.regime){ toast('Избери режим.', '#dc2626'); return; }
+  if(!basis){ toast('Основанието е задължително (напр. „Заповед № 32 / 22.12.2026“).', '#dc2626'); return; }
+  return grApi('regime_save', { stores: st, month: grRgSel.month, regime: grRgSel.regime, basis: basis }).then(function(res){
+    return grRgDone(res, 'Записано: ' + grRgSel.regime + ' за ' + grRgMonthText(grRgSel.month) + ' — ' + st.length + ' обекта');
+  });
+}
+function grRegimeClear(){
+  var st = grRgPicked();
+  if(!st.length){ toast('Избери поне един обект.', '#dc2626'); return; }
+  return grApi('regime_clear', { stores: st, month: grRgSel.month }).then(function(res){
+    return grRgDone(res, 'По подразбиране за ' + grRgMonthText(grRgSel.month) + ': ' + (res.ok ? res.data.deleted : 0) + ' заповеди махнати');
+  });
 }
 function grShScope(v){ grShiftsScope = v || ''; grRender(); }
 function grShRow(id){ return ((grShifts && grShifts.letters) || []).filter(function(r){ return r.id === id; })[0] || null; }
@@ -5235,6 +5377,7 @@ var GR_AUDIT_LABEL = {
   grafik_common_sector_create: '🗂 нов общ сектор', grafik_common_sector_update: '🗂 смени общ сектор',
   grafik_position_create: '🧑‍💼 нова длъжност', grafik_position_update: '🧑‍💼 смени длъжност', grafik_position_store: '🧑‍💼 длъжност за обект',
   grafik_admin_save: '⚙ запис в настройките', grafik_admin_delete: '⚙ махна от настройките',
+  grafik_regime_set: '📅 режим по заповед', grafik_regime_clear: '📅 режим по подразбиране',
   grafik_access_add: '🔐 даде достъп', grafik_access_set: '🔐 смени достъп', grafik_access_remove: '🔐 махна достъп'
 };
 function grAdmAuditHtml(){
@@ -5255,6 +5398,8 @@ function grAdmAuditLoad(){
     var rows = (res.data.rows || []).map(function(e){
       return '<tr' + (e.success === false ? ' style="color:#dc2626;"' : '') + '><td style="white-space:nowrap;">' + escVal(grFmtAt(e.at)) + '</td><td>' + escVal(e.user_email || '') + '</td><td>' + escVal(e.grafik_kind || '') + '</td>' +
         '<td>' + escVal(GR_AUDIT_LABEL[e.event] || e.event) + (e.success === false ? ' — отказ' : '') +
+          (e.details && (e.event === 'grafik_regime_set' || e.event === 'grafik_regime_clear') && Array.isArray(e.details.stores) ? ' <span class="gr-aud-rg" style="color:#1d4ed8;">· ' +
+            escVal((e.details.regime ? e.details.regime + ' — ' : '') + e.details.stores.join(', ') + (e.details.basis ? ' (' + e.details.basis + ')' : '')) + '</span>' : '') +   // 22.12.2026
           (e.details && e.details.off_season === true ? ' <span class="gr-aud-os" style="color:#b45309;">· ⚠ извън сезона: ' + escVal(e.details.off_season_reason || '') + '</span>' : '') +   // т.4, 02.12.2026
           '</td><td>' + escVal(e.store_name || '') + '</td><td>' + escVal(e.month || '') + '</td></tr>';
     });

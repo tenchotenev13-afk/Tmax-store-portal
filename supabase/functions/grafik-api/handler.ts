@@ -114,7 +114,11 @@ export type SetupRaw = {
   // Длъжности (03.12.2026): null — таблицата я няма (преди миграцията); изключенията на магазина.
   positions?: Position[] | null;
   positionStore?: PositionStore[];
+  // Режим по заповед (22.12.2026, grafik_store_regime): редовете на обекта; без таблицата — [].
+  regimes?: RegimeRow[];
 };
+// Режим на работното време по обект и месец (ВТР чл. 18, решение на Тенчо 22.12.2026): month — „ГГГГ-ММ-01“.
+export type RegimeRow = { store_name: string; month: string; regime: string; basis: string; set_by: string | null; set_by_name: string | null; set_at: string | null };
 // Т.7 (03.12.2026): store_name NULL → общ сектор за веригата (поддържа admin); иначе — собствен на магазина.
 export type Sector = { id: string; store_name: string | null; name: string; sort_order: number; active: boolean; track_coverage?: boolean };
 // Изключение за общ сектор в магазин: hidden — скрит за магазина; track_coverage NULL → общото.
@@ -178,6 +182,12 @@ export interface Repo {
   insertStaff(fields: Record<string, unknown>): Promise<Staff>;
   updateStaff(id: string, fields: Record<string, unknown>): Promise<Staff | null>;
   setupRaw(store: string): Promise<SetupRaw>;
+  // Режим по заповед (22.12.2026): всички обекти в [from, to] (първи числа); без таблицата — [].
+  listRegimes(from: string, to: string): Promise<RegimeRow[]>;
+  upsertRegimes(rows: Record<string, unknown>[]): Promise<RegimeRow[]>;
+  // Маха редовете на обектите за месеца; връща махнатите (за одита).
+  deleteRegimes(stores: string[], month: string): Promise<RegimeRow[]>;
+  listSeasons(): Promise<SetupRaw["seasons"]>;
   // Буквите, позволени в клетка за магазина: общите + неговите (т.4).
   letterSet(store: string): Promise<string[]>;
   getSector(id: string): Promise<Sector | null>;
@@ -315,14 +325,33 @@ export function validAt(r: Dated, d: string): boolean {
   return (!r.valid_from || r.valid_from <= d) && (!r.valid_to || r.valid_to >= d);
 }
 
+// Сезонът на подаден / одобрен месец — от снимката (header.season): заповедта и подразбирането после не го менят
+// (22.12.2026). Чернова (вкл. върната) — null. Изгледът на ТРЗ за върнат месец е със статус „submitted“.
+export function seasonPin(row: MonthRow | null | undefined): string | null {
+  if (!row || row.status === "draft" || !isObj(row.snapshot) || !isObj(row.snapshot.header)) return null;
+  const s = (row.snapshot.header as Record<string, unknown>).season;
+  return typeof s === "string" && s ? s : null;
+}
+// Сезонът на месеца за обекта (22.12.2026): заповедта (grafik_store_regime) бие подразбирането (grafik_vtr_seasons),
+// само ако е за същия сезон (зима ↔ зима) и ВТР-то я познава; иначе — подразбирането.
+export function regimeSeason(raw: SetupRaw, vtr: string | null, start: string) {
+  const mo = String(+start.slice(5, 7));
+  const row = vtr ? raw.seasons.filter((s) => s.vtr_id === vtr && validAt(s, start))[0] : undefined;
+  const def = row ? row.months[mo] || null : null;
+  const known = row ? Object.keys(row.labels || {}).concat(Object.keys(row.months).map((k) => row.months[k])) : [];
+  const ord = def ? (raw.regimes || []).filter((r) => r.month === start && r.regime.charAt(0) === def.charAt(0) && known.indexOf(r.regime) >= 0)[0] || null : null;
+  const label = (c: string | null) => c ? ((row && row.labels && row.labels[c]) || c) : null;
+  return { row, def, ord, label, allowed: def ? Array.from(new Set(known)).filter((k) => k.charAt(0) === def.charAt(0)).sort() : [] };
+}
 // Дружество, утвърдил, ВТР, кодове, сезон и буква → код, валидни към първия ден на месеца.
-export function resolveSetup(raw: SetupRaw, start: string, end: string) {
+// pin — сезонът от снимката на подаден месец (seasonPin): бие заповедта и подразбирането.
+export function resolveSetup(raw: SetupRaw, start: string, end: string, pin?: string | null) {
   const sc = raw.storeCompany.filter((r) => validAt(r, start))[0] || null;
   const company = sc ? raw.companies.filter((c) => c.id === sc.company_id)[0] || null : null;
   const term = company ? raw.terms.filter((t) => t.company_id === company.id && validAt(t, start))[0] || null : null;
   const vtr = term ? term.vtr_id : null;
-  const mo = String(+start.slice(5, 7));
-  const seasonRow = vtr ? raw.seasons.filter((s) => s.vtr_id === vtr && validAt(s, start))[0] : undefined;
+  const so = regimeSeason(raw, vtr, start);
+  const season = pin || (so.ord ? so.ord.regime : so.def);
   const missing: string[] = [];
   if (!sc) missing.push("обект → дружество");
   if (sc && !company) missing.push("дружество");
@@ -334,9 +363,12 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     store: sc ? { blank_name: sc.blank_name, address: sc.address } : null,
     approver: term ? term.approver : null,
     vtr_id: vtr,
-    season: seasonRow ? seasonRow.months[mo] || null : null,
+    season,
     // Пълното име за екрана (grafik_vtr_seasons.labels) — „З1“ се чете като „31“. Кодът остава вътрешен.
-    season_label: seasonRow && seasonRow.months[mo] ? ((seasonRow.labels && seasonRow.labels[seasonRow.months[mo]]) || seasonRow.months[mo]) : null,
+    season_label: so.label(season),
+    // Откъде е сезонът (22.12.2026): „snapshot“ — подаденият месец; „order“ — заповед (основание, кой, кога); „default“.
+    season_source: pin ? "snapshot" : so.ord ? "order" : season ? "default" : null,
+    season_basis: !pin && so.ord ? { basis: so.ord.basis, set_by_name: so.ord.set_by_name, set_at: so.ord.set_at } : null,
     codes: vtr ? raw.codes.filter((c) => c.vtr_id === vtr && validAt(c, start)).sort((a, b) => a.sort_order - b.sort_order) : [],
     letter_map: vtr ? letterRows(raw.letterMap, vtr, start) : [],
     extra_days: raw.extraDays.filter((e) => e.day >= start && e.day <= end),
@@ -348,7 +380,7 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string) {
     // и за сезона на месеца — същото филтриране като GrafikEngine.prepare.
     hours_codes: vtr ? (raw.hoursCodes || []).filter((r) => raw.codes.some((c) => c.vtr_id === vtr && c.code === r.code && validAt(c, start) &&
       c.kind === "work" && c.hours !== null && +c.hours === r.hours &&
-      (!c.seasons || !c.seasons.length || (!!seasonRow && !!seasonRow.months[mo] && c.seasons.indexOf(seasonRow.months[mo].charAt(0)) >= 0)))) : [],
+      (!c.seasons || !c.seasons.length || (!!season && c.seasons.indexOf(season.charAt(0)) >= 0)))) : [],
     sectors: storeSectors(raw.sectors || [], raw.sectorStore || []),
     // Длъжности (03.12.2026): null → екранът ползва твърдия списък (GR_POSITIONS).
     positions: raw.positions ? storePositions(raw.positions, raw.positionStore || []) : null,
@@ -919,7 +951,7 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > m.days) throw new HttpError(400, "bad_request", "Денят не е в месеца.");
   if (typeof actual !== "string") throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.join(", ") + ".");
   // Т.3 (03.12.2026): и новите работни букви от „Смени и букви“ (по настройката на месеца).
-  const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
+  const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end, seasonPin(month));
   const extra = extraWork(setup);
   if (CHANGE_ACTUALS.indexOf(actual) < 0 && extra[actual] !== "work") {
     throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.concat(Object.keys(extra).filter((k) => extra[k] === "work").sort()).join(", ") + ".");
@@ -1176,7 +1208,7 @@ type DailyBase = { staff: Staff[]; rows: RowRec[]; setup: ReturnType<typeof reso
 async function dailyBase(repo: Repo, store: string, m: { start: string; end: string }, month: MonthRow): Promise<DailyBase> {
   const [staff, rows, raw, changes] = await Promise.all([repo.listStaff(store), repo.listRows(month.id), repo.setupRaw(store), repo.listChanges(month.id)]);
   const snap = (isObj(month.snapshot) && Array.isArray(month.snapshot.rows) ? month.snapshot.rows : []) as Record<string, unknown>[];
-  return { staff, rows, setup: resolveSetup(raw, m.start, m.end), changes, snap };
+  return { staff, rows, setup: resolveSetup(raw, m.start, m.end, seasonPin(month)), changes, snap };
 }
 async function dailyContext(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, date: string, pre?: DailyBase) {
   const [base, daily] = await Promise.all([pre ? Promise.resolve(pre) : dailyBase(repo, store, m, month), repo.getDaily(store, date)]);
@@ -1703,6 +1735,35 @@ export const LETTER_RE = /^[А-ЯA-Z][А-ЯA-Z0-9]{0,3}(?:\/[А-ЯA-Z0-9]{1,2})?
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const canShiftsWrite = (acc: Access) => acc.canAdmin || acc.kind === "trz";
 export const canShiftsRead = (acc: Access) => canShiftsWrite(acc) || acc.kind === "regional" || acc.kind === "view";
+
+// ── Режим по обекти (ВТР чл. 18, решение на Тенчо 22.12.2026) ─────────────────────────────────
+// Картата „📅 Режим по обекти“ в „🕐 Смени и букви“: четат тези, които виждат „Смени и букви“; пишат admin и ТРЗ.
+// Дружество, ВТР и подразбирането — както в resolveSetup (същата функция, без кодовете и буквите).
+export const REGIME_MAX_MONTHS = 12;
+type RegimeCtx = { sc: SetupRaw["storeCompany"]; companies: SetupRaw["companies"]; terms: SetupRaw["terms"]; seasons: SetupRaw["seasons"]; regimes: RegimeRow[] };
+async function regimeCtx(repo: Repo, from: string, to: string): Promise<RegimeCtx> {
+  const [sc, companies, terms, seasons, regimes] = await Promise.all([repo.adminList("grafik_store_company"), repo.adminList("companies"),
+    repo.adminList("grafik_company_terms"), repo.listSeasons(), repo.listRegimes(from, to)]);
+  return { sc: sc as SetupRaw["storeCompany"], companies: companies as SetupRaw["companies"], terms: terms as SetupRaw["terms"], seasons, regimes };
+}
+export function regimeCell(ctx: RegimeCtx, store: string, m: { start: string; end: string }) {
+  const raw: SetupRaw = { storeCompany: ctx.sc.filter((r) => r.store_name === store), companies: ctx.companies, terms: ctx.terms, codes: [], seasons: ctx.seasons,
+    letterMap: [], extraDays: [], regimes: ctx.regimes.filter((r) => r.store_name === store) };
+  const st = resolveSetup(raw, m.start, m.end), rs = regimeSeason(raw, st.vtr_id, m.start);
+  return { season: st.season, label: st.season_label, source: st.season_source, basis: st.season_basis, default: rs.def,
+    company_id: st.company ? st.company.id : null, company: st.company ? st.company.name : null,
+    // Режимите за сезона на месеца с имената им (списъкът в екрана; само те се записват).
+    allowed: rs.allowed, labels: rs.allowed.map((k) => ({ code: k, label: rs.label(k) })) };
+}
+function regimeStores(v: unknown, known: string[]): string[] {
+  if (!Array.isArray(v) || !v.length || v.length > 60 || v.some((x) => typeof x !== "string" || !x)) throw new HttpError(400, "bad_request", "Избери поне един обект.");
+  const out = Array.from(new Set(v as string[]));
+  const bad = out.filter((x) => known.indexOf(x) < 0);
+  if (bad.length) throw new HttpError(400, "bad_store", "Непознат обект: " + bad.join(", ") + ".");
+  return out;
+}
+const regimeFiledRows = async (repo: Repo, start: string, stores: string[]) => (await repo.listMonths(start, stores)).filter((r) => isFiled(r));
+const regimeFiled = async (repo: Repo, start: string, stores: string[]) => (await regimeFiledRows(repo, start, stores)).map((r) => r.store_name).sort();
 const halfStep = (v: unknown, max: number) => typeof v === "number" && isFinite(v) && v > 0 && v <= max && v * 2 === Math.trunc(v * 2);
 function optDate(v: unknown, what: string): string | null {
   if (v === null || v === undefined || v === "") return null;
@@ -1826,7 +1887,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       // Пазената снимка на върнатия месец е само за ТРЗ — останалите виждат черновата както досега.
       const monthRow = view ? view.month_row : (reo ? { ...month!, snapshot: null } : month);
       const pmRow = pView ? pView.month_row : (pm && reopenedOf(pm) ? { ...pm, snapshot: null } : pm);
-      const setup = resolveSetup(raw, m.start, m.end);
+      const setup = resolveSetup(raw, m.start, m.end, seasonPin(view ? view.month_row : month));
       const official = await officialOf(repo, acc, store, m, staff, view ? view.month_row : month, nowS);
       // Поправките на ТРЗ (18.12.2026) — на всички, които виждат подадения месец (управителят и регионалният — само
       // маркировката, т.6); черновата — без (там снимката не се показва). Имената — за подсказката „кой“.
@@ -1851,7 +1912,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         prev_rows: wantPrev && acc.kind !== "trz" ? pRows : [],
         // Предишният месец за ВТР чл. 19 през границата (първата седмица) — вместо втора заявка
         // load_month от браузъра. null — няма го или (ТРЗ) не е подаден.
-        ...(wantPrev ? { prev_month: pmSeen ? { month_row: pmRow, rows: pRows, setup: resolveSetup(raw, pmP.start, pmP.end) } : null } : {}),
+        ...(wantPrev ? { prev_month: pmSeen ? { month_row: pmRow, rows: pRows, setup: resolveSetup(raw, pmP.start, pmP.end, seasonPin(pmRow)) } : null } : {}),
       };
     }
 
@@ -2143,6 +2204,12 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const inMonthIds = monthStaff.map((s) => s.id);
       const err = checkSnapshot(b.snapshot, m.days, inMonthIds);
       if (err) throw new HttpError(400, "bad_snapshot", err);
+      // 22.12.2026: кодовете в снимката са сметнати в браузъра с режима от load_month. Сменена ли е заповедта
+      // междувременно — отказ, иначе header.season и кодовете в редовете биха били за различни режими.
+      const usedSeason = (b.snapshot as Record<string, unknown>).season;
+      if (usedSeason !== undefined && usedSeason !== setup.season) {
+        throw new HttpError(409, "season_changed", "Режимът за месеца е сменен (сега: " + (setup.season_label || setup.season || "—") + ") — презареди графика и подай пак.");
+      }
       const issues = submitIssues(monthStaff, rows, (b.snapshot as { rows: Record<string, unknown>[] }).rows, m.days, m.start, setup).concat(pairIssues(monthStaff, rows, m.days, extraWork(setup)));
       if (issues.length) {
         throw new HttpError(409, "off_norm", "Графикът не може да се подаде:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
@@ -2466,7 +2533,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const sr = (snapRows(month) || []).filter((r) => r.staff_id === sid)[0];
       if (!sr) throw new HttpError(400, "not_in_schedule", "Служителят не е в подадения график.");
       const date = addDay(m.start, day), hpd = +(sr.hours_per_day as number) || 8;
-      const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
+      const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end, seasonPin(month));
       const allowed = grFixCodes(setup, hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0, date) as string[];
       const code = b.code;
       if (allowed.indexOf(code) < 0) {
@@ -2934,7 +3001,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const filed = isFiled(mo) || !!view;
         const snapRow = view ? view.month_row : mo;
         const raw = await repo.setupRaw(n);
-        const setup = resolveSetup(raw, m.start, m.end);
+        const setup = resolveSetup(raw, m.start, m.end, filed ? seasonPin(snapRow) : null);
         if (filed) {
           const snap = snapRow && isObj(snapRow.snapshot) ? snapRow.snapshot as Record<string, unknown> : {};
           const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null }));
@@ -3115,6 +3182,62 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!canShiftsRead(acc)) throw new HttpError(403, "forbidden", "Нямаш достъп до „Смени и букви“.");
       const [vtrs, codes, letters, stores] = await Promise.all([repo.vtrList(), repo.adminList("grafik_vtr_codes"), repo.adminList("grafik_letter_map"), repo.storeNames()]);
       return { vtrs, codes, letters, stores, can_edit: canShiftsWrite(acc) };
+    }
+
+    case "regime_list": {
+      if (!canShiftsRead(acc)) throw new HttpError(403, "forbidden", "Нямаш достъп до „Смени и букви“.");
+      const first = needMonth(b.from);
+      const count = b.count === undefined ? 6 : b.count;
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > REGIME_MAX_MONTHS) throw new HttpError(400, "bad_request", "Месеците са от 1 до " + REGIME_MAX_MONTHS + ".");
+      const months: { key: string; start: string; end: string }[] = [];
+      for (let i = 0, y = +first.start.slice(0, 4), mo = +first.start.slice(5, 7); i < count; i++) {
+        const key = y + "-" + (mo < 10 ? "0" : "") + mo, pm = parseMonth(key)!;
+        months.push({ key, start: pm.start, end: pm.end });
+        if (++mo > 12) { mo = 1; y++; }
+      }
+      const ctx = await regimeCtx(repo, months[0].start, months[months.length - 1].start);
+      const names = Array.from(new Set(ctx.sc.map((r) => r.store_name))).sort((a, b2) => a.localeCompare(b2, "bg"));
+      // Подаден / одобрен — и сезонът от снимката (filed_season): той важи за месеца, докато не бъде върнат.
+      const filed: Record<string, Record<string, string | null>> = {};
+      for (const x of months) { filed[x.key] = {}; (await regimeFiledRows(repo, x.start, names)).forEach((r) => { filed[x.key][r.store_name] = seasonPin(r); }); }
+      const stores = names.map((n) => {
+        const cells: Record<string, unknown> = {};
+        months.forEach((x) => { const f = n in filed[x.key]; cells[x.key] = { ...regimeCell(ctx, n, x), filed: f, filed_season: f ? filed[x.key][n] : null }; });
+        const last = cells[months[months.length - 1].key] as { company_id: string | null; company: string | null };
+        return { store: n, company_id: last.company_id, company: last.company, cells };
+      });
+      return { months: months.map((x) => x.key), stores, can_edit: canShiftsWrite(acc) };
+    }
+
+    case "regime_save":
+    case "regime_clear": {
+      if (!canShiftsWrite(acc)) throw new HttpError(403, "forbidden", "Режима по обекти записват admin и ТРЗ.");
+      const m = needMonth(b.month);
+      const ctx = await regimeCtx(repo, m.start, m.start);
+      const stores = regimeStores(b.stores, Array.from(new Set(ctx.sc.map((r) => r.store_name))));
+      const prev: Record<string, string | null> = {};
+      stores.forEach((n) => { const r = ctx.regimes.filter((x) => x.store_name === n && x.month === m.start)[0]; prev[n] = r ? r.regime : null; });
+      if (b.action === "regime_clear") {
+        const gone = await repo.deleteRegimes(stores, m.start);
+        await audit(repo, acc, "grafik_regime_clear", null, { month: m.start, stores, removed: gone.map((r) => ({ store: r.store_name, regime: r.regime, basis: r.basis })) });
+        return { deleted: gone.length, filed: await regimeFiled(repo, m.start, stores) };
+      }
+      if (typeof b.regime !== "string" || !b.regime) throw new HttpError(400, "bad_request", "Избери режим.");
+      const regime = b.regime;
+      const basis = typeof b.basis === "string" ? b.basis.trim() : "";
+      if (!basis) throw new HttpError(400, "basis", "Основанието е задължително (напр. „Заповед № 32 / 22.12.2026“).");
+      if (basis.length > 200) throw new HttpError(400, "basis", "Основанието е до 200 знака.");
+      const errs: string[] = [];
+      stores.forEach((n) => {
+        const c = regimeCell(ctx, n, m);
+        if (!c.season) errs.push(n + ": няма дружество / ВТР за месеца");
+        else if (c.allowed.indexOf(regime) < 0) errs.push(n + ": за " + m.start.slice(0, 7) + " режимът е един от " + c.labels.map((l) => l.label).join(", "));
+      });
+      if (errs.length) throw new HttpError(400, "regime_season", "Режимът не е записан:\n· " + errs.join("\n· "), { stores: errs });
+      const at = new Date().toISOString();
+      await repo.upsertRegimes(stores.map((n) => ({ store_name: n, month: m.start, regime, basis, set_by: acc.email, set_by_name: acc.name, set_at: at })));
+      await audit(repo, acc, "grafik_regime_set", null, { month: m.start, regime, basis, stores, prev });
+      return { saved: stores.length, filed: await regimeFiled(repo, m.start, stores) };
     }
 
     case "code_save": {

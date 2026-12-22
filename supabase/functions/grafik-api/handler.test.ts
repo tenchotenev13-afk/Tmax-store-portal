@@ -7,8 +7,9 @@ import {
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
+  seasonPin, regimeCell, REGIME_MAX_MONTHS,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
-  type GAuditEntry, type PinState, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
+  type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
@@ -229,10 +230,8 @@ class MemRepo implements Repo {
         { vtr_id: VTR, code: "Д7", hours: 8, kind: "work", seasons: null, legend: null, sort_order: 75, valid_from: null, valid_to: "2026-10-31" },
         { vtr_id: VTR, code: "Д1/З", hours: 8, kind: "work", seasons: ["З"], legend: null, sort_order: 11, valid_from: null, valid_to: null },
       ],
-      seasons: [
-        { vtr_id: VTR, months: { "1": "З2", "2": "З2", "3": "З2", "4": "Л", "5": "Л", "6": "Л", "7": "Л", "8": "Л", "9": "Л", "10": "Л", "11": "З2", "12": "З2" }, valid_from: null, valid_to: "2026-10-31", labels: { "Л": "Лято (до 20:00)", "З2": "Зима (до 19:00)" } },
-        { vtr_id: VTR, months: { "1": "З2", "2": "З2", "3": "З1", "4": "З1", "5": "Л", "6": "Л", "7": "Л", "8": "Л", "9": "Л", "10": "Л", "11": "З1", "12": "З1" }, valid_from: "2026-11-01", valid_to: null, labels: { "Л": "Лято (до 20:00)", "З1": "Зима 1 (до 19:30)", "З2": "Зима 2 (до 19:00)" } },
-      ],
+      seasons: this.seasons.map((x) => ({ ...x, months: { ...x.months } })),
+      regimes: this.regimes.filter((x) => x.store_name === store).map((x) => ({ ...x })),
       letterMap: (this.admin.grafik_letter_map as SetupRaw["letterMap"]).filter((l) => !l.store_name || l.store_name === store),
       extraDays: (this.admin.grafik_extra_days as SetupRaw["extraDays"]).filter((e) => !e.store_name || e.store_name === store),
       sectors: this.sectors.filter((x) => x.store_name === store || x.store_name === null),
@@ -293,6 +292,25 @@ class MemRepo implements Repo {
     });
     return out;
   }
+  // Режим по заповед (22.12.2026). Сезоните — както в базата до data стъпката (януари / февруари = З2).
+  seasons: SetupRaw["seasons"] = [
+    { vtr_id: VTR, months: { "1": "З2", "2": "З2", "3": "З2", "4": "Л", "5": "Л", "6": "Л", "7": "Л", "8": "Л", "9": "Л", "10": "Л", "11": "З2", "12": "З2" }, valid_from: null, valid_to: "2026-10-31", labels: { "Л": "Лято (до 20:00)", "З2": "Зима (до 19:00)" } },
+    { vtr_id: VTR, months: { "1": "З2", "2": "З2", "3": "З1", "4": "З1", "5": "Л", "6": "Л", "7": "Л", "8": "Л", "9": "Л", "10": "Л", "11": "З1", "12": "З1" }, valid_from: "2026-11-01", valid_to: null, labels: { "Л": "Лято (до 20:00)", "З1": "Зима 1 (до 19:30)", "З2": "Зима 2 (до 19:00)" } },
+  ];
+  regimes: RegimeRow[] = [];
+  async listRegimes(from: string, to: string) { return this.regimes.filter((x) => x.month >= from && x.month <= to).map((x) => ({ ...x })); }
+  async upsertRegimes(rows: Record<string, unknown>[]) {
+    return rows.map((f) => {
+      let x = this.regimes.filter((r) => r.store_name === f.store_name && r.month === f.month)[0];
+      if (!x) { x = { store_name: f.store_name as string, month: f.month as string, regime: "", basis: "", set_by: null, set_by_name: null, set_at: null }; this.regimes.push(x); }
+      Object.assign(x, f); return { ...x };
+    });
+  }
+  async deleteRegimes(stores: string[], month: string) {
+    const gone = this.regimes.filter((r) => stores.indexOf(r.store_name) >= 0 && r.month === month);
+    this.regimes = this.regimes.filter((r) => gone.indexOf(r) < 0); return gone.map((x) => ({ ...x }));
+  }
+  async listSeasons() { return this.seasons.map((x) => ({ ...x, months: { ...x.months } })); }
   async letterSet(store: string) { return Array.from(new Set(this.admin.grafik_letter_map.filter((r) => !r.store_name || r.store_name === store).map((r) => r.letter as string))); }
   async adminList(t: AdminTable) { return this.admin[t]; }
   async adminInsert(t: AdminTable, f: Record<string, unknown>) { const r = { id: nid(), ...f }; this.admin[t].push(r); return r; }
@@ -4255,4 +4273,151 @@ Deno.test("report_people: поправките идват със снимкат�
   const rp = await call(r, U.trz, { action: "report_people", month: "2026-11" });
   const k = rp.body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0];
   eq(k.fixes, [{ staff_id: ids[0], day: 2, code: "" }], "staff_id, day, code");
+});
+
+// ── Режим по обекти (ВТР чл. 18, решение на Тенчо 22.12.2026; сесия grafik-sezoni-portal) ─────────────
+// Заповедта (grafik_store_regime) бие подразбирането (grafik_vtr_seasons) само за същия сезон; подаденият
+// месец — сезонът от снимката (header.season). Пишат admin и ТРЗ; регионалният / „гледа“ четат; обектът — не.
+const ORD = (store: string, month: string, regime: string, basis = "Заповед № 32 / 22.12.2026"): RegimeRow =>
+  ({ store_name: store, month, regime, basis, set_by: "trz@temax.bg", set_by_name: "ТРЗ", set_at: "2026-12-22T10:00:00Z" });
+
+Deno.test("режим: resolveSetup — заповедта бие подразбирането; друг сезон и непознат режим — не; снимката бие всичко", async () => {
+  const r = new MemRepo();
+  const jan = (raw: SetupRaw, pin?: string | null) => resolveSetup(raw, "2027-01-01", "2027-01-31", pin);
+  const d = jan(await r.setupRaw("Кърджали"));
+  eq([d.season, d.season_label, d.season_source, d.season_basis], ["З2", "Зима 2 (до 19:00)", "default", null], "без заповед — подразбирането (до data стъпката З2)");
+  r.regimes.push(ORD("Кърджали", "2027-01-01", "З1"));
+  const o = jan(await r.setupRaw("Кърджали"));
+  eq([o.season, o.season_label, o.season_source], ["З1", "Зима 1 (до 19:30)", "order"], "заповед З1");
+  eq(o.season_basis, { basis: "Заповед № 32 / 22.12.2026", set_by_name: "ТРЗ", set_at: "2026-12-22T10:00:00Z" }, "основание, кой, кога");
+  eq(jan(await r.setupRaw("Шумен")).season, "З2", "чужд обект — заповедта не го пипа");
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2027-02-01", "2027-02-28").season_source, "default", "друг месец — подразбирането");
+  r.regimes.push(ORD("Кърджали", "2027-07-01", "З1"), ORD("Шумен", "2027-01-01", "З9"));
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2027-07-01", "2027-07-31").season, "Л", "зима в юли — пренебрегната");
+  eq(jan(await r.setupRaw("Шумен")).season, "З2", "непознат режим — пренебрегнат");
+  const p = jan(await r.setupRaw("Кърджали"), "З2");
+  eq([p.season, p.season_label, p.season_source, p.season_basis], ["З2", "Зима 2 (до 19:00)", "snapshot", null], "снимката бие заповедта");
+  eq(resolveSetup(await r.setupRaw("Добрич"), "2027-01-01", "2027-01-31").season_source, null, "без дружество / ВТР — без сезон");
+});
+
+Deno.test("режим: hours_codes следват сезона по заповед", async () => {
+  const r = new MemRepo();
+  r.hoursCodes = [{ hours: 10.5, code: "Д5/З", days: null }];
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2027-01-01", "2027-01-31").hours_codes.length, 1, "зимен код — в зимен месец");
+  r.seasons[1].months["1"] = "Л";   // хипотетично: подразбиране лято; заповедта (зима) е пренебрегната → кодът вън
+  r.regimes.push(ORD("Кърджали", "2027-01-01", "З1"));
+  eq(resolveSetup(await r.setupRaw("Кърджали"), "2027-01-01", "2027-01-31").hours_codes.length, 0, "лято → зимният код вън");
+});
+
+Deno.test("режим: seasonPin — само подаден / одобрен месец със сезон в снимката", () => {
+  const base = { id: "x", store_name: "К", month: "2026-11-01", submitted_at: null, submitted_by: null, submitted_by_name: null } as MonthRow;
+  eq(seasonPin({ ...base, status: "draft", snapshot: { header: { season: "З1" } } }), null, "чернова (и върната) — не");
+  eq(seasonPin({ ...base, status: "submitted", snapshot: { header: { season: "З1" } } }), "З1", "подаден");
+  eq(seasonPin({ ...base, status: "approved", snapshot: { header: { season: "З2" } } }), "З2", "одобрен");
+  eq([seasonPin({ ...base, status: "submitted", snapshot: { header: {} } }), seasonPin({ ...base, status: "submitted", snapshot: null }), seasonPin(null)], [null, null, null], "без сезон в снимката");
+});
+
+Deno.test("режим: права — пишат admin и ТРЗ; регионалният чете, не пише; обектът — нищо", async () => {
+  const r = new MemRepo();
+  const save = (u: User) => call(r, u, { action: "regime_save", stores: ["Кърджали"], month: "2027-01", regime: "З1", basis: "Заповед № 32 / 22.12.2026" });
+  eq([(await save(U.mgrK)).status, (await save(U.regSh)).status, (await save(U.sklK)).status], [403, 403, 403], "обект / регионален / склад — 403");
+  eq(r.regimes.length, 0, "нищо не е записано");
+  eq((await call(r, U.mgrK, { action: "regime_list", from: "2027-01" })).status, 403, "обектът не чете картата");
+  eq((await call(r, U.regSh, { action: "regime_list", from: "2027-01" })).status, 200, "регионалният чете");
+  eq((await call(r, U.regSh, { action: "regime_clear", stores: ["Кърджали"], month: "2027-01" })).status, 403, "регионалният не маха");
+  eq((await save(U.trz)).status, 200, "ТРЗ записва");
+  eq((await save(U.admin)).status, 200, "admin записва (същият ред — обновен)");
+  eq([r.regimes.length, r.regimes[0].set_by_name], [1, "Тенчо Тенев"], "един ред, последният записал");
+});
+
+Deno.test("режим: масов запис, проверки, одит, махане", async () => {
+  const r = new MemRepo();
+  const save = (f: Record<string, unknown>) => call(r, U.trz, { action: "regime_save", month: "2027-01", regime: "З2", basis: "Заповед № 102 / 22.12.2026", ...f });
+  const bad = async (f: Record<string, unknown>, reason: string, what: string) => { const x = await save(f); eq([x.status, x.body.reason], [400, reason], what); };
+  await bad({ stores: ["Кърджали"], basis: "   " }, "basis", "празно основание");
+  await bad({ stores: ["Кърджали"], basis: "x".repeat(201) }, "basis", "основание над 200");
+  await bad({ stores: [] }, "bad_request", "без обекти");
+  await bad({ stores: ["Кърджали", "Непознат"] }, "bad_store", "непознат обект");
+  await bad({ stores: ["Кърджали"], regime: "Л" }, "regime_season", "лято през януари");
+  await bad({ stores: ["Кърджали"], month: "2027-07", regime: "З1" }, "regime_season", "зима през юли");
+  await bad({ stores: ["Кърджали", "Добрич"] }, "bad_store", "обект без дружество (не е в картата) — целият запис отказан");
+  eq(r.regimes.length, 0, "нито един отказ не записа нищо");
+  const ok1 = await save({ stores: ["Кърджали", "Шумен", "Раднево", "Шумен"], basis: "  Заповед № 102 / 22.12.2026 " });
+  eq([ok1.status, ok1.body.saved, ok1.body.filed], [200, 3, []], "три обекта (дубликатът — веднъж)");
+  eq(r.regimes.map((x) => [x.store_name, x.month, x.regime, x.basis, x.set_by]).sort(),
+    [["Кърджали", "2027-01-01", "З2", "Заповед № 102 / 22.12.2026", "trz@temax.bg"], ["Раднево", "2027-01-01", "З2", "Заповед № 102 / 22.12.2026", "trz@temax.bg"], ["Шумен", "2027-01-01", "З2", "Заповед № 102 / 22.12.2026", "trz@temax.bg"]], "редовете");
+  const au = r.gaudits.filter((e) => e.event === "grafik_regime_set");
+  eq([au.length, au[0].month, (au[0].details as Record<string, unknown>).prev], [1, "2027-01", { "Кърджали": null, "Шумен": null, "Раднево": null }], "одит: месец, предишно");
+  const lm = await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2027-01" });
+  eq([lm.body.setup.season, lm.body.setup.season_source, lm.body.setup.season_basis.basis], ["З2", "order", "Заповед № 102 / 22.12.2026"], "load_month — по заповед");
+  const cl = await call(r, U.admin, { action: "regime_clear", stores: ["Шумен", "Раднево"], month: "2027-01" });
+  eq([cl.status, cl.body.deleted, r.regimes.map((x) => x.store_name)], [200, 2, ["Кърджали"]], "махнати 2");
+  const ca = r.gaudits.filter((e) => e.event === "grafik_regime_clear")[0];
+  eq(((ca.details as Record<string, unknown>).removed as unknown[]).length, 2, "одит на махането — старите стойности");
+  eq((await call(r, U.admin, { action: "load_month", store: "Шумен", month: "2027-01" })).body.setup.season_source, "default", "Шумен — пак по подразбиране");
+});
+
+Deno.test("режим: regime_list — обекти × месеци, по подразбиране / по заповед, позволените, подадените", async () => {
+  const r = new MemRepo();
+  r.regimes.push(ORD("Раднево", "2027-01-01", "З2", "Заповед № 102 / 22.12.2026"));
+  eq((await call(r, U.trz, { action: "regime_list", from: "2027-01", count: 13 })).status, 400, "над 12 месеца");
+  const x = await call(r, U.trz, { action: "regime_list", from: "2026-11", count: 9 });
+  eq(x.body.months, ["2026-11", "2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06", "2027-07"], "месеците през новата година");
+  eq(x.body.stores.map((s: { store: string }) => s.store), ["Кърджали", "Раднево", "Шумен"], "само обектите с дружество, по азбучен ред");
+  const rad = x.body.stores[1];
+  eq([rad.company_id, rad.cells["2027-01"].season, rad.cells["2027-01"].source, rad.cells["2027-01"].basis.basis], [CY, "З2", "order", "Заповед № 102 / 22.12.2026"], "Раднево януари — по заповед");
+  eq([rad.cells["2027-03"].season, rad.cells["2027-03"].source, rad.cells["2027-03"].allowed], ["З1", "default", ["З1", "З2"]], "март — по подразбиране, зимните режими");
+  eq([rad.cells["2027-06"].season, rad.cells["2027-06"].allowed], ["Л", ["Л"]], "юни — само лято");
+  eq(rad.cells["2027-01"].labels, [{ code: "З1", label: "Зима 1 (до 19:30)" }, { code: "З2", label: "Зима 2 (до 19:00)" }], "имената");
+  eq(x.body.can_edit, true, "ТРЗ пише");
+  eq((await call(r, U.regSh, { action: "regime_list", from: "2027-01" })).body.can_edit, false, "регионалният — само чете");
+});
+
+Deno.test("режим: подаденият месец пази сезона от снимката — load_month, report_people; върнатият взема заповедта", async () => {
+  const r = new MemRepo();
+  await submittedK(r);
+  eq((r.months[0].snapshot as { header: { season: string } }).header.season, "З1", "(предпоставка) подаден със З1");
+  const w = await call(r, U.trz, { action: "regime_save", stores: ["Кърджали"], month: "2026-11", regime: "З2", basis: "Заповед № 31 / 30.10.2026" });
+  eq([w.status, w.body.filed], [200, ["Кърджали"]], "записано; отговорът казва, че месецът е подаден");
+  const lm = await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" });
+  eq([lm.body.setup.season, lm.body.setup.season_source], ["З1", "snapshot"], "load_month — от снимката");
+  const rp = await call(r, U.trz, { action: "report_people", month: "2026-11" });
+  const k = (rp.body.stores as { store: string; setup: { season: string } }[]).filter((s) => s.store === "Кърджали")[0];
+  eq(k.setup.season, "З1", "report_people — от снимката");
+  const sh = await call(r, U.admin, { action: "load_month", store: "Шумен", month: "2026-11" });
+  eq(sh.body.setup.season_source, "default", "друг обект в същия месец — без промяна");
+  // Върнат в чернова → новото подаване взема заповедта.
+  eq((await call(r, U.admin, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправка" })).status, 200, "върнат");
+  const back = await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" });
+  eq([back.body.setup.season, back.body.setup.season_source], ["З2", "order"], "черновата — по заповед");
+});
+
+Deno.test("режим: подаване със сменен режим → 409 season_changed; същият / без поле (стар браузър) → подава; картата казва със какъв е подаден", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "П"]) }, { staff_id: ids[1], letters: L30(["", "П"]) }] });
+  // Браузърът е смятал със З1 (load_month); междувременно ТРЗ записват З2.
+  eq((await call(r, U.trz, { action: "regime_save", stores: ["Кърджали"], month: "2026-11", regime: "З2", basis: "Заповед № 31" })).status, 200, "заповедта");
+  const x = await sub(r, { ...snap(ids), season: "З1" });
+  eq([x.status, x.body.reason], [409, "season_changed"], "сменен режим — отказ");
+  assert(String(x.body.message).indexOf("Зима 2 (до 19:00)") >= 0 && String(x.body.message).indexOf("презареди") >= 0, "текстът: сегашният режим и какво да прави — " + x.body.message);
+  eq(r.months[0].status, "draft", "остава чернова");
+  const y = await sub(r, { ...snap(ids), season: "З2" });
+  eq(y.status, 200, "същият режим — подава");
+  eq((r.months[0].snapshot as { header: { season: string } }).header.season, "З2", "заглавката — З2");
+  // Картата: подаден със З2; ТРЗ връщат заповедта на подразбиране → клетката З1, filed_season З2.
+  await call(r, U.trz, { action: "regime_clear", stores: ["Кърджали"], month: "2026-11" });
+  const l = await call(r, U.trz, { action: "regime_list", from: "2026-11", count: 1 });
+  const c = (l.body.stores as { store: string; cells: Record<string, { season: string; filed: boolean; filed_season: string | null }> }[]).filter((s) => s.store === "Кърджали")[0].cells["2026-11"];
+  eq([c.season, c.filed, c.filed_season], ["З1", true, "З2"], "клетката: текущото З1, подаден със З2");
+  const sh = (l.body.stores as { store: string; cells: Record<string, { filed: boolean; filed_season: string | null }> }[]).filter((s) => s.store === "Шумен")[0].cells["2026-11"];
+  eq([sh.filed, sh.filed_season], [false, null], "неподаден");
+});
+
+Deno.test("режим: подаване без поле season (браузър отпреди) — както досега", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "П"]) }, { staff_id: ids[1], letters: L30(["", "П"]) }] });
+  r.regimes.push(ORD("Кърджали", "2026-11-01", "З2"));
+  eq((await sub(r, snap(ids))).status, 200, "без season — подава");
 });

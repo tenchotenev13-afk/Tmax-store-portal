@@ -14,6 +14,9 @@
 
 ## Чака изпращане
 
+(grafik-store-regime-schema.sql — режим на работното време по обект и месец по заповед, ВТР чл. 18; миграция grafik_store_regime, версия 20261222105438, приложена 22.12.2026 — таблицата е в базата; сесия grafik-sezoni-portal. САМО ЗА СВЕДЕНИЕ — grafik_store_regime не е в огледалото, без anon и без mirror_reader)
+- 22.12 · нова таблица grafik_store_regime — id uuid, store_name text NOT NULL, month date NOT NULL, regime text NOT NULL, basis text NOT NULL, set_by text, set_by_name text, set_at timestamptz NOT NULL default now()
+
 (grafik-official-fixes-schema.sql — поправки на ТРЗ в официалния график; миграция grafik_official_fixes, версия 20261218111403, приложена 18.12.2026 — таблицата е в базата; сесия grafik-trz-korekcii. САМО ЗА СВЕДЕНИЕ — grafik_official_fixes не е в огледалото, без anon и без mirror_reader)
 - 18.12 · нова таблица grafik_official_fixes — id uuid, month_id uuid NOT NULL, staff_id uuid NOT NULL, day int NOT NULL, code text NOT NULL default '', prev_code text, reason text NOT NULL, created_at timestamptz NOT NULL default now(), created_by text, updated_at timestamptz NOT NULL default now(), updated_by text
 
