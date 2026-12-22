@@ -660,6 +660,7 @@ const TESTS = [
   'grafik-trz-fixes.test.js',
   'grafik-izvestia.test.js',
   'grafik-vlachene.test.js',
+  'grafik-oficialen-azbuka.test.js',
   'delete-tables-whitelist.test.js',
   'preocenka-buletin-vrazka.test.js',
   'preocenka-dovarshvane.test.js',

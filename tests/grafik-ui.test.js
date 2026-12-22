@@ -2176,24 +2176,24 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('т.2: Мария — „Майч“ само в делник (21 дни), събота / неделя празни', mr.codes.filter(c => c === 'Майч').length === 21 && mr.codes.every((c, i) => c === (M.dow[i] <= 5 ? 'Майч' : '')), JSON.stringify(mr.codes.slice(0, 8)));
     ok('т.2: Иван — 21–22.11 (събота / неделя в периода) празни, 23.11 — „Майч“; нормата 80 (както досега)', W.grCalc.rows[0].codes[20] === '' && W.grCalc.rows[0].codes[21] === '' && W.grCalc.rows[0].codes[22] === 'Майч' && W.grCalc.rows[0].norm === 80);
     ok('т.2: събота в периода — пак заключена: буква → отказ', (() => { const r = W.grVisible.map(s => s.id).indexOf('st-1'); W.grSelect(r, 20); typeIn(x, 'П'); key(x, 'Enter'); return !((W.grRows['st-1'] || { letters: [] }).letters[20]) && x.calls.toast.some(t => /в майчинство/.test(t)); })());
-    // Официалният изглед — по сектори: Мария е в групата „🍼 Майчинство“, последна, извън „Склад“.
+    // Официалният изглед (решение на Тенчо 18.12.2026): един азбучен списък, без групи по сектор; майчинството — на мястото си по азбуката.
     realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
     const grpNames = [...d.querySelectorAll('#gr-grid tr.gr-grp')].map(tr => tr.getAttribute('data-sector'));
     const rowIds = [...d.querySelectorAll('#gr-grid tbody tr[id^="gr-row-"]')].map(tr => tr.id.replace('gr-row-', ''));
-    ok('т.3: официален по сектори — „🍼 Майчинство“ е последната група; „Склад“ (само Мария) я няма', grpNames[grpNames.length - 1] === '🍼 Майчинство' && grpNames.indexOf('Склад') < 0, grpNames.join(' | '));
-    ok('т.3: официален — Мария е последният ред', rowIds[rowIds.length - 1] === 'st-2', rowIds.join(','));
-    const mg = [...d.querySelectorAll('tr.gr-grp-cov')].filter(tr => tr.getAttribute('data-sector') === '🍼 Майчинство')[0];   // селектор с емоджи — нестабилен в jsdom
-    ok('т.3: групата „Майчинство“ — без червено (не е сектор), без „не се следи“', !!mg && !mg.querySelector('.gr-gcov0') && !mg.querySelector('.gr-notrack'), mg && mg.outerHTML.slice(0, 200));
+    ok('т.3 / 18.12: официален — без групи по сектор (и без „🍼 Майчинство“)', grpNames.length === 0, grpNames.join(' | '));
+    ok('т.3 / 18.12: официален — азбучно: Иван, Мария (майчинство), Петя', rowIds.join(',') === 'st-1,st-2,st-3', rowIds.join(','));
+    ok('18.12: официален — бутонът „☰ Плосък списък / ▤ По сектори“ го няма', !d.getElementById('gr-group-btn'));
     ok('т.3: grDayGaps не вижда „Майчинство“ като сектор', W.grDayGaps().every(l => l.indexOf('🍼 Майчинство') < 0));
-    const orow = d.getElementById('gr-row-st-2'), oc = i => d.getElementById('gr-c-' + (rowIds.length - 1) + '-' + i);
+    const orow = d.getElementById('gr-row-st-2'), oc = i => d.getElementById('gr-c-' + rowIds.indexOf('st-2') + '-' + i);
     ok('т.2: официален — клетка 2.11 (пн) „Майч“, 7.11 (сб) празна', !!oc(1) && /Майч/.test(oc(1).textContent) && oc(6).textContent.trim() === '', orow && orow.textContent.slice(0, 80));
-    realClick(W, d.getElementById('gr-group-btn') || d.querySelector('[onclick*="grToggleGroup"]')); await ticks(2);
-    const flat = [...d.querySelectorAll('#gr-grid tbody tr[id^="gr-row-"]')].map(tr => tr.id.replace('gr-row-', ''));
-    ok('т.3: плосък списък — Мария пак последна', W.grGroupMode() === 'flat' && flat[flat.length - 1] === 'st-2', W.grGroupMode() + ' ' + flat.join(','));
+    realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
+    const wk = [...d.querySelectorAll('#gr-grid tr.gr-grp')].map(tr => tr.getAttribute('data-sector'));
+    ok('18.12: „✎ Буквите“ — пак по сектори (групите се връщат), Мария — в блока „🍼 В майчинство“', wk.length > 0 && !d.getElementById('gr-row-st-2') && !!d.getElementById('gr-maternity'), wk.join(' | '));
     // Excel за ТРЗ / печат (чернова): редът и кодовете.
     const em = W.grExportModel(), names = em.rows.map(r => r.name);
-    ok('т.3: Excel / печат — Мария последна', names[names.length - 1] === "Мария Д'Анджело", names.join(' | '));
-    ok('т.2: Excel / печат — Мария без „Майч“ в събота / неделя', em.rows[names.length - 1].codes.every((c, i) => c === (M.dow[i] <= 5 ? 'Майч' : '')) && !em.rows[names.length - 1].cell[7]);
+    const mi = names.indexOf("Мария Д'Анджело");
+    ok('т.3 / 18.12: Excel / печат — азбучно, Мария на мястото си (не последна)', names.join(' | ') === "Иван Иванов Иванов | Мария Д'Анджело | Петя Петрова", names.join(' | '));
+    ok('т.2: Excel / печат — Мария без „Майч“ в събота / неделя', em.rows[mi].codes.every((c, i) => c === (M.dow[i] <= 5 ? 'Майч' : '')) && !em.rows[mi].cell[7]);
     // Подаден месец със СТАРА снимка („Майч“ всеки ден, Мария втора) — печатът / Excel и присъствената пак я слагат последна, без „М“ в сб / нд.
     const S2 = makeServer();
     S2.staff.filter(s => s.id === 'st-2')[0].maternity_from = '2026-10-01';
@@ -2207,11 +2207,11 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     S2.changes = [];
     const y = env(MGR, { server: S2 }); await load(y);
     const pm = y.w.grPresenceModel(), pn = pm.p.rows.map(r => r.name);
-    ok('т.3: присъствената (стара снимка) — Мария последна', pn[pn.length - 1] === "Мария Д'Анджело", pn.join(' | '));
-    const pmr = pm.p.rows[pn.length - 1];
+    ok('т.3 / 18.12: присъствената (стара снимка) — азбучно, Мария на мястото си', pn.join(' | ') === "Иван Иванов Иванов | Мария Д'Анджело | Петя Петрова", pn.join(' | '));
+    const pmr = pm.p.rows[pn.indexOf("Мария Д'Анджело")];
     ok('т.2: присъствената (стара снимка) — „М“ 21 дни, събота 7.11 празна', pmr['М'] === 21 && pmr.cells[6].v === '' && pmr.cells[1].v === 'М', JSON.stringify([pmr['М'], pmr.cells[6].v]));
     const em2 = y.w.grExportModel(), n2 = em2.rows.map(r => r.name);
-    ok('т.3 / т.2: Excel / печат от снимката — Мария последна, без „Майч“ в събота / неделя', n2[n2.length - 1] === "Мария Д'Анджело" && em2.rows[n2.length - 1].codes[6] === '' && em2.rows[n2.length - 1].codes[1] === 'Майч', n2.join(' | '));
+    ok('т.3 / т.2 / 18.12: Excel / печат от снимката — азбучно, Мария без „Майч“ в събота / неделя', n2.join() === "Иван Иванов Иванов,Мария Д'Анджело,Петя Петрова" && em2.rows[1].codes[6] === '' && em2.rows[1].codes[1] === 'Майч', n2.join(' | '));
   }
 
 
@@ -2522,7 +2522,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       d.getElementById('gr-foot-onshift').lastElementChild.getAttribute('colspan') === '3', heads().slice(-4).join());
     const grpTail = Array.from(d.querySelectorAll('#gr-grid tr.gr-grp')).map(tr => tr.lastElementChild.getAttribute('colspan'));
     const moreTail = d.getElementById('gr-foot-more').lastElementChild.getAttribute('colspan');
-    ok('А4: официален — заглавията на групите (colspan 3) и „▸ още“ (30 + 3) съвпадат с колоните', grpTail.length > 0 && grpTail.every(c => c === '3') && moreTail === '33', grpTail.join() + ' / ' + moreTail);
+    ok('А4 / 18.12: официален — без заглавия на групи (азбучен списък); „▸ още“ (30 + 3) съвпада с колоните', grpTail.length === 0 && moreTail === '33', grpTail.join() + ' / ' + moreTail);
     const thCount = d.querySelectorAll('#gr-grid thead th').length;
     ok('А4: официален — всеки ред на тялото има толкова клетки (по colspan), колкото заглавието', Array.from(d.querySelectorAll('#gr-grid tbody tr, #gr-grid tfoot tr')).every(tr => Array.from(tr.children).reduce((a, c) => a + (+c.getAttribute('colspan') || 1), 0) === thCount), thCount);
     ok('А4: официален — кодът в клетката не се пренася (white-space:nowrap във всяка клетка на деня)', Array.from(d.querySelectorAll('#gr-grid td.gr-c')).every(c => /white-space:nowrap/.test(c.getAttribute('style'))));

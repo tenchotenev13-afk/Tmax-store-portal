@@ -168,10 +168,10 @@ const ELSE = () => ({ elsewhere: { 'st-1': 'Шумен' }, guests: [], missing: 
     const gtr = gb && gb.querySelector('.gr-off-guest'), gH = h.w.GrafikEngine.officialTotals(h.w.GrafikEngine.prepare(h.w.grData.setup || {}), h.w.grCalc.month, guestRow.codes, +guestRow.hours_per_day || 8).hours;
     ok('гостът: Офиц. ч. — от кодовете на снимката (11.12.2026)', !!gtr && gtr.children[4].textContent.indexOf(h.w.grHrsTxt(gH)) === 0, gtr && gtr.children[4].textContent + ' / ' + gH);
     const m = h.w.grExportModel();
-    ok('Excel (чернова) — тримата + гостът накрая', names(m).join() === 'Иван Иванов,Мария Петрова,Петър Петров,Гост Гостев', names(m).join());
+    ok('Excel (чернова) — тримата и гостът, азбучно (18.12.2026: гостът не е отделно накрая)', names(m).join() === 'Гост Гостев,Иван Иванов,Мария Петрова,Петър Петров', names(m).join());
     await file(h);
     const m2 = h.w.grExportModel();
-    ok('Excel (подаден) — гостът е вътре', names(m2).indexOf('Гост Гостев') === 3, names(m2).join());
+    ok('Excel (подаден) — гостът е вътре, по азбука', names(m2).indexOf('Гост Гостев') === 0, names(m2).join());
     const pm = h.w.grPresenceModel();
     const g = pm.p.rows.filter(r => r.name === 'Гост Гостев')[0];
     ok('присъствената — гостът, с промяната му (Б на 3-ти)', !!g && g.cells[2] && /Б/.test(String(g.cells[2].v)), g && JSON.stringify(g.cells[2]));
