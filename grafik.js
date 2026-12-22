@@ -379,6 +379,15 @@ function grPairNormTxt(x){ return (x.staff.contract_title || (x.pair && x.pair.p
    присъствена, Excel, официален; заключен за редакция. Едно място за проверката: grStFiled. */
 function grStFiled(st){ return st === 'submitted' || st === 'approved_regional' || st === 'approved'; }
 function grFiled(){ return !!grData && grStFiled(grData.status); }
+/* 22.12.2026 (сесия grafik-oficialen-po-chasove): договор под 8 ч. — официалният по часовете (GrafikEngine.hoursFill) в чернова
+   и върнат; подаден / одобрен — само ако снимката му е строена с правилото (hours_fill от grSnapshot). Подаденият преди
+   правилото не мени официалния си вид (таблицата му се смята наново — claude/open/22-12-grafik-filed-grid-not-snapshot.md),
+   а подаденият след него показва същото като снимката си (Excel за ТРЗ, присъствената). */
+function grHoursFillOn(){
+  if(!grFiled()) return true;
+  var s = grData.month_row && grData.month_row.snapshot;
+  return !!s && s.hours_fill === true;
+}
 /* ─── Д — „Официално на обект“ (Станислава т.2, решения на Тенчо 03.12.2026) ─────────
    Работният график — в обекта на човека; официалният график / Excel за ТРЗ / присъствената — в
    official_store. grafik-api (load_month) дава official: elsewhere (нашите, официално другаде — излизат
@@ -1289,7 +1298,7 @@ function grRecalc(){
     var r = grRows[s.id] || { letters: [], locked: {} };
     return { staff: s, letters: r.letters, locked: r.locked };
   });
-  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev);
+  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn() });
   /* 22.12.2026 (реални часове, решение на Тенчо): промяна с число в „Промени“ / „Днес“ — само работните полета („Часове“,
      „До нормата“ в работния изглед); официалните (кодовете, Офиц., Цел, Excel за ТРЗ) остават по плана. */
   GrafikEngine.applyRealHours(grData.setup || {}, grMonth, input, grPrev, grCalc, grChanges);
@@ -1931,6 +1940,8 @@ function grGridHtml(){
 /* Правило 2 (11.12.2026): денят е махнат от официалния (над нормата) — работният график (буквата) остава. */
 var GR_REMOVED_OFF = 'махнат — над нормата (както ТРЗ, 11.12.2026)';
 var GR_REMOVED_WORK = 'не е в официалния — над нормата';
+/* 22.12.2026 (GrafikEngine.hoursFill): договор под 8 ч. — денят е добавен в официалния, защото часовете в работния стигат. */
+var GR_ADDED_OFF = 'добавен в официалния — по часовете (договор под 8 ч., 22.12.2026)';
 function grRowHtml(ci, r, ctx){
   var M = ctx.M, chMap = ctx.chMap, rg = ctx.rg, edit = ctx.edit, x = grCalc.rows[ci], out = '';
   var s = x.staff, row = grRows[s.id] || { letters: [], locked: {} };
@@ -1979,9 +1990,9 @@ function grRowHtml(ci, r, ctx){
     /* 17.12.2026 (период на отсъствие): отсъствие от „Промени“ (Б, О, Н…) — реалната буква в клетката, лилаво; планът — в подсказката. */
     var devAbs = !!dev && GR_PER_KINDS.indexOf(dev.actual) >= 0;
     var fx = off ? ctx.fix[s.id + '|' + (d + 1)] : null;          // 18.12.2026: поправка на ТРЗ — само в официалния
-    var bg = devAbs ? GR_CH_ABS_FILL : dev ? GR_CH_FILL : fx ? GR_FIX_FILL : ch ? '#fde68a' : sunLd[d + 1] || leaveBad[d + 1] ? GR_GRID_FILL.bad : L === 'О' ? GR_GRID_FILL.o : L === 'Б' ? GR_GRID_FILL.b :
+    var bg = devAbs ? GR_CH_ABS_FILL : dev ? GR_CH_FILL : fx ? GR_FIX_FILL : ch && (off || !ch.added) ? '#fde68a' : sunLd[d + 1] || leaveBad[d + 1] ? GR_GRID_FILL.bad : L === 'О' ? GR_GRID_FILL.o : L === 'Б' ? GR_GRID_FILL.b :
       mat ? GR_GRID_FILL.maternity : outside ? GR_GRID_FILL.outside : (hol ? '#fee2e2' : (w >= 6 ? '#f1f5f9' : ''));
-    var title = M.dates[d] + (code ? ' · ' + code : '') + (dev ? (devAbs ? ' · по план: ' : ' · промяна: ') + (dev.planned_letter || 'почивка') + ' → ' + dev.actual + ' (' + dev.reason + ')' + (dev.period_id ? ' · период' : '') : '') + (offAbs ? ' · отсъствие ' + offAbs.actual + ' (' + offAbs.reason + ') — само в работния: в официалния денят е почивка' : '') + (offHrs ? ' · реално ' + offHrs.actual + ' ч. (' + offHrs.reason + ') — само в работния: в официалния денят е по плана' : '') + (devHrs ? ' · реалните часове — само в работния' : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '') + (intDays[d + 1] ? ' · ' + intDays[d + 1].join('; ') : '') +
+    var title = M.dates[d] + (code ? ' · ' + code : '') + (dev ? (devAbs ? ' · по план: ' : ' · промяна: ') + (dev.planned_letter || 'почивка') + ' → ' + dev.actual + ' (' + dev.reason + ')' + (dev.period_id ? ' · период' : '') : '') + (offAbs ? ' · отсъствие ' + offAbs.actual + ' (' + offAbs.reason + ') — само в работния: в официалния денят е почивка' : '') + (offHrs ? ' · реално ' + offHrs.actual + ' ч. (' + offHrs.reason + ') — само в работния: в официалния денят е по плана' : '') + (devHrs ? ' · реалните часове — само в работния' : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch && ch.added ? (off ? ' · ' + GR_ADDED_OFF : ' · в официалния: ' + ch.to + ' — ' + GR_ADDED_OFF) : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '') + (intDays[d + 1] ? ' · ' + intDays[d + 1].join('; ') : '') +
       (fx ? ' · ✏️ ' + grFixTip(fx, grFixSnapCode(s.id, d + 1)) : '') + (ctx.fixCan ? ' · клик — поправка от ТРЗ' : '');
     var sel = (grSel.r === r && grSel.d === d);
     var inR = rg.multi && r >= rg.r0 && r <= rg.r1 && d >= rg.d0 && d <= rg.d1;
@@ -2800,7 +2811,8 @@ function grSnapshot(){
         int_hours: x.intHours, int_target: x.intTarget, not_in_store_hours: x.staff.not_in_store_hours === true };   // 10.12.2026 — бележката в отчета по хора
     }),
     totals: { man_days: grCalc.totals.manDays, man_hours: grCalc.totals.manHours, off_norm: grCalc.totals.offNorm, o: grCalc.totals.o, b: grCalc.totals.b, n: grCalc.totals.n },
-    work_days: M.workDays, norm: M.norm, engine: 'grafik-engine.js 1д'
+    work_days: M.workDays, norm: M.norm, engine: 'grafik-engine.js 1д',
+    hours_fill: true                                              // 22.12.2026: кодовете са с GrafikEngine.hoursFill (grHoursFillOn)
   };
 }
 function grSubmit(){

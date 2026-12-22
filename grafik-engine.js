@@ -595,13 +595,63 @@
     return a.concat(b, c, g);
   };
 
+  /* ── Официалният при договор под 8 ч. — по часовете (решение на Тенчо 22.12.2026, сесия grafik-oficialen-po-chasove) ──
+     В работния график може да се пише всичко; важни са часовете. Официалният трябва да излезе по закон. Досега (17.12,
+     вариант А) — по един ден по договора за всеки работен ден от работния; човек, който работи малко, но дълги дни,
+     излизаше под нормата (Раднево 01.2027, 4 + 4: 16 дни ЗД, 153 ч. → 16 × 4 = 64 на договор срещу 80).
+     Брой официални работни дни на договор = min(работните дни за човека — target / договора, т.е. обикновените делници
+     в периода на работа без отсъствията в тях; floor(вътрешните часове на договора / договора)). Вътрешните — сборът по
+     буквите на реда (при 4 + 4 — половината), БЕЗ „О = договорът“ от 22.12 (иначе отпускът се брои два пъти).
+     Първо — дните от работния (както досега); не стигат → добавя се обикновената смяна по договора (първи / без двойка —
+     „П“, втори — „В“) в свободен делник: пон–пет, празна буква, без код, не празник, не ден от grafik_extra_days, не
+     заключен (вкл. майчинство), в периода на работа. Ред: седмицата (пон–нед) с най-малко официални дни, в нея — най-
+     ранният ден. Официалният остава законен: денят се пропуска, ако седмицата ще стане с над 5 работни дни или ще се
+     получат 7 поредни (тогава — следващият свободен делник). Седмица / поредица, започнала в предходния месец — само по
+     дните от този месец (известно ограничение, прието 22.12.2026). Никога над нормата (правило 2 не се пипа).
+     Не при: договор 8 ч., „разрешено под нормата“, opts.noHoursFill — подаден / одобрен месец, чиято снимка е строена преди
+     правилото (grHoursFillOn в grafik.js; таблицата на подаден месец се смята наново, а Excel / присъствената четат
+     снимката — claude/open/22-12-grafik-filed-grid-not-snapshot.md).
+     Поправките на ТРЗ печелят (наслагват се след това). Работният график (буквите, вътрешните, ВТР чл. 19) — не се пипа:
+     E.workedCode не вижда добавените дни. Връща [[индекс, код], …] по реда на добавяне. */
+  E.HOURS_FILL_WEEK = 5;
+  E.HOURS_FILL_RUN = 7;
+  E.hoursFill = function (P, M, staff, letters, locked, codes, o) {
+    var hpd = o.hpd, out = [];
+    if (!(hpd < 8) || !(o.target > 0) || E.underNormOk(staff)) return out;
+    var n = Math.min(Math.round(o.target / hpd), Math.floor(o.workInt / hpd + 1e-9));
+    var work = [], have = 0, hours = E.officialTotals(P, M, codes, hpd).hours, L0 = o.part === 2 ? 'В' : 'П';
+    for (var i = 0; i < M.days; i++) { work.push(E.codeHours(P, codes[i], hpd) > 0); if (work[i]) have++; }
+    var weekOf = function (j) { return j - (M.dow[j] - 1); };     // индексът на понеделника (може и < 0)
+    while (have < n) {
+      var cnt = {}, best = -1, bestCnt = 0, bestCode = '', bestH = 0;
+      for (i = 0; i < M.days; i++) if (work[i]) cnt[weekOf(i)] = (cnt[weekOf(i)] || 0) + 1;
+      for (i = 0; i < M.days; i++) {
+        if (work[i] || codes[i] || (letters && letters[i]) || (locked && locked[i + 1]) || M.dow[i] > 5 || M.holiday[i] ||
+          (M.extra && M.extra[i]) || M.dates[i] < o.lo || M.dates[i] > o.hi) continue;
+        var c = cnt[weekOf(i)] || 0;
+        if (c + 1 > E.HOURS_FILL_WEEK) continue;
+        var run = 1, j;
+        for (j = i - 1; j >= 0 && work[j]; j--) run++;
+        for (j = i + 1; j < M.days && work[j]; j++) run++;
+        if (run >= E.HOURS_FILL_RUN) continue;
+        var code = E.officialCode(P, L0, M.dow[i], hpd, M.dates[i]), h = E.codeHours(P, code, hpd);
+        if (!(h > 0) || hours + h > o.target + 1e-9) continue;
+        if (best < 0 || c < bestCnt) { best = i; bestCnt = c; bestCode = code; bestH = h; }
+      }
+      if (best < 0) break;
+      out.push([best, bestCode]); work[best] = true; have++; hours += bestH;
+    }
+    return out;
+  };
+
   /* ── Един служител за месеца ─────────────────────────────────────────── */
   // staff: {hours_per_day, hired_on, left_on, maternity_from, maternity_to}; letters: масив до 31; locked: {"5":"Д1/З"}
   // mate (по избор, 17.12.2026) — другият ред на човек с 2 договора; mateLetters — при втория: буквите на първия
   // (за дела му във вътрешните часове, E.rowDayInternal).
-  E.computeRow = function (P, M, staff, letters, locked, mate, mateLetters) {
+  // opts (по избор, 22.12.2026): { noHoursFill: true } — без E.hoursFill (подаден преди правилото, виж там).
+  E.computeRow = function (P, M, staff, letters, locked, mate, mateLetters, opts) {
     var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8, pairP = E.pairPart(staff);
-    var codes = [], internal = 0, abs = 0, any = false, notes = [], warn = [];
+    var codes = [], internal = 0, oInt = 0, abs = 0, any = false, notes = [], warn = [];
     locked = E.withMaternity(M, staff, locked);
     var noLetters = !E.lettersFor(P, hpd);
     // Нормата е само за дните на работа: назначен / напуснал в месеца → работните дни от
@@ -634,7 +684,7 @@
       // буквата, както COUNTIF в бланката; Б и НО — 0 ч. НО се брои отделно (колоната „НО“). Само в сбора на реда —
       // E.internalHours(„О“) остава 0, за да не влиза отпускът в 12 ч. / 56 ч. на седмица (E.dayInternal).
       // Двойката: „О“ на втория ред, изведено от „О4“ на първия — не (в Excel-а О4 = 4 ч. общо, вече при първия).
-      if (L === 'О' && !(pairP === 2 && mateLetters && mateLetters[i] === 'О4')) internal += hpd;
+      if (L === 'О' && !(pairP === 2 && mateLetters && mateLetters[i] === 'О4')) { internal += hpd; oInt += hpd; }
       if (L === 'НО') noDays++;
       var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : pairP === 1 && E.pairNew(L) ? E.pairOfficialCode(P, L, M.dow[i], hpd, M.dates[i]) : E.officialCode(P, L, M.dow[i], hpd, M.dates[i]);   // 16.12.2026: + обикновената смяна; 17.12: двойката — по договора
       codes.push(c);
@@ -672,9 +722,16 @@
     // смени (А1 / А2 / А3 на датата си) НЕ се съкращават — изравняването работи само в другите дни (moves). Отменя
     // „изравняването сваля и празничните дни“ от 10.12.2026. Обикновените кодове на празник (26.12 / 28.12) —
     // с обикновените ходове, както досега.
+    var before = codes.slice(), changed = [], removed = [], added = [], reachable = true;
+    // 22.12.2026: договор под 8 ч. — официалният по часовете (E.hoursFill); вътрешните без „О = договорът“ (уточнение 2).
+    if (!(opts && opts.noHoursFill)) {
+      E.hoursFill(P, M, staff, letters, locked, codes, { hpd: hpd, part: pairP, lo: lo, hi: hi, target: target, workInt: internal - oInt })
+        .forEach(function (a) { codes[a[0]] = a[1]; added.push(a[0] + 1); changed.push({ day: a[0] + 1, from: '', to: a[1], added: true }); });
+      added.sort(function (a, b) { return a - b; });
+      changed.sort(function (a, b) { return a.day - b.day; });
+    }
     var offH = function () { return E.officialTotals(P, M, codes, hpd).hours; };
     var off = offH();
-    var before = codes.slice(), changed = [], removed = [], reachable = true;
     var unOk = E.underNormOk(staff) && off < target;                // разрешено под нормата (16.12.2026): без изравняване нагоре
     // Договор под 8 ч. (решение на Тенчо 16.12.2026, Враца 12.2026 — 4 ч., 23 дни, 92 / 80): НАД нормата — същото
     // търсене като при 8 ч. (точно навсякъде, вкл. стъпките на правило 2, после толерансът на правило 3); ходове
@@ -759,6 +816,7 @@
     return {
       codes: codes, before: before, changed: changed, internal: internal,
       removed: removed,                                              // 11.12.2026 (правило 2): махнатите дни — и в changed с to: ''
+      added: added,                                                  // 22.12.2026 (E.hoursFill): добавените дни — и в changed с from: '', added: true
       official: off,                                                 // 10.12.2026: всички часове, вкл. на празник (= target)
       officialAll: off, holidayHours: holHours, holidayDays: holDays, // празничните — част от official (пояснение)
       target: target, diff: diff, reachable: diff === 0 || underTol ? true : reachable,
@@ -1115,11 +1173,13 @@
 
   // Кодът на деня за ВТР чл. 19 (почивки, 56 ч.): махнатият по правило 2 ден (11.12.2026) е махнат само в официалния —
   // човекът го работи по работния график, затова проверките го броят с кода преди махането (избор на Code, 11.12.2026).
-  E.workedCode = function (x, i) { return x.removed && x.removed.indexOf(i + 1) >= 0 ? x.before[i] : x.codes[i]; };
+  // 22.12.2026: добавеният по часовете ден (E.hoursFill) е само в официалния — за ВТР чл. 19 на работния не е работен.
+  E.workedCode = function (x, i) { return (x.removed && x.removed.indexOf(i + 1) >= 0) || (x.added && x.added.indexOf(i + 1) >= 0) ? x.before[i] : x.codes[i]; };
   // Целият месец на обекта. rows: [{staff, letters, locked}] → редовете + сборовете.
   // prev (по избор): {setup, ym, rows: {staff_id: {letters, locked}}} — предходният месец,
   // за седмицата и поредните дни през границата. Без него първата седмица е „непълна“.
-  E.computeMonth = function (setup, ym, rows, prev) {
+  // opts (по избор, 22.12.2026): { noHoursFill: true } — без E.hoursFill (към computeRow; grHoursFillOn в grafik.js).
+  E.computeMonth = function (setup, ym, rows, prev, opts) {
     var P = E.prepare(setup), M = E.monthInfo(ym, setup.extra_days);
     var out = [], tot = { manDays: 0, manHours: 0, offNorm: 0, o: 0, b: 0, n: 0 }, notes = [];
     var PP = prev && prev.setup ? E.prepare(prev.setup) : null, PM = PP ? E.monthInfo(prev.ym, prev.setup.extra_days) : null;
@@ -1135,7 +1195,7 @@
       var part = E.pairPart(r.staff), mate1 = part === 2 ? firstOf[r.staff.pair_id] : null;
       if (mate1) r = { staff: r.staff, letters: E.pairLetters(mate1.letters, P), locked: {} };   // вторият — само от първия
       var mateS = part === 1 ? (secondOf[r.staff.pair_id] || {}).staff || null : part === 2 && mate1 ? mate1.staff : null;
-      var x = E.computeRow(P, M, r.staff, r.letters, r.locked, mateS, mate1 ? mate1.letters || [] : null);
+      var x = E.computeRow(P, M, r.staff, r.letters, r.locked, mateS, mate1 ? mate1.letters || [] : null, opts);
       var mL = mate1 ? mate1.letters || [] : [], pmL = PP && mate1 && prev.rows && prev.rows[mate1.staff.id] ? prev.rows[mate1.staff.id].letters || [] : [];
       x.staff = r.staff;
       if (part) x.pair = { id: r.staff.pair_id, part: part, letters: (r.letters || []).slice() };
@@ -1254,7 +1314,7 @@
     if (!Object.keys(has).length || !calc) return 0;
     var real = E.computeMonth(setup, ym, (rows || []).map(function (r) {
       return { staff: r.staff, letters: E.realHoursLetters(r.letters, r.staff && r.staff.id, changes), locked: r.locked };
-    }), prev);
+    }), prev, { noHoursFill: true });                              // 22.12.2026: реалните часове не местят официалния (E.hoursFill) — оттук идват само WORK_FIELDS
     var by = {}, n = 0;
     real.rows.forEach(function (y) { by[y.staff.id] = y; });
     calc.rows.forEach(function (x) {
