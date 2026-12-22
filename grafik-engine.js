@@ -76,14 +76,20 @@
     var y = +ym.slice(0, 4), m = +ym.slice(5, 7);
     var days = new Date(Date.UTC(y, m, 0)).getUTCDate();
     var nw = E.nonWorking(y, extraDays);
-    var dates = [], dws = [], hol = [], work = 0;
+    // Ръчно въведените почивни дни (grafik_extra_days; сървърът вече е оставил само общите и тези на обекта).
+    // Решение на Тенчо 22.12.2026: те намаляват и ВЪТРЕШНАТА норма (computeRow → wdAll), официалните празници — не.
+    var ex = {};
+    (extraDays || []).forEach(function (e) { var d = typeof e === 'string' ? e : e && e.day; if (d) ex[d] = true; });
+    var dates = [], dws = [], hol = [], extra = [], work = 0;
     for (var d = 1; d <= days; d++) {
       var s = ymd(y, m, d), w = dow(s);
-      dates.push(s); dws.push(w); hol.push(nw[s] || '');
+      dates.push(s); dws.push(w); hol.push(nw[s] || ''); extra.push(!!ex[s]);
       if (w <= 5 && !nw[s]) work++;
     }
+    var intWork = 0;                                                // делниците без ръчните почивни (вътрешната норма)
+    for (d = 0; d < days; d++) if (dws[d] <= 5 && !extra[d]) intWork++;
     return { year: y, month: m, ym: ymd(y, m, 1).slice(0, 7), start: dates[0], end: dates[days - 1], days: days,
-      dates: dates, dow: dws, holiday: hol, workDays: work, norm: work * 8 };
+      dates: dates, dow: dws, holiday: hol, extra: extra, workDays: work, norm: work * 8, intWorkDays: intWork };
   };
 
   /* ── Букви и кодове ───────────────────────────────────────────────────── */
@@ -604,6 +610,8 @@
     var wd = 0, absIn = 0, unpaidIn = 0;
     // Т.3, вариант В (решение на Тенчо 09.12.2026, временно до ТРЗ): делниците в периода на работа,
     // ВКЛ. празниците (декември 2026: 23) — за вътрешната цел; отсъствията на празник (за законовата цел).
+    // 22.12.2026 (решение на Тенчо): БЕЗ ръчно въведените почивни дни (M.extra) — те намаляват и вътрешната цел;
+    // делник, който е и празник, и почивен (1.01.2027), също се вади. Отсъствие / Б / НО в такъв ден — нищо.
     var wdAll = 0, absHolWd = 0, hasHol = false;
     for (var i = 0; i < M.days; i++) {
       var L = (letters && letters[i]) || '';
@@ -626,11 +634,12 @@
       if (M.holiday[i]) hasHol = true;
       var emp = M.dates[i] >= lo && M.dates[i] <= hi;
       if (emp && M.dow[i] <= 5 && !M.holiday[i]) wd++;
-      if (emp && M.dow[i] <= 5) wdAll++;
+      var xd = !!(M.extra && M.extra[i]);
+      if (emp && M.dow[i] <= 5 && !xd) wdAll++;
       // Отсъствие намалява нормата САМО в работен ден (решение на Тенчо 09.12.2026): законовата — в обикновен
       // делник (absIn), вътрешната — и в делничен празник (absHolWd); в събота / неделя — нищо.
-      if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5) { if (M.holiday[i]) absHolWd++; else absIn++; } }
-      if (emp && M.dow[i] <= 5 && (L === 'Б' || L === 'НО')) unpaidIn++;
+      if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5) { if (!M.holiday[i]) absIn++; else if (!xd) absHolWd++; } }
+      if (emp && M.dow[i] <= 5 && !xd && (L === 'Б' || L === 'НО')) unpaidIn++;
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
       // Число без код (10.12.2026) — от 16.12.2026 само ако и обикновената смяна по договора липсва (договор без букви).
       if (E.isHours(L) && !c) {
@@ -726,7 +735,7 @@
       return null;                                                  // краят / началото на месеца
     };
     for (i = 0; i < M.days && any && hasHol; i++) {
-      if (!M.holiday[i] || M.dow[i] > 5 || before[i] || (letters && letters[i]) || M.dates[i] < lo || M.dates[i] > hi) continue;
+      if (!M.holiday[i] || M.dow[i] > 5 || (M.extra && M.extra[i]) || before[i] || (letters && letters[i]) || M.dates[i] < lo || M.dates[i] > hi) continue;   // почивният (22.12.2026) — като събота / неделя
       var lf = sideCode(i, -1), rt = sideCode(i, 1), fc = lf !== null ? lf : rt;
       if (!fc || (lf !== null && rt !== null && lf !== rt)) continue;
       if (!(E.isAbsence(P, fc) || fc === E.MATERNITY)) continue;
@@ -792,7 +801,7 @@
     var lo = staff && staff.hired_on && staff.hired_on > M.start ? staff.hired_on : M.start;
     var hi = staff && staff.left_on && staff.left_on < M.end ? staff.left_on : M.end;
     var free = [];
-    for (i = 0; i < M.days; i++) if (!base[i] && !locked[i + 1] && M.dates[i] >= lo && M.dates[i] <= hi && (!M.holiday[i] || (ik === 'intDiff' && M.dow[i] <= 5))) free.push(i);
+    for (i = 0; i < M.days; i++) if (!base[i] && !locked[i + 1] && M.dates[i] >= lo && M.dates[i] <= hi && (!M.holiday[i] || (ik === 'intDiff' && M.dow[i] <= 5 && !(M.extra && M.extra[i])))) free.push(i);   // ръчният почивен — не (22.12.2026)
     free.sort(function (a, b) { return (M.dow[a] >= 6 ? 1 : 0) - (M.dow[b] >= 6 ? 1 : 0) || a - b; });
     var lastOf = function (Y) {                                   // последните дни с буквата, от края
       var out = [];
@@ -1235,7 +1244,7 @@
       // Отсъствие намалява нормата само в работен ден (09.12.2026): законовата — в обикновен делник (absReg),
       // вътрешната — в делник, вкл. делничен празник (absWd); в събота / неделя — нищо.
       var absWd = 0;
-      cells.forEach(function (c, j) { if ((c.v === 'О' || c.v === 'Б' || c.v === 'Н') && M.dow[j] <= 5) absWd++; });
+      cells.forEach(function (c, j) { if ((c.v === 'О' || c.v === 'Б' || c.v === 'Н') && M.dow[j] <= 5 && !(M.extra && M.extra[j])) absWd++; });   // почивният — не (22.12.2026, както в computeRow)
       r.holHours = ot.holHours; r.holDays = ot.holDays;              // пояснение — част от hours (за ТРЗ, за плащане)
       // 10.12.2026 (заменя В2): всички часове, вкл. на празник, + О / Б / Н в обикновен делник срещу нормата.
       r.realDiff = upTo ? null : r.days ? Math.round((r.total - norm) * 2) / 2 : 0;

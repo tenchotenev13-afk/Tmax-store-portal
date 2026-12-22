@@ -526,8 +526,9 @@ function grOffText(off){
 }
 /* Вътрешната норма — само предупреждение (решение на Тенчо 09.12.2026): брояч в работния изглед и
    прозорец при „📤 Подай“ с избор „Подай все пак“ / „Откажи“; не спира. Числото в брояча — делниците
-   на месеца × 8 (декември 2026: 184); на човек — x.intTarget (делници × договора, минус отсъствията). */
-function grIntNormMonth(){ var M = grCalc.month; return M.dow.filter(function(d){ return d <= 5; }).length * 8; }
+   на месеца × 8 (декември 2026: 184); на човек — x.intTarget (делници × договора, минус отсъствията).
+   22.12.2026 (решение на Тенчо): без ръчно въведените почивни дни (M.intWorkDays; януари 2027: 20 × 8 = 160). */
+function grIntNormMonth(){ return grCalc.month.intWorkDays * 8; }
 function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return x.intDiff < 0 && !grIntExempt(x) && !x.under_norm_int; }) : []; }   // разрешено под нормата (16.12.2026) — не
 function grColorOff(off){ return off ? '#dc2626' : grUnderInternal().length ? '#b45309' : '#16a34a'; }
 /* Секторът е от списъка на магазина (grafik_sectors → setup.sectors) по sector_id.
