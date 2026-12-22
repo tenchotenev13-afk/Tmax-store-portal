@@ -1,4 +1,12 @@
+import { type Caller, DENIED, identifyCaller } from '../_shared/caller.ts';
+
 /* send-oborot-report — вечерният имейл с оборота.
+
+   v17 (22.12.2026, сесия anon-dostap-opis) — функцията проверява кой я вика
+      (oborotAllowed): service ключ и крон с x-cron-key — всичко; admin с пропуск —
+      всичко; accounting — само recipients_only; с публичния ключ — нищо, освен
+      празно тяло в часа на крон 14 (20:00–20:59 София), и то само докато
+      секретът CRON_KEY не е зададен. Писмото и получателите не са пипани.
 
    v16 (08.12.2026, сесия online-oborot-2; Теодор, решение на Тенчо 06.12) —
       онлайн магазинът (online_turnover, чете се със service ключа):
@@ -562,11 +570,37 @@ async function sendMail(to: string[], subject: string, html: string) {
   return { ok: r.ok, status: r.status };
 }
 
+function sofiaHour(now: Date): number {
+  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Sofia', hour: '2-digit', hourCycle: 'h23' }).format(now));
+}
+
+/* Крон 14 вика с публичния ключ и празно тяло. Докато CRON_KEY не е зададен,
+   точно това извикване минава само в неговия час: праща обичайното писмо на
+   обичайните хора — без to, date, dry_run и recipients_only. Мести ли се
+   часът на крона преди CRON_KEY, мести се и CRON_HOUR. */
+const CRON_HOUR = 20;
+function oborotAllowed(caller: Caller, body: any, now: Date): boolean {
+  if (caller.kind === 'service' || caller.kind === 'cron') return true;
+  if (caller.kind === 'session') {
+    if (caller.session.role === 'admin') return true;
+    return caller.session.role === 'accounting' && !!body && body.recipients_only === true;
+  }
+  const empty = !!body && typeof body === 'object' && Object.keys(body).length === 0;
+  return !Deno.env.get('CRON_KEY') && empty && sofiaHour(now) === CRON_HOUR;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { status: 200, headers: CORS });
   try {
     let body: any = {};
     try { body = await req.json(); } catch (_e) { /* празно тяло е допустимо */ }
+
+    const caller = await identifyCaller(req, body);
+    if (!oborotAllowed(caller, body, new Date())) {
+      const known = caller.kind === 'session';
+      return new Response(JSON.stringify(known ? { ok: false, reason: 'forbidden', error: 'Нямаш право на това действие.' } : DENIED),
+        { status: known ? 403 : 401, headers: { ...CORS, 'Content-Type': 'application/json' } });
+    }
 
     /* v14 — само получателите: чете users, нищо друго; не праща. */
     if (body && body.recipients_only === true) {

@@ -60,6 +60,7 @@
 
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { SMTPClient } from "./vendor/denomailer@1.6.0/mod.ts";
+import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
 
 const OS_KEY = Deno.env.get("ONESIGNAL_REST_KEY") || "";
 const OS_APP = 'a326639e-4ace-46f5-baa7-3f6259431d18';
@@ -355,6 +356,11 @@ Deno.serve(async (req) => {
   try {
     const body = await req.json();
     const type = body.type || 'email';
+
+    // Само друга едж функция (service ключ) или човек с пропуск от портала.
+    if (!callerAllowed('resend-email', await identifyCaller(req, body))) {
+      return Response.json(DENIED, { headers: CORS, status: 401 });
+    }
 
     if (type === 'push') {
       // ── PUSH НОТИФИКАЦИИ (OneSignal) — НЕПРОМЕНЕНО ──

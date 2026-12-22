@@ -18,6 +18,8 @@ function sendEmail(to, subject, html, extra) {
   /* Използваме Supabase Edge Function като proxy (решава CORS) */
   /* Пробваме send-email, после index ако неуспешно */
   var fnUrl='https://xiwkdiqqplgdcrkewgtv.supabase.co/functions/v1/resend-email';
+  return edgeWithReauth(function() {
+  payload.session = currentSession; /* resend-email иска пропуск (22.12.2026) */
   return fetch(fnUrl, {
     method: 'POST',
     headers: {
@@ -34,6 +36,7 @@ function sendEmail(to, subject, html, extra) {
   }).catch(function(err) {
     /* Network/CORS грешка */
     return { ok: false, status: 0, data: { message: 'Network error: ' + err.message } };
+  });
   });
 }
 

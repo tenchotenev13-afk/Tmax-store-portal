@@ -69,6 +69,9 @@ const EMAIL_KINDS = ['daily', 'weekly', 'pallets', 'warehouse', 'co_overdue', 'm
 const PUSH_ONLY = ['today_deadlines', 'minus_unfilled'];
 /* Тялото, което таблицата праща (whoLoad): recipients_only + dry_run предпазител. */
 const UI_BODY = { recipients_only: true, dry_run: true };
+/* _shared/session.ts + caller.ts — във vm импортите ги няма, слагаме ги отпред. */
+const SHARED = ['session.ts', 'caller.ts'].map(f => fs.readFileSync(path.join(ROOT, 'supabase/functions/_shared', f), 'utf8')
+  .replace(/^import\s.*$/mg, '').replace(/^export /mg, '')).join('\n');
 
 /* ── Общ vm за функциите, които четат през fetch към REST ── */
 function vmRest(js, tables, file) {
@@ -76,7 +79,7 @@ function vmRest(js, tables, file) {
   let handler = null;
   const ctx = {
     Response, console: { log() {}, warn() {}, error() {} }, Intl, JSON, Math, Object, Array, String, Number, Promise, Date,
-    encodeURIComponent, setTimeout, RegExp,
+    encodeURIComponent, setTimeout, RegExp, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob,
     Deno: { env: { get: k => (k === 'SUPABASE_URL' ? 'https://x.supabase.co' : 'KEY') }, serve: fn => { handler = fn; } },
     fetch: (url, init) => {
       init = init || {};
@@ -96,9 +99,9 @@ function vmRest(js, tables, file) {
     }
   };
   vm.createContext(ctx);
-  vm.runInContext(js, ctx, { filename: file });
+  vm.runInContext(nodeModule.stripTypeScriptTypes(SHARED) + '\n' + js, ctx, { filename: file });
   const call = async body => {
-    const res = await handler({ method: 'POST', json: () => Promise.resolve(body) });
+    const res = await handler({ method: 'POST', headers: new Headers({ Authorization: 'Bearer KEY' }), json: () => Promise.resolve(body) });
     return { status: res.status, data: await res.json() };
   };
   return { ctx, call, posts, writes, gets };
@@ -414,7 +417,7 @@ const activeUsers = () => USERS.filter(u => u.active);
       guard('клик „Зареди" (двоен)', () => { realClick(h.w, b, 'Зареди'); realClick(h.w, b, 'Зареди 2'); });
       await settle();
       ok('по ЕДНО извикване на всяка от четирите функции, тяло {"recipients_only":true,"dry_run":true}',
-        ['send-scheduled-report', 'send-oborot-report', 'send-routed-report', 'bulletin-notify'].every(f => h.edge[f] && h.edge[f].length === 1 && JSON.stringify(h.edge[f][0]) === '{"recipients_only":true,"dry_run":true}'), JSON.stringify(h.edge));
+        ['send-scheduled-report', 'send-oborot-report', 'send-routed-report', 'bulletin-notify'].every(f => h.edge[f] && h.edge[f].length === 1 && JSON.stringify(h.edge[f][0]) === '{"session":null,"recipients_only":true,"dry_run":true}'), JSON.stringify(h.edge));
       ok('нула писма от браузъра', h.calls.post.filter(p => /resend-email/.test(p.url)).length === 0);
       ok('„Данни към дд.мм чч:мм"', /^Данни към \d\d\.\d\d \d\d:\d\d$/.test((h.doc.getElementById('who-at') || {}).textContent || ''));
       ok('Теодор: Дневен ✓ всички и Оборот ✓ всички (човек в две колони)', cell(h, 't.tenev@temax.bg', 'daily') === '✓ всички' && cell(h, 't.tenev@temax.bg', 'oborot') === '✓ всички');

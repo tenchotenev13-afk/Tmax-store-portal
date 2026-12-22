@@ -70,6 +70,7 @@ Deno.env.set("SMTP_PORT", "465");
 Deno.env.set("SMTP_USER", "portal@temax.bg");
 Deno.env.set("SMTP_PASSWORD", "x");
 Deno.env.set("SMTP_FROM_NAME", "TeMAX");
+Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "e2e-service"); // caller.ts: без него — 401
 
 const toUrl = (p: string) => "file:///" + p.replace(/\\/g, "/").replace(/^\/+/, "");
 await import(toUrl(oldPath));
@@ -78,7 +79,7 @@ const [oldH, newH] = handlers;
 
 async function send(h: (r: Request) => Promise<Response>, body: unknown) {
   const before = mails.length;
-  const res = await h(new Request("http://x/", { method: "POST", body: JSON.stringify(body) }));
+  const res = await h(new Request("http://x/", { method: "POST", headers: { Authorization: "Bearer e2e-service" }, body: JSON.stringify(body) }));
   const j = await res.json();
   return { status: res.status, json: j, mail: mails.length > before ? mails[mails.length - 1] : null };
 }

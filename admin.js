@@ -2812,17 +2812,21 @@ function renderWhoGetsShell(){
 /* POST към функция; {ok, data, err}. Тялото се чете като текст — 401 от
    gateway-я не е JSON. */
 function whoEdgeCall(fn, payload){
+  return edgeWithReauth(function(){
+  var body = { session: currentSession };
+  for (var k in payload) if (Object.prototype.hasOwnProperty.call(payload, k)) body[k] = payload[k];
   return fetch(SB_URL + '/functions/v1/' + fn, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + SB_KEY, 'apikey': SB_KEY },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(body)
   }).then(function(r){
     return r.text().then(function(txt){
       var d; try { d = JSON.parse(txt); } catch (e) { d = { message: txt }; }
-      if (!r.ok || !d || d.ok === false) return { ok: false, err: String((d && (d.error || d.message)) || ('HTTP ' + r.status)).slice(0, 150) };
+      if (!r.ok || !d || d.ok === false) return { ok: false, status: r.status, data: d, err: String((d && (d.error || d.message)) || ('HTTP ' + r.status)).slice(0, 150) };
       return { ok: true, data: d };
     });
   }).catch(function(e){ return { ok: false, err: String((e && e.message) || e).slice(0, 150) }; });
+  });
 }
 /* Отговорът трябва да има формата на recipients_only, иначе е грешка, не празнота. */
 function whoCheckShape(src, r){

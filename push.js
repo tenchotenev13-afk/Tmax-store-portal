@@ -33,6 +33,8 @@ function osSend(payload) {
     filters: payload.filters || null,
     included_segments: payload.included_segments || null
   };
+  return edgeWithReauth(function() {
+  body.session = currentSession; /* portal-push иска пропуск (22.12.2026) */
   return fetch('https://xiwkdiqqplgdcrkewgtv.supabase.co/functions/v1/portal-push', {
     method: 'POST',
     headers: {
@@ -47,6 +49,7 @@ function osSend(payload) {
     });
   }).catch(function(err) {
     return { ok: false, status: 0, data: { message: 'Network error: ' + err.message } };
+  });
   });
 }
 

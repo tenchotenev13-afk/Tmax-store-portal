@@ -972,6 +972,18 @@ function kasaApiCall(action,params){
     return {ok:false,status:0,data:{reason:'network',message:'Няма връзка със сървъра.'}};
   });
 }
+/* Заявка към едж функция с пропуск: 401 session_expired → модалът за повторен
+   вход и същата заявка още веднъж; отказан вход → първият отговор. `send`
+   строи тялото при всяко извикване — повторението носи НОВИЯ пропуск.
+   Ползват я sendEmail (email.js), osSend (push.js) и whoEdgeCall (admin.js). */
+function edgeWithReauth(send){
+  return send().then(function(res){
+    if(res.status===401&&res.data&&res.data.reason==='session_expired'&&currentUser){
+      return kasaReauth().then(send,function(){ return res; });
+    }
+    return res;
+  });
+}
 /* ─── notify-admin: таблиците „кой какво получава“ (27.11.2026) ─────────────
    report_recipients, notification_topics / matrix / overrides / schedules —
    публичният ключ НЯМА права върху тях. Четене и запис минават само през

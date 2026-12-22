@@ -43,8 +43,11 @@ const { ok, section, report } = H;
 
 const ROOT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '..');
 const SRC = fs.readFileSync(path.join(ROOT, 'supabase/functions/send-oborot-report/index.ts'), 'utf8');
+/* _shared/session.ts + caller.ts — във vm импортите ги няма, слагаме ги отпред. */
+const SHARED = ['session.ts', 'caller.ts'].map(f => fs.readFileSync(path.join(ROOT, 'supabase/functions/_shared', f), 'utf8')
+  .replace(/^import\s.*$/mg, '').replace(/^export /mg, '')).join('\n');
 const _w = process.emitWarning; process.emitWarning = function () {};
-const JS = nodeModule.stripTypeScriptTypes(SRC.replace(/^import\s.*$/mg, ''));
+const JS = nodeModule.stripTypeScriptTypes(SHARED + SRC.replace(/^import\s.*$/mg, ''));
 process.emitWarning = _w;
 const clone = x => JSON.parse(JSON.stringify(x));
 /* toLocaleString('bg-BG') дава интервал без пренасяне — сравняваме без интервали */
@@ -94,7 +97,7 @@ function load(tables, opts) {
   let handler = null;
   const ctx = {
     Response, console: { log() {}, warn() {}, error() {} }, Intl, JSON, Math, Object, Array, String, Number, Promise, Date,
-    encodeURIComponent, setTimeout, RegExp, isFinite,
+    encodeURIComponent, setTimeout, RegExp, isFinite, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob,
     Deno: { env: { get: k => (k === 'SUPABASE_URL' ? 'https://x.supabase.co' : 'KEY') }, serve: fn => { handler = fn; } },
     fetch: (url, init) => {
       init = init || {};
@@ -116,7 +119,7 @@ function load(tables, opts) {
   };
   vm.createContext(ctx);
   vm.runInContext(JS, ctx, { filename: 'send-oborot-report.js' });
-  const call = async body => (await handler({ method: 'POST', json: () => Promise.resolve(body) })).json();
+  const call = async body => (await handler({ method: 'POST', headers: new Headers({ Authorization: 'Bearer KEY' }), json: () => Promise.resolve(body) })).json();
   return { ctx, call, posts, gets };
 }
 const T = (online) => ({ daily_turnover: DAILY, users: USERS, client_orders: [], online_turnover: online || ONLINE() });

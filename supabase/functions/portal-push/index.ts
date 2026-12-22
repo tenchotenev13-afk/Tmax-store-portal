@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
 
 const OS_APP_ID = "a326639e-4ace-46f5-baa7-3f6259431d18";
 const ICON_URL = "https://tenchotenev13-afk.github.io/Tmax-store-portal/icon-192.png";
@@ -20,6 +21,11 @@ serve(async (req) => {
     const txt = await req.text();
     if (txt.trim().startsWith("{")) body = JSON.parse(txt);
   } catch (_) {}
+
+  // Само друга едж функция (service ключ) или човек с пропуск от портала.
+  if (!callerAllowed("portal-push", await identifyCaller(req, body))) {
+    return new Response(JSON.stringify(DENIED), { status: 401, headers: { ...CORS, "Content-Type": "application/json" } });
+  }
 
   const title   = (body.title   as string) || "ТеМАХ Портал";
   const message = (body.message as string) || "";

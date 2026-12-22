@@ -29,6 +29,9 @@ const { ok, section, report } = require('../.claude/skills/tmax-jsdom-test/harne
 
 const ROOT = process.argv[2] ? path.resolve(process.argv[2]) : path.join(__dirname, '..');
 const FNS = ['send-scheduled-report', 'send-oborot-report', 'send-routed-report', 'bulletin-notify'];
+/* _shared/session.ts + caller.ts — във vm импортите ги няма, слагаме ги отпред. */
+const SHARED = ['session.ts', 'caller.ts'].map(f => fs.readFileSync(path.join(ROOT, 'supabase/functions/_shared', f), 'utf8')
+  .replace(/^import\s.*$/mg, '').replace(/^export /mg, '')).join('\n');
 const src = fn => fs.readFileSync(path.join(ROOT, 'supabase/functions', fn, 'index.ts'), 'utf8');
 
 /* Всяко извикване `marker(` до затварящата скоба. */
@@ -44,13 +47,13 @@ function calls(s, marker) {
 
 function loadVm(fn, extra) {
   const _w = process.emitWarning; process.emitWarning = function () {};
-  const js = nodeModule.stripTypeScriptTypes(src(fn).replace(/^import\s.*$/mg, ''));
+  const js = nodeModule.stripTypeScriptTypes(SHARED + src(fn).replace(/^import\s.*$/mg, ''));
   process.emitWarning = _w;
   const outbound = [];
   let handler = null;
   const ctx = Object.assign({
     Response, console: { log() {}, warn() {}, error() {} }, Intl, JSON, Math, Object, Array, String, Number, Promise, Date,
-    encodeURIComponent, setTimeout, RegExp, Set, Map, Error,
+    encodeURIComponent, setTimeout, RegExp, Set, Map, Error, crypto, TextEncoder, TextDecoder, Uint8Array, btoa, atob,
     Deno: { env: { get: k => (k === 'SUPABASE_URL' ? 'https://x.supabase.co' : 'KEY') }, serve: f => { handler = f; } },
     fetch: (url) => { outbound.push(url); return Promise.reject(new Error('мрежата е спряна в теста')); },
     createClient: () => { outbound.push('createClient'); throw new Error('базата е спряна в теста'); }
@@ -59,7 +62,8 @@ function loadVm(fn, extra) {
   vm.runInContext(js, ctx, { filename: fn + '.js' });
   return { handler, outbound };
 }
-const req = (method, body) => ({ method, headers: new Map(), json: () => Promise.resolve(body) });
+/* Със service ключа — иначе send-oborot-report отказва (401) преди базата. */
+const req = (method, body) => ({ method, headers: new Headers({ Authorization: 'Bearer KEY' }), json: () => Promise.resolve(body) });
 
 (async function () {
   section('1. Изходникът — CORS, OPTIONS преди всичко, заглавки на всеки отговор');

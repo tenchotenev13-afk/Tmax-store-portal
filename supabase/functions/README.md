@@ -420,6 +420,12 @@ encoded word (`name=`), дотогава суров UTF-8. Нечист base64 (
 `kasa_reports` — истинската каса се попълва на следващия ден). Получатели по
 `users.oborot_report` (`'all'` / `'assigned'`).
 
+**Кой вика** (`_shared/caller.ts`, 22.12.2026) — `resend-email`, `portal-push` и
+`send-oborot-report` приемат service ключа (другите функции) или пропуска от
+`auth-login` в `body.session`; крон — през `x-cron-key`. Нова функция, която ги
+вика, праща `Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>`; новият код в
+портала минава през `sendEmail` / `osSend`. Тест `tests/edge-caller-check.test.js`.
+
 **`dynamic-responder`** — насрочените напомняния от `notification_schedules`,
 с прозорец от 15 минути по софийско време. Ред с `entity_type='task_report'`
 (отчет по задача, насрочен от формата в Бюлетина) не е push: една заявка към
@@ -448,6 +454,8 @@ encoded word (`name=`), дотогава суров UTF-8. Нечист base64 (
 | Променлива | Ползва се от |
 |---|---|
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | auth-login, auth-set-password, admin-users, set-history-pin, send-scheduled-report, send-oborot-report, send-routed-report, dynamic-responder, bulletin-notify, grafik-api, kasa-api, notify-admin, spravochnici-api, razliki-api |
+| `CRON_KEY` | send-oborot-report — тайната на крона в заглавка `x-cron-key` (`_shared/caller.ts`). По избор. |
+| `CALLER_CHECK` | resend-email, portal-push — `observe` записва непознат повикващ в лога, вместо да откаже. Липсва → отказ. Задава се ПРЕДИ деплоя. |
 | `ONESIGNAL_REST_KEY` | portal-push, resend-email, swift-handler |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM_NAME` | resend-email. `SMTP_USER` = `portal@temax.bg` от 19.10.2026 (дотогава `c.teneva@temax.bg`); `SMTP_FROM_NAME` = `TeMAX`. |
 | `PORTAL_SESSION_SECRET` | auth-login (подписва пропуска), auth-set-password, set-history-pin и admin-users (проверяват го през `requireAdmin`), kasa-api, notify-admin, spravochnici-api и razliki-api (през `verifySession`) — всичките през `_shared/session.ts`. ≥48 случайни байта (`openssl rand -base64 48`), зададен на 28.09.2026 с `supabase secrets set`. Смяната му обезсилва всички издадени пропуски — хората влизат наново. |
