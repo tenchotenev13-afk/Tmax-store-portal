@@ -18,6 +18,12 @@
      M5 годината не се поправя → пада „31.05 → 2027“;
      M6 rsImpSave без проверка за ⛔ → пада „⛔ → без POST“;
      M7 rsGroupMove без размяна → пада „↓ сменя реда“.
+   §6 (поправките след проверката на живо; jsdom не смята лейаут — ширините са
+   мерени в истински браузър, тук са заковани правилата, от които зависят):
+     M8 бележката пак е поле с width:230px → пада „бележката е textarea“;
+     M9 без обяснението „Няма нови седмици“ → пада „пише защо“;
+     M10 обяснението не гледа ⛔ → пада „⛔ → текстът казва това“;
+     M11 новият ред в бележката се пази → пада „Enter → интервал“.
 */
 'use strict';
 
@@ -202,6 +208,42 @@ const hdr = ['Срок', 'групи', 'Име на групата'];
     ok('PATCH: новият ред на групите', p && JSON.stringify(p.body.groups.map(g => g.code)) === JSON.stringify(['30122113', '30122113', '30122112']), p && JSON.stringify(p.body.groups));
     ok('PATCH: updated_by + updated_at', p && p.body.updated_by === 'Миглена Павлова' && !!p.body.updated_at);
     ok('оранжев toast за повторения код', h.calls.toast.some(t => t.indexOf('Повторен код в седмицата: 30122113') >= 0));
+  }
+
+  section('6. Бележката стои в колоната си; изключен „Запиши“ казва защо');
+  {
+    const all = DB.map((w, i) => Object.assign({ id: 'd' + i }, w));
+    const NONE = 'Няма нови седмици за запис — избери „Замени“, ако искаш да презапишеш съществуваща.';
+    const h = env({ weeks: all }); await open(h);
+    const $ = id => h.doc.getElementById(id), why = () => ($('rs-imp-why') || {}).textContent || '';
+    h.w.rsImpOpenSheets([AOA.sheets[0]], 'график 2027.xlsx'); await ticks(2);
+    const long = 'въпреки, че е старт брошура 08.01.2027';
+    const n0 = $('rs-imp-note-0');
+    ok('бележката е textarea без зададена ширина', n0.tagName === 'TEXTAREA' && !n0.style.width);
+    ok('целият текст е и в копието, което държи височината', n0.value === long && n0.parentNode.className === 'rs-imp-grow' && n0.parentNode.dataset.text === long);
+    ok('празна бележка → празно поле (не „—“)', DB.some((w, i) => !w.note && $('rs-imp-note-' + i).value === '' && $('rs-imp-note-' + i).parentNode.dataset.text === ''));
+    n0.value = long + ' и още'; fire(h.w, n0, 'input');
+    ok('при писане копието следва текста', n0.parentNode.dataset.text === long + ' и още');
+    const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+    ok('таблицата е .tbl-rs-imp', !!h.doc.querySelector('#rs-imp .tbl-compact.tbl-rs-imp table'));
+    ok('CSS: полетата са 100% от колоната', /^\.tbl-rs-imp input,\.tbl-rs-imp select\{width:100%;\}/m.test(css) && /^\.rs-imp-grow::after,\.rs-imp-grow textarea\{[^}]*min-width:0;width:100%;box-sizing:border-box;[^}]*white-space:pre-wrap;overflow-wrap:anywhere;/m.test(css));
+    ok('CSS: минимална ширина за тесен прозорец', /^\.tbl-rs-imp table\{min-width:1000px;\}/m.test(css));
+
+    ok('всички съществуват → „Запиши“ е изключен и пише защо', $('rs-imp-save').disabled && why() === NONE, why());
+    setVal(h, 'rs-imp-act-0', 'replace');
+    ok('избрано „Замени“ → включен, без обяснение', !$('rs-imp-save').disabled && !$('rs-imp-why'));
+    setVal(h, 'rs-imp-note-0', 'ред 1 \n ред "2" <b>');
+    ok('Enter → интервал; кавички и < > оцеляват', $('rs-imp-note-0').value === 'ред 1 ред "2" <b>' && $('rs-imp-note-0').parentNode.dataset.text === 'ред 1 ред "2" <b>', $('rs-imp-note-0').value);
+    setVal(h, 'rs-imp-from-1', '2027-01-04');
+    ok('⛔ → изключен, текстът казва това', $('rs-imp-save').disabled && why().indexOf('Записът е спрян: има ⛔ проблем') === 0, why());
+    setVal(h, 'rs-imp-act-0', 'skip');
+    ok('⛔ + няма какво да се пише → водещ е ⛔', why().indexOf('⛔') >= 0 && why() !== NONE);
+    setVal(h, 'rs-imp-from-1', DB[1].starts_on);
+    ok('⛔ поправен → пак „Няма нови“', $('rs-imp-save').disabled && why() === NONE, why());
+
+    const h2 = env(); await open(h2);
+    h2.w.rsImpOpenSheets([AOA.sheets[0]], 'f.xlsx'); await ticks(2);
+    ok('има нови → включен, без обяснение', !h2.doc.getElementById('rs-imp-save').disabled && !h2.doc.getElementById('rs-imp-why'));
   }
 
   report();

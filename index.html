@@ -204,6 +204,21 @@ body{font-family:'DM Sans','Segoe UI',sans-serif;background:#f1f5f9;color:var(--
 @media(min-width:1200px){
   #mod-revaluation .tbl-compact thead th,#rv-lbl-modal .tbl-compact thead th{top:0;}
 }
+/* График ревизии — преглед на импорта (22.12.2026): полетата стоят в колоната си (бележката
+   беше 230px в ~190px колона и застъпваше „Групи“), дългата бележка се пренася и полето расте.
+   .rs-imp-grow::after е невидимо копие на текста, което държи височината — шрифтът, отстъпът
+   и рамката трябва да са същите като на textarea. Под 1200px — хоризонтален скрол в кутията. */
+.tbl-rs-imp table{min-width:1000px;}
+.tbl-rs-imp th:nth-child(1),.tbl-rs-imp th:nth-child(2){width:145px;}
+.tbl-rs-imp th:nth-child(3){width:175px;}
+.tbl-rs-imp th:nth-child(4){width:26%;}
+.tbl-rs-imp th:nth-child(6){width:115px;}
+.tbl-rs-imp td{overflow-wrap:anywhere;}
+.tbl-rs-imp input,.tbl-rs-imp select{width:100%;}
+.rs-imp-grow{display:grid;}
+.rs-imp-grow::after{content:attr(data-text) ' ';visibility:hidden;}
+.rs-imp-grow textarea{resize:none;overflow:hidden;}
+.rs-imp-grow::after,.rs-imp-grow textarea{grid-area:1/1;min-width:0;width:100%;box-sizing:border-box;margin:0;padding:3px 5px;border:1px solid #94a3b8;border-radius:3px;font-family:inherit;font-size:13px;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;}
 /* Преоценка на телефон (27.11.2026, т.1/2/5/6 на Теодор). Прозорецът „➕ Добави артикул“ /
    „✏️ Промени“ (#rv-form, в body): полета и бутони ≥ 44px, шрифт 16px в полетата (иначе iOS
    увеличава страницата); под 700px — на цял екран. Карти (.rv-cards) вместо таблицата под

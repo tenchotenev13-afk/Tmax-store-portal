@@ -556,7 +556,7 @@ function rsImpHtml(){
     probs.forEach(function(p){ h += '<li class="rs-imp-' + p.level + '" style="color:' + col[p.level] + ';">' + ic[p.level] + ' ' + esc(p.text) + '</li>'; });
     h += '</ul>';
   } else h += '<div id="rs-imp-problems" style="font-size:12px;color:#15803d;margin-bottom:8px;">✓ Няма проблеми</div>';
-  h += '<div class="tbl-wrap tbl-compact"><table><thead><tr><th>От</th><th>До</th><th>Вид</th><th>Бележка</th><th>Групи</th><th>В базата</th></tr></thead><tbody>';
+  h += '<div class="tbl-wrap tbl-compact tbl-rs-imp"><table><thead><tr><th>От</th><th>До</th><th>Вид</th><th>Бележка</th><th>Групи</th><th>В базата</th></tr></thead><tbody>';
   imp.weeks.forEach(function(w, i){
     var ex = rsImpExisting(w), dup = rsDupCodes(w.groups);
     h += '<tr class="rs-imp-row" id="rs-imp-w-' + i + '">' +
@@ -564,7 +564,7 @@ function rsImpHtml(){
       '<td><input id="rs-imp-to-' + i + '" type="date" value="' + escAttrVal(w.ends_on) + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'ends_on\',this.value)"></td>' +
       '<td><select id="rs-imp-kind-' + i + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'kind\',this.value)">' +
       ['groups', 'none', 'movements'].map(function(k){ return '<option value="' + k + '"' + (w.kind === k ? ' selected' : '') + '>' + RS_KIND_LABEL[k] + '</option>'; }).join('') + '</select></td>' +
-      '<td><input id="rs-imp-note-' + i + '" type="text" value="' + escAttrVal(w.note) + '" placeholder="—" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'note\',this.value)" style="width:230px;">' +
+      '<td><div class="rs-imp-grow" data-text="' + escAttrVal(w.note) + '"><textarea id="rs-imp-note-' + i + '" rows="1" placeholder="—" data-i="' + i + '" oninput="this.parentNode.dataset.text=this.value" onchange="rsImpSet(+this.dataset.i,\'note\',this.value)">' + (w.note ? esc(w.note) : '') + '</textarea></div>' +
       (w.noteRows && w.noteRows.length ? '<div style="font-size:11px;color:#7c3aed;">📝 от ред ' + w.noteRows.join(', ') + '</div>' : '') + '</td>' +
       '<td style="font-size:12px;">' + (w.kind === 'groups'
         ? w.groups.map(function(g){ return '<div' + (dup.indexOf(g.code) >= 0 ? ' class="rs-imp-dup" style="color:#b45309;font-weight:700;"' : '') + '><span style="font-family:DM Mono,monospace;">' + esc(g.code) + '</span> ' + esc(g.name) + '</div>'; }).join('')
@@ -574,16 +574,17 @@ function rsImpHtml(){
         : '<span style="font-size:12px;color:#15803d;">нова</span>') + '</td></tr>';
   });
   h += '</tbody></table></div>';
-  h += '<div style="margin-top:10px;display:flex;gap:6px;align-items:center;">' +
+  h += '<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
     '<button class="btn-sm" id="rs-imp-save" onclick="rsImpSave()" style="background:#7c3aed;color:#fff;"' + (nErr || !(plan.insert.length + plan.replace.length) ? ' disabled' : '') + '>✅ Запиши</button>' +
     '<button class="btn-sm" id="rs-imp-cancel" onclick="rsImpCancel()">Откажи</button>' +
-    (nErr ? '<span style="font-size:12px;color:#b91c1c;">Има ⛔ — поправи ги в прегледа или във файла.</span>' : '') + '</div>';
+    (nErr ? '<span id="rs-imp-why" style="font-size:12px;color:#b91c1c;">Записът е спрян: има ⛔ проблем (виж списъка горе) — поправи го в прегледа или във файла.</span>'
+      : !(plan.insert.length + plan.replace.length) ? '<span id="rs-imp-why" style="font-size:12px;color:#b45309;">Няма нови седмици за запис — избери „Замени“, ако искаш да презапишеш съществуваща.</span>' : '') + '</div>';
   return h + '</div>';
 }
 function rsImpSet(i, field, val){
   if(!rsImp || !rsImp.weeks[i]) return;
   var w = rsImp.weeks[i];
-  if(field === 'note') w.note = String(val || '').trim() || null;
+  if(field === 'note') w.note = String(val || '').replace(/\s*[\r\n]+\s*/g, ' ').trim() || null; /* textarea: бележката остава на един ред */
   else w[field] = val;
   rsRender();
 }
