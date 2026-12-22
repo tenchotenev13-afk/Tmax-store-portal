@@ -5006,10 +5006,19 @@ function grRgCompanies(){
   ((grRegime && grRegime.stores) || []).forEach(function(x){ if(x.company_id && !seen[x.company_id]){ seen[x.company_id] = 1; out.push({ id: x.company_id, name: x.company || x.company_id }); } });
   return out.sort(function(a, b){ return String(a.name).localeCompare(String(b.name), 'bg'); });
 }
+/* Групи по дружество (всяко веднъж; без дружество — накрая), вътре — обектите по азбука. grafik-api ги връща само
+   по азбука; заглавието на групата се слага при смяна на дружеството, затова редът тук е задължителен (22.12.2026). */
+function grRgSorted(){
+  return ((grRegime && grRegime.stores) || []).slice().sort(function(a, b){
+    var ca = a.company || '', cb = b.company || '';
+    if(!ca !== !cb) return ca ? -1 : 1;
+    return ca.localeCompare(cb, 'bg') || String(a.store).localeCompare(String(b.store), 'bg');
+  });
+}
 function grRegimeHtml(){
   if(grRegimeErr) return '<div class="card" id="gr-regime" style="color:#dc2626;">📅 Режим по обекти: ' + escVal(grRegimeErr) + '</div>';
   if(!grRegime) return '';
-  var R = grRegime, can = !!R.can_edit, comps = grRgCompanies();
+  var R = grRegime, can = !!R.can_edit, comps = grRgCompanies(), list = grRgSorted();
   var h = '<div class="card" id="gr-regime"><div style="font-weight:600;margin-bottom:4px;">📅 Режим по обекти</div>' +
     '<div style="font-size:12px;color:#64748b;margin-bottom:6px;">По ВТР чл. 18: лято (май–октомври) — до 20:00; зима (ноември–април) — <b>Зима I</b> (до 19:30) или <b>Зима II</b> (до 19:00) по заповед за обекта и месеца. ' +
     '<b>Удебеленото</b> е по заповед (основанието — при посочване), <span style="color:#94a3b8;">сивото</span> — по подразбиране. 📤 — подаден график: пази режима, с който е подаден; новото важи за черновата и при следващото подаване.' +
@@ -5018,7 +5027,7 @@ function grRegimeHtml(){
     '<span style="font-size:12px;">' + escVal(grRgMonthText(R.months[0]) + ' – ' + grRgMonthText(R.months[R.months.length - 1])) + '</span>' +
     '<button class="btn-sm" id="gr-rg-next" onclick="grRgShift(1)">▶</button></div>';
   var rows = [], last = null;
-  R.stores.forEach(function(x){
+  list.forEach(function(x){
     if(x.company !== last){ last = x.company; rows.push('<tr class="gr-rg-co"><td colspan="' + (R.months.length + 1) + '" style="background:#f1f5f9;font-weight:600;font-size:12px;">' + escVal(x.company || 'без дружество') + '</td></tr>'); }
     rows.push('<tr class="gr-rg-row" data-store="' + escAttrVal(x.store) + '"><td>' + escVal(x.store) + '</td>' + R.months.map(function(k){
       var c = x.cells[k] || {}, ord = c.source === 'order', b = c.basis || {};
@@ -5044,7 +5053,7 @@ function grRegimeHtml(){
       '<input class="fi" id="gr-rg-basis" maxlength="200" style="flex:1;min-width:200px;" placeholder="Основание * — напр. Заповед № 32 / 22.12.2026" value="' + escAttrVal(grRgSel.basis) + '" oninput="grRgSel.basis = this.value">' +
       '</div>' +
       (al.length < 2 ? '<div style="font-size:12px;color:#b45309;margin-top:4px;">' + escVal(grRgMonthText(grRgSel.month)) + ' е летен месец — режимът е един (Лято), заповед не се записва.</div>' : '') +
-      '<div style="display:flex;gap:4px 12px;flex-wrap:wrap;margin:6px 0;font-size:12px;">' + R.stores.map(function(x){
+      '<div style="display:flex;gap:4px 12px;flex-wrap:wrap;margin:6px 0;font-size:12px;">' + list.map(function(x){
         return '<label style="white-space:nowrap;"><input type="checkbox" class="gr-rg-st" value="' + escAttrVal(x.store) + '"' + (grRgSel.stores[x.store] ? ' checked' : '') + ' onchange="grRgTick(this.value, this.checked)"> ' + escVal(x.store) + '</label>';
       }).join('') + '</div>' +
       '<div style="display:flex;gap:6px;align-items:center;"><button class="btn btn-green" id="gr-rg-save" onclick="grRegimeSave()"' + (al.length < 2 ? ' disabled' : '') + '>💾 Запиши за ' + nSel + ' обекта</button>' +

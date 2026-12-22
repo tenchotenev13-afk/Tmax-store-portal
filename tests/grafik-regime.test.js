@@ -56,7 +56,8 @@ function env(user, opt) {
         if (kind === 'manager') return { status: 403, body: { ok: false, reason: 'forbidden', message: 'не' } };
         const ms = months(b.from, b.count || 6);
         return { status: 200, body: { ok: true, months: ms, can_edit: kind === 'trz',
-          stores: STORES.slice().sort((a, b2) => CO[a[1]].localeCompare(CO[b2[1]], 'bg') || a[0].localeCompare(b2[0], 'bg')).map(s => {
+          // Както grafik-api: само по азбука на обекта (не по дружество) — групирането е работа на екрана.
+          stores: STORES.slice().sort((a, b2) => a[0].localeCompare(b2[0], 'bg')).map(s => {
             const cells = {}; ms.forEach(k => { cells[k] = cell(s[0], k); });
             return { store: s[0], company_id: s[1], company: CO[s[1]], cells };
           }) } };
@@ -116,7 +117,11 @@ const setSel = (h, id, val) => { const el = $(h, id); el.value = val; fire(h.w, 
     const heads = Array.from(h.doc.querySelectorAll('#gr-rg-tbl thead th')).map(t => t.textContent);
     ok('колоните: Обект + дек 2026 … май 2027', heads.join('|') === 'Обект|дек 2026|яну 2027|фев 2027|мар 2027|апр 2027|май 2027', heads.join('|'));
     const co = Array.from(h.doc.querySelectorAll('#gr-rg-tbl tr.gr-rg-co')).map(t => t.textContent);
-    ok('редовете — по дружества', co.length === 3 && co[0].indexOf('ДОМА 3') >= 0, co.join(' / '));
+    ok('всяко дружество — веднъж, по азбука', co.length === 3 && co[0].indexOf('ДОМА 3') >= 0 && co[1].indexOf('ДОМА 4') >= 0 && co[2].indexOf('ЮГ') >= 0, co.join(' / '));
+    const seq = Array.from(h.doc.querySelectorAll('#gr-rg-tbl tbody tr')).map(t => t.classList.contains('gr-rg-co') ? '#' + t.textContent.replace(/.*ДОМА (\d).*/, '$1').replace(/.*ЮГ.*/, 'Ю') : t.getAttribute('data-store'));
+    ok('обектите — под своето дружество, вътре по азбука', seq.join('|') === '#3|Добрич|Кърджали|Шумен|#4|Габрово|Монтана|#Ю|Раднево', seq.join('|'));
+    const boxes = Array.from(h.doc.querySelectorAll('input.gr-rg-st')).map(x => x.value);
+    ok('отметките — в същия ред', boxes.join('|') === 'Добрич|Кърджали|Шумен|Габрово|Монтана|Раднево', boxes.join('|'));
     const k = cellOf(h, 'Кърджали', '2027-01');
     ok('Кърджали януари — З1 по подразбиране, сиво', k && k.getAttribute('data-season') === 'З1' && k.classList.contains('gr-rg-def') && k.textContent.indexOf('по подр.') >= 0, k && k.outerHTML.slice(0, 200));
     ok('подаден — 📤 и подсказка', k.textContent.indexOf('📤') >= 0 && k.getAttribute('title').indexOf('подаден със З2') >= 0, k.getAttribute('title'));
