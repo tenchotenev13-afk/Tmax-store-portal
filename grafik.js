@@ -554,7 +554,7 @@ function grOffText(off){
 }
 /* Вътрешната норма — само предупреждение (решение на Тенчо 09.12.2026): брояч в работния изглед и
    прозорец при „📤 Подай“ с избор „Подай все пак“ / „Откажи“; не спира. Числото в брояча — делниците
-   на месеца × 8 (декември 2026: 184); на човек — x.intTarget (делници × договора, минус отсъствията).
+   на месеца × 8 (декември 2026: 184); на човек — x.intTarget (делници × договора; от 22.12.2026 О / Б / НО не я свалят).
    22.12.2026 (решение на Тенчо): без ръчно въведените почивни дни (M.intWorkDays; януари 2027: 20 × 8 = 160). */
 function grIntNormMonth(){ return grCalc.month.intWorkDays * 8; }
 function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return x.intDiff < 0 && !grIntExempt(x) && !x.under_norm_int; }) : []; }   // разрешено под нормата (16.12.2026) — не
@@ -2004,11 +2004,13 @@ function grRowHtml(ci, r, ctx){
   var diffTxt = (df > 0 ? '+' : '') + df + (x2 && !er ? ' · ' + (df2 > 0 ? '+' : '') + df2 : '');
   var holTxt = off && x.holidayHours ? ' <span class="gr-holh" style="color:#7c3aed;font-size:10px;" title="От Офиц. — часове на празник (за ТРЗ, за плащане); влизат в нормата">' + grHolNote(x.holidayHours) + '</span>' : '';
   var diffTip = off ? x.message + (x.holidayHours ? ' · от тях на празник ' + grHrsTxt(x.holidayHours) + ' ч. (' + x.holidayDays + (x.holidayDays === 1 ? ' ден' : ' дни') + ') — влизат в нормата, плащат се отделно' : '')
-    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (= „Часове“, по буквите; на празник — пак по буквата) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора, минус отсъствията) — минимум: на или над нея е наред' + (ex ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '');
+    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (= „Часове“, по буквите; на празник — пак по буквата) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора; О — по договора в часовете, Б и НО — 0 ч., целта не пада) — минимум: на или над нея е наред' + (ex ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '');
   /* „Часове“ (09.12.2026) — същото число като „До нормата“ (intHours = internal, по буквите), спрямо вътрешната
-     цел (intTarget — делниците × договора, минус отсъствията): под нея — червено, над нея + 3 ч. — оранжево. */
+     цел (intTarget — делниците × договора; от 22.12.2026 като Excel-а: О / Б / НО не я свалят, О е в часовете):
+     под нея — червено, над нея + 3 ч. — оранжево. НО — отделно като брой дни (колоната „НО“ в Excel-а). */
+  var noTxt = x.noDays ? ' · НО: ' + x.noDays + (x.noDays === 1 ? ' ден' : ' дни') : '';
   var inC = grIntExempt(x) ? '' : x.internal < x.intTarget ? GR_GRID_FILL.under : x.internal > x.intTarget + 3 ? GR_GRID_FILL.over : '';
-  out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · цел ' + grHrsTxt(x.intTarget) + ' ч. (делниците × договора, минус отсъствията)' + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + x.internal + '</td>') + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
+  out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · цел ' + grHrsTxt(x.intTarget) + ' ч. (делниците × договора; О — по договора, Б и НО — 0 ч.)' + noTxt + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + x.internal + (x.noDays ? '<span class="gr-no" title="Неплатен отпуск (НО) — дни; 0 ч., целта не пада" style="display:block;font-size:9px;color:#64748b;font-weight:400;">НО ' + x.noDays + '</span>' : '') + '</td>') + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
     '<td class="gr-diff' + (tol ? ' gr-tol' : '') + (und ? ' gr-unorm' : '') + '" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (und ? grUnormTxt(grUnormRow(x) ? x : x2) + ' · ' : '') + (tol ? GrafikEngine.TOL_TXT + ' · ' : '') + (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
     (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" style="cursor:help;">💡</span>' : ''; })() +
     // ТРЗ (без 👥 Персонал) слага / маха „разрешено под нормата“ от реда — при ред под нормата или с изключение (16.12.2026).
@@ -2812,8 +2814,8 @@ function grSubmitUnderWarn(under){
   var old = document.getElementById('gr-under-modal');
   if(old) old.parentNode.removeChild(old);
   document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-under-modal"><div class="modal"><h3>⚠ Под вътрешната норма</h3>' +
-    '<p style="font-size:13px;margin:0;">' + under.length + (under.length === 1 ? ' човек е' : ' души са') + ' под вътрешната цел (делниците × договора, минус отсъствията). Официалната норма е наред — графикът може да се подаде.</p>' +
-    '<ul id="gr-under-list" style="margin:6px 0 0 18px;font-size:13px;">' + under.map(function(x){ return '<li>' + escVal(grSubmitUnderName(x) + ' — ' + grHrsTxt(x.intHours) + ' ч. вместо поне ' + grHrsTxt(x.intTarget)) + '</li>'; }).join('') + '</ul>' +
+    '<p style="font-size:13px;margin:0;">' + under.length + (under.length === 1 ? ' човек е' : ' души са') + ' под вътрешната цел (делниците × договора; О — по договора в часовете, Б и НО — 0 ч., като Excel-а на обектите). Официалната норма е наред — графикът може да се подаде.</p>' +
+    '<ul id="gr-under-list" style="margin:6px 0 0 18px;font-size:13px;">' + under.map(function(x){ return '<li>' + escVal(grSubmitUnderName(x) + ' — ' + grHrsTxt(x.intHours) + ' ч. вместо поне ' + grHrsTxt(x.intTarget)) + (x.noDays ? ' · НО ' + x.noDays + (x.noDays === 1 ? ' ден' : ' дни') : '') + '</li>'; }).join('') + '</ul>' +
     '<p style="font-size:12px;color:#64748b;margin:10px 0 0;">' + escVal(GR_SUBMIT_AFTER) + '</p>' +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-under-modal\')">Откажи</button>' +
     '<button class="btn btn-green" id="gr-under-go" onclick="closeModal(\'gr-under-modal\');grSubmitGo()">📤 Подай все пак</button></div></div></div>');

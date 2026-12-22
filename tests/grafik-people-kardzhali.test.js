@@ -42,8 +42,9 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-kardzhali-2026-12
   ok('мрежата — 34 реда', Object.keys(grid).length === 34, Object.keys(grid).length);
   const diffInt = Object.keys(grid).filter(k => grid[k].internal !== grid[k].intHours);
   ok('„Часове“ (internal) = intHours („До нормата“) в 34 от 34 реда (на живо 09.12 преди поправката — различни в 29)', diffInt.length === 0, diffInt.join(', '));
-  const four = { k1: [163, 184], k10: [191, 184], k32: [197, 184], k28: [165, 136] };
-  ok('четиримата: Тенчо 163 / 184, Айгюл 191 / 184, Нурджихан 197 / 184, Реджеб 165 / 136',
+  /* 22.12.2026 (работният като Excel-а): Реджеб (6 дни О) — О × 8 влиза в часовете (165 + 48 = 213), целта не пада (184). */
+  const four = { k1: [163, 184], k10: [191, 184], k32: [197, 184], k28: [213, 184] };
+  ok('четиримата: Тенчо 163 / 184, Айгюл 191 / 184, Нурджихан 197 / 184, Реджеб 213 / 184 (22.12.2026)',
     Object.keys(four).every(k => grid[k].intHours === four[k][0] && grid[k].intTarget === four[k][1]),
     JSON.stringify(Object.keys(four).map(k => [k, grid[k].intHours, grid[k].intTarget])));
 
@@ -52,7 +53,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-kardzhali-2026-12
   await guard('grGridHtml', () => {
     const div = w.document.createElement('div'); div.innerHTML = w.grGridHtml();
     const ints = div.querySelectorAll('#gr-grid .gr-int'), difs = div.querySelectorAll('#gr-grid .gr-diff');
-    w.grOrder.forEach((ci, r) => { const x = w.grCalc.rows[ci]; cells[x.staff.id] = { h: ints[r].textContent, d: difs[r].textContent.replace(/\s*💡.*$/, ''), hint: /💡/.test(difs[r].innerHTML), tip: ints[r].getAttribute('title') + ' | ' + difs[r].getAttribute('title'), bg: (ints[r].getAttribute('style').match(/background:(#[0-9A-Fa-f]{6})/) || [])[1] || '', col: difs[r].style.color }; });
+    w.grOrder.forEach((ci, r) => { const x = w.grCalc.rows[ci]; cells[x.staff.id] = { h: ints[r].childNodes[0].textContent, no: (ints[r].querySelector('.gr-no') || {}).textContent || '', d: difs[r].textContent.replace(/\s*💡.*$/, ''), hint: /💡/.test(difs[r].innerHTML), tip: ints[r].getAttribute('title') + ' | ' + difs[r].getAttribute('title'), bg: (ints[r].getAttribute('style').match(/background:(#[0-9A-Fa-f]{6})/) || [])[1] || '', col: difs[r].style.color }; });
   });
   ok('34 изрисувани реда', Object.keys(cells).length === 34, Object.keys(cells).length);
   ok('във всеки ред: „До нормата“ = „Часове“ − цел', Object.keys(cells).every(k => +cells[k].d === +cells[k].h - grid[k].intTarget),
@@ -61,7 +62,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-kardzhali-2026-12
   ok('Тенчо (не влиза в човекочасовете): „Часове“ 163, „До нормата“ −21 — без червен фон, сиво, без 💡, подсказка „не влиза в човекочасовете“', cells.k1.h === '163' && cells.k1.d === '-21' && cells.k1.bg === '' && /100, 116, 139|#64748b/.test(cells.k1.col) && !cells.k1.hint && /не влиза в човекочасовете/.test(cells.k1.tip), JSON.stringify(cells.k1));
   const undK = Object.keys(cells).filter(k => k !== 'k1' && +cells[k].d < 0);
   ok('останалите под целта — пак червен фон и червено (напр. Лилков k3, not_in_store_hours = false)', undK.length > 0 && undK.indexOf('k3') >= 0 && undK.every(k => cells[k].bg === w.GR_GRID_FILL.under && /220, 38, 38|#dc2626/.test(cells[k].col)), undK.join(','));
-  ok('Айгюл 191 → +7, Нурджихан 197 → +13 — зелено; Реджеб 165 → +29', cells.k10.h === '191' && cells.k10.d === '+7' && cells.k32.h === '197' && cells.k32.d === '+13' && cells.k28.h === '165' && cells.k28.d === '+29' &&
+  ok('Айгюл 191 → +7, Нурджихан 197 → +13 — зелено; Реджеб 213 → +29 (22.12.2026)', cells.k10.h === '191' && cells.k10.d === '+7' && cells.k32.h === '197' && cells.k32.d === '+13' && cells.k28.h === '213' && cells.k28.d === '+29' &&
     /22, 163, 74|#16a34a/.test(cells.k10.col), JSON.stringify([cells.k10, cells.k32, cells.k28]));
   const under = w.grUnderInternal().map(x => x.staff.id);
   ok('„⚠ Под вътрешната норма“ при „Подай“ / броячът — редовете с „До нормата“ < 0 БЕЗ Тенчо (k1); Лилков (k3) — вътре', under.indexOf('k1') < 0 && under.indexOf('k3') >= 0 &&
@@ -97,9 +98,9 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-kardzhali-2026-12
   ok('34 от 34: „Вътрешни (ч.)“ = intHours от мрежата', !!m && m.rows.length === 34 && badI.length === 0,
     badI.map(k => k + ': ' + (byId[k] && byId[k][iI]) + ' ≠ ' + grid[k].intHours).join('; '));
   ok('34 от 34: „Вътрешна цел (ч.)“ = intTarget от мрежата', !!m && badT.length === 0, badT.map(k => k + ': ' + (byId[k] && byId[k][iT]) + ' ≠ ' + grid[k].intTarget).join('; '));
-  ok('отчетът — четиримата: k1 163, k10 191, k32 197, k28 165 (= „Часове“ в мрежата)',
-    byId.k1 && byId.k1[iI] === 163 && byId.k10[iI] === 191 && byId.k32[iI] === 197 && byId.k28[iI] === 165, JSON.stringify([byId.k1 && byId.k1[iI], byId.k10 && byId.k10[iI], byId.k32 && byId.k32[iI], byId.k28 && byId.k28[iI]]));
-  ok('и цел: k28 136, k30 144, k1 184', byId.k28[iT] === 136 && byId.k30[iT] === 144 && byId.k1[iT] === 184, JSON.stringify([byId.k28[iT], byId.k30[iT], byId.k1[iT]]));
+  ok('отчетът — четиримата: k1 163, k10 191, k32 197, k28 213 (= „Часове“ в мрежата)',
+    byId.k1 && byId.k1[iI] === 163 && byId.k10[iI] === 191 && byId.k32[iI] === 197 && byId.k28[iI] === 213, JSON.stringify([byId.k1 && byId.k1[iI], byId.k10 && byId.k10[iI], byId.k32 && byId.k32[iI], byId.k28 && byId.k28[iI]]));
+  ok('и цел (22.12.2026 — О / Б / НО не я свалят): k28 184, k30 184, k1 184', byId.k28[iT] === 184 && byId.k30[iT] === 184 && byId.k1[iT] === 184, JSON.stringify([byId.k28[iT], byId.k30[iT], byId.k1[iT]]));
   ok('„До нормата“ в мрежата (подсказката „по график N ч.“) чете същото число', w.grCalc.rows.every(x => byId[x.staff.id][iI] === x.intHours));
   const iB = HD.indexOf('Бележка');
   ok('„Бележка“: Тенчо — „не влиза в човекочасовете“, числата 163 / 184 остават; Лилков — без нея', /не влиза в човекочасовете/.test(byId.k1[iB]) && byId.k1[iI] === 163 && byId.k1[iT] === 184 && !/човекочасовете/.test(byId.k3[iB]), JSON.stringify([byId.k1[iB], byId.k3[iB]]));

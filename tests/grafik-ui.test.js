@@ -1221,7 +1221,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('т.6: напуска през месеца (Петя) — името е маркирано (#BDD7EE) и казва датата', /gr-leaving/.test(pn.className) && /background:#BDD7EE/.test(pn.getAttribute('style')) && /напуска на 20\.11\.2026/.test(pn.getAttribute('title')), pn.getAttribute('title'));
     ok('т.6: Иван не напуска — без маркировка', !/gr-leaving/.test(d.querySelectorAll('#gr-grid tbody:not(.gr-foot) tr')[0].querySelector('.gr-name').className));
     const intBg = r => (d.querySelectorAll('#gr-grid .gr-int')[r].getAttribute('style').match(/background:(#[0-9A-Fa-f]{6})/) || [])[1] || '';
-    ok('т.6: „Вътр.“ под нормата — червено (Иван: 37 ч. срещу праг 152 = 168 − 8 × (Б + НО))', intBg(0) === '#FF8080' && x.w.grCalc.rows[0].internalNorm === 152, intBg(0) + ' ' + x.w.grCalc.rows[0].internalNorm);
+    ok('т.6: „Вътр.“ под нормата — червено (Иван: срещу праг 168 — от 22.12.2026 Б / НО не го свалят)', intBg(0) === '#FF8080' && x.w.grCalc.rows[0].internalNorm === 168, intBg(0) + ' ' + x.w.grCalc.rows[0].internalNorm);
     const setI = letters => { x.w.grRows['st-1'] = { letters, locked: {} }; x.w.grRecalc(); x.w.grRender(); };
     const wd = x.w.GrafikEngine.monthInfo('2026-11', []);
     const work = (fill, extra) => { const a = wd.dow.map(w => (w <= 5 ? fill : '')); if (extra) a[0] = extra; return a; };

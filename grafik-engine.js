@@ -329,7 +329,8 @@
   // Вътрешните часове по буква — работният график (решение на Тенчо 09.12.2026, „като бланката на обектите“):
   // ЛД / ЗД / ЗД/1 / П / В / М — стойността от „Смени“ (grafik_letter_map.internal_hours за буквата, вида ден
   // и договора), иначе константите: ЛД 11 · ЗД / ЗД/1 10 (в неделя 9) · П / В / М — договорът (8 ч. → 8).
-  // К — 11; О4 — 4; число 1–12 — толкова часа. Отсъствията (О, Б, НО) — 0: те намаляват целта (intTarget).
+  // К — 11; О4 — 4; число 1–12 — толкова часа. Отсъствията (О, Б, НО) — 0 тук; от 22.12.2026 „О“ се добавя по
+  // договора в сбора на реда (E.computeRow), а целта (intTarget) не пада за О / Б / НО — като Excel-а на обектите.
   // w (ден от седмицата) — за вида ден. На празник — пак по буквата (не по А1 / А2 / А3).
   // Само стойността от екрана „Смени“ (без константите) — или undefined.
   E.internalSet = function (P, letter, hpd, w) {
@@ -607,12 +608,12 @@
     // hired_on до left_on (вкл.) × договора; отсъствията извън тях не я намаляват (04.11.2026).
     var lo = staff && staff.hired_on && staff.hired_on > M.start ? staff.hired_on : M.start;
     var hi = staff && staff.left_on && staff.left_on < M.end ? staff.left_on : M.end;
-    var wd = 0, absIn = 0, unpaidIn = 0;
+    var wd = 0, absIn = 0, noDays = 0;
     // Т.3, вариант В (решение на Тенчо 09.12.2026, временно до ТРЗ): делниците в периода на работа,
     // ВКЛ. празниците (декември 2026: 23) — за вътрешната цел; отсъствията на празник (за законовата цел).
     // 22.12.2026 (решение на Тенчо): БЕЗ ръчно въведените почивни дни (M.extra) — те намаляват и вътрешната цел;
     // делник, който е и празник, и почивен (1.01.2027), също се вади. Отсъствие / Б / НО в такъв ден — нищо.
-    var wdAll = 0, absHolWd = 0, hasHol = false;
+    var wdAll = 0, hasHol = false;
     for (var i = 0; i < M.days; i++) {
       var L = (letters && letters[i]) || '';
       var mat = locked[i + 1] === E.MATERNITY;
@@ -629,6 +630,12 @@
       // Вътрешните (работният график, 09.12.2026) — по буквата, вкл. на празник; заключен код без буква — по кода.
       // 17.12.2026: двойката — денят на човека се дели между двата реда (E.rowDayInternal).
       internal += pairP ? E.rowDayInternal(P, staff, mate, L, locked[i + 1], M.dow[i], mateLetters ? mateLetters[i] || '' : '') : L ? E.internalHours(P, L, hpd, M.dow[i]) : locked[i + 1] ? E.codeHours(P, locked[i + 1]) : 0;
+      // 22.12.2026 (решение на Тенчо — работният като Excel-а на обектите): „О“ = договорът (8 ч. → 8), всеки ден с
+      // буквата, както COUNTIF в бланката; Б и НО — 0 ч. НО се брои отделно (колоната „НО“). Само в сбора на реда —
+      // E.internalHours(„О“) остава 0, за да не влиза отпускът в 12 ч. / 56 ч. на седмица (E.dayInternal).
+      // Двойката: „О“ на втория ред, изведено от „О4“ на първия — не (в Excel-а О4 = 4 ч. общо, вече при първия).
+      if (L === 'О' && !(pairP === 2 && mateLetters && mateLetters[i] === 'О4')) internal += hpd;
+      if (L === 'НО') noDays++;
       var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : pairP === 1 && E.pairNew(L) ? E.pairOfficialCode(P, L, M.dow[i], hpd, M.dates[i]) : E.officialCode(P, L, M.dow[i], hpd, M.dates[i]);   // 16.12.2026: + обикновената смяна; 17.12: двойката — по договора
       codes.push(c);
       if (M.holiday[i]) hasHol = true;
@@ -637,9 +644,8 @@
       var xd = !!(M.extra && M.extra[i]);
       if (emp && M.dow[i] <= 5 && !xd) wdAll++;
       // Отсъствие намалява нормата САМО в работен ден (решение на Тенчо 09.12.2026): законовата — в обикновен
-      // делник (absIn), вътрешната — и в делничен празник (absHolWd); в събота / неделя — нищо.
-      if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5) { if (!M.holiday[i]) absIn++; else if (!xd) absHolWd++; } }
-      if (emp && M.dow[i] <= 5 && !xd && (L === 'Б' || L === 'НО')) unpaidIn++;
+      // делник (absIn); в събота / неделя — нищо. Вътрешната — от 22.12.2026 не (като Excel-а, виж intTarget).
+      if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5 && !M.holiday[i]) absIn++; }
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
       // Число без код (10.12.2026) — от 16.12.2026 само ако и обикновената смяна по договора липсва (договор без букви).
       if (E.isHours(L) && !c) {
@@ -717,10 +723,8 @@
     var tot = E.officialTotals(P, M, codes, hpd), holHours = tot.holHours, holDays = tot.holDays;
     var diff = Math.round((off - target) * 2) / 2;                  // всички часове (вкл. на празник) − нормата
     var underTol = E.underTol(off, target);                         // правило 3: 0 < x ≤ 1 → приет под нормата; иначе 0
-    // Вътрешната цел (работният график): всички делници × договора; прагът за „Вътр.“ — без дните Б / НО.
-    var internalNorm = wdAll * hpd - hpd * unpaidIn;
     // Вътрешно — работният график, сякаш празниците са обикновени дни: на празник кодът по договора (не А1 / А2 / А3),
-    // цел = всички делници × договора − отсъствията, и същото изравняване върху целия месец (само за числото —
+    // цел = всички делници × договора (от 22.12.2026 без „− отсъствията“), и същото изравняване върху целия месец (само за числото —
     // кодовете остават законовите). Месец без празници → точно законовото (еталонът v70 не мърда).
     // Празен празник сред отсъствие (09.12.2026): в работния изглед празен официален празник (делник, в периода
     // на работа), чиито най-близки дни с код от двете страни са едно и също отсъствие (Б / НО / О / Майч) — или
@@ -739,12 +743,17 @@
       var lf = sideCode(i, -1), rt = sideCode(i, 1), fc = lf !== null ? lf : rt;
       if (!fc || (lf !== null && rt !== null && lf !== rt)) continue;
       if (!(E.isAbsence(P, fc) || fc === E.MATERNITY)) continue;
-      intFill[i + 1] = fc; nFill++;
+      intFill[i + 1] = fc;
+      // 22.12.2026 (като Excel-а): попълненият празник — като буквата до него: О → + договора в часовете,
+      // Б / НО → 0 ч. (целта не пада), Майч → извън нормата (целта пада, както досега).
+      if (fc === E.MATERNITY) nFill++; else if (fc === 'О') internal += hpd;
     }
-    var holWd = any ? (wdAll - wd) - absHolWd - nFill : 0;
     // Вътрешните часове = сумата по буквите (internal), без изравняване (решение на Тенчо 09.12.2026): колона
-    // „Часове“ и „До нормата“ са едно и също число. Целта — всички делници × договора, минус отсъствията.
-    var intTarget = any ? target + hpd * holWd : 0, intHours = internal;
+    // „Часове“ и „До нормата“ са едно и също число. Целта (22.12.2026, решение на Тенчо — като Excel-а на обектите,
+    // NETWORKDAYS × 8): ВСИЧКИ делници в периода на работа × договора, вкл. празниците, без ръчните почивни дни и
+    // майчинството — О / Б / НО НЕ я свалят (О влиза в часовете; Б и НО — 0 ч., човекът излиза под целта).
+    // Официалният (target / diff, по наредбата) — без промяна.
+    var intTarget = any ? hpd * (wdAll - nFill) : 0, intHours = internal;
     var intDiff = any ? Math.round((intHours - intTarget) * 2) / 2 : 0;
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
@@ -761,9 +770,9 @@
       message: diff === 0 ? 'OK' : unOk && diff < 0 ? E.UNDER_NORM_TXT + ': ' + E.underNormReason(staff) : underTol ? 'под нормата с ' + (-diff) + ' ч. — приет (правило 3)' : diff < 0 ? 'не стигат ' + (-diff) + ' ч.' : 'над нормата с ' + diff + ' ч.',
       absences: abs, manDays: manDays, notes: notes, warnings: warn,
       workDays: wd, norm: wd * hpd,                                  // норма на човека (дните на работа)
-      // За „Вътр.“ (бланката BE срещу BL): вътрешните часове броят О по договора, а Б и НО — 0,
-      // затова прагът е нормата без дните Б / НО в периода на работа.
-      internalNorm: internalNorm
+      // 22.12.2026: = intTarget (като Excel-а — Б / НО не свалят прага; дотогава — нормата без дните Б / НО).
+      internalNorm: intTarget,
+      noDays: noDays                                                 // 22.12.2026: дните „НО“ (колоната „НО“ в Excel-а)
     };
   };
 
@@ -776,6 +785,7 @@
      Ден: за „добави“ — първите празни дни в назначението (делник преди събота и неделя, без
      празници); за „махни“ — последните дни с тази буква (незаключени). */
   E.HINT_LETTERS = ['П', 'ЛД', 'ЗД', 'В', 'М'];
+  E.HINT_ABSENT = ['Б', 'О', 'НО', 'О4'];                          // 22.12.2026: отсъствие за 💡 (+ майчинството)
   E.letterRange = function (P, letter, w, hpd, date) {
     if (letter === 'ЛД' && w === 7) return null;                    // ЛД в неделя — грешка (computeRow)
     var code = E.translate(P, letter, w, hpd, date);
@@ -802,6 +812,13 @@
     var hi = staff && staff.left_on && staff.left_on < M.end ? staff.left_on : M.end;
     var free = [];
     for (i = 0; i < M.days; i++) if (!base[i] && !locked[i + 1] && M.dates[i] >= lo && M.dates[i] <= hi && (!M.holiday[i] || (ik === 'intDiff' && M.dow[i] <= 5 && !(M.extra && M.extra[i])))) free.push(i);   // ръчният почивен — не (22.12.2026)
+    /* 22.12.2026 (решение на Тенчо): 💡 не предлага смяна в ден, в който човекът е в отсъствие. Денят с буквата
+       (Б / О / НО / О4) и майчинството и досега не са свободни; тук — и празният ден ВЪТРЕ в отсъствие: най-близкият
+       ден с буква / заключен код от ДВЕТЕ страни е отсъствие (напр. събота и неделя между два дни Б). Краят на месеца
+       не стига — празните дни след последното отсъствие остават свободни. */
+    var absAt = function (j) { return E.HINT_ABSENT.indexOf(base[j]) >= 0 || (!base[j] && locked[j + 1] === E.MATERNITY); };
+    var near = function (j, st) { for (var q = j + st; q >= 0 && q < M.days; q += st) if (base[q] || locked[q + 1]) return q; return -1; };
+    free = free.filter(function (d) { var l = near(d, -1), r = near(d, 1); return !(l >= 0 && r >= 0 && absAt(l) && absAt(r)); });
     free.sort(function (a, b) { return (M.dow[a] >= 6 ? 1 : 0) - (M.dow[b] >= 6 ? 1 : 0) || a - b; });
     var lastOf = function (Y) {                                   // последните дни с буквата, от края
       var out = [];
