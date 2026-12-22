@@ -58,6 +58,34 @@ var GR_LEGEND_TITLE = {
 };
 /* Цветовете в мрежата — от условното форматиране на бланката v70 (месечния лист). */
 var GR_GRID_FILL = { o: '#FFF2CC', b: '#B4C6E7', outside: '#D9D9D9', maternity: '#E5E7EB', leaving: '#BDD7EE', bad: '#FF8080', under: '#FF8080', over: '#FFC000' };
+/* Старт на основна брошура (молба на Теодор 21.12.2026, решение на Тенчо 22.12.2026): петъкът на старта и
+   съботата / неделята след него — зелена колона в РАБОТНИЯ изглед (мрежа, заглавие, телефон), за да се
+   планират повече хора. Не и в официалния, печата, Excel за ТРЗ, „Днес“. Списъкът — прочетен от
+   temax-brochure-manager.onrender.com (/api/bootstrap, kind=main) на 22.12.2026; без база и без връзка с
+   Brochure Manager. За 2028 се допълва РЪЧНО тук (ключ — петъкът на старта, YYYY-MM-DD). */
+var GR_BROSHURI = {
+  '2026-12-18': 'Брошура 17/2026',
+  '2027-01-08': '1/2027', '2027-01-29': '2/2027', '2027-02-26': '3/2027', '2027-03-19': '4/2027', '2027-04-09': '5/2027',
+  '2027-04-30': '6/2027', '2027-05-21': '7/2027', '2027-06-11': '8/2027', '2027-07-02': '9/2027', '2027-07-23': '10/2027',
+  '2027-08-13': '11/2027', '2027-09-03': '12/2027', '2027-09-24': '13/2027', '2027-10-15': '14/2027', '2027-11-05': '15/2027',
+  '2027-11-26': '16/2027', '2027-12-17': '17/2027'
+};
+var GR_BRO_FILL = '#d9f99d', GR_BRO_HEAD = '#bef264';   // светлозелено (лайм) — различно от сивия уикенд и от тюркоазената поправка на ТРЗ
+/* Името на брошурата, ако ds (YYYY-MM-DD) е петъкът на старта, съботата или неделята след него; иначе ''.
+   Сметката е по местни дати (new Date(г, м, д)) — без UTC отместване. */
+function grBroshura(ds){
+  var p = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ds || ''));
+  if(!p) return '';
+  for(var k = 0; k <= 2; k++){
+    var t = new Date(+p[1], +p[2] - 1, +p[3] - k);
+    if(t.getDay() !== 5) continue;                      // стартът е петък: k=0 петък, 1 събота, 2 неделя
+    var key = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2);
+    return GR_BROSHURI[key] || '';
+  }
+  return '';
+}
+/* Само в работния изглед. */
+function grBroOn(ds){ return grOfficialOn() ? '' : grBroshura(ds); }
 var GR_POSITIONS = ['Каса','Продавач','ОТЗ','Склад','Шофьор','Снабдител','Ръководител'];   // без списъка в базата (преди миграцията)
 /* Длъжности (Станислава, 03.12.2026, т.1): общият списък идва с настройката на месеца (setup.positions —
    [{ name, sort_order, daily_group, hidden }]); скритите за магазина / изключените не се предлагат, но
@@ -1550,12 +1578,14 @@ function grMobileHtml(){
 }
 function grMobDayHtml(P, M){
   var d = grMobDayIdx(), hol = M.holiday[d], gaps = grDayGaps()[d] || [];
-  var opts = M.dates.map(function(s, i){ return '<option value="' + i + '"' + (i === d ? ' selected' : '') + '>' + escVal(grChDayLabel(i + 1)) + (M.holiday[i] ? ' · празник' : '') + '</option>'; }).join('');
+  var opts = M.dates.map(function(s, i){ return '<option value="' + i + '"' + (i === d ? ' selected' : '') + '>' + escVal(grChDayLabel(i + 1)) + (M.holiday[i] ? ' · празник' : '') + (grBroOn(s) ? ' · старт брошура' : '') + '</option>'; }).join('');
   var h = '<div class="card" style="display:flex;gap:6px;align-items:center;">' +
     '<button class="btn-sm" onclick="grMobGoDay(-1)"' + (d === 0 ? ' disabled' : '') + '>◀</button>' +
     '<select id="gr-mob-day" onchange="grMobPickDay(this.value)" style="flex:1;font-size:15px;">' + opts + '</select>' +
     '<button class="btn-sm" onclick="grMobGoDay(1)"' + (d === M.days - 1 ? ' disabled' : '') + '>▶</button></div>';
   if(hol) h += '<div class="card" style="background:#fee2e2;color:#991b1b;">🎌 ' + escVal(hol) + '</div>';
+  var bro = grBroOn(M.dates[d]);
+  if(bro) h += '<div class="card gr-mob-bro" style="background:' + GR_BRO_FILL + ';color:#365314;">📰 Старт на брошура ' + escVal(bro) + ' — планирай повече хора</div>';
   var c = grCoverage();
   c.order.forEach(function(sk){
     var mem = grGroupMembers(sk);   // телефонът не сгъва — всички в сектора
@@ -1589,8 +1619,9 @@ function grMobPersonHtml(P, M){
   h += '<div class="card" id="gr-mob-days" style="padding:4px 10px;">';
   for(var d = 0; d < M.days; d++){
     var l = L[d] || '', w = M.dow[d], hol = M.holiday[d], ab = grMobAbs(x, d + 1);
-    var bg = ab ? GR_CH_ABS_FILL : l === 'О' ? GR_GRID_FILL.o : l === 'Б' ? GR_GRID_FILL.b : hol ? '#fee2e2' : (w >= 6 ? '#f1f5f9' : '');
-    h += '<div class="gr-mob-day" style="display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-top:1px solid #f1f5f9;font-size:14px;' + (bg ? 'background:' + bg + ';' : '') + '">' +
+    var bro = grBroOn(M.dates[d]);
+    var bg = ab ? GR_CH_ABS_FILL : l === 'О' ? GR_GRID_FILL.o : l === 'Б' ? GR_GRID_FILL.b : hol ? '#fee2e2' : bro ? GR_BRO_FILL : (w >= 6 ? '#f1f5f9' : '');
+    h += '<div class="gr-mob-day"' + (bro ? ' title="' + escAttrVal('старт на брошура ' + bro) + '"' : '') + ' style="display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-top:1px solid #f1f5f9;font-size:14px;' + (bg ? 'background:' + bg + ';' : '') + '">' +
       '<span style="white-space:nowrap;">' + escVal(grChDayLabel(d + 1)) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, l) : grMobLetter(l, x.codes[d]) + grMobCodeText(P, x, d, l)) + '</span></div>';
   }
   return h + '</div>';
@@ -1692,7 +1723,7 @@ function grGridPageHtml(){
   h += '<div id="gr-warn-box">' + grWarningsHtml() + '</div>';
   /* Подсказката е НАД мрежата: кутията на мрежата залепва под лентата и трябва да е последна в
      модула — иначе редът под нея я избутва нагоре при скрол докрай (index.html, .gr-grid-wrap). */
-  h += '<div id="gr-hint" style="font-size:12px;color:#64748b;margin:6px 2px;">' + grLegendHtml() + grHowtoHtml() + '</div>';
+  h += '<div id="gr-hint" style="font-size:12px;color:#64748b;margin:6px 2px;">' + grLegendHtml() + grBroLegendHtml() + grHowtoHtml() + '</div>';
   h += grGridHtml();
   return h;
 }
@@ -1765,6 +1796,20 @@ function grDayCodesHtml(P){
   return '<div id="gr-daycodes" style="font-size:11px;margin:-2px 0 4px;">🎄 Празнични смени (ЛД, ЗД, П, В, М → кодът на деня, договор 8 ч.; число със същите часове — също): ' +
     days.map(function(d){ return '<span style="white-space:nowrap;">' + escVal(d.slice(8, 10) + '.' + d.slice(5, 7)) + ' ' + grLegendCode(P, P.dayCodes[d]) + '</span>'; }).join(' · ') + '</div>';
 }
+/* Ред под легендата (22.12.2026): само в работния изглед и само ако месецът има старт на брошура. */
+function grBroLegendHtml(){
+  if(!grCalc || grOfficialOn()) return '';
+  var M = grCalc.month, by = {}, names = [];
+  for(var i = 0; i < M.days; i++){
+    var b = grBroshura(M.dates[i]);
+    if(!b) continue;
+    if(!by[b]){ by[b] = []; names.push(b); }
+    by[b].push(M.dates[i].slice(8, 10));
+  }
+  if(!names.length) return '';
+  return '<div id="gr-bro-legend" style="font-size:11px;margin:-2px 0 4px;"><span style="background:' + GR_BRO_FILL + ';padding:0 4px;">зелено</span> — старт на брошура (пт–нд): ' +
+    names.map(function(n){ var d = by[n]; return escVal(n) + ' (' + d[0] + (d.length > 1 ? '–' + d[d.length - 1] : '') + '.' + grPad(M.month) + ')'; }).join(' · ') + ' — планирай повече хора</div>';
+}
 function grHowtoOpen(){ var v = null; try { v = localStorage.getItem('gr-howto'); } catch(e){} return v === '1'; }
 function grHowtoToggle(el){ try { localStorage.setItem('gr-howto', el.open ? '1' : '0'); } catch(e){} }
 function grHowtoHtml(){
@@ -1821,8 +1866,9 @@ function grStkW(i){ var w = GR_STK_W[i]; return 'box-sizing:border-box;width:' +
 /* gaps — grDayGaps(): секторите без човек на смяна в деня → червена точка и имената при задържане (А5). */
 function grDayHead(i, gaps){
   var M = grCalc.month, w = M.dow[i], hol = M.holiday[i], gp = gaps && gaps[i] && gaps[i].length ? gaps[i] : null;
-  var bg = hol ? '#fecaca' : (w >= 6 ? '#e2e8f0' : '');
-  return '<th class="gr-dh" title="' + escAttrVal(M.dates[i] + (hol ? ' · ' + hol : '') + (gp ? ' · без човек: ' + gp.join(', ') : '')) + '" style="padding:1px 2px;min-width:26px;' + (bg ? 'background:' + bg + ';' : '') + '">' +
+  var bro = grBroOn(M.dates[i]);
+  var bg = hol ? '#fecaca' : bro ? GR_BRO_HEAD : (w >= 6 ? '#e2e8f0' : '');
+  return '<th class="gr-dh"' + (bro ? ' data-bro="1"' : '') + ' title="' + escAttrVal(M.dates[i] + (hol ? ' · ' + hol : '') + (bro ? ' · старт на брошура ' + bro : '') + (gp ? ' · без човек: ' + gp.join(', ') : '')) + '" style="padding:1px 2px;min-width:26px;' + (bg ? 'background:' + bg + ';' : '') + '">' +
     (i + 1) + '<br><span style="font-weight:400;font-size:10px;">' + GR_DOW[w] + '</span>' + (gp ? '<span class="gr-dh-gap" style="color:#dc2626;font-size:10px;">●</span>' : '') + '</th>';
 }
 /* Секторите без човек на смяна по дни (без „Без сектор“ — той не е сектор). */
@@ -1921,6 +1967,8 @@ function grRowHtml(ci, r, ctx){
     var corner = edit && r === rg.r1 && d === rg.d1, btnDrop = edit && sel && !grEdit;
     var gap = gapOf(d);
     if(gap){ title += ' · в сектора няма човек на смяна'; if(!bg) bg = '#fecaca'; }
+    var bro = off ? '' : grBroshura(M.dates[d]);   // 22.12.2026: старт на брошура — само в работния, най-ниско ниво (празникът остава червен)
+    if(bro){ title += ' · старт на брошура ' + bro; if(!bg || bg === '#f1f5f9') bg = GR_BRO_FILL; }
     /* Официалният изглед — кодът; число без код за деня остава с числото (грешка), за да се види. */
     var shown = sel && grEdit ? grEdit : devAbs ? grChAbsLetter(dev.actual) : fx ? (fx.code || '') : mat ? (L || code) : off ? (rmd ? '' : code || (GrafikEngine.isHours(L) ? L : '')) : L;
     out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + (fx ? ' gr-fixed' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="' + (ctx.fixCan ? 'grFixOpen(\'' + escAttrVal(s.id) + '\',' + d + ')' : 'grSelect(' + r + ',' + d + ',event)') + '" ondblclick="grDropOpen(' + r + ',' + d + ')" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
