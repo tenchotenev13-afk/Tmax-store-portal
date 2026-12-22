@@ -348,7 +348,10 @@ function tfCargoRef(c) {
 function tfUnloadedEvent(c, evs) {
   var tg = tfCargoTarget(c);
   if (!c || tg.event !== 'unloaded') return null;
-  var st = tfUnitsState(c, evs || tfEventsOf(c.transfer_id), 'unloaded', tg.store);
+  evs = evs || tfEventsOf(c.transfer_id);
+  /* Получен направо при крайния получател (22.12.2026) — нищо не чака. */
+  if (tfCargoReceivedDirect(c, evs)) return null;
+  var st = tfUnitsState(c, evs, 'unloaded', tg.store);
   return st.left.length ? null : st.last;
 }
 /* Пълни календарни дни между отметката и днес (местно време). 0 = днес. */
@@ -392,7 +395,7 @@ function tfCargoConfirmFor(t, c, evs, stores) {
   var tg = tfCargoTarget(c);
   if (stores.indexOf(tg.store) < 0) return null;
   if (tfEventAllowed(tg.event, t, c, evs, tg.store, false)) return null;
-  return { kind: tg.event, store: tg.store, left: tfUnitsState(c, evs, tg.event, tg.store).left };
+  return { kind: tg.event, store: tg.store, left: tfTargetUnits(c, evs, tg.event, tg.store).left };
 }
 /* „Чака прехвърляне": всички единици разтоварени в точката, точката е в
    stores (null = всички), без наследник. Връща отметката (най-новата). */
@@ -983,6 +986,8 @@ function tfValidate(f) {
       for (var k = 0; k < i; k++) if (f.cargo[k].prev_cargo_id === c.prev_cargo_id) return n + 'същият чакащ товар е добавен два пъти.';
       var succ = tfSuccessor(tfCargoById[c.prev_cargo_id] || { id: c.prev_cargo_id });
       if (succ) return n + 'товарът вече е прехвърлен в ' + tfCargoRef(succ) + '.';
+      var pc = tfCargoById[c.prev_cargo_id];
+      if (pc && tfCargoReceivedDirect(pc, tfEventsOf(pc.transfer_id))) return n + 'товарът вече е получен направо в ' + pc.recipient_store + '.';
     }
     if (f.reload) {
       /* Дотоварване: нищо не слиза в обект, през който бусът вече е минал. */
@@ -1048,7 +1053,11 @@ function submitTransfer() {
   tfSaving = true;
   renderTransferForm();
 
-  sbPostReturn('transfers', head).then(function (res) {
+  tfFreshReshipCheck(f.cargo).then(function (why) {
+    if (why) { tfSaving = false; renderTransferForm(); toast(why, '#dc2626'); return { stop: true }; }
+    return sbPostReturn('transfers', head);
+  }).then(function (res) {
+    if (res && res.stop) return;
     if (!res.ok || !res.row || !res.row.id) {
       tfSaving = false; renderTransferForm();
       toast('Грешка при запис на транспорта: ' + sbErrMsg(res), '#dc2626');
@@ -1095,6 +1104,23 @@ function tfCargoRow(f, c, transferId, position) {
     loading_item_id: c.loading_item_id || null,
     prev_cargo_id: c.prev_cargo_id || null
   };
+}
+
+/* Чакащ товар (prev_cargo_id) — свежо от БАЗАТА, че не е получен направо
+   при крайния получател (22.12.2026), докато формата е била отворена.
+   Promise<null | текст на отказа>. Паднало четене → отказ, не запис. */
+function tfFreshReshipCheck(cargo) {
+  var ids = tfUniq((cargo || []).map(function (c) { return c && c.prev_cargo_id; }).filter(Boolean));
+  if (!ids.length) return Promise.resolve(null);
+  return sbGetOk('transfer_cargo_events', 'select=id,cargo_id,event,store_name,unit,created_at&event=eq.received&cargo_id=in.(' + ids.join(',') + ')&order=id.asc')
+    .then(function (r) {
+      if (!r || !r.ok) return 'Не успях да проверя чакащите товари — нищо не е записано. Опитай пак.';
+      for (var i = 0; i < ids.length; i++) {
+        var pc = tfCargoById[ids[i]];
+        if (pc && tfCargoReceivedDirect(pc, r.rows)) return tfCargoRef(pc) + ' вече е получен направо в ' + pc.recipient_store + ' — нищо не е записано. Опресни.';
+      }
+      return null;
+    });
 }
 
 /* Уникалният индекс по prev_cargo_id връща 23505 при втори опит за същия
@@ -1177,6 +1203,7 @@ function tfSubmitReload(f) {
       if (!tfOriginCanReload(row, row.transfer_cargo_events)) return 'Транспортът вече е тръгнал — товарът не е добавен';
       return null;
     });
+  fresh = fresh.then(function (why) { return why || tfFreshReshipCheck(f.cargo); });
   fresh.then(function (why) {
     if (why) {
       tfSaving = false; renderTransferForm();
@@ -1390,6 +1417,8 @@ function renderTransferPrint(t, cargo, coNum) {
    (всеки товар има крайната си отметка). Смята се в tfComputeStatus() и се
    ЗАПИСВА в transfers.status след всяка отметка (tfSyncStatus), за да го
    четат отчетите без преизчисляване.
+   От 22.12.2026 товар с точка може да се потвърди „Получен" и направо от
+   крайния получател (tfDirectUnits) — единицата е приключена и така.
 
    Самото прехвърляне към следващ транспорт е етап 3 („Етап 3: веригите"):
    нов ред с prev_cargo_id; тук старият товар показва „↪ прехвърлен в …". */
@@ -1439,10 +1468,37 @@ function tfEventUnitText(e) {
 function tfHistUnit(e) {
   return e && e.unit != null && e.event !== 'problem' ? tfEventUnitText(e) + ' · ' : '';
 }
+/* ── Получен направо при крайния получател (22.12.2026, решение на Тенчо) ──
+   Товар с точка на прехвърляне може да бъде потвърден „✅ Получен" от
+   recipient_store директно, без „Разтоварен" в точката и без нов транспорт —
+   точките забравяха и товарът стоеше „чака прехвърляне" завинаги. Само на
+   ПОСЛЕДНОТО звено (без наследник); вкаран ли е в товарен лист — не (там се
+   получава по листа; проверката е свежа, в submitEvent). По единица.
+   Напомнянията (банерът, картата при вход) остават само за точката.
+   Същото правило в отчета — reportTransferOpenStates (report.js). */
+function tfDirectUnits(c, evs) {
+  if (!c || !((c.transfer_points || []).length) || !c.recipient_store) return null;
+  return tfUnitsState(c, evs, 'received', c.recipient_store);
+}
+/* Всички единици — получени направо. */
+function tfCargoReceivedDirect(c, evs) {
+  var d = tfDirectUnits(c, evs);
+  return !!d && !d.left.length;
+}
+/* Единиците за крайната отметка в този транспорт: при „Разтоварен" в точката
+   получената направо единица също е приключена. */
+function tfTargetUnits(c, evs, kind, store) {
+  var us = tfUnitsState(c, evs, kind, store);
+  var d = kind === 'unloaded' ? tfDirectUnits(c, evs) : null;
+  if (!d || !d.done.length) return us;
+  var done = [], left = [];
+  for (var n = 1; n <= us.qty; n++) (us.done.indexOf(n) >= 0 || d.done.indexOf(n) >= 0 ? done : left).push(n);
+  return { qty: us.qty, done: done, left: left, last: us.last };
+}
 /* Крайната отметка за транспорта — за ВСИЧКИ единици. */
 function tfCargoDone(c, evs) {
   var tg = tfCargoTarget(c);
-  return !tfUnitsState(c, evs, tg.event, tg.store).left.length;
+  return !tfTargetUnits(c, evs, tg.event, tg.store).left.length;
 }
 function tfOpenProblems(c, evs) {
   var mine = tfCargoEvents(evs, c.id);
@@ -1492,13 +1548,24 @@ function tfEventAllowed(kind, t, c, evs, store, isAdmin, unit) {
   var qty = Math.max(1, parseInt(c.qty, 10) || 1);
   var u = unit == null ? null : parseInt(unit, 10);
   if (u !== null && !(u >= 1 && u <= qty)) return 'Няма единица ' + unit + ' (товарът е ' + qty + ').';
+  if (kind === 'received' && tg.event === 'unloaded' && store === c.recipient_store) {
+    /* Получен направо от крайния получател (22.12.2026) — виж tfDirectUnits. */
+    var succ = tfSuccessor(c);
+    if (succ) return 'Товарът е прехвърлен в ' + tfCargoRef(succ) + ' — получава се там.';
+    var ds = tfDirectUnits(c, evs);
+    if (!ds.left.length) return 'Вече е отбелязано.';
+    if (u !== null && ds.done.indexOf(u) >= 0) {
+      return tfKindLabel(c.kind) + ' ' + u + '/' + qty + ' вече е получен в ' + store + '.';
+    }
+    return null;
+  }
   if (kind === 'unloaded' || kind === 'received') {
     if (tg.event !== kind) return kind === 'received'
       ? 'Товарът се разтоварва в ' + tg.store + ' — не се получава в този транспорт.'
       : 'Товарът няма прехвърляне в този транспорт.';
     if (store !== tg.store) return 'Това се отбелязва от ' + tg.store + '.';
     if (done) return 'Вече е отбелязано.';
-    if (u !== null && tfUnitsState(c, evs, kind, tg.store).done.indexOf(u) >= 0) {
+    if (u !== null && tfTargetUnits(c, evs, kind, tg.store).done.indexOf(u) >= 0) {
       return tfKindLabel(c.kind) + ' ' + u + '/' + qty + ' вече е ' + (kind === 'received' ? 'получен' : 'разтоварен') + ' в ' + tg.store + '.';
     }
     return null;
@@ -1640,6 +1707,14 @@ function tfCargoStateText(t, c, evs) {
   if (succ) return '↪ прехвърлен в ' + tfCargoRef(succ);
   var tg = tfCargoTarget(c);
   var mine = tfCargoEvents(evs, c.id);
+  /* Получен направо при крайния получател (22.12.2026). */
+  var ds = tfDirectUnits(c, evs);
+  if (ds && ds.done.length) {
+    var via = ' (направо, без прехвърляне в ' + tg.store + ')';
+    return ds.left.length
+      ? '📦 получени ' + ds.done.length + '/' + ds.qty + ' в ' + c.recipient_store + via
+      : '✅ получен в ' + c.recipient_store + via;
+  }
   if (tfCargoDone(c, evs)) {
     return tg.event === 'unloaded' ? '⏸ чака прехвърляне в ' + tg.store : '✅ получен в ' + tg.store;
   }
@@ -1702,7 +1777,7 @@ function tfActBtn(t, c, a, extraCls) {
   /* По единица: „✅ Получен (2 остават)" — колко още чакат отметка. */
   var rest = '';
   if ((a.kind === 'received' || a.kind === 'unloaded') && (parseInt(c.qty, 10) || 1) > 1) {
-    var n = tfUnitsState(c, tfEventsOf(t.id), a.kind, a.store).left.length;
+    var n = tfTargetUnits(c, tfEventsOf(t.id), a.kind, a.store).left.length;
     rest = ' (' + n + (n === 1 ? ' остава)' : ' остават)');
   }
   return '<button class="btn-sm trf-act trf-act-' + a.kind + (extraCls || '') + '" data-t="' + tfAttr(t.id) + '" data-c="' + tfAttr(c.id) + '"' +
@@ -2300,7 +2375,7 @@ function tfDeepLinkApply() {
   var c = (tfCargoByTransfer[t.id] || []).filter(function (x) { return String(x.id) === String(tag.cid); })[0];
   var already = null;
   if (c) {
-    var tg = tfCargoTarget(c), us = tfUnitsState(c, tfEventsOf(t.id), tg.event, tg.store);
+    var tg = tfCargoTarget(c), us = tfTargetUnits(c, tfEventsOf(t.id), tg.event, tg.store);
     if (us.done.indexOf(tag.unit) >= 0) {
       already = tfKindLabel(c.kind) + ' ' + tag.unit + '/' + us.qty + ' вече е ' + (tg.event === 'received' ? 'получен' : 'разтоварен') + ' в ' + tg.store;
     } else if (tag.unit <= us.qty) tfHighlightUnit = tag.unit;
@@ -2318,7 +2393,7 @@ var tfHighlightUnit = null;  /* единицата от етикета (&u=) в 
 function tfUnitStripHtml(t, c, evs) {
   var qty = Math.max(1, parseInt(c.qty, 10) || 1);
   if (qty < 2) return '';
-  var tg = tfCargoTarget(c), us = tfUnitsState(c, evs, tg.event, tg.store);
+  var tg = tfCargoTarget(c), us = tfTargetUnits(c, evs, tg.event, tg.store);
   var hlU = (tfHighlight !== null && String(tfHighlight) === String(c.id)) ? tfHighlightUnit : null;
   var h = '<div class="trf-units" style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px;font-size:12px;">';
   for (var n = 1; n <= qty; n++) {
@@ -2795,7 +2870,7 @@ function openEventModal(tid, cid, kind) {
      иначе първата свободна. „Проблем" — по подразбиране за целия товар. */
   var units = [], whole = true;
   if (kind === 'received' || kind === 'unloaded') {
-    var us = tfUnitsState(x.c, tfEventsOf(tid), kind, act.store);
+    var us = tfTargetUnits(x.c, tfEventsOf(tid), kind, act.store);
     var hlU = (String(tfHighlight) === String(cid) && us.left.indexOf(tfHighlightUnit) >= 0) ? tfHighlightUnit : null;
     units = hlU !== null ? [hlU] : us.left.slice(0, 1);
   }
@@ -2823,7 +2898,7 @@ function tfEvSelectAll(on) {
   if (!f || (f.kind !== 'received' && f.kind !== 'unloaded')) return;
   var x = tfFindCargo(f.tid, f.cid);
   if (!x.c) return;
-  f.units = on ? tfUnitsState(x.c, tfEventsOf(f.tid), f.kind, f.store).left.slice() : [];
+  f.units = on ? tfTargetUnits(x.c, tfEventsOf(f.tid), f.kind, f.store).left.slice() : [];
   renderEventModal();
 }
 function closeEventModal() {
@@ -2846,7 +2921,7 @@ function renderEventModal() {
       escVal(tfCargoLabel(x.c, (tfCargoByTransfer[f.tid] || []).indexOf(x.c))) + ' · от името на ' + escVal(f.store) + '</div>';
   var qty = Math.max(1, parseInt(x.c.qty, 10) || 1);
   if (qty > 1 && (f.kind === 'received' || f.kind === 'unloaded' || f.kind === 'problem')) {
-    var usM = f.kind === 'problem' ? null : tfUnitsState(x.c, tfEventsOf(f.tid), f.kind, f.store);
+    var usM = f.kind === 'problem' ? null : tfTargetUnits(x.c, tfEventsOf(f.tid), f.kind, f.store);
     h += '<label class="fl">' + (f.kind === 'problem' ? 'За кои единици' : 'Единици (може няколко)') + '</label>';
     /* „Избери всички свободни" — при 90 бройки 87 клика стават един.
        „Махни избора" — от 10 нагоре, където ръчното махане е досадно.
@@ -2975,10 +3050,22 @@ function submitEvent() {
   /* Няколко единици — ЕДИН POST с масив: базата записва всички или нито една
      (един INSERT), тоест няма „записана 1 от 2“. Една — както досега, с
      връщане на реда. */
-  var p = rows.length === 1
-    ? sbPostReturn('transfer_cargo_events', rows[0])
-    : sbPost('transfer_cargo_events', rows);
-  p.then(function (res) {
+  /* Получен направо (22.12.2026): свежо от базата, че товарът не е
+     продължен с нов транспорт и не е вкаран в товарен лист. */
+  var guard = (f.kind === 'received' && tfCargoTarget(x.c).event === 'unloaded') ? tfFreshDirectGuard(x.c) : Promise.resolve(null);
+  guard.then(function (why) {
+    if (why) {
+      f.saving = false; renderEventModal();
+      var eEl = document.getElementById('tfe-error');
+      if (eEl) eEl.textContent = why;
+      toast(why, '#dc2626');
+      return { stop: true };
+    }
+    return rows.length === 1
+      ? sbPostReturn('transfer_cargo_events', rows[0])
+      : sbPost('transfer_cargo_events', rows);
+  }).then(function (res) {
+    if (res && res.stop) return;
     if (!res.ok) {
       f.saving = false; renderEventModal();
       var dup = res.status === 409 || /duplicate key|23505/.test(sbErrMsg(res));
@@ -3006,6 +3093,23 @@ function submitEvent() {
   }).catch(function () {
     f.saving = false; renderEventModal();
     toast('Грешка при запис', '#dc2626');
+  });
+}
+
+/* Може ли крайният получател да потвърди товар с точка направо — свежо от
+   базата: без наследник (нов транспорт) и не в товарен лист (там се получава
+   по листа — решение на Тенчо 22.12.2026). Promise<null | текст на отказа>.
+   Паднало четене → отказ. */
+function tfFreshDirectGuard(c) {
+  var id = encodeURIComponent(c.id);
+  return Promise.all([
+    sbGetOk('transfer_cargo', 'select=id,transfer_id,position&prev_cargo_id=eq.' + id),
+    sbGetOk('loading_list_items', 'select=id,list_id&transfer_cargo_id=eq.' + id)
+  ]).then(function (r) {
+    if (!r[0] || !r[0].ok || !r[1] || !r[1].ok) return 'Не успях да проверя товара — нищо не е записано. Опитай пак.';
+    if (r[0].rows.length) return 'Товарът вече е прехвърлен с нов транспорт — получава се там. Опресни.';
+    if (r[1].rows.length) return 'Товарът е в товарен лист на склада — получава се по товарния лист.';
+    return null;
   });
 }
 

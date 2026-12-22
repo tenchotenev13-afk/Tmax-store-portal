@@ -18,3 +18,9 @@
   бутони / статус) и `reportTransferOpenStates` в `report.js` + едж копието
   в `send-scheduled-report` (`tests/report-edge-sync.test.js`). Решение на
   Тенчо дали изобщо и как.
+
+22.12 (transfers-final-receive): кодът и тестът са готови в worktree-а
+(`claude/log/2026-12-22-transfers-final-receive.md`). Остава: push, деплой на
+`send-scheduled-report` (v85), проверка на живо — Монтана-0045 #1 от акаунт
+Петрич, бутонът „✅ Получен“ се вижда (без натискане). Карлово-0017 вече е
+затворен на 03.12 през Дупница-0007 — не става за проверка.

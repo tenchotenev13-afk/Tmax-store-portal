@@ -3222,6 +3222,9 @@ function reportTransferOpenStates(t, c, evs, hasSucc, refD){
   var pts = c.transfer_points || [];
   var tgStore = pts.length ? pts[0] : c.recipient_store;
   var tgEv = pts.length ? 'unloaded' : 'received';
+  /* Получен направо при крайния получател (22.12.2026, transfers.js
+     tfDirectUnits): товар с точка, всички единици „Получен" в recipient_store. */
+  if (pts.length && !reportTransferUnits(c, mine, 'received', c.recipient_store).left.length) return [];
   var un = reportTransferUnits(c, mine, tgEv, tgStore);
   var fin = un.left.length ? null : un.last;
   if (fin && tgEv === 'received') return [];

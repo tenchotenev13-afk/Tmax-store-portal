@@ -535,6 +535,7 @@ const TESTS = [
   'transfers-reship.test.js',
   'transfers-stale.test.js',
   'transfers-limit-1000.test.js',
+  'transfers-final-receive.test.js',
   'weekly-ll-no-doc.test.js',
   'transfers-delete.test.js',
   'transfers-truck.test.js',

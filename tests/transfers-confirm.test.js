@@ -2,7 +2,8 @@
 
    Какво заковава файлът:
    1. БУС Кърджали → Пирдоп → Троян, товар за Троян с прехвърляне в Пирдоп:
-      Пирдоп вижда „Разтоварен", Троян НЕ вижда „Получен" за този транспорт.
+      Пирдоп вижда „Разтоварен". Троян — от 22.12.2026 вижда „Получен“ и тук
+      (получен направо, решение на Тенчо; tests/transfers-final-receive.test.js).
    2. Товар за Троян БЕЗ прехвърляне, през Пирдоп: Пирдоп не вижда нищо
       (транзитът не се отбелязва), Троян — „Получен".
    3. КУРИЕР: „Предаден" без снимка и без товарителница се отказва; с
@@ -94,11 +95,12 @@ function t0(h) { return h.w.tfTransfers.filter(function (t) { return t.id === 'b
     const h2 = env(U('Троян'));
     await open(h2); await mine(h2);
     const rows2 = $$(h2, '.trf-pending-row').map(function (r) { return r.getAttribute('data-c'); });
-    ok('Троян: за потвърждение е само B', rows2.join(',') === 'cB', rows2.join(','));
+    ok('Троян: за потвърждение са A (направо, 22.12.2026) и B', rows2.join(',') === 'cA,cB', rows2.join(','));
     await open(h2); await card(h2, 'b1');
-    ok('Троян НЕ вижда „Получен" при A (разтоварва се в Пирдоп)', actsIn(cardCargo(h2, 'cA')).indexOf('received') < 0, actsIn(cardCargo(h2, 'cA')).join(','));
+    ok('Троян вижда „Получен" и при A (получен направо, 22.12.2026)', actsIn(cardCargo(h2, 'cA')).indexOf('received') >= 0, actsIn(cardCargo(h2, 'cA')).join(','));
     ok('Троян вижда „Получен" при B', actsIn(cardCargo(h2, 'cB')).indexOf('received') >= 0);
-    ok('правилото: Троян не може „Получен" за A', /Пирдоп/.test(h2.w.tfEventAllowed('received', BUS, CARGO[0], [], 'Троян', false) || ''));
+    ok('правилото: Троян може „Получен" за A (крайният получател, направо)', h2.w.tfEventAllowed('received', BUS, CARGO[0], [], 'Троян', false) === null);
+    ok('правилото: Пирдоп не може „Получен" за A (разтоварва се там)', /Пирдоп/.test(h2.w.tfEventAllowed('received', BUS, CARGO[0], [], 'Пирдоп', false) || ''));
     ok('правилото: Пирдоп не може „Проблем" за B (не е по маршрута му)', !!h2.w.tfEventAllowed('problem', BUS, CARGO[1], [], 'Пирдоп', false));
     h2.close();
 
@@ -189,8 +191,10 @@ function t0(h) { return h.w.tfTransfers.filter(function (t) { return t.id === 'b
     ok('само проблем → partial (има отметка), 0/2', st(onlyProblem).status === 'partial' && st(onlyProblem).done === 0);
     const one = [{ id: 'e1', cargo_id: 'cA', event: 'unloaded', store_name: 'Пирдоп' }];
     ok('1 от 2 крайни → partial, 1/2', st(one).status === 'partial' && st(one).done === 1);
-    const wrongPlace = [{ id: 'e2', cargo_id: 'cA', event: 'received', store_name: 'Троян' }];
+    const wrongPlace = [{ id: 'e2', cargo_id: 'cA', event: 'received', store_name: 'Варна' }];
     ok('„Получен" на грешното място не приключва A', st(wrongPlace).done === 0);
+    const direct = [{ id: 'e2b', cargo_id: 'cA', event: 'received', store_name: 'Троян' }];
+    ok('„Получен" направо от крайния получател приключва A (22.12.2026)', st(direct).done === 1);
     const both = one.concat([{ id: 'e3', cargo_id: 'cB', event: 'received', store_name: 'Троян' }]);
     ok('2 от 2 → done, 2/2', st(both).status === 'done' && st(both).done === 2);
     h.close();
@@ -210,7 +214,7 @@ function t0(h) { return h.w.tfTransfers.filter(function (t) { return t.id === 'b
     await open(h2);
     ok('списъкът: „1/2 товара"', /1\/2 товара/.test($(h2, '#trf-table tr[data-id="b1"] .trf-progress').textContent));
     await mine(h2);
-    realClick(h2.w, $(h2, '.trf-act-received')); await ticks();
+    realClick(h2.w, $(h2, '.trf-pending-row[data-c="cB"] .trf-act-received')); await ticks();
     realClick(h2.w, $(h2, '#tfe-save')); await ticks();
     ok('последната крайна отметка → transfers.status = done', (patches(h2, 'transfers')[0] || {}).body && patches(h2, 'transfers')[0].body.status === 'done', JSON.stringify(patches(h2, 'transfers')));
     ok('списъкът показва „Завършен"', h2.w.tfComputeStatus(t0(h2), CARGO, h2.w.tfEventsOf('b1')).status === 'done');

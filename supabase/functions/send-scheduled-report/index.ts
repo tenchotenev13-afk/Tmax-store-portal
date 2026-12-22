@@ -1,6 +1,13 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v85 (22.12.2026) — ЕДНО нещо (копие от report.js, сесия
+      transfers-final-receive): товар с точка на прехвърляне, получен
+      направо от крайния получател (всички единици „Получен“ в
+      recipient_store), вече не е „чака прехвърляне“ / „в път“ и не влиза
+      в „🕒 Трансфери — застояли“ (reportTransferOpenStates).
+      Тест: tests/transfers-final-receive.test.js, report-edge-sync.
+
    v84 (22.12.2026) — ЕДНО нещо (копие от report.js, сесия
       transfers-1000-limit): „🕒 Трансфери — застояли“ чете transfers,
       transfer_cargo и transfer_cargo_events на страници (reportGetAll,
@@ -4356,6 +4363,9 @@ function reportTransferOpenStates(t, c, evs, hasSucc, refD){
   var pts = c.transfer_points || [];
   var tgStore = pts.length ? pts[0] : c.recipient_store;
   var tgEv = pts.length ? 'unloaded' : 'received';
+  /* Получен направо при крайния получател (22.12.2026, transfers.js
+     tfDirectUnits): товар с точка, всички единици „Получен" в recipient_store. */
+  if (pts.length && !reportTransferUnits(c, mine, 'received', c.recipient_store).left.length) return [];
   var un = reportTransferUnits(c, mine, tgEv, tgStore);
   var fin = un.left.length ? null : un.last;
   if (fin && tgEv === 'received') return [];

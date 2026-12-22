@@ -7438,9 +7438,11 @@ function llTrfContinue(list, rows){
   return Promise.all([
     llTrfGetIn('transfer_cargo', 'id', ids),
     llTrfGetIn('transfer_cargo', 'prev_cargo_id', ids, 'select=id,prev_cargo_id,transfer_id'),
-    sbGetOk('transfers', 'loading_list_id=eq.' + encodeURIComponent(list.id))
+    sbGetOk('transfers', 'loading_list_id=eq.' + encodeURIComponent(list.id)),
+    llTrfGetIn('transfer_cargo_events', 'cargo_id', ids, 'event=eq.received&select=id,cargo_id,event,store_name,unit,created_at&order=id.asc')
   ]).then(function(r){
     if(!r[0].ok) err(r[0], 'товарите'); if(!r[1].ok) err(r[1], 'наследниците'); if(!r[2].ok) err(r[2], 'транспортът');
+    if(!r[3].ok) err(r[3], 'отметките');
     var prev = {}, succ = {};
     r[0].rows.forEach(function(c){ prev[c.id] = c; });
     r[1].rows.forEach(function(s){ succ[s.prev_cargo_id] = s; });
@@ -7450,7 +7452,14 @@ function llTrfContinue(list, rows){
     var clash = tr.filter(function(row){ var s = succ[row.transfer_cargo_id]; return s && s.transfer_id !== own; });
     if(clash.length) toast('⚠️ ' + clash.length + (clash.length === 1 ? ' ред от листа вече е прехвърлен' : ' реда от листа вече са прехвърлени') +
       ' в Трансфери с друг транспорт — провери ги (обект: ' + llTrfUniq(clash.map(function(x){ return x.store_name; })).join(', ') + ')', '#dc2626');
-    var todo = tr.filter(function(row){ return prev[row.transfer_cargo_id] && !succ[row.transfer_cargo_id]; });
+    /* Получен направо при крайния получател (Трансфери, 22.12.2026), докато
+       листът е бил чернова — не се продължава; казва се на глас. */
+    var direct = {};
+    r[0].rows.forEach(function(c){ if(typeof tfCargoReceivedDirect === 'function' && tfCargoReceivedDirect(c, r[3].rows)) direct[c.id] = 1; });
+    var dRows = tr.filter(function(row){ return direct[row.transfer_cargo_id] && !succ[row.transfer_cargo_id]; });
+    if(dRows.length) toast('⚠️ ' + dRows.length + (dRows.length === 1 ? ' ред от листа вече е получен' : ' реда от листа вече са получени') +
+      ' направо от обекта в Трансфери — не са продължени (обект: ' + llTrfUniq(dRows.map(function(x){ return x.store_name; })).join(', ') + ')', '#dc2626');
+    var todo = tr.filter(function(row){ return prev[row.transfer_cargo_id] && !succ[row.transfer_cargo_id] && !direct[row.transfer_cargo_id]; });
     if(!todo.length) return 0;
     var route = llTrfUniq(tr.filter(function(row){ return prev[row.transfer_cargo_id]; })
       .map(function(row){ return llTrfNextStore(prev[row.transfer_cargo_id]); }));
