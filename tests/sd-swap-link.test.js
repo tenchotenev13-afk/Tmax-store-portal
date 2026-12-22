@@ -6,6 +6,12 @@
    реално = 40), Петрич има липса (20 по док., 0 реално = 20), и двете към
    Логистичен склад Търговище.
 
+   Р4 (18.12.2026, сесия razliki-r4): записите минават през razliki-api —
+   swap_link (размяната + swap_id в една транзакция; провал = нищо, модалът
+   остава; „Свържи“ по стара двойка без swap_id = повторен опит, само swap_id),
+   swap_unlink, swap_close. Новото поведение — §5–§8; правата и известията —
+   tests/razliki-r4.test.js.
+
    Пускане:  node tests/sd-swap-link.test.js .
 */
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
@@ -121,7 +127,12 @@ const rowOf = (h, lineId) => {
 const lastCell = tr => tr && tr.cells[tr.cells.length - 1];
 const modal = h => h.doc.getElementById('sdswap-ov');
 const posts = h => h.calls.post.filter(p => /stock_diff_swaps/.test(p.url));
-const patches = (h, re) => h.calls.patch.filter(p => re.test(p.url));
+/* Р4 (18.12.2026): записите минават през razliki-api; емулацията ги вписва
+   като някогашните, с опашка &via=razliki-api — регексите са закотвени с $. */
+const bare = u => String(u).replace(/&via=razliki-api$/, '');
+const patches = (h, re) => h.calls.patch.filter(p => re.test(bare(p.url)));
+const api = (h, a) => h.calls.razliki.filter(b => b.action === a);
+const writesRest = h => h.seq.filter(s => /^(POST|PATCH|DELETE) .*\/rest\/v1\//.test(s));
 const toasts = h => h.calls.toast.map(t => String(t.msg || t));
 const settle = async () => { await ticks(); await ticks(); await ticks(); };
 
@@ -263,36 +274,60 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
     }
     const pt = patches(h, /stock_differences/);
     ok('един PATCH към stock_differences', pt.length === 1, JSON.stringify(pt.map(x => x.url)));
-    ok('PATCH на реда с липсата със swap_id от отговора', pt[0] && /id=eq\.l-sh/.test(pt[0].url) && pt[0].body.swap_id === 'sw-new', pt[0] && JSON.stringify(pt[0]));
-    ok('POST е ПРЕДИ PATCH', h.seq.findIndex(s => /^POST .*stock_diff_swaps/.test(s)) < h.seq.findIndex(s => /^PATCH .*stock_differences/.test(s)));
+    /* id-то идва от сървъра (емулацията: stock_diff_swaps-new-N); след успеха списъкът се презарежда от fixture-а. */
+    ok('PATCH на реда с липсата със swap_id от отговора', pt[0] && /id=eq\.l-sh$/.test(bare(pt[0].url)) && /^stock_diff_swaps-new-\d+$/.test(String(pt[0].body.swap_id)), pt[0] && JSON.stringify(pt[0]));
+    /* Р4: двата записа — ЕДНА заявка към razliki-api (rpc razliki_swap_link), нула към /rest/v1. */
+    ok('Р4: една заявка swap_link {id: липсата, from: излишъкът, qty, kind, note}', api(h, 'swap_link').length === 1 &&
+      api(h, 'swap_link')[0].id === 'l-sh' && api(h, 'swap_link')[0].from === 'l-ex' && api(h, 'swap_link')[0].qty === 20 &&
+      api(h, 'swap_link')[0].kind === 'doc' && api(h, 'swap_link')[0].note === 'с буса в четвъртък', JSON.stringify(h.calls.razliki));
+    ok('Р4: нула записа през /rest/v1', writesRest(h).length === 0, JSON.stringify(writesRest(h)));
     ok('toast за успех', toasts(h).indexOf('🔗 Размяната е свързана') >= 0, JSON.stringify(toasts(h)));
     ok('модалът е затворен', !modal(h));
   }
 
-  section('6. PATCH пада → червен toast, ⚠, повторен клик = само PATCH');
+  section('6. Р4: запис пада → нищо не е записано, модалът остава; повторен опит по стари данни = само swap_id');
   {
+    /* До Р4: POST минаваше, PATCH падаше → размяна без swap_id (⚠). От Р4 двата
+       записа са в една транзакция — провал на който и да е → нищо. */
     const state = { failPatch: true };
     const h = env(WAREHOUSE, { fail: { PATCH: url => state.failPatch && /stock_differences/.test(url) } });
     h.w.renderStockDiff();
     realClick(h.w, btn(rowOf(h, 'l-sh'), 'Свържи'));
+    h.doc.getElementById('sdswap-qty').value = '15';
     realClick(h.w, btnExact(modal(h), '🔗 Свържи'));
     await settle();
-    ok('червен toast "Размяната е записана, но редът не е маркиран — натиснете отново"',
-      toasts(h).indexOf('Размяната е записана, но редът не е маркиран — натиснете отново') >= 0, JSON.stringify(toasts(h)));
+    ok('червен toast "Размяната НЕ е записана" с причината', toasts(h).some(t => /^Размяната НЕ е записана: /.test(t)), JSON.stringify(toasts(h)));
+    ok('нищо не е записано (нито размяната, нито swap_id)', posts(h).length === 0 && patches(h, /stock_differences/).length === 0,
+      JSON.stringify(h.calls.post.concat(h.calls.patch).map(x => x.url)));
+    ok('локално няма размяна, няма ⚠', h.w.sdSwaps.length === 0 && !rowOf(h, 'l-sh').querySelector('[data-sdswap-warn]'));
+    ok('модалът остава отворен и попълнен', !!modal(h) && h.doc.getElementById('sdswap-qty').value === '15');
+    state.failPatch = false;
+    realClick(h.w, btnExact(modal(h), '🔗 Свържи'));
+    await settle();
+    ok('повторен клик в модала: един POST + един PATCH', posts(h).length === 1 && patches(h, /stock_differences/).length === 1 && posts(h)[0].body.qty === 15,
+      JSON.stringify(h.calls.post.concat(h.calls.patch).map(x => x.url)));
+  }
+  {
+    /* Стари данни: двойката е записана, липсата не носи swap_id (⚠). Кликът
+       „Свържи“ е повторният опит — без модал, swap_link само с {id, from};
+       сървърът пише само swap_id (без нов INSERT). */
+    const h = env(WAREHOUSE, { swaps: [swap()] });
+    h.w.renderStockDiff();
     ok('маркер ⚠ на реда', !!rowOf(h, 'l-sh').querySelector('[data-sdswap-warn]'), lastCell(rowOf(h, 'l-sh')).textContent);
     const again = btn(rowOf(h, 'l-sh'), 'Свържи');
-    if (ok('"Свържи" е пак на екрана за същата двойка', !!again)) {
-      state.failPatch = false;
+    if (ok('"Свържи" е на екрана за същата двойка', !!again)) {
       realClick(h.w, again);
       await settle();
-      ok('повторен клик: без модал', !modal(h));
-      ok('повторен клик: НЯМА нов POST (общо 1)', posts(h).length === 1, String(posts(h).length));
+      ok('повторен опит: без модал', !modal(h));
+      ok('повторен опит: swap_link само с {id, from}', api(h, 'swap_link').length === 1 && api(h, 'swap_link')[0].id === 'l-sh' &&
+        api(h, 'swap_link')[0].from === 'l-ex' && api(h, 'swap_link')[0].qty === undefined, JSON.stringify(h.calls.razliki));
+      ok('повторен опит: НЯМА POST', posts(h).length === 0, String(posts(h).length));
       const pt = patches(h, /stock_differences/);
-      ok('повторен клик: втори PATCH със swap_id sw-new', pt.length === 2 && pt[1].body.swap_id === 'sw-new', JSON.stringify(pt.map(x => x.body)));
+      ok('повторен опит: PATCH със swap_id sw-1', pt.length === 1 && pt[0].body.swap_id === 'sw-1', JSON.stringify(pt.map(x => x.body)));
     }
   }
 
-  section('7. Развържи → PATCH swap_id=null ПРЕДИ DELETE');
+  section('7. Развържи → една заявка swap_unlink (swap_id=null и DELETE — в една транзакция)');
   {
     const h = env(WAREHOUSE, { lines: [L_EX, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2], swaps: [swap()] });
     h.w.renderStockDiff();
@@ -301,13 +336,12 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
       h.seq.length = 0;
       realClick(h.w, b);
       await settle();
-      const iP = h.seq.findIndex(s => /^PATCH .*stock_differences/.test(s));
-      const iD = h.seq.findIndex(s => /^DELETE .*stock_diff_swaps/.test(s));
-      ok('има PATCH и DELETE', iP >= 0 && iD >= 0, JSON.stringify(h.seq));
-      ok('PATCH е преди DELETE', iP >= 0 && iD > iP, JSON.stringify(h.seq));
+      ok('Р4: една заявка swap_unlink {id: sw-1}', api(h, 'swap_unlink').length === 1 && api(h, 'swap_unlink')[0].id === 'sw-1', JSON.stringify(h.calls.razliki));
+      ok('Р4: нула записа през /rest/v1', writesRest(h).length === 0, JSON.stringify(writesRest(h)));
       const pt = patches(h, /stock_differences/)[0];
-      ok('PATCH: swap_id=null, само ако сочи тази размяна', !!pt && pt.body.swap_id === null && /id=eq\.l-sh/.test(pt.url) && /swap_id=eq\.sw-1/.test(pt.url), pt && pt.url);
-      ok('DELETE на точната размяна', /id=eq\.sw-1/.test(h.seq[iD]), h.seq[iD]);
+      ok('swap_id=null, само ако сочи тази размяна', !!pt && pt.body.swap_id === null && /swap_id=eq\.sw-1/.test(pt.url), pt && pt.url);
+      ok('DELETE на точната размяна', h.calls.del.some(u => /stock_diff_swaps\?id=eq\.sw-1/.test(u)), JSON.stringify(h.calls.del));
+      ok('тост за успех', toasts(h).indexOf('✖ Размяната е развързана') >= 0, JSON.stringify(toasts(h)));
     }
   }
   {
@@ -316,8 +350,9 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
     h.w.renderStockDiff();
     realClick(h.w, btn(lastCell(rowOf(h, 'l-sh')), '✖ Развържи'));
     await settle();
-    ok('PATCH пада → НЯМА DELETE', !h.seq.some(s => /^DELETE/.test(s)), JSON.stringify(h.seq));
+    ok('провал → НЯМА DELETE (всичко или нищо)', h.calls.del.length === 0, JSON.stringify(h.calls.del));
     ok('и червен toast', toasts(h).some(t => /Развързването НЕ мина/.test(t)));
+    ok('размяната остава локално', h.w.sdSwaps.length === 1);
   }
 
   section('8. Приключи — само при received; клик → 3 записа');
@@ -341,27 +376,31 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
       h.seq.length = 0;
       realClick(h.w, b);
       await settle(); await settle();
-      const writes = h.seq.filter(s => !/^GET/.test(s));
-      ok('точно 3 записа', writes.length === 3, JSON.stringify(writes));
+      /* Р4: една заявка swap_close; трите записа — в една транзакция на сървъра. */
+      ok('Р4: една заявка swap_close {id: sw-1}, нула записа през /rest/v1', api(h, 'swap_close').length === 1 &&
+        api(h, 'swap_close')[0].id === 'sw-1' && writesRest(h).length === 0, JSON.stringify(h.seq.filter(s => !/^GET/.test(s))));
       const ps = h.calls.patch;
+      ok('точно 3 записа', ps.length === 3, JSON.stringify(ps.map(p => p.url)));
       ok('1) размяната → closed + closed_by/at', /stock_diff_swaps\?id=eq\.sw-1/.test(ps[0].url) && ps[0].body.status === 'closed' && ps[0].body.closed_by === 'Склад Търговище' && !!ps[0].body.closed_at, JSON.stringify(ps[0]));
-      ok('2) редът с излишъка → received', /stock_differences\?id=eq\.l-ex$/.test(ps[1].url) && ps[1].body.status === 'received' && ps[1].body.completed_by === 'Склад Търговище', JSON.stringify(ps[1]));
-      ok('3) редът с липсата → received', /stock_differences\?id=eq\.l-sh$/.test(ps[2].url) && ps[2].body.status === 'received', JSON.stringify(ps[2]));
+      ok('2) редът с излишъка → received', /stock_differences\?id=eq\.l-ex$/.test(bare(ps[1].url)) && ps[1].body.status === 'received' && ps[1].body.completed_by === 'Склад Търговище', JSON.stringify(ps[1]));
+      ok('3) редът с липсата → received', /stock_differences\?id=eq\.l-sh$/.test(bare(ps[2].url)) && ps[2].body.status === 'received', JSON.stringify(ps[2]));
       ok('store_response не се пипа', ps.every(p => !('store_response' in p.body)));
       ok('toast "🏁 Размяната е приключена"', toasts(h).indexOf('🏁 Размяната е приключена') >= 0, JSON.stringify(toasts(h)));
     }
   }
   {
-    /* Провал на втория запис → toast казва КОЙ ред, третият не тръгва. */
+    /* Провал на втория запис → до Р4: размяната closed, toast с името на реда.
+       От Р4 — една транзакция: нищо не е записано, червен toast. */
     const rec = swap({ status: 'received' });
     const h = env(WAREHOUSE, { lines: [L_EX20, line(Object.assign({}, L_SH, { swap_id: 'sw-1' })), L_EX2, L_SH2],
-      swaps: [rec], fail: { PATCH: /stock_differences\?id=eq\.l-ex$/ } });
+      swaps: [rec], fail: { PATCH: /stock_differences\?id=eq\.l-ex(&|$)/ } });
     h.w.renderStockDiff();
     realClick(h.w, btn(h.doc, '🏁 Приключи размяната'));
     await settle(); await settle();
-    ok('провал на реда на Гоце Делчев → червен toast с името', toasts(h).some(t => /редът на Гоце Делчев НЕ е/.test(t)), JSON.stringify(toasts(h)));
+    ok('провал → червен toast „Размяната НЕ е приключена"', toasts(h).some(t => /^Размяната НЕ е приключена/.test(t)), JSON.stringify(toasts(h)));
     ok('без тих успех', toasts(h).indexOf('🏁 Размяната е приключена') < 0);
-    ok('редът с липсата НЕ е пипан след провала', !h.calls.patch.some(p => /id=eq\.l-sh$/.test(p.url)));
+    ok('нищо не е записано — нито размяната, нито редовете', h.calls.patch.length === 0, JSON.stringify(h.calls.patch.map(p => p.url)));
+    ok('локално размяната остава received', h.w.sdSwaps[0].status === 'received');
   }
   {
     /* Излишъкът (40) е покрит от двете размени (20 + 20), но другата е още
@@ -373,8 +412,8 @@ const settle = async () => { await ticks(); await ticks(); await ticks(); };
     h.w.renderStockDiff();
     realClick(h.w, btn(lastCell(rowOf(h, 'l-sh')), '🏁 Приключи размяната'));
     await settle(); await settle();
-    ok('излишък с друга отворена размяна: редът му НЕ става received', !h.calls.patch.some(p => /id=eq\.l-ex$/.test(p.url)), JSON.stringify(h.calls.patch.map(p => p.url)));
-    ok('а липсата става', h.calls.patch.some(p => /id=eq\.l-sh$/.test(p.url) && p.body.status === 'received'));
+    ok('излишък с друга отворена размяна: редът му НЕ става received', !h.calls.patch.some(p => /id=eq\.l-ex$/.test(bare(p.url))), JSON.stringify(h.calls.patch.map(p => p.url)));
+    ok('а липсата става', h.calls.patch.some(p => /id=eq\.l-sh$/.test(bare(p.url)) && p.body.status === 'received'));
   }
   {
     /* Бланка само с този ред → затваря се (reviewed), като при sdConfirmInterstore. */

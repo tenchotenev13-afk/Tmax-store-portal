@@ -123,6 +123,11 @@ class MemRepo implements Repo {
   async resolveLine(): Promise<null> { throw new Error("не се ползва"); }
   async insertReturn(): Promise<WriteFail> { throw new Error("не се ползва"); }
   async updateReportIf(): Promise<null> { throw new Error("не се ползва"); }
+  async getSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async updateSwapIf(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async linkSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async unlinkSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async closeSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
   // razliki_files_unused — спрямо онова, което остава.
   private unused(urls: string[]): string[] {
     const has = (arr: unknown, u: string) => Array.isArray(arr) && arr.some((x) => x && (x as Row).url === u);

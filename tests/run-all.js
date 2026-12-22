@@ -694,6 +694,8 @@ const TESTS = [
   'razliki-r3b.test.js',
   'razliki-r3b-schema.test.js',
   'razliki-r3b2-schema.test.js',
+  'razliki-r4.test.js',
+  'razliki-r4-schema.test.js',
   'razliki-r2-schema.test.js',
   'razliki-mo1a-schema.test.js',
   'razliki-mo1b.test.js',

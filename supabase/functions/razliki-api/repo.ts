@@ -5,7 +5,8 @@
 // prev_cargo_id за веригата на прехвърления товар, 17.12.2026; Р3а —
 // routeCloseLine, resolveLine, insertReturn, updateReportIf, 17.12.2026; Р3б — moveReport,
 // deleteLineOffice, deleteReportAdmin, 18.12.2026; Р3б2 — deleteLineOwn през rpc вместо
-// deleteLine, 18.12.2026). Отделно от
+// deleteLine, 18.12.2026; Р4 — getSwap, updateSwapIf, linkSwap, unlinkSwap, closeSwap,
+// 18.12.2026). Отделно от
 // index.ts, за да се тества handler.ts без мрежа и без Deno.serve при импорт.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { AuditEntry, Repo, Row, User, WriteFail } from "./handler.ts";
@@ -24,6 +25,10 @@ export const MOVE_RPC = "razliki_report_move";               // Р3б: D15
 export const LINE_DELETE_RPC = "razliki_line_delete";        // Р3б: D22
 export const ADMIN_DELETE_RPC = "razliki_report_delete_admin"; // Р3б: D24 (admin)
 export const OWN_DELETE_RPC = "razliki_line_delete_own";     // Р3б2: D23 (обектът) + затварянето
+export const SWAPS = "stock_diff_swaps";
+export const SWAP_LINK_RPC = "razliki_swap_link";            // Р4: D25
+export const SWAP_UNLINK_RPC = "razliki_swap_unlink";        // Р4: D26
+export const SWAP_CLOSE_RPC = "razliki_swap_close";          // Р4: D29
 
 function guardId(id: unknown) {
   // Запис без конкретен id би бил „поправи всичко“ — не тръгва.
@@ -242,6 +247,52 @@ export function makeRepo(): Repo {
       if (!d.report || !Array.isArray(d.lines)) throw new Error(ADMIN_DELETE_RPC + ": неочакван отговор");
       return { report: d.report, lines: d.lines, returnsDropped: Number(d.returns_dropped || 0),
         notesReopened: Number(d.notes_reopened || 0), files: strs(d.files) };
+    },
+    async getSwap(id) {
+      guardId(id);
+      const r = await db.from(SWAPS).select("*").eq("id", id).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return (r.data as Row | null) || null;
+    },
+    async updateSwapIf(id, patch, eq) {
+      guardId(id);
+      let q = db.from(SWAPS).update(patch).eq("id", id);
+      for (const k of Object.keys(eq)) q = q.eq(k, eq[k] as string);
+      const r = await q.select("*").maybeSingle();
+      if (r.error) return failOf(r.error);
+      return (r.data as Row | null) || null;
+    },
+    async linkSwap(row, expect) {
+      const r = await db.rpc(SWAP_LINK_RPC, { p_swap: row, p_expect: expect });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const bl = blocked(r.data);
+      if (bl) return bl;
+      const d = r.data as { swap?: Row; line?: Row; retry?: boolean };
+      if (!d.swap || !d.line) throw new Error(SWAP_LINK_RPC + ": неочакван отговор");
+      return { swap: d.swap, line: d.line, retry: d.retry === true };
+    },
+    async unlinkSwap(id, warehouse) {
+      guardId(id);
+      const r = await db.rpc(SWAP_UNLINK_RPC, { p_swap_id: id, p_warehouse: warehouse });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const bl = blocked(r.data);
+      if (bl) return bl;
+      const d = r.data as { swap?: Row; unmarked?: number };
+      if (!d.swap) throw new Error(SWAP_UNLINK_RPC + ": неочакван отговор");
+      return { swap: d.swap, unmarked: Number(d.unmarked || 0) };
+    },
+    async closeSwap(id, warehouse, plan) {
+      guardId(id);
+      const r = await db.rpc(SWAP_CLOSE_RPC, { p_swap_id: id, p_warehouse: warehouse, p_plan: plan });
+      if (r.error) return failOf(r.error);
+      if (r.data === null || r.data === undefined) return null;
+      const bl = blocked(r.data);
+      if (bl) return bl;
+      const d = r.data as { swap?: Row; lines?: Row[]; reports?: Row[] };
+      if (!d.swap || !Array.isArray(d.lines) || !Array.isArray(d.reports)) throw new Error(SWAP_CLOSE_RPC + ": неочакван отговор");
+      return { swap: d.swap, lines: d.lines, reports: d.reports };
     },
     async audit(e: AuditEntry) {
       const r = await db.from("audit_log").insert({ ...e, success: true });

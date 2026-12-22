@@ -137,6 +137,11 @@ class MemRepo implements Repo {
   async moveReport(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async deleteLineOffice(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
   async deleteReportAdmin(): Promise<null> { throw new Error("Р3б: виж handler-r3b.test.ts"); }
+  async getSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async updateSwapIf(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async linkSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async unlinkSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
+  async closeSwap(): Promise<null> { throw new Error("Р4: виж handler-r4.test.ts"); }
   async closeBsLine(): Promise<null> { throw new Error("не се ползва"); }
 }
 

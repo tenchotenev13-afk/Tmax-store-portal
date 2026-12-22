@@ -66,7 +66,9 @@ const DELETE_ALLOWED = [
   'revaluation_campaigns', 'revaluation_items', 'revaluation_units', 'revision_schedule',
   // stock_differences — махната 18.12.2026 (Разлики Р3б): D22 / D23 / D24 —
   // през razliki-api; revoke — razliki-r3b-revoke-delete-schema.sql.
-  'stock_diff_swaps', 'stock_returns', 'storno_notes',
+  // stock_diff_swaps — махната 18.12.2026 (Разлики Р4): D26 — през razliki-api;
+  // revoke — razliki-r4-revoke-delete-schema.sql.
+  'stock_returns', 'storno_notes',
   'stores', 'subtask_completions', 'supply_no_need', 'task_completions',
   'task_subtasks', 'transfer_cargo', 'transfers', 'transport_orders',
 ];
@@ -152,8 +154,10 @@ ok('DELETE_ALLOWED без повторения', new Set(DELETE_ALLOWED).size ==
      (09.12.2026, spravochnici-api; revoke — 3д, spravochnici-3d-schema.sql)
    − product_catalog (09.12.2026, С2, spravochnici-api; revoke — 3д, catalog-3d-schema.sql)
    − differences_reports, stock_differences (18.12.2026, Разлики Р3б, razliki-api;
-     revoke — razliki-r3b-revoke-delete-schema.sql). */
-ok('34 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“ − 5 справочника − 2 на Разлики)', DELETE_ALLOWED.length === 34, 'реално: ' + DELETE_ALLOWED.length);
+     revoke — razliki-r3b-revoke-delete-schema.sql)
+   − stock_diff_swaps (18.12.2026, Разлики Р4, razliki-api; revoke —
+     razliki-r4-revoke-delete-schema.sql). */
+ok('33 таблици (45 от anon-revoke-delete-schema.sql + loading_lists + revaluation_units − 2 касови − 4 „кой какво получава“ − 5 справочника − 3 на Разлики)', DELETE_ALLOWED.length === 33, 'реално: ' + DELETE_ALLOWED.length);
 
 /* Таблици, отнети по-късно с ОТДЕЛНА миграция — revoke delete трябва да е там. */
 const REVOKED_LATER = { kasa_storno: 'kasa-etap2-schema.sql', kasa_storno_items: 'kasa-etap2-schema.sql',
@@ -162,7 +166,9 @@ const REVOKED_LATER = { kasa_storno: 'kasa-etap2-schema.sql', kasa_storno_items:
   warranty_entries: 'spravochnici-3d-schema.sql', warranty_subcategories: 'spravochnici-3d-schema.sql',
   product_catalog: 'catalog-3d-schema.sql',
   /* Разлики Р3б, 18.12.2026 (сесия razliki-r3b) — прилага се СЛЕД push-а */
-  differences_reports: 'razliki-r3b-revoke-delete-schema.sql', stock_differences: 'razliki-r3b-revoke-delete-schema.sql' };
+  differences_reports: 'razliki-r3b-revoke-delete-schema.sql', stock_differences: 'razliki-r3b-revoke-delete-schema.sql',
+  /* Разлики Р4, 18.12.2026 (сесия razliki-r4) — прилага се СЛЕД push-а, по правилото на 3д */
+  stock_diff_swaps: 'razliki-r4-revoke-delete-schema.sql' };
 section('Отнетите по-късно — revoke в своята миграция и извън DELETE_ALLOWED');
 Object.keys(REVOKED_LATER).forEach(t => {
   const f = path.join(ROOT, REVOKED_LATER[t]);

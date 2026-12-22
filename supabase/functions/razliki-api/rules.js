@@ -966,7 +966,218 @@ function rzOrderNumValid(v) { return /^4[13]\d{8}$/.test(String(v == null ? '' :
 /* sdCanDeleteReport — само роля admin. */
 function rzCanDeleteReport(u) { return !!u && u.role === 'admin'; }
 
+/* ══ Р4 (сесия razliki-r4, 18.12.2026) — размените между обекти (D25–D29) ══
+   Копие 1:1 на stock-differences.js: sdLineDelta, sdLineSwapQty, sdSwapRemainder,
+   sdSwapLinkState, sdSwapLinkInfo, sdIsSwapStoreSide, „mine“ в sdSwapPanel,
+   sdCloseSwapLineFate и телата на submitSwapLink / submitSwapSent /
+   sdReceiveSwap / sdCloseSwap (markLine, reopenLine). Разликата: размените
+   идват като аргумент (swaps — всички размени по двата реда), не от sdSwaps.
+   Затягане спрямо браузъра (бутонът го няма, функцията не проверяваше):
+   свързването — само „моят склад“ (counterpart на двете бланки), двете
+   бланки междускладови, различни обекти, един и същ код, излишък → липса
+   (sdSwapCandidates / sdSwapBadge). */
+var RZ_SWAP_KINDS = ['doc', 'physical'];                                  /* = SD_SWAP_KIND */
+var RZ_SWAP_TRANSPORT = ['van', 'truck'];                                 /* = SD_SWAP_TRANSPORT */
+var RZ_SWAP_CODE_MSG = 'Различен код на материала — не е размяна';
+var RZ_SWAP_DIR_MSG = 'Размяна — само между междускладови редове';
+var RZ_SWAP_SAME_MSG = 'Същият обект — не е размяна';
+var RZ_SWAP_PAIR_MSG = 'Размяна — само излишък към липса';
+var RZ_SWAP_QTY_MSG = 'Въведете количество, по-голямо от 0';             /* = submitSwapLink */
+var RZ_SWAP_MODE_MSG = 'Изберете превоз — бус или камион';               /* = submitSwapSent */
+var RZ_SWAP_SAP_MSG = 'Въведете SAP номер на документа';                 /* = submitSwapSent */
+/* SD_WH_BY_CAT / WH_RESPONSE_LABELS — само за текста „предишен отговор“ при
+   приключване с остатък (reopenLine). */
+var RZ_WH_LABELS_BY_CAT = {
+  undelivered: { sent: '📤 Изпратено', will_send: '⏳ Ще се изпрати със следващ транспорт', 'return': '📄 Приемете по документи, пускам нова заявка' },
+  excess: { 'return': '📝 Пуснете заявка ZSTR тип 4', sent_sap: '📄 Изписано по система', send_back: '↩️ Върнете към склада по документ' }
+};
+var RZ_WH_LABELS = { sent: '📤 Изпратено', sent_sap: '📄 Изпратено по система', will_send: '⏳ Ще се изпрати', 'return': '↩️ Обратно движение', send_back: '↩️ Върнете към склада по документ' };
+/* sdWhResponseLabel(l, rep) — sdRespCat по бланката. */
+function rzWhResponseLabel(l, rep) {
+  var val = l ? l.warehouse_response : null;
+  if (!val) return '';
+  var c = '';
+  if (l && rep && rep.direction === 'interstore') {
+    var k = String(l.difference_category || '');
+    c = RZ_WH_LABELS_BY_CAT[k] ? k : '';
+  }
+  if (c && RZ_WH_LABELS_BY_CAT[c][val]) return RZ_WH_LABELS_BY_CAT[c][val];
+  return RZ_WH_LABELS[val] || val;
+}
+/* sdHtmlText — текстът без тагове, интервалите — един. */
+function rzPlainText(html) { return String(html || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim(); }
+/* sdSentBackDocText */
+function rzSentBackDocText(l) {
+  var n = l ? String(l.return_order_number || '').trim() : '';
+  return n ? '· документ № ' + n : '';
+}
+/* sdLineDelta */
+function rzLineDelta(line) {
+  var num = function (v) {
+    if (v === null || v === undefined || v === '') return null;
+    var n = Number(v);
+    return isFinite(n) ? n : null;
+  };
+  var doc = num(line && line.quantity), real = num(line && line.quantity_received);
+  var suspect = (doc !== null && doc > 100000) || (real !== null && real > 100000);
+  if (doc !== null && real !== null) {
+    return { excess: Math.max(0, real - doc), shortage: Math.max(0, doc - real), suspect: suspect };
+  }
+  var one = doc !== null ? doc : real;
+  return { excess: one, shortage: one, suspect: suspect };
+}
+/* sdLineSwapQty */
+function rzLineSwapQty(line, swaps) {
+  if (!line) return null;
+  var d = rzLineDelta(line);
+  var isEx = line.difference_category === 'excess';
+  if (!isEx && line.difference_category !== 'undelivered') {
+    var id = String(line.id);
+    isEx = rzSwapsForLine(line, swaps).some(function (s) { return String(s.from_line_id) === id; });
+  }
+  return isEx ? d.excess : d.shortage;
+}
+/* sdSwapRemainder — swaps: всички размени (филтрират се по реда). */
+function rzSwapRemainder(line, swaps) {
+  var list = rzSwapsForLine(line, swaps);
+  var r3 = function (n) { return Math.round(n * 1000) / 1000; };
+  var swapped = r3(list.reduce(function (sum, s) { return sum + (Number(s.qty) || 0); }, 0));
+  var diff = rzLineSwapQty(line, swaps);
+  return { diff: diff, swapped: swapped, left: diff === null ? null : Math.max(0, r3(diff - swapped)),
+           open: list.some(function (s) { return s.status !== 'closed'; }) };
+}
+/* sdSwapLinkState: 'new' | 'retry' | null */
+function rzSwapLinkState(ex, sh, swaps) {
+  if (!ex || !sh || ex.status === 'received' || sh.status === 'received') return null;
+  var open = (swaps || []).filter(function (s) { return s.status !== 'closed' && String(s.to_line_id) === String(sh.id); });
+  if (!open.length) return 'new';
+  var pair = open.filter(function (s) { return String(s.from_line_id) === String(ex.id); })[0];
+  if (pair && String(sh.swap_id || '') !== String(pair.id)) return 'retry';
+  return null;
+}
+/* Двойката при 'retry' (openSwapLinkModal). */
+function rzSwapLinkPair(ex, sh, swaps) {
+  return (swaps || []).filter(function (s) {
+    return s.status !== 'closed' && String(s.from_line_id) === String(ex.id) && String(s.to_line_id) === String(sh.id);
+  })[0] || null;
+}
+/* sdSwapLinkInfo */
+function rzSwapLinkInfo(ex, sh, swaps) {
+  var dEx = rzLineDelta(ex), dSh = rzLineDelta(sh);
+  var rEx = rzSwapRemainder(ex, swaps), rSh = rzSwapRemainder(sh, swaps);
+  var available = rEx.left === null ? 0 : rEx.left;
+  return { excess: dEx.excess, shortage: rSh.left, shortageFull: dSh.shortage,
+           swapped: rEx.swapped, shSwapped: rSh.swapped, available: available,
+           suspect: dEx.suspect || dSh.suspect };
+}
+/* norm в sdSwapCandidates */
+function rzSwapCode(code) { return String(code == null ? '' : code).trim().replace(/^0+/, ''); }
+/* Може ли u да свърже ex → sh: null или {status, msg}. Правото — „моят
+   склад“ на двете бланки (бутонът стои само в склада, а складът вижда само
+   своите бланки); после — какво е двойката (sdSwapCandidates); после —
+   състоянието (sdSwapLinkState). */
+function rzSwapLinkCheck(u, ex, sh, repEx, repSh, swaps) {
+  if (!rzIsMyWarehouse(u, repEx) || !rzIsMyWarehouse(u, repSh)) return { status: 403, msg: RZ_NO_RIGHTS };
+  if (repEx.direction !== 'interstore' || repSh.direction !== 'interstore') return { status: 400, msg: RZ_SWAP_DIR_MSG };
+  if (String(ex.id) === String(sh.id) || ex.store_name === sh.store_name) return { status: 400, msg: RZ_SWAP_SAME_MSG };
+  var code = rzSwapCode(ex.material_code);
+  if (!code || code !== rzSwapCode(sh.material_code)) return { status: 400, msg: RZ_SWAP_CODE_MSG };
+  /* c.opposite в sdSwapCandidates + ex = редът с „excess“ в sdSwapBadge. */
+  if (ex.difference_category !== 'excess' || sh.difference_category !== 'undelivered') return { status: 400, msg: RZ_SWAP_PAIR_MSG };
+  if (!rzSwapLinkState(ex, sh, swaps)) return { status: 409, msg: 'Редът вече е променен — списъкът е опреснен' };
+  return null;
+}
+/* Редът на новата размяна (submitSwapLink): {row} или {error}. f = {qty, kind, note}. */
+function rzSwapLinkRow(u, ex, sh, swaps, f) {
+  var info = rzSwapLinkInfo(ex, sh, swaps);
+  var qty = Number(f.qty);
+  if (!(qty > 0)) return rzErr(400, RZ_SWAP_QTY_MSG);
+  if (qty > info.available) return rzErr(400, 'Количеството е над наличното за размяна (' + info.available + ')');
+  if (info.shortage !== null && qty > info.shortage) return rzErr(400, 'Количеството е над липсата (' + info.shortage + ')');
+  var kind = f.kind === 'physical' ? 'physical' : 'doc';
+  var note = String(f.note == null ? '' : f.note).trim();
+  return { row: {
+    from_line_id: ex.id, to_line_id: sh.id,
+    from_store: ex.store_name, to_store: sh.store_name,
+    warehouse: u.store_name,
+    material_code: ex.material_code || sh.material_code || null,
+    material_name: ex.material_name || sh.material_name || null,
+    qty: qty, kind: kind, note: note || null,
+    created_by: rzActor(u), status: 'linked'
+  } };
+}
+/* sdIsSwapStoreSide */
+function rzIsSwapStoreSide(u, s, side) {
+  if (!s || !u) return false;
+  if (rzIsWarehouse(u) || !rzCanSubmitDiff(u)) return false;
+  var store = side === 'from' ? s.from_store : s.to_store;
+  if (!store) return false;
+  var mine = rzAssigned(u) || [];
+  return u.store_name === store || mine.indexOf(store) >= 0;
+}
+/* „mine“ в sdSwapPanel — складът на размяната („✖ Развържи“, „🏁 Приключи“). */
+function rzIsSwapWarehouse(u, s) { return rzIsWarehouse(u) && !!s && s.warehouse === u.store_name; }
+/* submitSwapSent: {patch} или {error}. f = {sap, mode, date, note};
+   ctx = {nowIso, today, noonIso(d) → '' при невалиден ден}. */
+function rzSwapSentPatch(u, s, f, ctx) {
+  var isPhys = s.kind === 'physical';
+  var sap = String(f.sap == null ? '' : f.sap).trim();
+  var mode = null;
+  if (isPhys) {
+    mode = f.mode || null;
+    if (!mode) return rzErr(400, RZ_SWAP_MODE_MSG);
+    if (RZ_SWAP_TRANSPORT.indexOf(mode) < 0) return rzErr(400, 'Невалиден превоз');
+  }
+  if (!sap) return rzErr(400, RZ_SWAP_SAP_MSG);
+  var sentAt;
+  if (isPhys) {
+    var d = String(f.date == null ? '' : f.date).trim() || ctx.today;
+    sentAt = ctx.noonIso(d) || ctx.nowIso;
+  } else {
+    sentAt = ctx.nowIso;
+  }
+  var body = { status: 'sent', sap_doc_num: sap, sent_by: rzActor(u), sent_at: sentAt };
+  if (isPhys) body.transport_mode = mode;
+  var txt = String(f.note == null ? '' : f.note).trim();
+  if (txt) body.note = s.note ? (s.note + ' · ' + txt) : txt;
+  return { patch: body };
+}
+/* sdReceiveSwap */
+function rzSwapReceivePatch(u, ctx) { return { status: 'received', received_by: rzActor(u), received_at: ctx.nowIso }; }
+/* sdCloseSwapLineFate — swaps: всички размени (вкл. s). */
+function rzCloseSwapLineFate(s, l, id, swaps) {
+  var mine = function (x) { return String(x.id) !== String(s.id) && x.status !== 'closed'; };
+  if (!l) {
+    var gid = String(id), gOpen = (swaps || []).some(function (x) { return mine(x) && (String(x.from_line_id) === gid || String(x.to_line_id) === gid); });
+    return { fate: gOpen ? 'wait' : 'gone', left: null };
+  }
+  var list = rzSwapsForLine(l, swaps);
+  var otherOpen = list.some(mine);
+  var r = rzSwapRemainder(l, swaps);
+  if (r.left !== null && r.left > 0) return { fate: 'open', left: r.left, swapped: r.swapped, diff: r.diff };
+  return { fate: otherOpen ? 'wait' : 'close', left: 0 };
+}
+/* Какво пише sdCloseSwap по ЕДИН ред: patch или null ('wait').
+   markLine — 'close' / 'gone'; reopenLine — 'open' (решение 02.12.2026). */
+function rzCloseSwapLinePatch(u, l, rep, f, at, fmtDM) {
+  if (f.fate === 'wait') return null;
+  if (f.fate !== 'open') return { status: 'received', completed_by: rzActor(u), completed_at: at };
+  var prev = l && l.warehouse_response ? rzWhResponseLabel(l, rep) : '';
+  var sentBack = !!l && l.store_response === 'sent_back';
+  var note = '🔁 ' + fmtDM(at) + ': размяната покрива ' + f.swapped + ' от ' + f.diff + ', остават ' + f.left +
+    (prev ? ' · предишен отговор: ' + rzPlainText(prev) : '') +
+    (sentBack ? ' · обектът беше изписал към склада' + (rzSentBackDocText(l) ? ' ' + rzSentBackDocText(l) : '') : '');
+  var old = l && l.warehouse_comment ? String(l.warehouse_comment).trim() : '';
+  var body = { warehouse_response: null, warehouse_comment: old ? old + '\n' + note : note };
+  if (sentBack) { body.store_response = null; body.store_response_by = null; body.store_response_at = null; body.store_response_comment = null; body.return_order_number = null; }
+  return body;
+}
+
 export {
+  RZ_SWAP_KINDS, RZ_SWAP_TRANSPORT, RZ_SWAP_CODE_MSG, RZ_SWAP_DIR_MSG, RZ_SWAP_SAME_MSG, RZ_SWAP_PAIR_MSG, RZ_SWAP_QTY_MSG, RZ_SWAP_MODE_MSG, RZ_SWAP_SAP_MSG,
+  RZ_WH_LABELS_BY_CAT, RZ_WH_LABELS, rzWhResponseLabel, rzPlainText, rzSentBackDocText,
+  rzLineDelta, rzLineSwapQty, rzSwapRemainder, rzSwapLinkState, rzSwapLinkPair, rzSwapLinkInfo, rzSwapCode, rzSwapLinkCheck,
+  rzSwapLinkRow, rzIsSwapStoreSide, rzIsSwapWarehouse, rzSwapSentPatch, rzSwapReceivePatch, rzCloseSwapLineFate, rzCloseSwapLinePatch,
   RZ_MOVE_CATS, RZ_MOVE_TYPED_MSG, RZ_MOVE_RETURN_MSG, RZ_MOVE_ORDER_MSG,
   rzMoveTarget, rzCanMoveReport, rzMoveCatOk, rzOrderNumValid, rzCanDeleteReport,
   RZ_EMAIL_SENDER, RZ_QTY_MAX, RZ_CO_GROUP, RZ_BARCODE_GROUP, RZ_RETURN_DONE_MSG, RZ_DOCNUM_MSG,

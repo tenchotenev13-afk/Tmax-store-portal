@@ -244,8 +244,9 @@ const clickOr = (h, el, label) => {
     h.close();
   }
   {
-    /* Падне ли ВТОРИЯТ PATCH (редът на изпращача), веригата спира със STOP и
-       „приключена" не бива да се известява за нещо, останало наполовина. */
+    /* Падне ли записът на реда на изпращача, „приключена" не бива да се известява.
+       От Р4 (18.12.2026, razliki-r4) записите са в ЕДНА транзакция (swap_close):
+       провал = нищо не е записано, тостът — „Размяната НЕ е приключена: …“. */
     const rec = swap({ status: 'received', received_at: '2026-09-14T10:00:00.000Z' });
     const h = env(WAREHOUSE, {
       swaps: [rec],
@@ -257,8 +258,8 @@ const clickOr = (h, el, label) => {
       await settle();
       ok('вторият PATCH е паднал → НУЛА push', h.pushes.length === 0,
         JSON.stringify(h.pushes.map(x => x.title)));
-      ok('и казва кой ред не е минал',
-        toasts(h).some(t => /редът на Гоце Делчев НЕ е/.test(t)), JSON.stringify(toasts(h)));
+      ok('и казва, че размяната НЕ е приключена (нищо не е записано)',
+        toasts(h).some(t => /^Размяната НЕ е приключена/.test(t)) && h.calls.patch.length === 0, JSON.stringify(toasts(h)));
     }
     h.close();
   }

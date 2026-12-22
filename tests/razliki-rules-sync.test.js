@@ -41,6 +41,13 @@
     10. Р3б (razliki-r3b, 18.12.2026): D15 sdMoveTarget / sdCanMoveReport,
         категориите на модала (DIFF_CATEGORIES без pallet_inbound), diffOrderNumValid,
         D22 ✕ (isAdmin && !склад) и пазачът на sdDelete, D24 🗑 sdCanDeleteReport.
+    11. Р4 (razliki-r4, 18.12.2026): размените D25–D29 — sdLineDelta /
+        sdLineSwapQty / sdSwapRemainder / sdSwapLinkState / sdSwapLinkInfo /
+        sdCloseSwapLineFate (вкл. незареден ред), етикетите за „предишен отговор“
+        (sdWhResponseLabel, sdHtmlText, sdSentBackDocText), sdIsSwapStoreSide,
+        „mine“ и САМИТЕ бутони на sdSwapPanel, бутоните „🔗 Свържи“ на sdSwapBadge
+        (складът вижда само своите бланки) срещу rzSwapLinkCheck. Свой прозорец
+        (първият е затворен след секция 7).
    Пада ли — синхронизирай rules.js ПРЕДИ деплоя на razliki-api.
 
    Пускане:  node tests/razliki-rules-sync.test.js .
@@ -730,6 +737,168 @@ section('10. Р3б — D15, D22, D24-admin: браузър (правилата �
     /case "line_delete": \{[\s\S]*?if \(!rzCanReviewDiff\(u\)\) throw forbidden/.test(HANDLER) &&
     /case "report_move": \{[\s\S]*?if \(!rzCanReviewDiff\(u\)\) throw forbidden/.test(HANDLER) &&
     /case "report_delete": \{[\s\S]*?if \(!rzCanDeleteReport\(u\)\) throw forbidden/.test(HANDLER));
+}
+
+section('11. Р4 — размените D25–D29: браузър (правилата и бутоните) срещу rules.js');
+{
+  /* Свой прозорец: първият е затворен след секция 7 (h.close()), а sdHtmlText и
+     рендерът на панела / значката искат document. */
+  const h11 = boot({ modules: ['stock-returns.js', 'stock-differences.js'], user: USERS[0], data: { users: [] } });
+  const W = h11.w;
+  const asUser11 = u => { W.currentUser = JSON.parse(JSON.stringify(u)); W.sdStoreSubmitters = { store: null, names: null }; };
+  const WT = 'Логистичен склад Търговище';
+  const U11 = [...USERS, ...BSU,
+    { email: 'wt@x', display_name: 'Склад Тг', role: 'sklad', store_name: WT, assigned_stores: null },
+    { email: 'wtl@x', display_name: 'Логистика 2', role: 'logistics', store_name: WT, assigned_stores: null },
+    { email: 'rsh@x', display_name: 'Рег Шумен', role: 'admin', store_name: 'Централен офис', assigned_stores: ['Шумен'] },
+    { email: 'msh@x', display_name: 'Упр Шумен', role: 'manager', store_name: 'Шумен', assigned_stores: null }].map(uWith);
+  const before11 = diffs.length;
+  let n11 = 0;
+  const same11 = (label, a, b) => { n11++; same(label, a, b); };
+  const seen11 = {};
+  const saw = (k, v) => { seen11[k] = seen11[k] || [0, 0]; seen11[k][v ? 0 : 1]++; };
+
+  /* ── А. Числата: sdLineDelta / sdLineSwapQty / sdSwapRemainder / LinkState / LinkInfo / CloseSwapLineFate ── */
+  const QV = [null, '', 0, 5, '7', 20, 50, 80464309, 'x'];
+  QV.forEach(q => QV.forEach(r => {
+    const l = { quantity: q, quantity_received: r };
+    same11('sdLineDelta ' + JSON.stringify([q, r]), W.sdLineDelta(l), R.rzLineDelta(l));
+  }));
+  const REPS11 = [
+    { id: 'q1', direction: 'interstore', store_name: 'Сливен', counterpart: WT },
+    { id: 'q2', direction: 'interstore', store_name: 'Шумен', counterpart: WT },
+    { id: 'q3', direction: 'interstore', store_name: 'Враца', counterpart: WH },
+    { id: 'q4', direction: 'supplier', store_name: 'Шумен', counterpart: WT },
+    { id: 'q5', direction: 'interstore', store_name: 'Шумен', counterpart: WT }
+  ];
+  const LN11 = [];
+  const mk = (id, rid, o) => { const rp = REPS11.find(r => r.id === rid);
+    LN11.push(Object.assign({ id, report_id: rid, store_name: rp.store_name, status: 'new', type: null, material_code: '123', quantity: 20,
+      quantity_received: 0, difference_category: 'undelivered', warehouse_response: null, store_response: null, swap_id: null }, o)); };
+  mk('e1', 'q1', { difference_category: 'excess', quantity: 10, quantity_received: 50 });             // излишък 40
+  mk('e2', 'q1', { difference_category: 'excess', quantity: 0, quantity_received: 12.5, material_code: '000123' });
+  mk('e3', 'q3', { difference_category: 'excess', quantity: 10, quantity_received: 30 });             // към Добрич
+  mk('e4', 'q1', { difference_category: 'excess', quantity: null, quantity_received: 75, status: 'received' });
+  mk('s1', 'q2', {});                                                                                  // липса 20
+  mk('s2', 'q2', { quantity: 130, quantity_received: null, material_code: '000123' });
+  mk('s3', 'q5', { material_code: '999' });                                                            // друг код
+  mk('s4', 'q4', {});                                                                                  // доставчикова
+  mk('s5', 'q1', {});                                                                                  // същият обект като e1
+  mk('d1', 'q2', { difference_category: 'damaged', quantity: 4, quantity_received: 1 });
+  mk('s6', 'q5', { quantity: 8, quantity_received: 2, swap_id: 'w-open' });                            // с отворена размяна
+  mk('s7', 'q5', { quantity: 30, quantity_received: 0 });                                              // стара: двойката без swap_id
+  const SW11 = [
+    { id: 'w-c1', from_line_id: 'e1', to_line_id: 'zz', from_store: 'Сливен', to_store: 'Х', warehouse: WT, qty: 8, status: 'closed' },
+    { id: 'w-c2', from_line_id: 'zz', to_line_id: 's2', from_store: 'Х', to_store: 'Шумен', warehouse: WT, qty: 120, status: 'closed' },
+    { id: 'w-open', from_line_id: 'e2', to_line_id: 's6', from_store: 'Сливен', to_store: 'Шумен', warehouse: WT, qty: 6, status: 'received' },
+    { id: 'w-old', from_line_id: 'e1', to_line_id: 's7', from_store: 'Сливен', to_store: 'Шумен', warehouse: WT, qty: 5, status: 'linked' },
+    { id: 'w-l', from_line_id: 'e1', to_line_id: 's1', from_store: 'Сливен', to_store: 'Шумен', warehouse: WT, qty: 20, status: 'linked' },
+    { id: 'w-s', from_line_id: 'e2', to_line_id: 's2', from_store: 'Сливен', to_store: 'Шумен', warehouse: WT, qty: 10, status: 'sent' },
+    { id: 'w-r', from_line_id: 'e3', to_line_id: 'zz', from_store: 'Враца', to_store: 'Шумен', warehouse: WH, qty: 3.3, status: 'received' },
+    { id: 'w-d', from_line_id: 'd1', to_line_id: 's1', from_store: 'Шумен', to_store: 'Шумен', warehouse: WT, qty: 1, status: 'closed' }
+  ];
+  W.diffReports = REPS11; W.sdData = LN11; W.sdSwaps = SW11;
+  LN11.forEach(l => {
+    same11('sdLineSwapQty ' + l.id, W.sdLineSwapQty(l), R.rzLineSwapQty(l, SW11));
+    same11('sdSwapRemainder ' + l.id, W.sdSwapRemainder(l), R.rzSwapRemainder(l, SW11));
+  });
+  LN11.forEach(ex => LN11.forEach(sh => {
+    const st = W.sdSwapLinkState(ex, sh);
+    same11('sdSwapLinkState ' + ex.id + '→' + sh.id, st, R.rzSwapLinkState(ex, sh, SW11));
+    saw('linkState', !!st);
+    same11('sdSwapLinkInfo ' + ex.id + '→' + sh.id, W.sdSwapLinkInfo(ex, sh), R.rzSwapLinkInfo(ex, sh, SW11));
+  }));
+  SW11.forEach(s => {
+    LN11.forEach(l => {
+      const f = W.sdCloseSwapLineFate(s, l, l.id);
+      same11('sdCloseSwapLineFate ' + s.id + ' ' + l.id, f, R.rzCloseSwapLineFate(s, l, l.id, SW11));
+      saw('fate:' + f.fate, true);
+    });
+    ['e1', 'zz', 's6'].forEach(gid => same11('sdCloseSwapLineFate (незареден) ' + s.id + ' ' + gid, W.sdCloseSwapLineFate(s, null, gid), R.rzCloseSwapLineFate(s, null, gid, SW11)));
+  });
+  /* Текстът на „🏁 Приключи“ с остатък: етикетът на предишния отговор, HTML → текст, № на документа. */
+  ['undelivered', 'excess', 'damaged', ''].forEach(cat => [null, 'sent', 'will_send', 'return', 'sent_sap', 'send_back', 'xx'].forEach(val =>
+    REPS11.slice(0, 4).forEach(rp => {
+      const l = { report_id: rp.id, difference_category: cat || null, warehouse_response: val };
+      same11('sdWhResponseLabel ' + cat + '/' + val + '/' + rp.direction, W.sdWhResponseLabel(l, rp), R.rzWhResponseLabel(l, rp));
+    })));
+  ['', null, '📝 Пуснете', ' a  b ', '<b>x</b> y', 'a\n\tb'].forEach(v => same11('sdHtmlText ' + JSON.stringify(v), W.sdHtmlText(v), R.rzPlainText(v)));
+  [null, {}, { return_order_number: ' 4500 ' }, { return_order_number: '' }].forEach(l => same11('sdSentBackDocText ' + JSON.stringify(l), W.sdSentBackDocText(l), R.rzSentBackDocText(l)));
+
+  /* ── Б. Правата и бутоните на панела: sdIsSwapStoreSide, „mine“ в sdSwapPanel ── */
+  const PANEL_SW = ['linked', 'sent', 'received', 'closed'].map(st => [WT, WH].map(wh => ({ id: 'p-' + st + '-' + wh.length, from_line_id: 'e1', to_line_id: 's1',
+    from_store: 'Сливен', to_store: 'Шумен', warehouse: wh, qty: 1, status: st, kind: 'doc' }))).reduce((a, b) => a.concat(b), []);
+  U11.forEach(u => {
+    asUser11(u);
+    PANEL_SW.forEach(s => {
+      ['from', 'to'].forEach(side => {
+        const br = B(W.sdIsSwapStoreSide(s, side));
+        same11('sdIsSwapStoreSide ' + u.email + ' ' + s.id + ' ' + side, br, R.rzIsSwapStoreSide(u, s, side));
+        saw('storeSide', br);
+      });
+      const mine = B(W.isLogisticsWarehouseUser() && s.warehouse === W.currentUser.store_name);
+      same11('„mine“ (sdSwapPanel) ' + u.email + ' ' + s.id, mine, R.rzIsSwapWarehouse(u, s));
+      saw('mine', mine);
+      /* Самите бутони, по ЕДНА размяна на реда. */
+      W.sdSwaps = [s];
+      const html = W.sdSwapPanel(LN11.find(l => l.id === 's1'));
+      same11('бутон ✖ Развържи ' + u.email + ' ' + s.id, /sdUnlinkSwap\(/.test(html), R.rzIsSwapWarehouse(u, s) && s.status === 'linked');
+      same11('бутон 🏁 Приключи ' + u.email + ' ' + s.id, /sdCloseSwap\(/.test(html), R.rzIsSwapWarehouse(u, s) && s.status === 'received');
+      same11('бутон Изпратено / Пуснато ' + u.email + ' ' + s.id, /openSwapSentModal\(/.test(html), R.rzIsSwapStoreSide(u, s, 'from') && s.status === 'linked');
+      same11('бутон Прието ' + u.email + ' ' + s.id, /sdReceiveSwap\(/.test(html), R.rzIsSwapStoreSide(u, s, 'to') && s.status === 'sent');
+      /* Пазачите вътре във функциите (директно извикване) — същото правило. */
+      W.sdSwaps = [Object.assign({}, s)];
+      saw('panelBtn', /sdUnlinkSwap\(|sdCloseSwap\(|openSwapSentModal\(|sdReceiveSwap\(/.test(html));
+    });
+  });
+  W.sdSwaps = SW11;
+
+  /* ── В. „🔗 Свържи“: бутоните на значката (sdSwapBadge) срещу rzSwapLinkCheck ──
+     Складът вижда САМО бланките, чийто counterpart е той (зареждането,
+     counterpart=eq.<склада>) — затова за всеки потребител браузърът получава
+     само тях. Двойка (ex, sh) е „позволена“ на сървъра, ако rzSwapLinkCheck
+     върне null; в браузъра — ако значката на някой от двата реда носи бутон
+     data-ex=ex data-sh=sh. */
+  U11.forEach(u => {
+    asUser11(u);
+    const vis = W.isLogisticsWarehouseUser() ? REPS11.filter(r => r.counterpart === u.store_name) : REPS11;
+    W.diffReports = vis;
+    W.sdData = LN11.filter(l => vis.some(r => r.id === l.report_id));
+    const br = {};
+    W.sdData.forEach(l => {
+      const html = W.sdSwapBadge(l);
+      const re = /data-ex="([^"]+)" data-sh="([^"]+)" onclick="openSwapLinkModal/g;
+      let m; while ((m = re.exec(html))) br[m[1] + '→' + m[2]] = true;
+    });
+    LN11.forEach(ex => LN11.forEach(sh => {
+      if (ex.id === sh.id) return;
+      const repOf11 = l => REPS11.find(r => r.id === l.report_id) || null;
+      const sv = R.rzSwapLinkCheck(u, ex, sh, repOf11(ex), repOf11(sh), SW11) === null;
+      same11('🔗 Свържи ' + u.email + ' ' + ex.id + '→' + sh.id, !!br[ex.id + '→' + sh.id], sv);
+      saw('link', sv);
+    }));
+  });
+  W.diffReports = REPS11; W.sdData = LN11;
+
+  ok('Р4: ' + n11 + ' проверки (числата, съдбата при приключване, текстът, правата и бутоните на панела, „🔗 Свържи“) — съвпадат',
+    diffs.length === before11, diffs.slice(before11, before11 + 15).join('\n'));
+  const need = ['linkState', 'storeSide', 'mine', 'panelBtn', 'link', 'fate:open', 'fate:close', 'fate:wait'];
+  ok('Р4: матрицата покрива „да“ и „не“ (' + need.map(k => k + ' ' + (seen11[k] || [0, 0]).join('/')).join(', ') + ')',
+    need.every(k => k.indexOf('fate:') === 0 ? !!seen11[k] : (seen11[k] && seen11[k][0] > 0 && seen11[k][1] > 0)), JSON.stringify(seen11));
+  ok('Р4: и двата вида „🔗 Свържи“ са в матрицата — нов и повторен опит (стара размяна без swap_id)',
+    R.rzSwapLinkState(LN11.find(l => l.id === 'e1'), LN11.find(l => l.id === 's7'), SW11) === 'retry' && R.rzSwapLinkState(LN11.find(l => l.id === 'e2'), LN11.find(l => l.id === 's1'), SW11) === null);
+  ok('Р4: текстовете на браузъра = rules.js (количество / превоз / SAP)',
+    /toast\('Въведете количество, по-голямо от 0'/.test(SD) && R.RZ_SWAP_QTY_MSG === 'Въведете количество, по-голямо от 0' &&
+    /toast\('Изберете превоз — бус или камион'/.test(SD) && R.RZ_SWAP_MODE_MSG === 'Изберете превоз — бус или камион' &&
+    /toast\('Въведете SAP номер на документа'/.test(SD) && R.RZ_SWAP_SAP_MSG === 'Въведете SAP номер на документа');
+  ok('Р4: етикетите на отговора на склада в rules.js = SD_WH_BY_CAT / WH_RESPONSE_LABELS',
+    JSON.stringify(R.RZ_WH_LABELS_BY_CAT) === JSON.stringify(W.SD_WH_BY_CAT) && JSON.stringify(R.RZ_WH_LABELS) === JSON.stringify(W.WH_RESPONSE_LABELS));
+  ok('Р4: handler.ts — D25 rzSwapLinkCheck, D26 / D29 rzIsSwapWarehouse, D27 / D28 rzIsSwapStoreSide (от / към)',
+    /case "swap_link": \{[\s\S]*?rzSwapLinkCheck\(u, ex, sh, repEx, repSh, swaps\)/.test(HANDLER) &&
+    /case "swap_unlink": \{[\s\S]*?if \(!rzIsSwapWarehouse\(u, s\)\) throw forbidden/.test(HANDLER) &&
+    /case "swap_close": \{[\s\S]*?if \(!rzIsSwapWarehouse\(u, s\)\) throw forbidden/.test(HANDLER) &&
+    /case "swap_sent": \{[\s\S]*?if \(!rzIsSwapStoreSide\(u, s, "from"\)\) throw forbidden/.test(HANDLER) &&
+    /case "swap_receive": \{[\s\S]*?if \(!rzIsSwapStoreSide\(u, s, "to"\)\) throw forbidden/.test(HANDLER));
 }
 
 report();

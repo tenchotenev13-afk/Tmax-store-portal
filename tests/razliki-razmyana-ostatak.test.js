@@ -37,6 +37,12 @@
         → exit 1, 1 ❌ (§3б: излишъкът се затваря).
    Резултат: 7/7 убити.
 
+   Р4 (18.12.2026, сесия razliki-r4): записите на „🏁 Приключи“ / „✖ Развържи“
+   минават през razliki-api (swap_close / swap_unlink, една транзакция);
+   „живата база“ прилага и техните записи. §3б — съдбата на НЕзаредения ред се
+   смята на сървъра от базата (истинският остатък), не „gone“ (решение на Тенчо
+   18.12): M7 по-горе е за стария браузърен път. §7 — провал = нищо не е записано.
+
    Пускане:  node tests/razliki-razmyana-ostatak.test.js .
 */
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
@@ -110,22 +116,36 @@ function env(user, opts) {
   });
   h.db = db;
   const orig = h.w.fetch;
+  /* Р4 (18.12.2026): записите вече минават през razliki-api — емулацията в
+     harness-а ги вписва в calls.patch / calls.del с адрес …?<кол>=eq.X&via=razliki-api.
+     След всеки успешен POST към функцията новите записи се прилагат към „базата“
+     по същото правило (id=eq. / swap_id=eq.), иначе презареждането би рисувало
+     fixture-а отпреди записа. */
+  let seenP = 0, seenD = 0;
+  const apply = function (method, url, body) {
+    const m = /\/rest\/v1\/([a-z_]+)\?(id|swap_id)=eq\.([^&]+)/.exec(String(url));
+    if (!m || !db[m[1]]) return;
+    const key = m[2], val = decodeURIComponent(m[3]);
+    if (method === 'PATCH') db[m[1]].forEach(function (row) { if (String(row[key]) === val) Object.assign(row, body); });
+    if (method === 'DELETE') db[m[1]] = db[m[1]].filter(function (row) { return String(row[key]) !== val; });
+  };
   h.w.fetch = function (url, init) {
     const method = ((init && init.method) || 'GET').toUpperCase();
     return orig(url, init).then(function (r) {
       if (!r.ok) return r;
-      const m = /\/rest\/v1\/([a-z_]+)\?id=eq\.([^&]+)/.exec(String(url));
-      if (m && db[m[1]]) {
-        if (method === 'PATCH') {
-          const body = JSON.parse(init.body);
-          db[m[1]].forEach(function (row) { if (String(row.id) === decodeURIComponent(m[2])) Object.assign(row, body); });
-        }
-        if (method === 'DELETE') db[m[1]] = db[m[1]].filter(function (row) { return String(row.id) !== decodeURIComponent(m[2]); });
+      if (/\/functions\/v1\/razliki-api/.test(String(url))) {
+        h.calls.patch.slice(seenP).forEach(function (p) { if (p.via === 'razliki-api') apply('PATCH', p.url, p.body); });
+        h.calls.del.slice(seenD).forEach(function (u) { if (/via=razliki-api/.test(String(u))) apply('DELETE', u); });
+        seenP = h.calls.patch.length; seenD = h.calls.del.length;
+        return r;
       }
+      if (method === 'PATCH') apply('PATCH', url, JSON.parse(init.body));
+      if (method === 'DELETE') apply('DELETE', url);
       return r;
     });
   };
-  h.w.sdData = clone(db.stock_differences);
+  /* opts.loaded — кои редове вижда браузърът (по подразбиране всички от „базата“). */
+  h.w.sdData = clone(opts.loaded || db.stock_differences);
   h.w.diffReports = clone(db.differences_reports);
   h.w.sdSwaps = clone(db.stock_diff_swaps);
   h.w.transportOrders = [];
@@ -142,7 +162,8 @@ const rowIn = (h, repId, name) => {
 };
 const toasts = h => h.calls.toast.map(t => String(t.msg || t));
 const rowDb = (h, id) => h.db.stock_differences.find(x => x.id === id);
-const patchesOf = (h, re) => h.calls.patch.filter(p => re.test(p.url));
+/* Адресът без опашката &via=razliki-api (Р4) — регексите отдолу са закотвени с $. */
+const patchesOf = (h, re) => h.calls.patch.filter(p => re.test(String(p.url).replace(/&via=razliki-api$/, '')));
 async function closeVia(h, repId) {
   h.w.renderStockDiff();
   const r = rowIn(h, repId);
@@ -251,20 +272,44 @@ async function closeVia(h, repId) {
 
   section('3б. Незареден ред с излишък, който захранва и друга отворена размяна → не се затваря');
   {
-    /* Складът вижда липсата, но не и бланката на излишъка (няма я в sdData). */
-    const lines = pair([60, 100], [60, 55]).slice(1);
+    /* Складът вижда липсата, но не и бланката на излишъка (няма я в sdData);
+       в базата я има (FK) — от Р4 сървърът чете оттам. */
+    const lines = pair([60, 100], [60, 55]);
     const other = swap({ id: 'sw-2', to_line_id: 'l-z', to_store: 'Сливен', qty: 10, status: 'linked' });
-    const h = env(WAREHOUSE, { lines: lines, reports: [REP_SH], swaps: [swap({ qty: 5 }), other] });
+    const h = env(WAREHOUSE, { lines: lines, loaded: lines.slice(1), reports: [REP_EX, REP_SH], swaps: [swap({ qty: 5 }), other] });
+    h.w.diffReports = clone([REP_SH]);
     ok('бутонът е натиснат', await closeVia(h, 'rep-sh'));
-    ok('нула PATCH на незаредения излишък', !patchesOf(h, /id=eq\.l-ex$/).length, JSON.stringify(h.calls.patch.map(p => p.url)));
+    /* До Р4: „wait“ (браузърът не виждаше остатъка) → нула PATCH. От Р4
+       сървърът го вижда: 100−60 = 40, разменени 5 + 10 → остават 25 → 'open'
+       (същото като при зареден ред) — НЕ received. */
+    const pe = patchesOf(h, /id=eq\.l-ex$/);
+    ok('незареденият излишък с остатък и друга отворена размяна → НЕ е received', !pe.some(p => p.body.status === 'received'), JSON.stringify(pe));
+    ok('… остатъкът е истинският: „покрива 15 от 40, остават 25"', pe.length === 1 && /размяната покрива 15 от 40, остават 25/.test(pe[0].body.warehouse_comment || ''), JSON.stringify(pe));
     ok('липсата → received', patchesOf(h, /id=eq\.l-sh$/).some(p => p.body.status === 'received'));
   }
   {
-    /* Същото без друга отворена — старото поведение (received). */
-    const lines = pair([60, 100], [60, 55]).slice(1);
-    const h = env(WAREHOUSE, { lines: lines, reports: [REP_SH], swaps: [swap({ qty: 5 })] });
+    /* Същото без друга отворена. До Р4 браузърът не виждаше излишъка и го
+       затваряше („gone“ — received без проверка на остатъка). От Р4 (решение на
+       Тенчо 18.12) сървърът смята истинския остатък: 100−60 = 40, разменени 5 →
+       остават 35 → редът остава отворен, отговорът на склада пада. */
+    const lines = pair([60, 100], [60, 55], { warehouse_response: 'return' });
+    const h = env(WAREHOUSE, { lines: lines, loaded: lines.slice(1), reports: [REP_EX, REP_SH], swaps: [swap({ qty: 5 })] });
+    h.w.diffReports = clone([REP_SH]);
     ok('бутонът е натиснат', await closeVia(h, 'rep-sh'));
-    ok('незареден излишък без друга размяна → received', patchesOf(h, /id=eq\.l-ex$/).some(p => p.body.status === 'received'));
+    const pe = patchesOf(h, /id=eq\.l-ex$/);
+    ok('незареден излишък с остатък → НЕ е received (истинският остатък, не „gone“)', pe.length === 1 && pe[0].body.status === undefined, JSON.stringify(pe));
+    ok('незареденият излишък: отговорът пада, бележката „остават 35"', pe.length === 1 && pe[0].body.warehouse_response === null &&
+      /размяната покрива 5 от 40, остават 35/.test(pe[0].body.warehouse_comment || ''), JSON.stringify(pe));
+    ok('тостът казва остатъка при Козлодуй', toasts(h).some(t => /остават 35 при Козлодуй/.test(t)), JSON.stringify(toasts(h)));
+    ok('липсата → received', patchesOf(h, /id=eq\.l-sh$/).some(p => p.body.status === 'received'));
+  }
+  {
+    /* Незареден излишък, изцяло покрит (80−60 = 20, размяна 20) → received. */
+    const lines = pair([60, 80], [60, 40]);
+    const h = env(WAREHOUSE, { lines: lines, loaded: lines.slice(1), reports: [REP_EX, REP_SH], swaps: [swap({ qty: 20 })] });
+    h.w.diffReports = clone([REP_SH]);
+    ok('бутонът е натиснат', await closeVia(h, 'rep-sh'));
+    ok('незареден излишък, покрит изцяло → received', patchesOf(h, /id=eq\.l-ex$/).some(p => p.body.status === 'received'));
   }
 
   section('4. Две размени от един излишък — сумата');
@@ -388,10 +433,13 @@ async function closeVia(h, repId) {
     ok('отказ → нула PATCH', h.calls.patch.length === 0, JSON.stringify(h.calls.patch.map(p => p.url)));
   }
   {
-    /* Провал на нулирането → червен toast с името, бланката не се пипа. */
-    const h = env(WAREHOUSE, { lines: pair([60, 80], [60, 55]), swaps: [swap({ qty: 5 })], fail: { PATCH: /stock_differences\?id=eq\.l-ex$/ } });
+    /* Провал на нулирането → червен toast, нищо не е записано. До Р4 —
+       „редът на Козлодуй НЕ е върнат към склада“ при вече приключена размяна;
+       от Р4 записите са в ЕДНА транзакция (rpc razliki_swap_close) — всичко или нищо. */
+    const h = env(WAREHOUSE, { lines: pair([60, 80], [60, 55]), swaps: [swap({ qty: 5 })], fail: { PATCH: /stock_differences\?id=eq\.l-ex(&|$)/ } });
     ok('бутонът е натиснат', await closeVia(h, 'rep-sh'));
-    ok('toast „редът на Козлодуй НЕ е върнат към склада"', toasts(h).some(t => /редът на Козлодуй НЕ е върнат към склада/.test(t)), JSON.stringify(toasts(h)));
+    ok('toast „Размяната НЕ е приключена"', toasts(h).some(t => /^Размяната НЕ е приключена/.test(t)), JSON.stringify(toasts(h)));
+    ok('нищо не е записано — нито размяната, нито редовете', h.calls.patch.length === 0 && h.db.stock_diff_swaps[0].status === 'received', JSON.stringify(h.calls.patch.map(p => p.url)));
     ok('липсата не е пипана след провала', !patchesOf(h, /id=eq\.l-sh$/).length);
   }
 

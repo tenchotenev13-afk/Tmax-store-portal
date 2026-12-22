@@ -439,7 +439,11 @@ var DIFF_BKT = 'bulletin-files'; /* преизползваме съществу�
    Етап Р3б (18.12.2026, сесия razliki-r3b): D15 submitSDMove (report_move),
    D22 sdDelete (line_delete), D24 sdDeleteReport на admin (report_delete) —
    всяко в една транзакция на сървъра; файловете — след успеха, по адресите
-   от сървъра. Останалите (D25–D29) — Р4.
+   от сървъра.
+   Етап Р4 (18.12.2026, сесия razliki-r4): размените — D25 submitSwapLink /
+   sdMarkSwapLine (swap_link), D26 sdUnlinkSwap (swap_unlink), D27
+   submitSwapSent (swap_sent), D28 sdReceiveSwap (swap_receive), D29
+   sdCloseSwap (swap_close); многостъпковите — в една транзакция на сървъра.
    Връща {ok, status, data}. 401 session_expired → модалът за повторен вход
    (kasaReauth) и една повторна заявка; формата остава отворена и попълнена.
    Двоен клик: докато заявка със същото действие + id тече, второто
@@ -4845,9 +4849,12 @@ function openSwapLinkModal(excessLineId, shortageLineId){
     '</div></div></div>';
   document.body.appendChild(div.firstChild);
 }
-/* Запис в два хода (правило 13): 1) INSERT на размяната, 2) swap_id на
-   липсата. Падне ли вторият, размяната остава в sdSwaps локално, панелът
-   показва ⚠, а бутонът "Свържи" за същата двойка прави само PATCH-а. */
+/* Р4 (18.12.2026, сесия razliki-r4): размяната и swap_id на липсата — в ЕДНА
+   транзакция през razliki-api (swap_link, rpc razliki_swap_link); досега бяха
+   два хода и вторият можеше да падне. Проверките отгоре остават (същият текст
+   преди заявката) — сървърът ги повтаря по свежите данни, плюс „моят склад“.
+   Провал → червен тост с причината и модалът остава попълнен (401 — повторен
+   вход и същата заявка); 409 / 404 → модалът се затваря и списъкът се опреснява. */
 function submitSwapLink(excessLineId, shortageLineId){
   var find = function(id){ return sdData.find(function(x){ return String(x.id)===String(id); }); };
   var ex = find(excessLineId), sh = find(shortageLineId);
@@ -4858,7 +4865,6 @@ function submitSwapLink(excessLineId, shortageLineId){
   if(!(qty > 0)){ toast('Въведете количество, по-голямо от 0','#dc2626'); return; }
   if(qty > info.available){ toast('Количеството е над наличното за размяна ('+info.available+')','#dc2626'); return; }
   if(info.shortage!==null && qty > info.shortage){ toast('Количеството е над липсата ('+info.shortage+')','#dc2626'); return; }
-  var repEx = diffReports.find(function(x){ return x.id===ex.report_id; }) || {};
   /* Търси се ВЪТРЕ в наслагването (#sdswap-ov), не по цялата страница: name
      е глобално за документа и чужд radio със същото име би отговорил вместо
      нашия. Липсва ли отметнат — 'doc', както е и default-ът на колоната;
@@ -4866,29 +4872,26 @@ function submitSwapLink(excessLineId, shortageLineId){
   var kEl = document.querySelector('#sdswap-ov input[name="sdswap-kind"]:checked');
   var kind = (kEl && kEl.value==='physical') ? 'physical' : 'doc';
   sdKeepScroll(sh.report_id);
-  sbPostReturn('stock_diff_swaps', {
-    from_line_id: ex.id, to_line_id: sh.id,
-    from_store: ex.store_name, to_store: sh.store_name,
-    warehouse: repEx.counterpart || (currentUser && currentUser.store_name) || '',
-    material_code: ex.material_code || sh.material_code || null,
-    material_name: ex.material_name || sh.material_name || null,
-    qty: qty, kind: kind, note: (nEl && nEl.value.trim()) || null,
-    created_by: sdActor(), status: 'linked'
-  }).then(function(res){
-    if(!res.ok){ toast('Размяната НЕ е записана: '+sbErrMsg(res),'#dc2626'); return; }
+  razlikiApi('swap_link', {id: sh.id, from: ex.id, qty: qty, kind: kind, note: (nEl && nEl.value.trim()) || null}).then(function(res){
+    if(!res.ok){
+      razlikiFail('Размяната НЕ е записана', res);
+      if(res.status===409 || res.status===404){ var ov0 = document.getElementById('sdswap-ov'); if(ov0) ov0.remove(); loadStockDiff(); }
+      return;
+    }
     var ov = document.getElementById('sdswap-ov'); if(ov) ov.remove();
-    if(!res.row || !res.row.id){
+    var sw = (res.data && res.data.swap) || null;
+    if(!sw || !sw.id){
       toast('Размяната е записана, но отговорът е без id — презаредете','#dc2626');
       loadStockDiff();
       return;
     }
-    sdSwaps.push(res.row);
-    /* Известието тръгва СЛЕД успешния запис на размяната и не чака втория
-       ход (swap_id на реда): размяната вече съществува и двата магазина имат
-       какво да правят по нея. Fire-and-forget — падне ли push-ът, записът си
-       остава и toast-ът не се променя. */
-    sdNotifySwapLinked(res.row);
-    sdMarkSwapLine(res.row, sh);
+    sdSwaps.push(sw);
+    sh.swap_id = sw.id;
+    /* Известието — СЛЕД успешния запис (размяната и swap_id вече са в базата).
+       Fire-and-forget — падне ли push-ът, записът си остава и тостът не се сменя. */
+    sdNotifySwapLinked(sw);
+    toast('🔗 Размяната е свързана');
+    loadStockDiff();
   });
 }
 /* ══ Известия по размяната (стъпка 4) ══
@@ -4939,16 +4942,18 @@ function sdNotifySwapUnlinked(s){
   sdNotifyInterstore(s.to_store, title, sdSwapNote(s));
 }
 
-/* Вторият ход на свързването - swap_id на реда с липсата. */
+/* Повторният опит за размяна отпреди Р4, чиято липса не носи swap_id (вторият
+   ход тогава е паднал). Р4: пак swap_link — сървърът вижда записаната двойка и
+   пише само swap_id (rpc razliki_swap_link с retry_id). */
 function sdMarkSwapLine(swap, sh){
   if(!swap || !sh) return;
   sdKeepScroll(sh.report_id);
-  sbPatch('stock_differences', 'id=eq.'+sh.id, {swap_id: swap.id}).then(function(res){
+  razlikiApi('swap_link', {id: sh.id, from: swap.from_line_id}).then(function(res){
     if(!res.ok){
-      toast('Размяната е записана, но редът не е маркиран — натиснете отново','#dc2626');
-      /* renderStockDiff, НЕ loadStockDiff - презареждането не бива да губи
-         локалната размяна, докато потребителят не натисне отново. */
-      renderStockDiff();
+      razlikiFail('Размяната е записана, но редът не е маркиран — натиснете отново', res);
+      /* 409 / 404 — състоянието е друго, списъкът се опреснява; иначе
+         renderStockDiff — презареждането не бива да губи локалната размяна. */
+      if(res.status===409 || res.status===404) loadStockDiff(); else renderStockDiff();
       return;
     }
     sh.swap_id = swap.id;
@@ -4956,21 +4961,18 @@ function sdMarkSwapLine(swap, sh){
     loadStockDiff();
   });
 }
-/* Обратен ред спрямо свързването: първо swap_id=null, после DELETE - иначе
-   при провал на DELETE-а би останал swap_id към изтрита размяна. */
+/* Р4 (18.12.2026): swap_id = null и DELETE на размяната — в ЕДНА транзакция
+   през razliki-api (swap_unlink, rpc razliki_swap_unlink); само складът на
+   размяната („моят“ — както бутонът в sdSwapPanel), и на сървъра. */
 function sdUnlinkSwap(swapId){
   var s = sdSwaps.find(function(x){ return String(x.id)===String(swapId); });
-  if(!s || s.status!=='linked' || !isLogisticsWarehouseUser()) return;
+  if(!s || s.status!=='linked' || !isLogisticsWarehouseUser() || s.warehouse!==currentUser.store_name) return;
   if(!confirm('Развържи размяната '+s.from_store+' → '+s.to_store+'?')) return;
   var sh = sdData.find(function(x){ return String(x.id)===String(s.to_line_id); });
   sdKeepScroll(sh ? sh.report_id : null);
-  sbPatch('stock_differences', 'id=eq.'+s.to_line_id+'&swap_id=eq.'+s.id, {swap_id: null}).then(function(res){
-    if(!res.ok){ toast('Развързването НЕ мина — редът не е размаркиран: '+sbErrMsg(res),'#dc2626'); return null; }
+  razlikiApi('swap_unlink', {id: s.id}).then(function(res){
+    if(!res.ok){ razlikiFail('Развързването НЕ мина', res); if(res.status===409 || res.status===404) loadStockDiff(); return; }
     if(sh && String(sh.swap_id||'')===String(s.id)) sh.swap_id = null;
-    return sbDelete('stock_diff_swaps', 'id=eq.'+s.id);
-  }).then(function(res){
-    if(!res) return;
-    if(!res.ok){ toast('Редът е размаркиран, но размяната НЕ е изтрита — натиснете отново: '+sbErrMsg(res),'#dc2626'); renderStockDiff(); return; }
     sdSwaps = sdSwaps.filter(function(x){ return x.id!==s.id; });
     toast('✖ Размяната е развързана');
     sdNotifySwapUnlinked(s);
@@ -4981,9 +4983,10 @@ function sdUnlinkSwap(swapId){
    всеки ред по sdCloseSwapLineFate — покритият -> received (като „Прието
    обратно"; store_response не се пипа), непокритият остава 'new' с остатък
    (02.12.2026), покритият с друга отворена размяна чака нея.
-   Всеки провал спира веригата с червен toast, който казва КОЙ запис падна.
-   Бланка, чиито редове са вече всички received, се затваря (reviewed) -
-   същото правило като sdConfirmInterstore. */
+   От Р4 (18.12.2026) записите са на сървъра в една транзакция (swap_close);
+   тук sdCloseSwapLineFate служи само за текста на потвърждението. Бланка,
+   чиито редове са вече всички received, се затваря там
+   (razliki_report_close_if_done). */
 /* Какво става с ЕДИН ред при приключване на размяна s (02.12.2026):
      'close' — разликата е покрита от сумата на всички размени по реда и
                друга отворена размяна по него няма → received;
@@ -5009,7 +5012,7 @@ function sdCloseSwapLineFate(s, l, id){
 }
 function sdCloseSwap(swapId){
   var s = sdSwaps.find(function(x){ return String(x.id)===String(swapId); });
-  if(!s || s.status!=='received' || !isLogisticsWarehouseUser()) return;
+  if(!s || s.status!=='received' || !isLogisticsWarehouseUser() || s.warehouse!==currentUser.store_name) return;
   var find = function(id){ return sdData.find(function(x){ return String(x.id)===String(id); }); };
   var fromL = find(s.from_line_id), toL = find(s.to_line_id);
   var fFrom = sdCloseSwapLineFate(s, fromL, s.from_line_id), fTo = sdCloseSwapLineFate(s, toL, s.to_line_id);
@@ -5024,69 +5027,30 @@ function sdCloseSwap(swapId){
     : says(fFrom, s.from_store)+'\n'+says(fTo, s.to_store);
   if(!confirm('Приключи размяната '+s.from_store+' → '+s.to_store+'?\n'+msg)) return;
   sdKeepScroll(toL ? toL.report_id : null);
-  var at = new Date().toISOString(), by = sdActor();
-  var STOP = {};
-  var fail = function(msg, res){ toast(msg+': '+sbErrMsg(res),'#dc2626'); renderStockDiff(); throw STOP; };
-  var markLine = function(id, l, store){
-    return sbPatch('stock_differences', 'id=eq.'+id, {status:'received', completed_by:by, completed_at:at}).then(function(res){
-      if(!res.ok) fail('Размяната е приключена, но редът на '+store+' НЕ е', res);
-      if(l){ l.status='received'; l.completed_by=by; l.completed_at=at; }
-    });
-  };
-  /* Непокрит ред: остава 'new', а отговорът на склада отпреди размяната се
-     нулира (решение на Тенчо 02.12.2026) — той е бил за ЦЯЛАТА разлика, а за
-     остатъка складът отговаря наново. Така „Ход", „📝 Без отговор", чиповете,
-     баджът и неделният отчет го броят като чакащ склада без отделно правило.
-     Старият отговор се дописва в warehouse_comment. */
-  var reopenLine = function(id, l, store, f){
-    var prev = l && l.warehouse_response ? sdWhResponseLabel(l, diffReports.find(function(x){ return x.id===l.report_id; }) || null) : '';
-    /* „📄 Изписано към склада“ (02.12.2026) е бил за цялата разлика — пада
-       заедно с отговора на склада, номерът остава в бележката. Иначе нов
-       „↩️ Върнете към склада“ би заварил стария документ и редът веднага би
-       чакал „📬 Прието обратно“. */
-    var sentBack = !!l && l.store_response==='sent_back';
-    var note = '🔁 '+sdFmtDayMonth(at)+': размяната покрива '+f.swapped+' от '+f.diff+', остават '+f.left+
-      (prev ? ' · предишен отговор: '+sdHtmlText(prev) : '')+
-      (sentBack ? ' · обектът беше изписал към склада'+(sdSentBackDocText(l)?' '+sdSentBackDocText(l):'') : '');
-    var old = l && l.warehouse_comment ? String(l.warehouse_comment).trim() : '';
-    var body = {warehouse_response:null, warehouse_comment: old ? old+'\n'+note : note};
-    if(sentBack){ body.store_response=null; body.store_response_by=null; body.store_response_at=null; body.store_response_comment=null; body.return_order_number=null; }
-    return sbPatch('stock_differences', 'id=eq.'+id, body).then(function(res){
-      if(!res.ok) fail('Размяната е приключена, но редът на '+store+' НЕ е върнат към склада', res);
-      if(l){ Object.assign(l, body); }
-    });
-  };
-  var act = function(id, l, store, f){
-    if(f.fate==='open') return reopenLine(id, l, store, f);
-    if(f.fate==='wait') return null;
-    return markLine(id, l, store);
-  };
-  sbPatch('stock_diff_swaps', 'id=eq.'+s.id, {status:'closed', closed_by:by, closed_at:at}).then(function(res){
-    if(!res.ok) fail('Размяната НЕ е приключена', res);
-    s.status='closed'; s.closed_by=by; s.closed_at=at;
-    return act(s.from_line_id, fromL, s.from_store, fFrom);
-  }).then(function(){
-    return act(s.to_line_id, toL, s.to_store, fTo);
-  }).then(function(){
-    /* ЕДВА ТУК: трите PATCH-а (размяната + двата реда) са минали. Падне ли
-       някой от тях, fail() хвърля STOP и дотук изобщо не се стига — тоест
-       „приключена" не се известява за нещо, което е останало наполовина. */
-    sdNotifySwapClosed(s);
-    var repIds = [fromL && fromL.report_id, toL && toL.report_id].filter(function(x, i, a){ return x && a.indexOf(x)===i; });
-    return Promise.all(repIds.map(function(rid){
-      var sib = sdData.filter(function(x){ return x.report_id===rid; });
-      if(!sib.length || !sib.every(function(x){ return x.status==='received'; })) return {ok:true};
-      return sbPatch('differences_reports', 'id=eq.'+rid, sdReviewedPatch(rid));
-    }));
-  }).then(function(results){
-    if(results.some(function(r){ return !r.ok; })) toast('Размяната е приключена, но бланката НЕ е затворена','#dc2626');
-    else {
-      var left = [[fFrom, s.from_store], [fTo, s.to_store]].filter(function(x){ return x[0].fate==='open'; })
-        .map(function(x){ return 'остават '+x[0].left+' при '+x[1]; });
-      toast('🏁 Размяната е приключена'+(left.length ? ' · '+left.join(' · ') : ''));
+  /* Р4 (18.12.2026, сесия razliki-r4): размяната, двата реда и бланките — в
+     ЕДНА транзакция през razliki-api (swap_close, rpc razliki_swap_close);
+     досега бяха 4 заявки и можеше да остане размяна 'closed' с неприключен
+     ред. Съдбата на всеки ред (покрит → received; с остатък → отговорът на
+     склада пада и се дописва в warehouse_comment, решение 02.12.2026; чака
+     друга размяна → нищо) се смята на сървъра от прочетени наново редове и
+     размени — rzCloseSwapLineFate / rzCloseSwapLinePatch (= sdCloseSwapLineFate
+     и някогашния reopenLine), без „gone“ за незареден ред. Бланките — по общото
+     правило razliki_report_close_if_done. Известието — само след успеха. */
+  razlikiApi('swap_close', {id: s.id}).then(function(res){
+    if(!res.ok){
+      razlikiFail('Размяната НЕ е приключена', res);
+      if(res.status===409 || res.status===404) loadStockDiff(); else renderStockDiff();
+      return;
     }
+    var d = res.data || {}, sw = d.swap || {};
+    s.status = 'closed'; s.closed_by = sw.closed_by || null; s.closed_at = sw.closed_at || null;
+    sdNotifySwapClosed(s);
+    var f = d.fates || {};
+    var left = [[f.from, s.from_store], [f.to, s.to_store]].filter(function(x){ return x[0] && x[0].fate==='open'; })
+      .map(function(x){ return 'остават '+x[0].left+' при '+x[1]; });
+    toast('🏁 Размяната е приключена'+(left.length ? ' · '+left.join(' · ') : ''));
     loadStockDiff();
-  }).catch(function(e){ if(e!==STOP) toast('Грешка при приключване: '+e,'#dc2626'); });
+  });
 }
 /* "🔗 Размяна: A → B · qty бр. · статус" - един ред, общ за панела, главната
    таблица и стъпка 3. */
@@ -5176,7 +5140,11 @@ function openSwapSentModal(swapId){
    „стойността е null".
    sent_at при physical е ОБЯД по избраната дата, не полунощ: изпращането е
    дата, не момент, а обяд оцелява и при часови пояс, и при смяна на лятно
-   време, без да се измести денят при обратното четене. */
+   време, без да се измести денят при обратното четене.
+   Р4 (18.12.2026): тялото (кой / кога, обяда по София, дописаната бележка)
+   смята сървърът — razliki-api swap_sent (rzSwapSentPatch), условен запис
+   само при 'linked' и само от обекта-изпращач. Тук — същите проверки преди
+   заявката; провал → модалът остава попълнен. */
 function submitSwapSent(swapId){
   var s = sdSwaps.find(function(x){ return String(x.id)===String(swapId); });
   if(!s || s.status!=='linked' || !sdIsSwapStoreSide(s,'from')) return;
@@ -5190,41 +5158,42 @@ function submitSwapSent(swapId){
     if(!mode){ toast('Изберете превоз — бус или камион','#dc2626'); return; }
   }
   if(!sap){ toast('Въведете SAP номер на документа','#dc2626'); return; }
-  var sentAt;
+  var date = null;
   if(isPhys){
     var dEl = document.getElementById('sdsent-date');
-    var d = String(dEl ? dEl.value : '').trim() || today();
-    var when = new Date(d+'T12:00:00');
-    sentAt = isNaN(when.getTime()) ? new Date().toISOString() : when.toISOString();
-  } else {
-    sentAt = new Date().toISOString();
+    date = String(dEl ? dEl.value : '').trim() || today();
   }
-  var body = {status:'sent', sap_doc_num:sap, sent_by:sdActor(), sent_at:sentAt};
-  if(isPhys) body.transport_mode = mode;
-  /* Бележката се ДОПИСВА към тази от свързването — складът е писал защо е
-     свързал двойката, магазинът добавя как е изпратил. Празно поле не пипа
-     колоната изобщо. */
+  /* Бележката се ДОПИСВА към тази от свързването (на сървъра) — складът е
+     писал защо е свързал двойката, магазинът добавя как е изпратил. Празно
+     поле не пипа колоната изобщо. */
   var nEl = document.getElementById('sdsent-note');
   var txt = String(nEl ? nEl.value : '').trim();
-  if(txt) body.note = s.note ? (s.note+' · '+txt) : txt;
   var toL = sdData.find(function(x){ return String(x.id)===String(s.to_line_id); });
   var fromL = sdData.find(function(x){ return String(x.id)===String(s.from_line_id); });
   sdKeepScroll(fromL ? fromL.report_id : (toL ? toL.report_id : null));
-  sbPatch('stock_diff_swaps', 'id=eq.'+s.id, body).then(function(res){
-    if(!res.ok){ toast('Изпращането НЕ е записано: '+sbErrMsg(res),'#dc2626'); return; }
+  razlikiApi('swap_sent', {id: s.id, sap: sap, mode: isPhys ? mode : null, date: date, note: txt || null}).then(function(res){
+    if(!res.ok){
+      razlikiFail('Изпращането НЕ е записано', res);
+      if(res.status===409 || res.status===404){ var ov0 = document.getElementById('sdsent-ov'); if(ov0) ov0.remove(); loadStockDiff(); }
+      return;
+    }
     var ov = document.getElementById('sdsent-ov'); if(ov) ov.remove();
     toast(isPhys ? '🚚 Изпратено към '+s.to_store : '📄 Пуснато в SAP');
-    /* Локалното копие носи новите стойности — известието трябва да каже с
-       какво е изпратено и с кой документ, а не какво е било преди PATCH-а. */
-    s.status='sent'; s.sap_doc_num=sap; s.sent_by=body.sent_by; s.sent_at=sentAt;
-    if(isPhys) s.transport_mode=mode;
+    /* Локалното копие носи стойностите от сървъра — известието трябва да
+       каже с какво е изпратено и с кой документ. */
+    var sw = (res.data && res.data.swap) || {};
+    s.status = 'sent'; s.sap_doc_num = sw.sap_doc_num || sap; s.sent_by = sw.sent_by || null; s.sent_at = sw.sent_at || null;
+    if(sw.note !== undefined) s.note = sw.note;
+    if(isPhys) s.transport_mode = sw.transport_mode || mode;
     sdMarkDiffTask(s.from_store);
     sdNotifySwapSent(s);
     loadStockDiff();
   });
 }
 /* Приемането е едно и също действие за двата вида — различава се само
-   етикетът на бутона. */
+   етикетът на бутона. Р4 (18.12.2026): през razliki-api swap_receive —
+   условен запис само при 'sent' и само от обекта-получател; кой / кога —
+   от сървъра. */
 function sdReceiveSwap(swapId){
   var s = sdSwaps.find(function(x){ return String(x.id)===String(swapId); });
   if(!s || s.status!=='sent' || !sdIsSwapStoreSide(s,'to')) return;
@@ -5234,11 +5203,11 @@ function sdReceiveSwap(swapId){
   if(!confirm(q)) return;
   var toL = sdData.find(function(x){ return String(x.id)===String(s.to_line_id); });
   sdKeepScroll(toL ? toL.report_id : null);
-  sbPatch('stock_diff_swaps', 'id=eq.'+s.id,
-    {status:'received', received_by:sdActor(), received_at:new Date().toISOString()}).then(function(res){
-    if(!res.ok){ toast('Приемането НЕ е записано: '+sbErrMsg(res),'#dc2626'); return; }
+  razlikiApi('swap_receive', {id: s.id}).then(function(res){
+    if(!res.ok){ razlikiFail('Приемането НЕ е записано', res); if(res.status===409 || res.status===404) loadStockDiff(); return; }
     toast('📬 Прието в '+s.to_store);
-    s.status='received';
+    var sw = (res.data && res.data.swap) || {};
+    s.status = 'received'; s.received_by = sw.received_by || null; s.received_at = sw.received_at || null;
     sdMarkDiffTask(s.to_store);
     sdNotifySwapReceived(s);
     loadStockDiff();

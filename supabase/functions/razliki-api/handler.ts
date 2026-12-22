@@ -61,7 +61,21 @@
 // другаде). Р3б2 (18.12.2026, находка Троян e78b28fd…): триенето на ред (D22 и
 // D23 — line_delete_own вече през rpc razliki_line_delete_own) затваря бланката,
 // ако останалите редове са всички 'received' (report_closed в отговора).
-// Замените (D25–D29) — Р4. Правата на
+// Р4 (сесия razliki-r4, 18.12.2026) — размените между обекти (D25–D29):
+//   swap_link             D25 — „🔗 Свържи“: размяната + swap_id на липсата в ЕДНА
+//                               транзакция (rpc razliki_swap_link); повторният опит
+//                               (двойката е записана, липсата не е маркирана) — само swap_id
+//   swap_unlink           D26 — „✖ Развържи“ (rpc razliki_swap_unlink), само складът на размяната
+//   swap_sent             D27 — „📄 Пуснато в SAP“ / „🚚 Изпратено“ (обектът-изпращач)
+//   swap_receive          D28 — „📄 Прието в SAP“ / „📬 Прието“ (обектът-получател)
+//   swap_close            D29 — „🏁 Приключи“: размяната, двата реда и бланките в
+//                               ЕДНА транзакция (rpc razliki_swap_close, бланките —
+//                               razliki_report_close_if_done), само складът на размяната
+// Съдбата на реда при приключване се смята от прочетените наново редове и размени
+// (досега — „gone“ за незареден ред в браузъра: received без проверка на остатъка).
+// Известията — от браузъра след успеха (fire-and-forget, както досега).
+// audit_log: diff_swap_link / diff_swap_unlink / diff_swap_sent / diff_swap_received / diff_swap_close.
+// Правата на
 // anon върху трите таблици НЕ се отнемат тук (3д — след Р4). Четенето остава с публичния ключ (решение 2).
 // Самите файлове в bucket bulletin-files — с публичния ключ (решение 9,
 // отделна точка); тук се пише само JSON-ът на колоната.
@@ -89,6 +103,8 @@ import {
   rzCanCreditNote, rzCanSendDiffEmail, rzCanSkipDiffEmail, rzCanMarkDiffEmail, RZ_RETURN_DONE_MSG,
   RZ_MOVE_TYPED_MSG, RZ_MOVE_RETURN_MSG, RZ_MOVE_ORDER_MSG, rzMoveTarget, rzCanMoveReport, rzMoveCatOk, rzOrderNumValid,
   rzCanDeleteReport,
+  RZ_SWAP_KINDS, rzSwapLinkCheck, rzSwapLinkState, rzSwapLinkPair, rzSwapLinkRow, rzSwapsForLine, rzIsSwapStoreSide, rzIsSwapWarehouse,
+  rzSwapSentPatch, rzSwapReceivePatch, rzCloseSwapLineFate, rzCloseSwapLinePatch,
   rzActor, rzAssigned, rzCanAttachDiffReport, rzCanAttachSDLine, rzCanReviewDiff, rzIsStoreViewer,
   rzLineCorrect, rzLineSave, rzReportFileRequired, rzReportRows, rzStoreReportDeletable, rzSubmitCheck,
 } from "./rules.js";
@@ -161,6 +177,16 @@ export interface Repo {
   deleteLineOffice(id: string): Promise<{ line: Row; report: Row | null; returnsDropped: number; files: string[] } | { blocked: string } | null | WriteFail>;
   // rpc razliki_report_delete_admin — съобщенията → 'open', връщанията, редовете, бланката.
   deleteReportAdmin(id: string): Promise<{ report: Row; lines: Row[]; returnsDropped: number; notesReopened: number; files: string[] } | { blocked: string } | null | WriteFail>;
+  // ── Р4 ── (null = няма размяна / ред; {blocked} = отказ без запис)
+  getSwap(id: string): Promise<Row | null>;
+  // update на размяната where id = $1 and <всяко от eq>; null = нищо не е обновено.
+  updateSwapIf(id: string, patch: Row, eq: Row): Promise<Row | null | WriteFail>;
+  // rpc razliki_swap_link — размяната + swap_id на липсата (retry_id → само swap_id).
+  linkSwap(row: Row, expect: Row): Promise<{ swap: Row; line: Row; retry: boolean } | { blocked: string } | null | WriteFail>;
+  // rpc razliki_swap_unlink — swap_id = null и DELETE на размяната.
+  unlinkSwap(id: string, warehouse: string): Promise<{ swap: Row; unmarked: number } | { blocked: string } | null | WriteFail>;
+  // rpc razliki_swap_close — размяната, редовете по плана, бланките (razliki_report_close_if_done).
+  closeSwap(id: string, warehouse: string, plan: Row): Promise<{ swap: Row; lines: Row[]; reports: Row[] } | { blocked: string } | null | WriteFail>;
 }
 
 export class HttpError extends Error {
@@ -173,7 +199,8 @@ export const ACTIONS = ["report_submit", "line_save", "line_correct", "line_atta
   "line_stock_fixed", "line_to_co", "line_delete_own", "report_delete_own",
   "bs_sender_respond", "bs_receiver_confirm", "bs_close",
   "route_close", "line_resolve", "line_return_add", "line_credit_note", "report_email_skip", "report_email_mark",
-  "report_move", "line_delete", "report_delete"];
+  "report_move", "line_delete", "report_delete",
+  "swap_link", "swap_unlink", "swap_sent", "swap_receive", "swap_close"];
 export const BODY_KEYS: Record<string, string[]> = {
   report_submit: ["report", "lines"],
   line_save: ["id", "fields"],
@@ -202,6 +229,11 @@ export const BODY_KEYS: Record<string, string[]> = {
   report_move: ["id", "picks", "order"],
   line_delete: ["id"],
   report_delete: ["id"],
+  swap_link: ["id", "from", "qty", "kind", "note"],   // id = редът с липсата, from = редът с излишъка
+  swap_unlink: ["id"],
+  swap_sent: ["id", "sap", "mode", "date", "note"],
+  swap_receive: ["id"],
+  swap_close: ["id"],
 };
 export const REPORT_FIELDS = ["direction", "store_name", "counterpart", "document_number", "outbound_doc", "doc_date",
   "general_comment", "photos", "no_document", "no_inbound", "transfer_id", "transfer_cargo_id"];
@@ -237,6 +269,12 @@ export const LINE_SWAP_MSG = "Редът участва в размяна — п
 export const REPORT_SWAP_MSG = "Бланката има ред в размяна — първо махни размяната";
 export const LINE_RETURN_MSG = "Връщането по реда вече е взето — редът не може да се изтрие";
 export const REPORT_RETURN_MSG = "Бланката има взето връщане — не може да се изтрие";
+// Р4
+export const SWAP_STATE_MSG = "Размяната вече е променена — списъкът е опреснен";
+export const SWAP_GONE_MSG = "Размяната вече я няма — списъкът е опреснен";
+// Полетата на реда, по които се смята съдбата при „🏁 Приключи“ — сверяват се в rpc-то.
+export const SWAP_CLOSE_EXPECT = ["status", "quantity", "quantity_received", "difference_category", "warehouse_response",
+  "warehouse_comment", "store_response", "return_order_number"];
 
 // ── Часът на обекта (Europe/Sofia): днешната дата, обядът на ден, дд.мм ──
 const SOFIA = "Europe/Sofia";
@@ -1005,8 +1043,144 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
           returns_dropped: done.returnsDropped, notes_reopened: done.notesReopened, via: action } });
       return { lines: done.lines.length, files: done.files, returns_dropped: done.returnsDropped, notes_reopened: done.notesReopened };
     }
+
+    // ── Р4: D25 „🔗 Свържи“ (складът на двете бланки) ──
+    case "swap_link": {
+      const shId = needUuid(b.id), exId = needUuid(b.from);
+      const kind = b.kind === undefined || b.kind === null ? "doc" : String(b.kind);
+      if (RZ_SWAP_KINDS.indexOf(kind) < 0) throw bad("Невалиден вид размяна (kind).");
+      if (b.qty !== undefined && b.qty !== null && (typeof b.qty !== "number" || !isFinite(b.qty))) throw bad("Невалидно количество (qty).");
+      const note = text(b.note, "note");
+      const ex = await repo.getLine(exId), sh = await repo.getLine(shId);
+      if (!ex || !sh) notFound("Редът не е намерен — списъкът е опреснен");
+      const repEx = ex.report_id ? await repo.getReport(String(ex.report_id)) : null;
+      const repSh = sh.report_id ? await repo.getReport(String(sh.report_id)) : null;
+      const swaps = await repo.swapsForLines([exId, shId]);
+      const chk = rzSwapLinkCheck(u, ex, sh, repEx, repSh, swaps) as { status: number; msg: string } | null;
+      if (chk) ruleErr(chk);
+      // Сборът на размените по всеки ред — rpc-то го сверява под заключване.
+      const sum = (l: Row) => (rzSwapsForLine(l, swaps) as Row[]).reduce((a, w) => a + (Number(w.qty) || 0), 0);
+      const expect: Row = { from_swapped: sum(ex), to_swapped: sum(sh), retry_id: null };
+      let row: Row;
+      if (rzSwapLinkState(ex, sh, swaps) === "retry") {
+        expect.retry_id = (rzSwapLinkPair(ex, sh, swaps) as Row).id;
+        row = { from_line_id: ex.id, to_line_id: sh.id, warehouse: u.store_name };
+      } else {
+        const out = rzSwapLinkRow(u, ex, sh, swaps, { qty: b.qty, kind, note }) as { row?: Row; error?: { status: number; msg: string } };
+        if (out.error) ruleErr(out.error);
+        row = out.row as Row;
+      }
+      const res = await repo.linkSwap(row, expect);
+      // Уникалният индекс (друга отворена размяна по липсата) — същото като „changed“.
+      if (res === "conflict") throw new HttpError(409, "conflict", LINE_STATE_MSG);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound("Редът не е намерен — списъкът е опреснен");
+      const blk = blockedOf(res);
+      if (blk === "rights") throw forbidden(NO_RIGHTS);
+      if (blk) throw new HttpError(409, "conflict", LINE_STATE_MSG);
+      const done = res as { swap: Row; line: Row; retry: boolean };
+      await auditSwap(repo, u, "diff_swap_link", done.swap, action, String(u.store_name || ""), { retry: done.retry });
+      return { swap: done.swap, line: done.line, retry: done.retry };
+    }
+
+    // ── Р4: D26 „✖ Развържи“ (складът на размяната) ──
+    case "swap_unlink": {
+      const id = needUuid(b.id);
+      const s = await repo.getSwap(id);
+      if (!s) notFound(SWAP_GONE_MSG);
+      if (!rzIsSwapWarehouse(u, s)) throw forbidden(NO_RIGHTS);
+      if (s.status !== "linked") throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const res = await repo.unlinkSwap(id, String(u.store_name || ""));
+      if (isFail(res)) failOf(res);
+      if (!res) notFound(SWAP_GONE_MSG);
+      const blk = blockedOf(res);
+      if (blk === "rights") throw forbidden(NO_RIGHTS);
+      if (blk) throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const done = res as { swap: Row; unmarked: number };
+      await auditSwap(repo, u, "diff_swap_unlink", done.swap, action, String(u.store_name || ""), { unmarked: done.unmarked });
+      return { swap: done.swap };
+    }
+
+    // ── Р4: D27 „📄 Пуснато в SAP“ / „🚚 Изпратено“ (обектът-изпращач) ──
+    case "swap_sent": {
+      const id = needUuid(b.id);
+      const f = { sap: text(b.sap, "sap"), mode: text(b.mode, "mode"), date: text(b.date, "date"), note: text(b.note, "note") };
+      const s = await repo.getSwap(id);
+      if (!s) notFound(SWAP_GONE_MSG);
+      if (!rzIsSwapStoreSide(u, s, "from")) throw forbidden(NO_RIGHTS);
+      if (s.status !== "linked") throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const out = rzSwapSentPatch(u, s, f, { nowIso, today: sofiaToday(nowMs), noonIso: sofiaNoonIso }) as { patch?: Row; error?: { status: number; msg: string } };
+      if (out.error) ruleErr(out.error);
+      const row = await repo.updateSwapIf(id, out.patch as Row, { status: "linked" });
+      if (isFail(row)) failOf(row);
+      if (!row) throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      await auditSwap(repo, u, "diff_swap_sent", row, action, String(s.from_store || ""),
+        { sap_doc_num: row.sap_doc_num ?? null, transport_mode: row.transport_mode ?? null });
+      return { swap: row };
+    }
+
+    // ── Р4: D28 „📄 Прието в SAP“ / „📬 Прието“ (обектът-получател) ──
+    case "swap_receive": {
+      const id = needUuid(b.id);
+      const s = await repo.getSwap(id);
+      if (!s) notFound(SWAP_GONE_MSG);
+      if (!rzIsSwapStoreSide(u, s, "to")) throw forbidden(NO_RIGHTS);
+      if (s.status !== "sent") throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const row = await repo.updateSwapIf(id, rzSwapReceivePatch(u, { nowIso }) as Row, { status: "sent" });
+      if (isFail(row)) failOf(row);
+      if (!row) throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      await auditSwap(repo, u, "diff_swap_received", row, action, String(s.to_store || ""), {});
+      return { swap: row };
+    }
+
+    // ── Р4: D29 „🏁 Приключи размяната“ (складът на размяната) ──
+    case "swap_close": {
+      const id = needUuid(b.id);
+      const s = await repo.getSwap(id);
+      if (!s) notFound(SWAP_GONE_MSG);
+      if (!rzIsSwapWarehouse(u, s)) throw forbidden(NO_RIGHTS);
+      if (s.status !== "received") throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const fromL = await repo.getLine(String(s.from_line_id)), toL = await repo.getLine(String(s.to_line_id));
+      if (!fromL || !toL) throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const repFrom = fromL.report_id ? await repo.getReport(String(fromL.report_id)) : null;
+      const repTo = toL.report_id ? await repo.getReport(String(toL.report_id)) : null;
+      const swaps = await repo.swapsForLines([String(fromL.id), String(toL.id)]);
+      // Съдбата — от прочетените наново редове и размени (никога „gone“).
+      const fFrom = rzCloseSwapLineFate(s, fromL, s.from_line_id, swaps) as Row;
+      const fTo = rzCloseSwapLineFate(s, toL, s.to_line_id, swaps) as Row;
+      const item = (l: Row, rep: Row | null, f: Row) => {
+        const expect: Row = {};
+        for (const k of SWAP_CLOSE_EXPECT) expect[k] = l[k] ?? null;
+        const sig = (rzSwapsForLine(l, swaps) as Row[]).map((w) => ({ id: String(w.id), status: w.status ?? null, qty: w.qty ?? null }))
+          .sort((a, c) => (a.id < c.id ? -1 : a.id > c.id ? 1 : 0));
+        return { expect, swaps: sig, patch: rzCloseSwapLinePatch(u, l, rep, f, nowIso, sofiaDayMonth) };
+      };
+      const lines: Row = {};
+      lines[String(fromL.id)] = item(fromL, repFrom, fFrom);
+      lines[String(toL.id)] = item(toL, repTo, fTo);
+      const plan: Row = { swap: { closed_by: rzActor(u), closed_at: nowIso }, lines };
+      const res = await repo.closeSwap(id, String(u.store_name || ""), plan);
+      if (isFail(res)) failOf(res);
+      if (!res) notFound(SWAP_GONE_MSG);
+      const blk = blockedOf(res);
+      if (blk === "rights") throw forbidden(NO_RIGHTS);
+      if (blk) throw new HttpError(409, "conflict", SWAP_STATE_MSG);
+      const done = res as { swap: Row; lines: Row[]; reports: Row[] };
+      const fates = { from: { fate: fFrom.fate, left: fFrom.left ?? null }, to: { fate: fTo.fate, left: fTo.left ?? null } };
+      await auditSwap(repo, u, "diff_swap_close", done.swap, action, String(u.store_name || ""),
+        { fates, reports_closed: done.reports.map((r) => r.id) });
+      return { swap: done.swap, lines: done.lines, reports_closed: done.reports.length, fates };
+    }
   }
   throw new HttpError(400, "bad_action", "Непознато действие.");
+}
+
+// Р4 — одитът на размяната (решение 6 от 09.12: „замени“ влизат в audit_log).
+async function auditSwap(repo: Repo, u: User, event: string, s: Row, via: string, store: string, extra: Row) {
+  await auditSafe(repo, { event, user_email: u.email, user_role: u.role, store_name: store || null,
+    details: { swap_id: s.id ?? null, from_line_id: s.from_line_id ?? null, to_line_id: s.to_line_id ?? null,
+      from_store: s.from_store ?? null, to_store: s.to_store ?? null, warehouse: s.warehouse ?? null,
+      material_code: s.material_code ?? null, qty: s.qty ?? null, kind: s.kind ?? null, status: s.status ?? null, via, ...extra } });
 }
 
 // Одитът не връща вече направен запис като грешка — само се логва.

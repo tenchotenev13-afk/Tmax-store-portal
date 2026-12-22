@@ -823,6 +823,114 @@ function boot(opts) {
       calls.del.push(lu); calls.del.push(ru);
       return reply(200, { ok: true, lines: lines.length, files: unused(R.rzReportFileUrls(rep, lines), ids, id), returns_dropped: sr.length, notes_reopened: notes.length });
     }
+    /* ── Р4 (18.12.2026, razliki-r4) — размените D25–D29, по rules.js като handler.ts ──
+       Редовете / бланките — от w.sdData / w.diffReports (после opts.data);
+       размените — w.sdSwaps (после opts.data.stock_diff_swaps). Записите се
+       виждат като някогашните заявки, с …&via=razliki-api в адреса:
+       · swap_link → calls.post …stock_diff_swaps?via=… (тялото — rzSwapLinkRow),
+         calls.patch …stock_differences?id=eq.<липсата>&via=… ({swap_id}); при
+         повторния опит — само patch-ът на реда; отговорът — {swap, line, retry};
+       · swap_unlink → calls.patch …stock_differences?swap_id=eq.<id>&via=…
+         ({swap_id:null}), calls.del …stock_diff_swaps?id=eq.<id>&via=…;
+       · swap_sent / swap_receive → calls.patch …stock_diff_swaps?id=eq.<id>&via=…;
+       · swap_close → calls.patch на размяната ({status:'closed', closed_by,
+         closed_at}), на всеки ред с patch (rzCloseSwapLinePatch) и на бланка,
+         чиито редове стават всички 'received' (razliki_report_close_if_done).
+       Всичко или нищо: opts.fail по който и да е адрес от действието → нищо. */
+    const R4 = ['swap_link', 'swap_unlink', 'swap_sent', 'swap_receive', 'swap_close'];
+    if (R4.indexOf(a) >= 0) {
+      const R = rzRules();
+      const conflict = m => { calls.notOk.push({ method: 'POST', url: 'functions/v1/razliki-api', status: 409 }); return reply(409, { ok: false, reason: 'conflict', message: m }); };
+      const allLines = () => { const s = Array.isArray(w.sdData) && w.sdData.length ? w.sdData : rzRowsOf('stock_differences'); return JSON.parse(JSON.stringify(s)); };
+      const swapsAll = JSON.parse(JSON.stringify(Array.isArray(w.sdSwaps) && w.sdSwaps.length ? w.sdSwaps : rzRowsOf('stock_diff_swaps')));
+      const swapOf = sid => swapsAll.find(x => String(x.id) === String(sid)) || null;
+      const STATE = 'Размяната вече е променена — списъкът е опреснен', GONE = 'Размяната вече я няма — списъкът е опреснен';
+      const NO = 'Нямаш права за това действие';
+      const swu = sid => SB + '/rest/v1/stock_diff_swaps?id=eq.' + encodeURIComponent(sid) + '&via=razliki-api';
+      const lnu = lid => SB + '/rest/v1/stock_differences?id=eq.' + encodeURIComponent(lid) + '&via=razliki-api';
+      const today4 = typeof w.today === 'function' ? w.today() : nowIso.slice(0, 10);
+      const noon4 = d => { const t = new Date(d + 'T12:00:00'); return isNaN(t.getTime()) ? '' : t.toISOString(); };
+      const fmt4 = v => typeof w.sdFmtDayMonth === 'function' ? w.sdFmtDayMonth(v) : '';
+      if (a === 'swap_link') {
+        const sh = id ? rzFind('stock_differences', 'sdData', id) : null;
+        const ex = b.from ? rzFind('stock_differences', 'sdData', b.from) : null;
+        if (!sh || !ex) return deny(404, 'Редът не е намерен — списъкът е опреснен');
+        const repEx = ex.report_id ? rzFind('differences_reports', 'diffReports', ex.report_id) : null;
+        const repSh = sh.report_id ? rzFind('differences_reports', 'diffReports', sh.report_id) : null;
+        const chk = R.rzSwapLinkCheck(u, ex, sh, repEx, repSh, swapsAll);
+        if (chk) return chk.status === 409 ? conflict(chk.msg) : deny(chk.status, chk.msg);
+        const lu = lnu(sh.id), su = SB + '/rest/v1/stock_diff_swaps?via=razliki-api';
+        if (R.rzSwapLinkState(ex, sh, swapsAll) === 'retry') {
+          const pair = R.rzSwapLinkPair(ex, sh, swapsAll);
+          const f = failureFor('PATCH', lu);
+          if (f) return failed('PATCH', lu, f);
+          calls.patch.push({ url: lu, table: 'stock_differences', body: { swap_id: pair.id }, via: 'razliki-api', action: a, rowId: String(sh.id) });
+          return reply(200, { ok: true, swap: pair, line: Object.assign({}, sh, { swap_id: pair.id }), retry: true });
+        }
+        const out = R.rzSwapLinkRow(u, ex, sh, swapsAll, { qty: b.qty, kind: b.kind == null ? 'doc' : b.kind, note: b.note });
+        if (out.error) return deny(out.error.status, out.error.msg);
+        const f = failureFor('POST', su) || failureFor('PATCH', lu);
+        if (f) return failed('POST', su, f);
+        const made = Object.assign({ id: 'stock_diff_swaps-new-' + (++postSeq), created_at: nowIso }, out.row);
+        calls.post.push({ url: su, table: 'stock_diff_swaps', body: out.row, via: 'razliki-api', action: a });
+        calls.patch.push({ url: lu, table: 'stock_differences', body: { swap_id: made.id }, via: 'razliki-api', action: a, rowId: String(sh.id) });
+        return reply(200, { ok: true, swap: made, line: Object.assign({}, sh, { swap_id: made.id }), retry: false });
+      }
+      const s = id ? swapOf(id) : null;
+      if (!s) return deny(404, GONE);
+      if (a === 'swap_unlink') {
+        if (!R.rzIsSwapWarehouse(u, s)) return deny(403, NO);
+        if (s.status !== 'linked') return conflict(STATE);
+        const lu = SB + '/rest/v1/stock_differences?swap_id=eq.' + encodeURIComponent(s.id) + '&via=razliki-api';
+        const f = failureFor('PATCH', lu) || failureFor('DELETE', swu(s.id));
+        if (f) return failed('DELETE', swu(s.id), f);
+        calls.patch.push({ url: lu, table: 'stock_differences', body: { swap_id: null }, via: 'razliki-api', action: a });
+        calls.del.push(swu(s.id));
+        return reply(200, { ok: true, swap: s });
+      }
+      if (a === 'swap_sent' || a === 'swap_receive') {
+        const side = a === 'swap_sent' ? 'from' : 'to', need = a === 'swap_sent' ? 'linked' : 'sent';
+        if (!R.rzIsSwapStoreSide(u, s, side)) return deny(403, NO);
+        if (s.status !== need) return conflict(STATE);
+        let patch;
+        if (a === 'swap_sent') {
+          const out = R.rzSwapSentPatch(u, s, { sap: b.sap, mode: b.mode, date: b.date, note: b.note }, { nowIso, today: today4, noonIso: noon4 });
+          if (out.error) return deny(out.error.status, out.error.msg);
+          patch = out.patch;
+        } else patch = R.rzSwapReceivePatch(u, { nowIso });
+        const f = failureFor('PATCH', swu(s.id));
+        if (f) return failed('PATCH', swu(s.id), f);
+        calls.patch.push({ url: swu(s.id), table: 'stock_diff_swaps', body: patch, via: 'razliki-api', action: a });
+        return reply(200, { ok: true, swap: Object.assign({}, s, patch) });
+      }
+      /* swap_close */
+      if (!R.rzIsSwapWarehouse(u, s)) return deny(403, NO);
+      if (s.status !== 'received') return conflict(STATE);
+      const fromL = rzFind('stock_differences', 'sdData', s.from_line_id), toL = rzFind('stock_differences', 'sdData', s.to_line_id);
+      if (!fromL || !toL) return conflict(STATE);
+      const by = R.rzActor(u);
+      const plan = [[fromL, R.rzCloseSwapLineFate(s, fromL, s.from_line_id, swapsAll)], [toL, R.rzCloseSwapLineFate(s, toL, s.to_line_id, swapsAll)]]
+        .map(x => ({ l: x[0], f: x[1], patch: R.rzCloseSwapLinePatch(u, x[0], x[0].report_id ? rzFind('differences_reports', 'diffReports', x[0].report_id) : null, x[1], nowIso, fmt4) }));
+      const after = allLines().map(l => { const p = plan.find(x => String(x.l.id) === String(l.id)); return p && p.patch ? Object.assign({}, l, p.patch) : l; });
+      const repIds = plan.map(x => x.l.report_id).filter((x, i, arr) => x && arr.indexOf(x) === i);
+      const closing = repIds.map(rid => rzFind('differences_reports', 'diffReports', rid)).filter(rp => {
+        const rest = after.filter(l => String(l.report_id) === String(rp && rp.id));
+        return rp && rp.reviewed !== true && rest.length > 0 && rzReportDone(rp, rest);
+      });
+      const rpu = rid => SB + '/rest/v1/differences_reports?id=eq.' + encodeURIComponent(rid) + '&via=razliki-api';
+      const f = failureFor('PATCH', swu(s.id)) || plan.map(x => x.patch ? failureFor('PATCH', lnu(x.l.id)) : null).find(Boolean) ||
+        closing.map(rp => failureFor('PATCH', rpu(rp.id))).find(Boolean);
+      if (f) return failed('PATCH', swu(s.id), f);
+      const sp = { status: 'closed', closed_by: by, closed_at: nowIso };
+      calls.patch.push({ url: swu(s.id), table: 'stock_diff_swaps', body: sp, via: 'razliki-api', action: a });
+      plan.forEach(x => { if (x.patch) calls.patch.push({ url: lnu(x.l.id), table: 'stock_differences', body: x.patch, via: 'razliki-api', action: a, rowId: String(x.l.id) }); });
+      closing.forEach(rp => calls.patch.push({ url: rpu(rp.id), table: 'differences_reports',
+        body: Object.assign({ reviewed: true }, rp.direction !== 'interstore' && rp.direction !== 'wrong_receipt' && rp.direction !== 'between_stores' && !rp.email_sent_at ? { email_pending: true } : {}),
+        via: 'razliki-api', action: a }));
+      const fates = { from: { fate: plan[0].f.fate, left: plan[0].f.left == null ? null : plan[0].f.left }, to: { fate: plan[1].f.fate, left: plan[1].f.left == null ? null : plan[1].f.left } };
+      return reply(200, { ok: true, swap: Object.assign({}, s, sp), lines: plan.filter(x => x.patch).map(x => Object.assign({}, x.l, x.patch)),
+        reports_closed: closing.length, fates });
+    }
     return deny(400, 'Непознато действие.');
   }
 

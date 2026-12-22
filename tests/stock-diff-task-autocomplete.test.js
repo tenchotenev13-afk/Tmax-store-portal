@@ -303,7 +303,7 @@ async function sapDone(h) {
         h.w.submitSDCorrection(); }],
       ['приемане на междускладова', h => h.w.sdConfirmInterstore('l-1', 'store')],
       ['изпратена размяна', h => { h.w.sdSwaps = [swap()]; h.doc.body.insertAdjacentHTML('beforeend',
-        '<div id="sdsent-ov"><input id="sdsent-sap" value="4711"><input type="radio" name="sdsent-mode" value="bus" checked><textarea id="sdsent-note"></textarea></div>');
+        '<div id="sdsent-ov"><input id="sdsent-sap" value="4711"><input type="radio" name="sdsent-mode" value="van" checked><textarea id="sdsent-note"></textarea></div>');
         h.w.submitSwapSent('s-1'); }],
       ['приета размяна', h => { h.w.sdSwaps = [swap({ status: 'sent', to_store: STORE, from_store: 'Ловеч' })];
         h.w.sdReceiveSwap('s-1'); }]
@@ -448,7 +448,7 @@ async function sapDone(h) {
         h2.w.submitSDCorrection(); }],
       ['приемане на междускладова', h2 => h2.w.sdConfirmInterstore('l-1', 'store')],
       ['изпратена размяна', h2 => { h2.w.sdSwaps = [swap()]; h2.doc.body.insertAdjacentHTML('beforeend',
-        '<div id="sdsent-ov"><input id="sdsent-sap" value="4711"><input type="radio" name="sdsent-mode" value="bus" checked><textarea id="sdsent-note"></textarea></div>');
+        '<div id="sdsent-ov"><input id="sdsent-sap" value="4711"><input type="radio" name="sdsent-mode" value="van" checked><textarea id="sdsent-note"></textarea></div>');
         h2.w.submitSwapSent('s-1'); }],
       ['приета размяна', h2 => { h2.w.sdSwaps = [swap({ status: 'sent', to_store: STORE, from_store: 'Ловеч' })];
         h2.w.sdReceiveSwap('s-1'); }]
