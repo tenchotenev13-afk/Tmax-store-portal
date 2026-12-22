@@ -1307,6 +1307,22 @@ function boot(opts) {
     else if (method === 'DELETE') calls.del.push(url);
     if (failThis) calls.notOk.push({ method, url, status: failThis.status });
 
+    /* Масов POST (sbPost / sbPostReturn с масив) — като PostgREST: всеки
+       обект трябва да има ЕДНИ И СЪЩИ ключове, иначе 400 PGRST102 „All object
+       keys must match“ и нищо не се записва (без ?columns=). Дотогава мокът
+       приемаше всичко и бъгът в товарните листи с ред от Трансфери
+       (18.12.2026, ll-trf-keys-fix) не хвана нито един тест. */
+    if (method === 'POST' && !failThis && Array.isArray(parsed) && parsed.length > 1 &&
+        String(url).indexOf('columns=') < 0) {
+      const sig = o => (o && typeof o === 'object') ? Object.keys(o).sort().join(',') : '#';
+      const first = sig(parsed[0]);
+      if (parsed.some(o => sig(o) !== first)) {
+        const bad = { status: 400, body: { code: 'PGRST102', details: null, hint: null, message: 'All object keys must match' } };
+        calls.notOk.push({ method, url, status: 400, code: 'PGRST102' });
+        return Promise.resolve(mkRes(bad, null));
+      }
+    }
+
     /* POST с Prefer: return=representation (sbPostReturn) — като PostgREST:
        масив със създадените редове, всеки с id (подаденото или
        '<таблица>-new-<n>'). Дотогава отговорът беше {} без id, а

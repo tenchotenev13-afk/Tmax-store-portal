@@ -5198,6 +5198,10 @@ function llWriteItems(listId){
       if(it.id) return;
       var r = llBuildItemRows(listId, [it])[0];
       r.position = i + 1;
+      /* Масовият INSERT иска ЕДНИ И СЪЩИ ключове във всеки обект (PostgREST
+         PGRST102 „All object keys must match“) — затова и null тук. Само при
+         INSERT: PATCH-ът нарочно не носи ключа (виж llBuildItemRows). */
+      if(!('transfer_cargo_id' in r)) r.transfer_cargo_id = null;
       out.push(r);
     });
     sbPost('loading_list_items', out).then(function(res){

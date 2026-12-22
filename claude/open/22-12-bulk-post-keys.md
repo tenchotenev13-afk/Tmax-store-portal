@@ -1,0 +1,3 @@
+Отворено: 22.12 · Кой чака: Code · Сесия: ll-trf-keys-fix
+
+- **Масови POST — полета, копирани без нормализиране до null.** При обзора (ll-trf-keys-fix) всички масови `sbPost` / `sbPostReturn` / суров fetch с масив са с еднакви ключове, освен поправения `loading_list_items`. Нисък риск остава там, където стойност се копира както е и може да е `undefined` (JSON.stringify маха ключа → PGRST102 за целия масив): `tfCargoRow` (`transfers.js`) — `kind` / `recipient_store`; артикулите в товарните листи (`loading.js`, `loading_list_products`) — `sap_code` / `qty`. Формите ги валидират, затова не е бъг днес. Ако се пипат — `|| null` / `!= null ? … : null`. Мокът в harness-а вече хваща разминаване в тестовете.

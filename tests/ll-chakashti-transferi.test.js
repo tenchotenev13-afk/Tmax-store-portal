@@ -180,6 +180,15 @@ function env(opts) {
     const rows = db[table] = db[table] || [];
     if (m === 'GET') return resp(200, filterRows(rows, url));
     if (m === 'POST') {
+      /* Като PostgREST: масовият INSERT иска еднакви ключове във всеки обект,
+         иначе 400 PGRST102 и нищо не се записва (ll-trf-keys-fix, 18.12.2026). */
+      if (Array.isArray(body) && body.length > 1) {
+        const sig = o => Object.keys(o || {}).sort().join(',');
+        if (body.some(o => sig(o) !== sig(body[0]))) {
+          h.pgrst102 = (h.pgrst102 || 0) + 1;
+          return resp(400, { code: 'PGRST102', details: null, hint: null, message: 'All object keys must match' });
+        }
+      }
       const list = (Array.isArray(body) ? body : [body]).map(b => {
         const r = Object.assign({ id: table + '-n' + (++h.seq), created_at: new Date().toISOString() }, b);
         if (table === 'transfers') r.transfer_num = r.from_store + '-' + String(100 + h.seq);
@@ -318,10 +327,60 @@ async function settle(n) { for (let k = 0; k < (n || 10); k++) await ticks(); }
     const withT = ins.filter(r => r.transfer_cargo_id);
     ok('точно 2 реда с transfer_cargo_id (CB, CA)', withT.length === 2 &&
       withT.map(r => r.transfer_cargo_id).sort().join() === 'CA,CB', JSON.stringify(withT.map(r => r.transfer_cargo_id)));
-    ok('обикновените редове НЕ носят ключа', ins.filter(r => r.store_name === 'Враца' && /ИЗХ/.test(r.purchase_doc || '')).every(r => !('transfer_cargo_id' in r)));
+    ok('обикновените редове носят transfer_cargo_id: null (еднакви ключове — PGRST102)',
+      ins.filter(r => r.store_name === 'Враца' && /ИЗХ/.test(r.purchase_doc || '')).every(r => ('transfer_cargo_id' in r) && r.transfer_cargo_id === null));
     const rb = ins.filter(r => r.transfer_cargo_id === 'CB')[0];
     ok('CB: kind bulk, Севлиево', rb && rb.kind === 'bulk' && rb.store_name === 'Севлиево');
     ok('без червен toast', !h.red().length, JSON.stringify(h.red()));
+  }
+
+  section('ф) Масов INSERT с ред от Трансфери + обикновен палет — еднакви ключове (PGRST102)');
+  {
+    /* Живо 18.12.2026 (Търговище): нов обикновен ред + ред от Трансфери в
+       един sbPost → 400 PGRST102, листът „⚠️ непълен запис“ с 0 реда. */
+    async function saveCase(label, setup) {
+      const h = env();
+      h.w.llNewList();
+      await settle();
+      setup(h);
+      h.toasts.length = 0;
+      h.w.llSaveDraft();
+      await settle(16);
+      const lid = h.w.llCurrentId;
+      const pp = posts(h, 'loading_list_items');
+      const body = pp.length ? pp[pp.length - 1].body : [];
+      const sigs = (Array.isArray(body) ? body : [body]).map(o => Object.keys(o).sort().join(','));
+      const rows = h.db.loading_list_items.filter(r => String(r.list_id) === String(lid));
+      ok(label + ': без PGRST102 (еднакви ключове в масива)', !h.pgrst102 && sigs.every(x => x === sigs[0]) && sigs.length >= 2, JSON.stringify(sigs));
+      ok(label + ': редовете са в базата, листът не е „непълен“', rows.length === sigs.length && !(h.w.llIncompleteSaves || {})[lid], rows.length + '/' + sigs.length);
+      ok(label + ': без червен toast', !h.red().length, JSON.stringify(h.red()));
+      return rows;
+    }
+    const free = h => h.w.llDraft.units.findIndex(u => h.w.llFreeSlot(u));
+    const r1 = await saveCase('кашон върху обикновен палет', function (h) {
+      const i = free(h);
+      h.w.llSetRowField(i, 'store_name', 'Севлиево');
+      h.w.llDraft.units[i].docs = ['ИЗХ-7'];
+      h.w.renderLoadingLists();
+      realClick(h.w, blk(h).querySelector('[data-ll-trf="CB"] button'));
+      const on = blk(h).querySelector('[data-ll-trf-pick="CB"] [data-ll-trf-on="' + i + '"]');
+      ok('изборът предлага палета за Севлиево', !!on);
+      if (on) realClick(h.w, on);
+    });
+    ok('кашон върху палет: ИЗХ-7 с null, CB на същия палет', r1.some(r => r.purchase_doc === 'ИЗХ-7' && r.transfer_cargo_id === null) &&
+      r1.some(r => r.transfer_cargo_id === 'CB' && r.kind === 'pallet' && r.store_name === 'Севлиево'), JSON.stringify(r1.map(r => [r.kind, r.purchase_doc, r.transfer_cargo_id])));
+    const r2 = await saveCase('кашон „Отделно място“ + обикновен палет', function (h) {
+      const i = free(h);
+      h.w.llSetRowField(i, 'store_name', 'Враца');
+      h.w.llDraft.units[i].docs = ['ИЗХ-8'];
+      h.w.renderLoadingLists();
+      realClick(h.w, blk(h).querySelector('[data-ll-trf="CB"] button'));
+      const sep = blk(h).querySelector('[data-ll-trf-pick="CB"] [data-ll-trf-sep]');
+      ok('„Отделно място“ е на екрана', !!sep);
+      if (sep) realClick(h.w, sep);
+    });
+    ok('отделно място: ИЗХ-8 с null, CB е насип за Севлиево', r2.some(r => r.purchase_doc === 'ИЗХ-8' && r.transfer_cargo_id === null) &&
+      r2.some(r => r.transfer_cargo_id === 'CB' && r.kind === 'bulk' && r.store_name === 'Севлиево'), JSON.stringify(r2.map(r => [r.kind, r.purchase_doc, r.transfer_cargo_id])));
   }
 
   section('г) „✕" маха реда → товарът е пак в блока');
