@@ -232,7 +232,7 @@ const pickRadio = (h, val) => { const r = h.doc.querySelector('#gr-att-modal inp
       realClick(d.w, d.doc.getElementById('gr-att-ok')); await ticks(1);
       ok('отказ „' + bad + '“ — съобщение, прозорецът остава', lastToast(d) === d.w.GR_HRS_BAD && !!d.doc.getElementById('gr-att-modal') && d.doc.getElementById('gr-att-modal').classList.contains('open'), lastToast(d));
     }
-    setVal(d, 'gr-att-hours', '10,5');
+    setVal(d, 'gr-att-hours', '10.5');   // с точка — браузърът го праща като „10,5“ (grHoursNorm; CHECK-ът отказва точката)
     realClick(d.w, d.doc.getElementById('gr-att-ok')); await ticks(1);
     ok('Иван — „↔ 10,5 ч. вместо П“', chip('st-1') === '↔ 10,5 ч. вместо П', chip('st-1'));
     realClick(d.w, nm('st-3')); await ticks(1);
