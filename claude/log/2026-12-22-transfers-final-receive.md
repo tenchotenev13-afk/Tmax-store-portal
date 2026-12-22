@@ -17,3 +17,11 @@
   `llTrfContinue`, бутон при наследник, сливането на единиците, паднало
   четене при чакащите).
 - Без схема, без нов ред в опашката на Живко.
+- Push `bdd2fe91` (22.12, 14:58 UTC; с `fb868a0b` — решението). Pages сверен
+  байт по байт с HEAD за `transfers.js` / `loading.js` / `report.js` (с `?cb=`
+  и без, 15:19:30 UTC). CI на `bdd2fe91`: build / deploy / test — success.
+  `portal_version` = `2026-12-22T15:19:42Z` (updated_by `push bdd2fe91`).
+- Деплой `send-scheduled-report` през CLI от `bdd2fe91` (22.12, 15:48 UTC) →
+  версия 101, `ezbr_sha256` 4d8c7c8d…efbfe. Преди деплоя живата версия 100 —
+  байт по байт `57376339`. Обратно четене (`download --use-api`) = блобът на
+  `bdd2fe91` байт по байт (513 957 байта).
