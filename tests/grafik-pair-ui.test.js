@@ -181,25 +181,25 @@ const setRow = (h, id, letters) => { h.w.grRows[id] = { letters: letters.slice()
     h.w.grRecalc();
   }
 
-  section('2. „До нормата“ и 💡 — по договор');
+  section('2. „До нормата“ — сборът (22.12.2026), 💡 и предупрежденията — по договор');
   {
     const h = env();
     await load(h);
     setRow(h, 'st-1', workdays('П'));
     const dc = () => h.doc.querySelector('#gr-row-st-1 .gr-diff');
-    ok('21 × П → „0 · 0“, зелено', dc().textContent.trim().indexOf('0 · 0') === 0 && /16a34a/.test(dc().getAttribute('style')), dc().textContent);
+    ok('21 × П → „0“ (сборът), зелено', dc().textContent.trim() === '0' && /16a34a/.test(dc().getAttribute('style')), dc().textContent);
     ok('подсказката: „Склад: 84/84 ч. · Касиер: 84/84 ч.“', /Склад: 84\/84 ч\. · Касиер: 84\/84 ч\./.test(dc().getAttribute('title')), dc().getAttribute('title'));
     ok('без 💡 (и двата са на нормата)', !dc().querySelector('.gr-hint'));
     const L = workdays('П'); L[1] = '';
     setRow(h, 'st-1', L);
-    ok('20 × П → „-4 · -4“, червено', dc().textContent.trim().indexOf('-4 · -4') === 0 && /dc2626/.test(dc().getAttribute('style')), dc().textContent);
+    ok('20 × П → „-8“ (сборът), червено', /^-8(\s|$)/.test(dc().textContent.trim()) && dc().textContent.indexOf('·') < 0 && /dc2626/.test(dc().getAttribute('style')), dc().textContent);
     const hint = dc().querySelector('.gr-hint');
     ok('💡: „Склад: 80/84 ч. · Касиер: 80/84 ч. → Нормата е 21 дни × 4 ч. … добави 1 ден П (4 ч.)“', !!hint && /^💡 Склад: 80\/84 ч\. · Касиер: 80\/84 ч\. → Нормата е 21 дни × 4 ч\. = 84 ч\..*добави 1 ден П \(4 ч\.\)/.test(hint.getAttribute('title')), hint && hint.getAttribute('title'));
     const it = h.doc.querySelector('#gr-row-st-1 .gr-int').getAttribute('title');
-    ok('часовете на реда — подсказка със сбора на двата договора', /сборът на двата договора: \d+ ч\./.test(it) && +it.match(/сборът на двата договора: (\d+)/)[1] === h.w.grCalcById('st-1').internal + h.w.grCalcById('st-2').internal, it);
+    ok('часовете на реда — подсказка със сбора на двата договора', /^вътрешни 160 ч\. · цел 168 ч\./.test(it) && /сборът на двата договора: Склад: 80\/84 ч\. · Касиер: 80\/84 ч\./.test(it), it);
     // 🔒 от сървъра (стар ред) — първият е на нормата, вторият не: цветът и 💡 следват втория.
     h.w.grRows['st-1'] = { letters: L.slice(), locked: { 2: 'Д5/1' } }; h.w.grRecalc(); h.w.grRender();
-    ok('първият 84 (🔒), вторият 80 → „0 · -4“, червено', dc().textContent.trim().indexOf('0 · -4') === 0 && /dc2626/.test(dc().getAttribute('style')), dc().textContent);
+    ok('първият 84 (🔒), вторият 80 → „-4“ (сборът), червено', /^-4(\s|$)/.test(dc().textContent.trim()) && /dc2626/.test(dc().getAttribute('style')), dc().textContent);
     ok('…и 💡 (заради втория, макар първият да е на нормата)', !!dc().querySelector('.gr-hint'));
     // 3-ти — 🔒 само на първия, 2-ри празен: първият 80, вторият 76. „Добави 1 П“ стига за първия, не и за втория.
     const Lk = workdays('П'); Lk[1] = ''; Lk[2] = '';

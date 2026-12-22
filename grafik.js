@@ -372,6 +372,34 @@ function grPairSecond(x){
   var m = grPairMate(x.staff);
   return m ? grCalcById(m.id) : null;
 }
+/* Работният изглед: редът е ЧОВЕК (решение на Тенчо 22.12.2026) — при 2 договора „Часове“, целта и „До нормата“ са сборът
+   на двата (160 / 160, не 80 / 80). Без втори договор — самият ред. Официалният, Excel за ТРЗ, снимката и
+   grSubmitIssues — по договор (не минават оттук). noDays са дни на човека — не се събират. */
+function grPairSum(x){
+  var x2 = grPairSecond(x);
+  if(!x2) return x;
+  var E = GrafikEngine, r2 = function(n){ return Math.round(n * 100) / 100; }, out = grPairOutHrs(x, x2);
+  var b = { staff: x2.staff, pair: x2.pair, internal: r2(x2.internal - out), intHours: r2(x2.intHours - out), intTarget: x2.intTarget };
+  var h = r2(x.intHours + b.intHours), t = r2(x.intTarget + b.intTarget), d = Math.round((h - t) * 2) / 2;
+  return { staff: x.staff, second: b, internal: r2(x.internal + b.internal), intHours: h, intTarget: t, intDiff: d, normInternal: r2(x.normInternal + x2.normInternal),
+    under_norm_int: d < 0 && E.underNormOk(x.staff) && E.underNormOk(x2.staff) ? E.underNormReason(x.staff) || E.underNormReason(x2.staff) : '', noDays: x.noDays };
+}
+/* Вторият следва буквите на първия и в дните, в които сам не е назначен (друг hired_on / left_on) — двигателят брои
+   часовете им, а целта му — не. В сбора тези часове не влизат, иначе излиза фалшив плюс, който крие недостиг. */
+function grPairOutHrs(x, x2){
+  var E = GrafikEngine, M = grCalc.month, a = x.staff, b = x2.staff, P = null, sum = 0;
+  var on = function(s, iso){ return !(s.hired_on && iso < s.hired_on) && !(s.left_on && iso > s.left_on); };
+  var L = E.realHoursLetters((grRows[a.id] || {}).letters || [], a.id, grChanges);
+  for(var d = 0; d < M.days; d++){
+    if(!L[d] || on(b, M.dates[d]) || !on(a, M.dates[d]) || E.inMaternity(b, M.dates[d])) continue;
+    P = P || E.prepare((grData && grData.setup) || {});
+    var l2 = E.pairLetter(L[d], P);
+    sum += E.rowDayInternal(P, b, a, l2, '', M.dow[d], L[d]) + (l2 === 'О' && L[d] !== 'О4' ? +b.hours_per_day || 8 : 0);
+  }
+  return sum;
+}
+function grRowSum(x){ return grOfficialOn() ? x : grPairSum(x); }
+function grPairIntTxt(x){ return (x.staff.contract_title || (x.pair && x.pair.part === 2 ? 'втори договор' : 'първи договор')) + ': ' + grHrsTxt(x.intHours) + '/' + grHrsTxt(x.intTarget) + ' ч.'; }
 function grPairName(s){ return (s.short_name || s.full_name || '') + (grPairPart(s) && s.contract_title ? ' (' + s.contract_title + ')' : ''); }
 function grPairNormTxt(x){ return (x.staff.contract_title || (x.pair && x.pair.part === 2 ? 'втори договор' : 'първи договор')) + ': ' + grHrsTxt(x.official) + '/' + grHrsTxt(x.target) + ' ч.'; }
 /* Подаден или одобрен (етап Б) — заключен, със снимка, „Промени“, присъствена. */
@@ -566,7 +594,8 @@ function grOffText(off){
    на месеца × 8 (декември 2026: 184); на човек — x.intTarget (делници × договора; от 22.12.2026 О / Б / НО не я свалят).
    22.12.2026 (решение на Тенчо): без ръчно въведените почивни дни (M.intWorkDays; януари 2027: 20 × 8 = 160). */
 function grIntNormMonth(){ return grCalc.month.intWorkDays * 8; }
-function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return x.intDiff < 0 && !grIntExempt(x) && !x.under_norm_int; }) : []; }   // разрешено под нормата (16.12.2026) — не
+// 22.12.2026: по човек — двата договора са един ред със сбора (grPairSum), както в мрежата.
+function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return !grPairFollower(x); }).map(grPairSum).filter(function(x){ return x.intDiff < 0 && !grIntExempt(x) && !x.under_norm_int; }) : []; }   // разрешено под нормата (16.12.2026) — не
 function grColorOff(off){ return off ? '#dc2626' : grUnderInternal().length ? '#b45309' : '#16a34a'; }
 /* Секторът е от списъка на магазина (grafik_sectors → setup.sectors) по sector_id.
    Старият текст от бланката (staff.sector) НЕ се ползва — от него се разпадаше покритието. */
@@ -1632,12 +1661,13 @@ function grMobPersonHtml(P, M){
   if(!grMob.staff || !list.some(function(x){ return x.staff.id === grMob.staff; })) grMob.staff = list[0].staff.id;
   var x = list.filter(function(r){ return r.staff.id === grMob.staff; })[0], L = (grRows[x.staff.id] || {}).letters || [];
   var opts = list.map(function(r){ return '<option value="' + escAttrVal(r.staff.id) + '"' + (r.staff.id === grMob.staff ? ' selected' : '') + '>' + escVal((r.staff.short_name || r.staff.full_name) + ' · ' + grSector(r.staff)) + '</option>'; }).join('');
-  var er = grEmptyRow(x), df = er ? -(grNormOf(x) || 0) : grDiffOf(x);
+  var y = grRowSum(x);                                       // 22.12.2026: 2 договора → сборът (работният изглед)
+  var er = grEmptyRow(x), df = er ? -(grNormOf(y) || 0) : grDiffOf(y);
   var h = '<div class="card"><select id="gr-mob-staff" onchange="grMobPickStaff(this.value)" style="width:100%;font-size:15px;">' + opts + '</select>' +
     '<div style="display:flex;gap:16px;margin-top:8px;font-size:14px;">' + (grOfficialOn() ?   // 10.12.2026: в официалния — „Офиц.“, не работните часове
       '<span>Офиц.: <b id="gr-mob-off">' + escVal(grHrsTxt(x.official)) + '</b>' + (x.holidayHours ? ' <span class="gr-holh" style="color:#7c3aed;font-size:12px;">' + escVal(grHolNote(x.holidayHours)) + '</span>' : '') + '</span>' :
-      '<span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(x.internal)) + '</b></span>') +
-    '<span>До нормата: <b id="gr-mob-diff" style="color:' + (!er && grIntExempt(x) && !grOfficialOn() ? '#64748b' : !er && grUnormRow(x) ? GR_UNORM_COLOR : !er && grTolRow(x) ? GR_TOL_COLOR : !er && grDiffOk(x) ? '#16a34a' : '#dc2626') + ';"' + (!er && grUnormRow(x) ? ' title="' + escAttrVal(grUnormTxt(x)) + '"' : '') + (!er && grIntExempt(x) && !grOfficialOn() ? ' title="' + GR_OUT_TXT + '"' : !er && grTolRow(x) ? ' title="' + escAttrVal(GrafikEngine.TOL_TXT) + '"' : '') + '>' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
+      '<span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(y.internal)) + '</b></span>') +
+    '<span>До нормата: <b id="gr-mob-diff" style="color:' + (!er && grIntExempt(x) && !grOfficialOn() ? '#64748b' : !er && grUnormRow(y) ? GR_UNORM_COLOR : !er && grTolRow(y) ? GR_TOL_COLOR : !er && grDiffOk(y) ? '#16a34a' : '#dc2626') + ';"' + (!er && grUnormRow(y) ? ' title="' + escAttrVal(grUnormTxt(y)) + '"' : '') + (!er && grIntExempt(x) && !grOfficialOn() ? ' title="' + GR_OUT_TXT + '"' : !er && grTolRow(y) ? ' title="' + escAttrVal(GrafikEngine.TOL_TXT) + '"' : '') + '>' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
   h += '<div class="card" id="gr-mob-days" style="padding:4px 10px;">';
   for(var d = 0; d < M.days; d++){
     var l = L[d] || '', w = M.dow[d], hol = M.holiday[d], ab = grMobAbs(x, d + 1);
@@ -2013,25 +2043,28 @@ function grRowHtml(ci, r, ctx){
       (corner ? '<span class="gr-fill" onmousedown="grFillStart(event)" title="Дръпни надясно — повтаря избраното по дните" style="position:absolute;right:-3px;bottom:-3px;width:6px;height:6px;background:#2563eb;border:1px solid #fff;cursor:crosshair;z-index:0;"></span>' : '') +
       (sel && grDrop && edit ? grDropHtml(r) : '') + '</td>';
   }
-  var er = grEmptyRow(x), tg = er ? grNormOf(x) : x.target, df = er ? -tg : grDiffOf(x);
+  /* 22.12.2026 (решение на Тенчо): работният изглед — y = сборът на двата договора, без отделна втора стойност (y2 = null);
+     официалният — по договор, както досега (y = x, y2 = x2). */
+  var y = grRowSum(x), y2 = off ? x2 : null;
+  var er = grEmptyRow(x), tg = er ? grNormOf(y) : x.target, df = er ? -tg : grDiffOf(y);
   var ex = !off && grIntExempt(x);                                     // 10.12.2026: без вътрешна норма — без цвят
-  var tol = !er && (grTolRow(x) || grTolRow(x2)) && grDiffOk(x) && !(x2 && !grDiffOk(x2));   // правило 3: до 1 ч. под нормата — не червено
-  var und = !er && (grUnormRow(x) || grUnormRow(x2)) && grDiffOk(x) && !(x2 && !grDiffOk(x2));   // разрешено под нормата (16.12.2026)
-  var dc = !er && ex ? '#64748b' : und ? GR_UNORM_COLOR : tol ? GR_TOL_COLOR : !er && grDiffOk(x) && !(x2 && !grDiffOk(x2)) ? '#16a34a' : '#dc2626';   // работният изглед: на / над целта — зелено
-  /* т.5: двойка — часовете са сборът на двата договора, „До нормата“ — по договор („−4 · 0“). */
-  var pairTip = x2 ? grPairNormTxt(x) + ' · ' + grPairNormTxt(x2) : '';
-  var df2 = x2 ? grDiffOf(x2) : 0;
-  var diffTxt = (df > 0 ? '+' : '') + df + (x2 && !er ? ' · ' + (df2 > 0 ? '+' : '') + df2 : '');
+  var tol = !er && (grTolRow(y) || grTolRow(y2)) && grDiffOk(y) && !(y2 && !grDiffOk(y2));   // правило 3: до 1 ч. под нормата — не червено
+  var und = !er && (grUnormRow(y) || grUnormRow(y2)) && grDiffOk(y) && !(y2 && !grDiffOk(y2));   // разрешено под нормата (16.12.2026)
+  var dc = !er && ex ? '#64748b' : und ? GR_UNORM_COLOR : tol ? GR_TOL_COLOR : !er && grDiffOk(y) && !(y2 && !grDiffOk(y2)) ? '#16a34a' : '#dc2626';   // работният изглед: на / над целта — зелено
+  /* т.5: двойка — в официалния „До нормата“ е по договор („−4 · 0“); в работния — сборът. Разбивката — в подсказката. */
+  var pairTip = !x2 ? '' : off ? grPairNormTxt(x) + ' · ' + grPairNormTxt(x2) : grPairIntTxt(x) + ' · ' + grPairIntTxt(y.second);   // в работния — вътрешните, за да дават сбора
+  var df2 = y2 ? grDiffOf(y2) : 0;
+  var diffTxt = (df > 0 ? '+' : '') + df + (y2 && !er ? ' · ' + (df2 > 0 ? '+' : '') + df2 : '');
   var holTxt = off && x.holidayHours ? ' <span class="gr-holh" style="color:#7c3aed;font-size:10px;" title="От Офиц. — часове на празник (за ТРЗ, за плащане); влизат в нормата">' + grHolNote(x.holidayHours) + '</span>' : '';
   var diffTip = off ? x.message + (x.holidayHours ? ' · от тях на празник ' + grHrsTxt(x.holidayHours) + ' ч. (' + x.holidayDays + (x.holidayDays === 1 ? ' ден' : ' дни') + ') — влизат в нормата, плащат се отделно' : '')
-    : 'по график ' + grHrsTxt(x.intHours) + ' ч. (= „Часове“, по буквите; на празник — пак по буквата) · цел ' + grHrsTxt(x.intTarget) + ' ч. (всички делници × договора; О — по договора в часовете, Б и НО — 0 ч., целта не пада) — минимум: на или над нея е наред' + (ex ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '');
+    : 'по график ' + grHrsTxt(y.intHours) + ' ч. (= „Часове“, по буквите; на празник — пак по буквата) · цел ' + grHrsTxt(y.intTarget) + ' ч. (всички делници × договора; О — по договора в часовете, Б и НО — 0 ч., целта не пада) — минимум: на или над нея е наред' + (ex ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '');
   /* „Часове“ (09.12.2026) — същото число като „До нормата“ (intHours = internal, по буквите), спрямо вътрешната
      цел (intTarget — делниците × договора; от 22.12.2026 като Excel-а: О / Б / НО не я свалят, О е в часовете):
      под нея — червено, над нея + 3 ч. — оранжево. НО — отделно като брой дни (колоната „НО“ в Excel-а). */
   var noTxt = x.noDays ? ' · НО: ' + x.noDays + (x.noDays === 1 ? ' ден' : ' дни') : '';
-  var inC = grIntExempt(x) ? '' : x.internal < x.intTarget ? GR_GRID_FILL.under : x.internal > x.intTarget + 3 ? GR_GRID_FILL.over : '';
-  out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(x.internal) + ' ч. · цел ' + grHrsTxt(x.intTarget) + ' ч. (делниците × договора; О — по договора, Б и НО — 0 ч.)' + noTxt + (x2 ? ' · сборът на двата договора: ' + grHrsTxt(x.internal + x2.internal) + ' ч.' : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + x.internal + (x.noDays ? '<span class="gr-no" title="Неплатен отпуск (НО) — дни; 0 ч., целта не пада" style="display:block;font-size:9px;color:#64748b;font-weight:400;">НО ' + x.noDays + '</span>' : '') + '</td>') + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
-    '<td class="gr-diff' + (tol ? ' gr-tol' : '') + (und ? ' gr-unorm' : '') + '" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (und ? grUnormTxt(grUnormRow(x) ? x : x2) + ' · ' : '') + (tol ? GrafikEngine.TOL_TXT + ' · ' : '') + (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
+  var inC = grIntExempt(x) ? '' : y.internal < y.intTarget ? GR_GRID_FILL.under : y.internal > y.intTarget + 3 ? GR_GRID_FILL.over : '';
+  out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(y.internal) + ' ч. · цел ' + grHrsTxt(y.intTarget) + ' ч. (делниците × договора; О — по договора, Б и НО — 0 ч.)' + noTxt + (x2 ? ' · сборът на двата договора: ' + grPairIntTxt(x) + ' · ' + grPairIntTxt(y.second) : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + y.internal + (x.noDays ? '<span class="gr-no" title="Неплатен отпуск (НО) — дни; 0 ч., целта не пада" style="display:block;font-size:9px;color:#64748b;font-weight:400;">НО ' + x.noDays + '</span>' : '') + '</td>') + (off ? '<td class="gr-off">' + x.official + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
+    '<td class="gr-diff' + (tol ? ' gr-tol' : '') + (und ? ' gr-unorm' : '') + '" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (und ? grUnormTxt(grUnormRow(y) ? y : y2) + ' · ' : '') + (tol ? GrafikEngine.TOL_TXT + ' · ' : '') + (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
     (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" style="cursor:help;">💡</span>' : ''; })() +
     // ТРЗ (без 👥 Персонал) слага / маха „разрешено под нормата“ от реда — при ред под нормата или с изключение (16.12.2026).
     (grMe && grMe.kind === 'trz' && !er && !fol && grOfficialOn() && (x.diff < 0 || x.staff.under_norm_ok === true) ? ' ' + grUnormBtn(x.staff.id) : '') + '</td></tr>';
@@ -2168,17 +2201,20 @@ function grNormHint(x, legal){   // legal — винаги законовата 
   if(mode && grIntExempt(x)) return null;                               // 10.12.2026: без вътрешна норма — без 💡
   var dOf = function(r){ return mode ? r.intDiff : r.diff; };
   var okOf = function(r){ return mode ? r.intDiff >= 0 || !!r.under_norm_int : GrafikEngine.rowNormOk(r); };   // вътрешната цел — минимум (09.12.2026); законовата — правило 3
-  if(!x || (okOf(x) && !(x2 && !okOf(x2)))) return null;   // празният ред е с разлика 0 в двигателя
+  var xs = mode ? grPairSum(x) : null;                                  // 22.12.2026: работният изглед — по сбора, както редът
+  if(!x || (xs ? okOf(xs) : okOf(x) && !(x2 && !okOf(x2)))) return null;   // празният ред е с разлика 0 в двигателя
   var r = grRows[x.staff.id] || { letters: [], locked: {} };
   var key = grMonth + '|' + x.staff.id + '|' + mode, sig = JSON.stringify([r.letters, r.locked, x.staff.hours_per_day, x.staff.hired_on, x.staff.left_on, x.staff.maternity_from, x.staff.maternity_to,
-    m2 ? [m2.id, m2.hours_per_day, m2.hired_on, m2.left_on, m2.maternity_from, m2.maternity_to] : null]);
+    m2 ? [m2.id, m2.hours_per_day, m2.hired_on, m2.left_on, m2.maternity_from, m2.maternity_to] : null, xs && x2 ? [x.intHours, xs.intHours, xs.intTarget] : null]);
   var c = grHintCache[key];
   if(c && c.sig === sig) return c.hint;
   var setup = grData.setup || {}, E = GrafikEngine;
   var P = E.prepare(setup), M = E.monthInfo(grMonth, setup.extra_days);
-  var h = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2, mode) || { kind: 'many', diff: !okOf(x) ? dOf(x) : dOf(x2) };
+  var h0 = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2, mode);
+  if(!h0 && xs && x2 && okOf(x) && okOf(x2)){ grHintCache[key] = { sig: sig, hint: null }; return null; }   // под сбора само от закръгляне (79,75 + 79,75) — без „попълни още дни“
+  var h = h0 || { kind: 'many', diff: xs ? dOf(xs) : !okOf(x) ? dOf(x) : dOf(x2) };
   h.why = dOf(x) ? E.normExplain(P, M, x.staff, r.letters || [], r.locked || {}, mode, m2) : null;   // дни срещу нормата, празници (01.12.2026)
-  if(x2) h.pair = grPairNormTxt(x) + ' · ' + grPairNormTxt(x2);  // т.5: „Склад: 76/80 ч. · Каса: 80/80 ч.“
+  if(x2) h.pair = xs ? grPairIntTxt(x) + ' · ' + grPairIntTxt(xs.second) : grPairNormTxt(x) + ' · ' + grPairNormTxt(x2);  // т.5: „Склад: 76/80 ч. · Каса: 80/80 ч.“
   grHintCache[key] = { sig: sig, hint: h };
   return h;
 }
@@ -2830,7 +2866,7 @@ function grSubmit(){
 }
 var GR_SUBMIT_AFTER = 'След подаване промени се правят само ако графикът бъде върнат с „↩ Върни с коментар“ — от регионалния (докато е подаден), ТРЗ или admin.';
 /* Под вътрешната цел (x.intDiff < 0) — прозорец с хората; „Подай все пак“ подава без второ питане. */
-function grSubmitUnderName(x){ return (x.staff.full_name || x.staff.short_name || '') + (grPairPart(x.staff) && x.staff.contract_title ? ' (' + x.staff.contract_title + ')' : ''); }
+function grSubmitUnderName(x){ return (x.staff.full_name || x.staff.short_name || '') + (x.second ? ' (2 договора)' : grPairPart(x.staff) && x.staff.contract_title ? ' (' + x.staff.contract_title + ')' : ''); }
 function grSubmitUnderWarn(under){
   var old = document.getElementById('gr-under-modal');
   if(old) old.parentNode.removeChild(old);
