@@ -168,6 +168,7 @@ async function openEdit(h, root) {
     realClick(h.w, findBtn(root, '+ Нова сторно бележка'), '+ Нова');
     await settle();
     h.doc.getElementById('sf-ret-code-0').value = '555111';
+    h.doc.getElementById('sf-reason').value = 'не пасва'; /* 22.12.2026: причината е задължителна */
     h.doc.getElementById('sf-returned_sum').value = '42.50';
     h.doc.getElementById('sf-reason_kind').value = 'wrong_buy'; /* 3б-1б: видът е задължителен */
     h.doc.getElementById('sf-new_sum').value = '50';

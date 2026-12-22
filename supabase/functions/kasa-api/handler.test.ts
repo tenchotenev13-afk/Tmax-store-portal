@@ -528,6 +528,24 @@ Deno.test("storno_save: функцията пада → 500, нищо не е з
   eq(itemsOf(repo, sK.id).map((i) => i.sap_code), ["123456"], "старите артикули са си там");
 });
 
+// 22.12.2026: свободната причина е задължителна — нова и редакция.
+Deno.test("storno_save: без причина → 400 „Липсва причина.“, без запис; с причина → 200", async () => {
+  const { reason: _r, ...noReason } = FIELDS;
+  for (const mode of ["insert", "update"]) {
+    for (const fields of [noReason, { ...FIELDS, reason: "" }, { ...FIELDS, reason: "   " }, { ...FIELDS, reason: null }]) {
+      const repo = new MemRepo();
+      const id = mode === "insert" ? NEW_ID : stornoOf(repo, K).id;
+      const r = await save(repo, U.mgrK, { mode, id, fields });
+      eq([r.status, r.data.reason, r.data.message], [400, "bad_request", "Липсва причина."], mode + " " + JSON.stringify((fields as Row).reason));
+      eq(repo.writes, [], mode + ": без запис");
+    }
+    const repo = new MemRepo();
+    const id = mode === "insert" ? NEW_ID : stornoOf(repo, K).id;
+    const ok = await save(repo, U.mgrK, { mode, id, fields: { ...FIELDS, reason: "  счупен " } });
+    eq([ok.status, (repo.rpcs[0].fields as Row).reason], [200, "счупен"], mode + " с причина (trim)");
+  }
+});
+
 // ── 3б-1б: вид на причината, клиентска заявка, № рекламация ─────────────────
 const rowOf = (repo: MemRepo, id: unknown) => repo.t.kasa_storno.find((x) => x.id === id)!;
 

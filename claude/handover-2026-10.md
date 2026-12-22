@@ -148,8 +148,12 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Повторен ПОС: върнат → забрана; същият касиер → въпрос (09.12).
 - Документи: до 15 MB, JPG / PNG / PDF (03.12). Вид на причината за сторно се
   изисква във формата, още не на сървъра (03.12).
+- Сторно: „Причина (коментар на обекта)“ е задължителна при нова и ✏️, във формата
+  и в `kasa-api`; 219-те декемврийски реда без причина остават. История: видът и
+  номерата са в „Причина“, Excel — отделни колони. Без промяна на схемата: няма
+  `*-schema.sql`, rollback SQL и ред за Живко (22.12).
 - Подсказката в Равнение е само на екрана (14.10).
-- **Отворени:** 04-11-kasa-roles-accounting, 08-12-oborot-tablica-telefon, 09-11-kasa-fixes-3, 26-11-kasa-docs-dup-file-url; Code: 09-11-kasa-glavna-8-rows, 09-12-kasa-close-day-comments, 13-10-limit1000-loadstorno, 26-11-kasa-etap3-zapisi; чат: 19-11-kasa-api-pilot.
+- **Отворени:** 04-11-kasa-roles-accounting, 08-12-oborot-tablica-telefon, 09-11-kasa-fixes-3, 22-12-storno-prichina-live, 26-11-kasa-docs-dup-file-url; Code: 09-11-kasa-glavna-8-rows, 09-12-kasa-close-day-comments, 13-10-limit1000-loadstorno, 26-11-kasa-etap3-zapisi; чат: 19-11-kasa-api-pilot.
 
 ### Онлайн магазин (`online-oborot.js`; архив на CLAUDE.md, „Модули“)
 - В таба е само формата за деня, без списък и Excel (04.12).

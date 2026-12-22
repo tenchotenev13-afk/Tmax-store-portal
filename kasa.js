@@ -2272,7 +2272,7 @@ function renderStornoForm(r){
       '<button type="button" onclick="stornoAddItemRow(\'returned\')" style="border:1px dashed #94a3b8;background:#f8fafc;color:#475569;border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;margin-bottom:12px;">+ Добави артикул</button>'+
       '<div class="form-grid">'+
         '<div><label class="fl">Обща сума на върнати артикули (EUR)</label><input type="number" step="0.01" class="fi" id="sf-returned_sum" value="'+(r.returned_sum||'')+'" oninput="stornoLiveCalc()" placeholder="0.00"></div>'+
-        '<div><label class="fl">Причина</label><input class="fi" id="sf-reason" value="'+escVal(r.reason)+'"></div>'+
+        '<div><label class="fl">Причина (коментар на обекта) *</label><input class="fi" id="sf-reason" value="'+escVal(r.reason)+'"></div>'+
       '</div></div>'+
 
     stornoReasonCardHtml(r)+
@@ -2584,6 +2584,9 @@ function submitStornoForm(){
   /* 3б-1б: видът (и номерът според вида) — задължителен и при ✏️ на стар ред. */
   var rk=stornoReasonFields();
   if(rk.error){toast(rk.error,'#dc2626');return;}
+  /* 22.12.2026: свободната причина — също задължителна (нова и ✏️); същото — в kasa-api (needStornoFields). */
+  var reason=((document.getElementById('sf-reason')||{}).value||'').trim();
+  if(!reason){toast('Впиши причина за сторното','#dc2626');return;}
   /* Кодовете на върнатите артикули се сглобяват веднъж тук и отиват в полето
      articles по-долу — не се сглобяват втори път. */
   var articlesStr=returnedItems.map(function(x){return x.sap_code.trim();}).join('/');
@@ -2608,7 +2611,7 @@ function submitStornoForm(){
     articles:articlesStr,
     article_name:articleNameStr,
     returned_sum:returnedSum,
-    reason:((document.getElementById('sf-reason')||{}).value||'').trim(),
+    reason:reason,
     replacement_articles:replArticlesStr,
     replacement_article_name:replNameStr,
     new_sum:parseFloat((document.getElementById('sf-new_sum')||{}).value)||0,

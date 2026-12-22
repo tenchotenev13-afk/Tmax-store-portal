@@ -15,10 +15,16 @@
      5. ✏️ на стар ред без вид → изисква вид; ✏️ на ред със заявка — видът и
         изборът са попълнени и се пазят.
      6. Списъкът Сторно показва вида и номерата.
-     7. История — 3 нови колони в таблицата и в Excel листа.
+     7. История — видът и номерата са в клетката „Причина“ (22.12.2026, сесия
+        storno-prichina-kolonite; без отделни колони), „—“ при ред без причина
+        и вид, th = td, colspan = броя колони (admin 11, обект 10), ширините
+        ≤ 100%. В Excel листа колоните остават отделни.
      8. Седмичният отчет — подсекцията „Сторна по клиентска поръчка и
         рекламация“ (Р3): всички такива, независимо от сумата (вкл. капаро),
         с номерата; стари редове без вид — не.
+     9. „Причина“ е задължителна (22.12.2026): празна / само интервали → нито
+        една заявка и червен toast — „+ Нова“ и ✏️ на стар ред без причина;
+        с причина → storno_save с reason (trim).
 
    Мутационен кръг (03.12.2026; базата преди кръга — exit 0 и за този тест,
    и за deno handler.test.ts). 8 от 8 убити (exit ≠ 0):
@@ -34,6 +40,12 @@
           би трил записания вид при редакция
        С4 client_order_num от тялото вместо in_num от базата
 
+   Мутационен кръг (22.12.2026, storno-prichina-kolonite; базата — exit 0).
+   7 от 7 убити:
+     браузър (този тест) — без гарда за причината; гардът без trim; старият
+       colspan 14/13; само esc(reason) в клетката; без „—“; ширини над 100%.
+     сървър (handler.test.ts) — без needText за reason.
+
    Пускане:  node tests/kasa-etap3b1b-storno-reason.test.js .
 */
 'use strict';
@@ -48,6 +60,8 @@ const OLD = '11111111-1111-4111-8111-111111111111';   /* стар ред без 
 const WCO = '22222222-2222-4222-8222-222222222222';   /* ред със заявка */
 const CO1 = 'c0000000-0000-4000-8000-000000000001', CO2 = 'c0000000-0000-4000-8000-000000000002',
       CO_OLD = 'c0000000-0000-4000-8000-000000000003', CO_SH = 'c0000000-0000-4000-8000-000000000004';
+const CMP = '33333333-3333-4333-8333-333333333333';   /* рекламация, върната за коментар */
+const EMP = '44444444-4444-4444-8444-444444444444';   /* без причина и без вид, с пояснение */
 const stamp = d => new Date(Date.now() + d * 86400000).toISOString();
 
 function storno() {
@@ -59,8 +73,14 @@ function storno() {
       { id: WCO, store_name: KR, storno_date: Y, original_receipt_date: dayOffset(-5), returned_sum: 50, new_sum: 0,
         articles: '900001', article_name: 'Капаро', status: 'draft', reason: 'отказ', created_at: Y + 'T13:00:00Z',
         reason_kind: 'client_order', client_order_id: CO1, client_order_num: 'Кърджали-0042', complaint_no: null },
+      { id: CMP, store_name: KR, storno_date: Y, original_receipt_date: dayOffset(-5), returned_sum: 30, new_sum: 30,
+        articles: '123456', article_name: 'Лампа', status: 'returned', reason: 'счупена', created_at: Y + 'T14:00:00Z',
+        reason_kind: 'complaint', complaint_no: '6314', return_reason: 'поясни', returned_by: 'ЦО' },
+      { id: EMP, store_name: KR, storno_date: Y, original_receipt_date: dayOffset(-5), returned_sum: 20, new_sum: 20,
+        articles: '123456', article_name: 'Лампа', status: 'resubmitted', reason: null, created_at: Y + 'T15:00:00Z',
+        store_comment: 'пояснението', resubmitted_by: 'Мениджър КР' },
     ],
-    items: items(OLD).concat(items(WCO)),
+    items: [OLD, WCO, CMP, EMP].reduce((a, id) => a.concat(items(id)), []),
   };
 }
 function orders() {
@@ -128,6 +148,7 @@ async function newForm(h) {
   $(h, 'sf-returned_sum').value = '42.50';
   $(h, 'sf-new_sum').value = '50';
   $(h, 'sf-original_receipt_date').value = dayOffset(-3);
+  $(h, 'sf-reason').value = 'не пасва';
   return root;
 }
 function setKind(h, k) {
@@ -145,6 +166,34 @@ async function editRow(h, id) {
   realClick(h.w, btn, '✏️ ' + id.slice(0, 4));
   await settle();
   return root;
+}
+
+/* Празна и само с интервали причина: без заявка, червен toast, формата остава. */
+async function refuses(h, root, name) {
+  const red = []; const t0 = h.w.toast;
+  h.w.toast = function (m, c) { red.push([m, c]); return t0.apply(this, arguments); };
+  for (const v of ['', '   ']) {
+    red.length = 0;
+    $(h, 'sf-reason').value = v;
+    await clickSave(h, root);
+    const w = name + ', причина ' + JSON.stringify(v);
+    ok(w + ' → няма storno_save', saves(h).length === 0, JSON.stringify(saves(h)));
+    ok(w + ' → червен toast „Впиши причина за сторното“', red.length === 1 && red[0][0] === 'Впиши причина за сторното' && red[0][1] === '#dc2626', JSON.stringify(red));
+    ok(w + ' → формата остава отворена', !!$(h, 'sf-reason'));
+  }
+  h.w.toast = t0;
+}
+const histReasons = card => card ? Array.from(card.querySelectorAll('td.h-storno-reason')).map(t => t.textContent) : [];
+function checkHistTable(who, card, cols) {
+  const ths = card ? Array.from(card.querySelectorAll('thead th')) : [];
+  const trs = card ? Array.from(card.querySelectorAll('tbody tr')) : [];
+  const spans = trs.filter(tr => tr.children.length === 1).map(tr => tr.children[0].getAttribute('colspan'));
+  const data = trs.filter(tr => tr.children.length > 1).map(tr => tr.children.length);
+  ok(who + ': th = ' + cols, ths.length === cols, String(ths.length));
+  ok(who + ': td на всеки от 4-те реда = th', data.length === 4 && data.every(n => n === ths.length), data.join());
+  ok(who + ': colspan на „Причина за връщане“ и „Пояснение“ = th', spans.length === 2 && spans.every(n => n === String(ths.length)), spans.join());
+  const sum = ths.reduce((a, t) => a + (parseFloat((/width:([\d.]+)%/.exec(t.getAttribute('style') || '') || [])[1]) || 0), 0);
+  ok(who + ': ширините на колоните ≤ 100%', sum > 0 && sum <= 100, String(sum));
 }
 
 (async function main() {
@@ -307,14 +356,16 @@ async function editRow(h, id) {
     await settle(60);
     const card = $(h, 'h-storno-card');
     const ths = card ? Array.from(card.querySelectorAll('thead th')).map(t => t.textContent.trim()) : [];
-    ok('колоните Вид / Кл. заявка / № рекламация — след „Причина“',
-      ths.slice(5, 9).join('|') === 'Причина|Вид|Кл. заявка|№ рекламация', ths.join('|'));
-    const kinds = card ? Array.from(card.querySelectorAll('td.h-storno-kind')).map(t => t.textContent) : [];
-    const cos = card ? Array.from(card.querySelectorAll('td.h-storno-co')).map(t => t.textContent) : [];
-    ok('клетките: „Клиентска поръчка“ / „Кърджали-0042“ и „—“ за стария', kinds.indexOf('Клиентска поръчка') >= 0 && kinds.indexOf('—') >= 0 &&
-      cos.indexOf('Кърджали-0042') >= 0, JSON.stringify([kinds, cos]));
-    const row = card && Array.from(card.querySelectorAll('tbody tr')).find(tr => /Кърджали-0042/.test(tr.textContent));
-    ok('th = td (14 колони с „Действие“)', ths.length === 14 && row && row.children.length === 14, ths.length + ' / ' + (row && row.children.length));
+    ok('без отделни колони Вид / Кл. заявка / № рекламация — след „Причина“ е „Реална замяна“',
+      ths.slice(5, 7).join('|') === 'Причина|Реална замяна' && !ths.some(t => /^(Вид|Кл\. заявка|№ рекламация)$/.test(t)), ths.join('|'));
+    const cells = histReasons(card);
+    const cell = re => cells.find(t => re.test(t)) || '';
+    ok('„Причина“ при заявка: вид + текст + номер', /Клиентска поръчка/.test(cell(/отказ/)) && /Кл\. заявка: Кърджали-0042/.test(cell(/отказ/)), JSON.stringify(cells));
+    ok('„Причина“ при рекламация: вид + текст + номер', /Рекламация/.test(cell(/счупена/)) && /Рекламация №: 6314/.test(cell(/счупена/)), JSON.stringify(cells));
+    ok('стар ред с причина без вид — само текстът', cells.indexOf('стара причина') >= 0, JSON.stringify(cells));
+    ok('ред без причина и без вид → „—“', cells.length === 4 && cells.indexOf('—') >= 0, JSON.stringify(cells));
+    checkHistTable('admin', card, 11);
+    ok('admin: последната колона е „Действие“', ths[10] === 'Действие', ths.join('|'));
     h.w.exportKasaToExcel();
     await settle(80);
     const sh = (h.calls.files[0] && h.calls.files[0].sheets || []).find(s => s.name === 'Сторно бележки');
@@ -330,6 +381,47 @@ async function editRow(h, id) {
       ok('Excel: ОБЩО — „с по-малка сума“ под „Разлика (EUR)“', tot[0] === 'ОБЩО' && /с по-малка сума/.test(tot[hd.indexOf('Разлика (EUR)')]), JSON.stringify(tot));
       ok('Excel: всеки ред е с ширината на заглавието', sh.aoa.filter(x => x.length).every(x => x.length === hd.length), sh.aoa.map(x => x.length).join());
     }
+    h.close();
+  }
+
+  {
+    /* Обектът няма „Действие“ → 10 колони. */
+    const h = env();
+    h.w.loadHistory();
+    await settle(40);
+    $(h, 'h-from').value = dayOffset(-10); $(h, 'h-to').value = dayOffset(0); $(h, 'h-type').value = 'storno';
+    realClick(h.w, Array.from(h.doc.querySelectorAll('button')).find(b => /runHistorySearch/.test(b.getAttribute('onclick') || '')), 'Търси');
+    await settle(60);
+    checkHistTable('обект', $(h, 'h-storno-card'), 10);
+    h.close();
+  }
+
+  /* ─────────────────────────────────────────────── */
+  section('9. „Причина“ е задължителна — „+ Нова“ и ✏️ на стар ред без причина');
+  {
+    const h = env();
+    const root = await newForm(h);
+    const lbl = $(h, 'sf-reason').parentNode.querySelector('label');
+    ok('етикетът е „Причина (коментар на обекта) *“', lbl.textContent === 'Причина (коментар на обекта) *', lbl.textContent);
+    setKind(h, 'exchange');
+    await refuses(h, root, 'нова');
+    $(h, 'sf-reason').value = '  малък размер ';
+    await clickSave(h, root);
+    const s = lastSave(h);
+    ok('нова с причина → storno_save insert с reason (trim)', saves(h).length === 1 && h.calls.post.length === 1 && s.body.reason === 'малък размер', JSON.stringify(s && s.body));
+    h.close();
+  }
+  {
+    const h = env();
+    const root = await editRow(h, EMP);
+    ok('✏️: полето е истински празно (не „—“)', $(h, 'sf-reason').value === '', $(h, 'sf-reason').value);
+    setKind(h, 'exchange');
+    await refuses(h, root, '✏️');
+    $(h, 'sf-reason').value = 'дописана';
+    await clickSave(h, root);
+    const s = lastSave(h);
+    ok('✏️ с причина → storno_save update на същия ред', saves(h).length === 1 && h.calls.patch.length === 1 && s.url.indexOf(EMP) >= 0 && s.body.reason === 'дописана',
+      JSON.stringify(s && s.body));
     h.close();
   }
 

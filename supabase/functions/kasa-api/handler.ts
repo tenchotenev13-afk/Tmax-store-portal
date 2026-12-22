@@ -622,7 +622,8 @@ export function needStornoItems(v: unknown, stornoId: string): Row[] {
 }
 // Полетата на сторно бележката (W13). Дата на сторно и на оригиналния бон —
 // задължителни (както във формата); сумите — крайни числа, върнатата ≠ 0;
-// текстът — низ или null, до STORNO_TEXT_MAX. Непознато поле → 400 (вкл. store_name).
+// текстът — низ или null, до STORNO_TEXT_MAX; причината (reason) — задължителна
+// от 22.12.2026 (insert и update). Непознато поле → 400 (вкл. store_name).
 export function needStornoFields(v: unknown): Row {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new HttpError(400, "bad_request", "Невалидни полета.");
   const f = v as Record<string, unknown>;
@@ -643,6 +644,7 @@ export function needStornoFields(v: unknown): Row {
     if (t.length > STORNO_TEXT_MAX) throw new HttpError(400, "bad_request", "Твърде дълъг текст (" + k + ").");
     out[k] = t;
   }
+  out.reason = needText(f.reason, "причина");
   Object.assign(out, needStornoReason(f));
   return out;
 }
