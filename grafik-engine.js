@@ -1212,6 +1212,59 @@
     return !code && typeof actual === 'string' && Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, actual) &&
       typeof planned === 'string' && !!planned && E.ABS_PLAN.indexOf(planned) < 0;
   };
+  /* Реално изработени часове (решение на Тенчо 22.12.2026, сесия grafik-realni-chasove): промяна в „Промени“ / „Днес“ с
+     число (HOURS_RE) влияе САМО на работния график — в работния изглед денят е с толкова часа, както число в клетката
+     („Часове“, „До нормата“). Официалният изглед, Excel за ТРЗ, присъствената (E.presence) и „Промени за подпис“ —
+     по плана. Същото като isRealHours в grafik-api. */
+  E.isRealHoursChange = function (c) { return !!c && E.isHours(c.actual); };
+  // Буквите на реда с реалните часове на мястото на плана (копие; другите промени — не).
+  E.realHoursLetters = function (letters, staffId, changes) {
+    var out = (letters || []).slice();
+    (changes || []).forEach(function (c) {
+      if (c.staff_id !== staffId || !E.isRealHoursChange(c) || !(c.day >= 1)) return;
+      while (out.length < c.day) out.push('');
+      out[c.day - 1] = c.actual;
+    });
+    return out;
+  };
+  /* С колко реалните часове местят вътрешните часове на деня (решение на Тенчо 22.12.2026: сигналът „до нормата“ в
+     „Днес“ / „Промени“ и „Вътрешни (ч.)“ в отчета по хора — както „Часове“ / „До нормата“ в мрежата): N − вътрешните
+     часове на планираната буква (planned_letter на промяната; празно — 0). Не е реални часове → 0. */
+  E.realHoursDelta = function (P, M, c, hpd) {
+    if (!E.isRealHoursChange(c) || !(c.day >= 1)) return 0;
+    var L = typeof c.planned_letter === 'string' ? c.planned_letter : '';
+    return E.hoursVal(c.actual) - (L ? E.internalHours(P, L, hpd || 8, M.dow[c.day - 1]) : 0);
+  };
+  // Сборът за един човек в месеца.
+  E.realHoursSum = function (setup, ym, staffId, hpd, changes) {
+    var P = null, M = null, s = 0;
+    (changes || []).forEach(function (c) {
+      if (c.staff_id !== staffId || !E.isRealHoursChange(c)) return;
+      if (!P) { P = E.prepare(setup || {}); M = E.monthInfo(ym, (setup || {}).extra_days); }
+      s += E.realHoursDelta(P, M, c, hpd);
+    });
+    return Math.round(s * 2) / 2;
+  };
+  // Полетата на работния изглед (вътрешните часове и целта) — само те идват от сметката с реалните часове.
+  E.WORK_FIELDS = ['internal', 'intHours', 'intTarget', 'intDiff', 'intFill', 'under_norm_int', 'noDays'];
+  // calc — computeMonth по плана (официалните полета остават); rows — входът му. Връща броя редове с реални часове.
+  E.applyRealHours = function (setup, ym, rows, prev, calc, changes) {
+    var has = {};
+    (changes || []).forEach(function (c) { if (E.isRealHoursChange(c)) has[c.staff_id] = true; });
+    if (!Object.keys(has).length || !calc) return 0;
+    var real = E.computeMonth(setup, ym, (rows || []).map(function (r) {
+      return { staff: r.staff, letters: E.realHoursLetters(r.letters, r.staff && r.staff.id, changes), locked: r.locked };
+    }), prev);
+    var by = {}, n = 0;
+    real.rows.forEach(function (y) { by[y.staff.id] = y; });
+    calc.rows.forEach(function (x) {
+      var y = by[x.staff.id];
+      if (!y) return;
+      E.WORK_FIELDS.forEach(function (k) { x[k] = y[k]; });
+      if (has[x.staff.id]) { x.realHours = true; n++; }
+    });
+    return n;
+  };
   // snapRows: снимката на подадения месец [{staff_id, full_name, contract_title, hours_per_day, codes, norm}];
   // changes: [{staff_id, day, actual, reason}].
   /* upTo (пакет 1, т.3, 27.11.2026) — „към днес“: само дните 1..upTo; след тях клетките са празни
@@ -1229,7 +1282,8 @@
         if (upTo && d >= upTo) { cells.push({ v: '', code: '', change: null, cut: true }); continue; }
         var ch = byKey[sr.staff_id + '|' + (d + 1)], code = ((sr.codes || [])[d]) || '', v;
         if (code === E.MATERNITY && M.dow[d] > 5) code = '';        // 11.12.2026: „М“ само в делник (и в стара снимка)
-        if (ch && (sr.codes || []).length > d && E.absOffDay(code, ch.actual, ch.planned_letter)) ch = null;   // без кода в снимката — не се крие          // 18.12.2026: отсъствие в официален почивен ден — денят е почивка
+        if (ch && (sr.codes || []).length > d && E.absOffDay(code, ch.actual, ch.planned_letter)) ch = null;
+        if (ch && E.isRealHoursChange(ch)) ch = null;                // 22.12.2026: реалните часове — само в работния; тук денят е по плана   // без кода в снимката — не се крие          // 18.12.2026: отсъствие в официален почивен ден — денят е почивка
         if (ch) {
           if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = ch.actual === 'О' || ch.actual === 'Б' || ch.actual === 'Н' ? ch.actual : ''; }
           else {
@@ -1294,6 +1348,12 @@
   E.changeSignals = function (setup, ym, snapRows, changes) {
     var real = E.presence(setup, ym, snapRows, changes, 0), plan = E.presence(setup, ym, snapRows, [], 0), out = {};
     real.rows.forEach(function (r, i) {
+      // 22.12.2026: реалните часове (присъствената ги прескача) — в сигнала, както „До нормата“ в мрежата.
+      var sr = (snapRows || [])[i] || {}, rh = E.realHoursSum(setup, ym, r.staff_id, r.hpd, changes);
+      if (rh && typeof r.intDiff === 'number') {
+        r.intDiff = Math.round((r.intDiff + rh) * 2) / 2;
+        r.under_norm_int = typeof sr.under_norm === 'string' && sr.under_norm && r.intDiff < 0 ? sr.under_norm : '';
+      }
       var was = {};
       plan.rows[i].warnings.forEach(function (w) { was[w.type + '|' + w.text] = true; });
       out[r.staff_id] = {

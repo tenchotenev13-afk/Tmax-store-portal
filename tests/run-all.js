@@ -647,6 +647,7 @@ const TESTS = [
   'grafik-daily.test.js',
   'grafik-zd1.test.js',
   'grafik-period.test.js',
+  'grafik-realni-chasove.test.js',
   'grafik-positions.test.js',
   'grafik-official.test.js',
   'grafik-egn-schema.test.js',

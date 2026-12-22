@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -44,9 +44,10 @@ export function makeRepo(client?: any): Repo {
     },
     async changeStats(ids) {
       if (!ids.length) return {};
-      const rows = await inChunks(ids, async (p) => ok<{ month_id: string; trz_done: boolean }[]>(await db.from("grafik_changes").select("month_id,trz_done").in("month_id", p)));
+      const rows = await inChunks(ids, async (p) => ok<{ month_id: string; trz_done: boolean; actual: string }[]>(await db.from("grafik_changes").select("month_id,trz_done,actual").in("month_id", p)));
       const out: Record<string, { n: number; open: number }> = {};
-      rows.forEach((r) => { const o = out[r.month_id] || (out[r.month_id] = { n: 0, open: 0 }); o.n++; if (!r.trz_done) o.open++; });
+      // 22.12.2026: реалните часове (число) — само в работния; в ТРЗ няма какво да се отразява → не са „неотразени“.
+      rows.forEach((r) => { const o = out[r.month_id] || (out[r.month_id] = { n: 0, open: 0 }); o.n++; if (!r.trz_done && !HOURS_RE.test(r.actual || "")) o.open++; });
       return out;
     },
     async listChanges(monthId) {

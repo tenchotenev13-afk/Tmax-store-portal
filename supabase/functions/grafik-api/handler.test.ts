@@ -6,8 +6,8 @@ import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
   snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
-  letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
-  seasonPin, regimeCell, REGIME_MAX_MONTHS,
+  letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairMirrorOf, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
+  seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS,
@@ -2834,7 +2834,7 @@ Deno.test("2Б daily_get: norm_ctx — кодовете, договорът и �
   assert(Array.isArray(nc.setup.day_codes), "…и празничните смени (day_codes) — „Днес“ превежда буквата по датата като мрежата");
   eq(nc.changes, [], "без промени");
   eq((await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "absent", actual: "Б" }, { staff_id: ids[1], state: "off" }])).body.norm_ctx.changes,
-    [{ staff_id: ids[0], day: 3, actual: "Б" }], "daily_save връща norm_ctx с новата промяна");
+    [{ staff_id: ids[0], day: 3, actual: "Б", planned_letter: "П" }], "daily_save връща norm_ctx с новата промяна");
   r.staff.filter((s) => s.id === ids[1])[0].left_on = "2026-11-02";
   const g2 = (await dget(r, U.mgrK, { date: "2026-11-03" })).body.norm_ctx;
   eq([g2.rows.length, g2.changes.length], [1, 1], "напусналият — нито ред, нито промени");
@@ -3196,7 +3196,7 @@ Deno.test("т.3 extraWork / onShift / markError / activeInMonth: новата б
   eq([onShift("ЗД/1"), onShift("ЗД/1", x), onShift("КК", x), onShift("ХБ", x), onShift("ЛД")], [false, true, true, false, true], "onShift");
   eq(markError({ state: "present" }, "ЗД/1", x), null, "дошъл на ЗД/1");
   eq(markError({ state: "other_shift", actual: "ЗД/1" }, "П", x), null, "друга смяна → ЗД/1");
-  eq(markError({ state: "other_shift", actual: "КК" }, "П", x), "смяната е една от: ЛД, ЗД, П, В, М, ЗД/1", "командировката не е „смяна“");
+  eq(markError({ state: "other_shift", actual: "КК" }, "П", x), "смяната е една от: ЛД, ЗД, П, В, М, ЗД/1 — или часове (0,5–24 през 0,5)", "командировката не е „смяна“");
   eq(activeInMonth({}, ["ЗД/1", "Б"], {}, "2026-11-01", 30), true, "само ЗД/1 и Б — активен");
   eq(activeInMonth({}, ["Б", "Б"], {}, "2026-11-01", 30), false, "само Б — не");
 });
@@ -4420,4 +4420,76 @@ Deno.test("режим: подаване без поле season (браузър �
   await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: ids[0], letters: L30(["", "П"]) }, { staff_id: ids[1], letters: L30(["", "П"]) }] });
   r.regimes.push(ORD("Кърджали", "2026-11-01", "З2"));
   eq((await sub(r, snap(ids))).status, 200, "без season — подава");
+});
+
+// ── Реално изработени часове (решение на Тенчо 22.12.2026, сесия grafik-realni-chasove) ──────────────
+// „Реално“ = число по HOURS_RE в „✎ Промени“ и „✅ Днес“ (друга смяна / дошъл без смяна). submittedK: ids[0] П на 2 и 3.
+Deno.test("реални часове: чистите — isRealHours, plannedHours, sameHoursAsPlanned, markError, dailyReason", () => {
+  eq(["0,5", "10", "10,5", "24", "25", "0", "7,3", "абв", "10.5", "08", ""].map(isRealHours),
+    [true, true, true, true, false, false, false, false, false, false, false], "шаблонът HOURS_RE");
+  const su = { season: "Л", letter_map: [{ letter: "П", day_kind: "Л", hours_per_day: null, internal_hours: 9 }, { letter: "ЛД", day_kind: "Л", hours_per_day: 4, internal_hours: 6 }] };
+  eq([plannedHours(su, "П", 8, false), plannedHours(su, "П", 4, false), plannedHours(su, "ЛД", 8, false), plannedHours(su, "ЛД", 4, false),
+    plannedHours(su, "ЗД", 8, true), plannedHours(su, "10,5", 8, false), plannedHours(su, "О", 8, false), plannedHours(su, "", 8, false), plannedHours(su, "К", 8, false)],
+    [9, 4, 11, 6, 9, 10.5, null, null, 11], "часовете на буквата: Смени и букви → константите → не е работен ден");
+  eq([sameHoursAsPlanned("10", "10", null), sameHoursAsPlanned("9", "П", 9), sameHoursAsPlanned("10", "П", 9), sameHoursAsPlanned("8", "", null), sameHoursAsPlanned("П", "П", 8)],
+    [true, true, false, false, false], "като плана: същото число или часовете на буквата");
+  eq(markError({ state: "other_shift", actual: "10" }, "П", {}, 8), null, "друга смяна — 10 ч. вместо П");
+  eq(markError({ state: "extra", actual: "6,5" }, "", {}, null), null, "дошъл без смяна — 6,5 ч.");
+  eq(markError({ state: "other_shift", actual: "8" }, "П", {}, 8), "8 ч. е колкото смяната по график (П) — „Дошъл“", "равно на смяната — „Дошъл“");
+  eq(markError({ state: "other_shift", actual: "10" }, "10", {}, 10) !== null, true, "същото число");
+  for (const v of ["25", "0", "7,3", "абв", "10.5"]) eq(markError({ state: "other_shift", actual: v }, "П", {}, 8) !== null, true, "отказ: " + v);
+  eq(dailyReason("10,5", " късно  затваряне "), "Дневна присъствена — реално 10,5 ч.: късно затваряне", "основанието");
+  eq(dailyReason("10", null), "Дневна присъствена — реално 10 ч.", "без бележка");
+});
+
+Deno.test("реални часове: changes_save — число се записва; отказ 25 / 0 / 7,3 / абв; без отклонение", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  const ok = await chg(r, U.mgrK, { staff_id: ids[0], day: 3, actual: "10,5", reason: "инвентаризация" });
+  eq([ok.status, ok.body.row && ok.body.row.actual, ok.body.row && ok.body.row.planned_letter], [200, "10,5", "П"], "П → 10,5 ч.");
+  const ex = await chg(r, U.mgrK, { staff_id: ids[1], day: 3, actual: "4", reason: "помогна" });
+  eq([ex.status, ex.body.row && ex.body.row.planned_letter], [200, ""], "почивка по график → 4 ч.");
+  for (const v of ["25", "0", "7,3", "абв", "10.5", "24,5"]) eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 2, actual: v, reason: "x" })).body.reason, "bad_request", "отказ: " + v);
+  eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 2, actual: "8", reason: "x" })).body.reason, "no_change", "8 ч. = П (8 ч. договор) — без отклонение");
+  const e = await chg(r, U.mgrK, { id: ok.body.row.id, staff_id: ids[0], day: 3, actual: "11", reason: "инвентаризация" });
+  eq([e.status, e.body.row && e.body.row.actual], [200, "11"], "редакция на числото");
+});
+
+Deno.test("реални часове: daily_save — друга смяна и дошъл без смяна с число → „Промени“", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  const s = await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "other_shift", actual: "10", note: "до 21" }, { staff_id: ids[1], state: "extra", actual: "4,5" }]);
+  eq(s.status, 200, JSON.stringify(s.body));
+  const c = r.changes.slice().sort((a) => (a.staff_id === ids[0] ? -1 : 1));
+  eq(c.map((x) => [x.planned_letter, x.actual, x.reason, x.source]),
+    [["П", "10", "Дневна присъствена — реално 10 ч.: до 21", "daily"], ["", "4,5", "Дневна присъствена — реално 4,5 ч.", "daily"]], "две промени с числа");
+  eq(r.dailies[0].marks.map((m) => [m.state, m.actual]), [["other_shift", "10"], ["extra", "4,5"]], "отметките");
+  const b = await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "other_shift", actual: "8" }, { staff_id: ids[1], state: "off" }]);
+  eq(b.body.reason, "bad_marks", "8 ч. = П — „Дошъл“, не друга смяна");
+  for (const v of ["25", "0", "7,3", "абв"]) eq((await dsave(r, U.mgrK, "2026-11-03", [{ staff_id: ids[0], state: "other_shift", actual: v }, { staff_id: ids[1], state: "off" }])).body.reason, "bad_marks", "отказ: " + v);
+});
+
+Deno.test("реални часове: 2 договора — числото само на първия; вторият остава по плана (без „В“ в официалния)", async () => {
+  eq(pairMirrorOf("10,5", true), null, "огледалото на числото — нищо");
+  eq(pairMirrorOf("ЛД", true), "В", "буквата — както досега (В)");
+  eq(pairMark({ state: "other_shift", actual: "10" }, "В"), { state: "present" }, "друга смяна 10 ч., вторият по график на смяна → „Дошъл“");
+  eq(pairMark({ state: "extra", actual: "4,5", note: "n" }, ""), { state: "off", note: "n" }, "дошъл без смяна 4,5 ч., вторият — почивка → „не е на смяна“ (не „В“)");
+  eq(pairMark({ state: "extra", actual: "П" }, ""), { state: "extra", actual: "В" }, "буквата — както досега");
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  r.staff.forEach((s) => { if (s.id === ids[0]) Object.assign(s, { pair_id: "pp", pair_part: 1 }); if (s.id === ids[1]) Object.assign(s, { pair_id: "pp", pair_part: 2 }); });
+  eq((await chg(r, U.mgrK, { staff_id: ids[1], day: 3, actual: "4", reason: "x" })).body.reason, "pair_hours", "число на втория договор — отказ");
+  const a = await chg(r, U.mgrK, { staff_id: ids[0], day: 3, actual: "10", reason: "инвентаризация" });
+  eq([a.status, r.changes.length, r.changes[0].staff_id], [200, 1, ids[0]], "число на първия — само неговият ред, без огледало на втория");
+});
+
+Deno.test("реални часове: бъдещ ден в „Промени“ — отказ future_hours; днес и минал — да; буква за бъдещ ден — както досега", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  const now = dayClock("2026-11", 3);          // днес = 03.11 по София
+  const fut = await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[0], day: 4, actual: "10", reason: "x" }, { now });
+  eq([fut.status, fut.body.reason, fut.body.message], [409, "future_hours", "Реално изработени часове се пишат само за днес и минали дни — 04.11 още не е минал."], "утре — отказ с ясен текст");
+  eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[0], day: 3, actual: "10", reason: "днес" }, { now })).status, 200, "днес — да");
+  eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[0], day: 2, actual: "9", reason: "вчера" }, { now })).status, 200, "вчера — да");
+  eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 20, actual: "Б", reason: "планиран" }, { now })).status, 200, "буква (отсъствие) за бъдещ ден — както досега");
 });

@@ -839,6 +839,41 @@ export function sameAsPlanned(actual: string, plannedLetter: string): boolean {
   const p = plannedLetter === "НО" ? "Н" : plannedLetter === "" ? "почивка" : plannedLetter;
   return actual === p;
 }
+// Реално изработени часове (решение на Тенчо 22.12.2026, сесия grafik-realni-chasove): „Реално“ може да е и число по
+// HOURS_RE — влияе САМО на работния график (вътрешните часове); официалният, Excel за ТРЗ, присъствената и „Промени за
+// подпис“ остават по плана (браузърът: GrafikEngine.presence / realHoursLetters). „Без отклонение“ — числото е като плана
+// (число) или колкото са вътрешните часове на планираната буква (plannedHours). Двойка договори: числото е на реда, където
+// е записано (на първия — вторият по pairLetter → „В“, както числото в графика).
+export const isRealHours = (a: unknown): boolean => typeof a === "string" && HOURS_RE.test(a);
+// Вътрешните часове на буквата по график (null — не е работен ден). Опростено GrafikEngine.internalHours: internal_hours от
+// „Смени и букви“ за договора, после за 8 ч. (без П / В / М), после константите (ЛД 11, ЗД 10 / в неделя 9, П / В / М —
+// договорът, К 11, О4 4). Буква без ред за сезона (anySeason в двигателя) — константите; разминаване там значи само,
+// че равното число се записва като отклонение, не че нещо се губи.
+export function plannedHours(setup: { season: string | null; letter_map: { letter: string; day_kind: string; hours_per_day?: number | null; internal_hours?: number }[] },
+  letter: string, hpd: number, sunday: boolean): number | null {
+  if (!letter) return null;
+  if (HOURS_RE.test(letter)) return +letter.replace(",", ".");
+  if (letter === "О4") return 4;
+  const kind = sunday ? "Н" : setup.season;
+  const ih = (h: number): number | null => {
+    const r = (setup.letter_map || []).filter((l) => l.letter === letter && l.day_kind === kind && typeof l.internal_hours === "number" &&
+      (h === 8 ? (l.hours_per_day === null || l.hours_per_day === undefined) : +(l.hours_per_day as number) === h))[0];
+    return r ? r.internal_hours as number : null;
+  };
+  const own = ih(hpd);
+  if (own !== null) return own;
+  if (hpd !== 8 && letter !== "П" && letter !== "В" && letter !== "М") { const v8 = ih(8); if (v8 !== null) return v8; }
+  switch (letter) {
+    case "ЛД": case "К": return 11;
+    case "ЗД": case "ЗД/1": return sunday ? 9 : 10;
+    case "П": case "В": case "М": return hpd;
+    default: return null;
+  }
+}
+// Числото е като плана: същото число или часовете на планираната буква.
+export function sameHoursAsPlanned(actual: string, plannedLetter: string, ph: number | null): boolean {
+  return isRealHours(actual) && (actual === plannedLetter || (ph !== null && +actual.replace(",", ".") === ph));
+}
 function addDay(start: string, day: number): string {
   const d = new Date(start + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + day - 1); return d.toISOString().slice(0, 10);
 }
@@ -949,12 +984,12 @@ async function fixMonth(repo: Repo, acc: Access, b: Record<string, unknown>) {
 async function checkChange(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, staffId: unknown, day: unknown, actual: unknown, reason: unknown, tripStore?: unknown) {
   const sid = uuid(staffId, "служител");
   if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > m.days) throw new HttpError(400, "bad_request", "Денят не е в месеца.");
-  if (typeof actual !== "string") throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.join(", ") + ".");
+  if (typeof actual !== "string") throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.join(", ") + " — или часове (0,5–24 през 0,5).");
   // Т.3 (03.12.2026): и новите работни букви от „Смени и букви“ (по настройката на месеца).
   const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end, seasonPin(month));
   const extra = extraWork(setup);
-  if (CHANGE_ACTUALS.indexOf(actual) < 0 && extra[actual] !== "work") {
-    throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.concat(Object.keys(extra).filter((k) => extra[k] === "work").sort()).join(", ") + ".");
+  if (CHANGE_ACTUALS.indexOf(actual) < 0 && extra[actual] !== "work" && !isRealHours(actual)) {
+    throw new HttpError(400, "bad_request", "„Реално“ е една от: " + CHANGE_ACTUALS.concat(Object.keys(extra).filter((k) => extra[k] === "work").sort()).join(", ") + " — или часове (0,5–24 през 0,5).");
   }
   if (typeof reason !== "string" || !reason.trim()) throw new HttpError(400, "bad_request", "Основанието / документът е задължително.");
   if (reason.trim().length > 300) throw new HttpError(400, "bad_request", "Основанието е до 300 знака.");
@@ -996,6 +1031,12 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   const plannedLetter = row && Array.isArray(row.letters) && typeof row.letters[day - 1] === "string" ? row.letters[day - 1] : "";
   const plannedCode = Array.isArray(sr.codes) && typeof sr.codes[day - 1] === "string" ? sr.codes[day - 1] as string : "";
   if (sameAsPlanned(actual, plannedLetter)) throw new HttpError(409, "no_change", "Няма отклонение — по график е същото (" + (plannedLetter || "почивка") + ").");
+  if (isRealHours(actual) && st && pairPart(st as Record<string, unknown>) === 2) throw new HttpError(400, "pair_hours", "Човек с 2 договора — реалните часове се пишат на първия договор (вторият го следва).");
+  if (isRealHours(actual)) {
+    const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (st && st.hours_per_day ? +st.hours_per_day : 8);
+    const ph = plannedHours(setup, plannedLetter, hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0);
+    if (sameHoursAsPlanned(actual, plannedLetter, ph)) throw new HttpError(409, "no_change", "Няма отклонение — по график е " + plannedLetter + " (" + String(ph).replace(".", ",") + " ч.).");
+  }
   return { sid, plannedLetter, plannedCode, reason: reason.trim(), trip };
 }
 // Т.5б (решение на Тенчо 02.12.2026): човек с 2 договора е един човек — отсъствието (и „почивка“ вместо
@@ -1006,6 +1047,7 @@ export const PAIR_MIRROR = ["Б", "О", "Н", "Д", "А", "С", "Майч", "п�
 // Какво отива на другия ред за „реално“ actual (null — нищо): отсъствие / почивка — същото; от първия — pairLetter.
 export function pairMirrorOf(actual: string, fromFirst: boolean, extra?: Record<string, string>): string | null {
   if (PAIR_MIRROR.indexOf(actual) >= 0) return actual;
+  if (isRealHours(actual)) return null;            // 22.12.2026: реалните часове — само на първия; вторият остава по плана (иначе „В“ влиза в официалния)
   return fromFirst && actual ? pairLetter(actual, extra) : null;
 }
 // Другият договор на човека в обекта (null — няма двойка).
@@ -1169,7 +1211,8 @@ export function markActual(m: { state: string; actual?: string | null }, planned
   return a && !sameAsPlanned(a, planned) ? a : null;
 }
 // Проверка на една отметка спрямо смяната по график. Връща текст на грешката или null.
-export function markError(m: Record<string, unknown>, planned: string, extra?: Record<string, string>): string | null {
+// ph — вътрешните часове на смяната по график (plannedHours; за реалните часове, 22.12.2026); без него — само еднаквото число.
+export function markError(m: Record<string, unknown>, planned: string, extra?: Record<string, string>, ph: number | null = null): string | null {
   const st = m.state, a = typeof m.actual === "string" ? m.actual : "";
   if (typeof st !== "string" || DAILY_STATES.indexOf(st) < 0) return "непознато отбелязване";
   if (m.note !== undefined && m.note !== null && (typeof m.note !== "string" || m.note.length > 200)) return "бележката е до 200 знака";
@@ -1177,16 +1220,17 @@ export function markError(m: Record<string, unknown>, planned: string, extra?: R
   if ((st === "present" || st === "unknown" || st === "other_shift") && !on) return "не е на смяна по график";
   if ((st === "off" || st === "extra") && on) return "на смяна е по график";
   if (st === "absent" && DAILY_ABSENT.indexOf(a) < 0) return "причината е една от: " + DAILY_ABSENT.join(", ");
-  if ((st === "other_shift" || st === "extra") && DAILY_WORK.indexOf(a) < 0 && !(extra && extra[a] === "work")) {
-    return "смяната е една от: " + DAILY_WORK.concat(Object.keys(extra || {}).filter((k) => extra![k] === "work").sort()).join(", ");
+  if ((st === "other_shift" || st === "extra") && DAILY_WORK.indexOf(a) < 0 && !(extra && extra[a] === "work") && !isRealHours(a)) {
+    return "смяната е една от: " + DAILY_WORK.concat(Object.keys(extra || {}).filter((k) => extra![k] === "work").sort()).join(", ") + " — или часове (0,5–24 през 0,5)";
   }
   if (st === "other_shift" && a === planned) return "това е смяната по график — „Дошъл“";
+  if (st === "other_shift" && sameHoursAsPlanned(a, planned, ph)) return a + " ч. е колкото смяната по график (" + planned + ") — „Дошъл“";
   if (st === "trip" && !(typeof m.trip_store === "string" && m.trip_store.trim())) return "избери обекта на командировката";
   return null;
 }
 // Основанието на реда в „Промени“: „Дневна присъствена — болничен: бележка“.
 export function dailyReason(actual: string, note: unknown): string {
-  const lbl = DAILY_LABEL[actual] || "смяна " + actual;
+  const lbl = DAILY_LABEL[actual] || (isRealHours(actual) ? "реално " + actual + " ч." : "смяна " + actual);
   const n = typeof note === "string" ? note.trim().replace(/\s+/g, " ") : "";
   return ("Дневна присъствена — " + lbl + (n ? ": " + n : "")).slice(0, 300);
 }
@@ -1258,9 +1302,9 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
       staff_id: String(sr.staff_id), hours_per_day: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
       codes: Array.isArray(sr.codes) ? sr.codes : [], norm: typeof sr.norm === "number" ? sr.norm : null,
     })),
-    changes: changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })),
+    changes: changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, planned_letter: c.planned_letter })),   // 22.12.2026: planned_letter — за реалните часове (GrafikEngine.realHoursDelta)
   };
-  return { day, daily, people, missing, norm_ctx, shown: pairPeople(people, staff), extra };
+  return { day, daily, people, missing, norm_ctx, shown: pairPeople(people, staff), extra, setup };
 }
 // Т.5б: на екрана „✅ Днес“ и в листа за подпис човекът с 2 договора е ЕДИН ред (на първия договор):
 // длъжностите „Склад + Касиер“, смените една след друга, договорът — сборът. Отметката му важи и за
@@ -1291,6 +1335,13 @@ export function pairPeople(people: DailyPerson[], staff: Staff[]): DailyPerson[]
 // която за втория е смяната му по график (planned2) → „Дошъл“. Откази няма — проверката е markError, както за всички.
 export function pairMark(mk: Record<string, unknown>, planned2 = "", extra?: Record<string, string>): Record<string, unknown> | string {
   const st = String(mk.state), a = typeof mk.actual === "string" ? mk.actual : "";
+  // 22.12.2026: реалните часове — само на първия договор; вторият — по плана (на смяна → „Дошъл“, иначе „не е на смяна“),
+  // иначе pairLetter → „В“ би влязло в официалния. В работния изглед вторият пак следва първия (pairLetters).
+  if ((st === "other_shift" || st === "extra") && isRealHours(a)) {
+    const out: Record<string, unknown> = { ...mk, state: onShift(planned2, extra) ? "present" : "off" };
+    delete out.actual;
+    return out;
+  }
   if ((st === "other_shift" || st === "extra") && a) {
     const b = pairLetter(a, extra);
     if (st === "other_shift" && b === planned2) {
@@ -2362,6 +2413,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     case "changes_save": {
       const store = await needStore(repo, acc, b.store, "edit");
       const { m, month } = await submittedMonth(repo, store, b.month);
+      // Решение на Тенчо 22.12.2026: реално изработени часове — само за днес и минали дни (по София), не за бъдещ ден.
+      if (isRealHours(b.actual) && typeof b.day === "number" && Number.isInteger(b.day) && b.day >= 1 && b.day <= m.days && addDay(m.start, b.day) > sofiaToday(nowS)) {
+        throw new HttpError(409, "future_hours", "Реално изработени часове се пишат само за днес и минали дни — " + ddmm(addDay(m.start, b.day)) + " още не е минал.");
+      }
       const ch = await checkChange(repo, store, m, month, b.staff_id, b.day, b.actual, b.reason, b.trip_store);
       const all = await repo.listChanges(month.id);
       const self = b.id === undefined || b.id === null ? null : uuid(b.id, "id");
@@ -2610,7 +2665,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
       for (const p of ctx.people) {
         const mk = sent[p.staff_id];
-        const e = mk ? markError(mk, p.planned_letter, ctx.extra) : "не е отбелязан";
+        const e = mk ? markError(mk, p.planned_letter, ctx.extra, plannedHours(ctx.setup, p.planned_letter, p.hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0)) : "не е отбелязан";
         if (e) errors.push({ staff_id: p.staff_id, name: p.name, error: e });
       }
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
@@ -3004,7 +3059,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const setup = resolveSetup(raw, m.start, m.end, filed ? seasonPin(snapRow) : null);
         if (filed) {
           const snap = snapRow && isObj(snapRow.snapshot) ? snapRow.snapshot as Record<string, unknown> : {};
-          const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null }));
+          const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null, planned_letter: c.planned_letter }));   // 22.12.2026: + planned_letter (реалните часове във „Вътрешни“)
           // Поправките на ТРЗ (18.12.2026) — отчетът по хора брои като Excel за ТРЗ.
           const fixes = (await repo.listFixes([mo!.id])).map((f) => ({ staff_id: f.staff_id, day: f.day, code: f.code }));
           return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
