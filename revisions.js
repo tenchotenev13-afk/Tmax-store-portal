@@ -20,6 +20,7 @@ var rsEditId = null;   /* null = няма форма, 'new' = нова седм�
 var rsForm = null;     /* {starts_on, ends_on, kind, note, groups:[{code,name}]} */
 var rsLoadSeq = 0;
 var rsImp = null;      /* преглед на импорта: {file, weeks:[…], problems:[…]} — виж rsImpOpenSheets */
+var rsSaving = false;  /* тече запис (форма или импорт) — виж rsOnce */
 var RS_KIND_LABEL = { groups: 'Ревизия на групи', none: 'Няма ревизии', movements: 'Движения' };
 
 function rsCanSee(){
@@ -32,6 +33,20 @@ function rsCanSee(){
    табът, rvs-supply и linkedModuleAllowed('supply') в bulletin.js. */
 function rsCanSeeSchedule(){ return rsCanSee() && currentUser.role !== 'supply'; }
 function rsCanEdit(){ return !!currentUser && (currentUser.role === 'admin' || currentUser.role === 'accounting'); }
+
+/* Един запис наведнъж (22.12.2026): двойният клик на „Запази“ пращаше две заявки.
+   Докато тече — двата бутона са изключени и второ извикване не прави нищо. */
+function rsOnce(run){
+  if(rsSaving) return Promise.resolve(false);
+  rsSaving = true;
+  ['rs-f-save', 'rs-imp-save'].forEach(function(id){ var b = document.getElementById(id); if(b) b.disabled = true; });
+  function done(){
+    rsSaving = false;
+    var b = document.getElementById('rs-f-save'); if(b) b.disabled = false;
+    rsImpRefresh();
+  }
+  return run().then(function(r){ done(); return r; }, function(e){ done(); throw e; });
+}
 
 /* ─── Подредба ─────────────────────────────────────────── */
 /* {current:[…], future:[…], past:[…]} спрямо днес (местна дата). */
@@ -169,7 +184,7 @@ function rsFormHtml(){
     var last = f.groups.length - 1;
     f.groups.forEach(function(g, i){
       h += '<div class="rs-g-row" style="display:flex;gap:6px;margin-bottom:4px;">' +
-        '<input id="rs-g-code-' + i + '" type="text" placeholder="Код" value="' + escAttrVal(g.code) + '" data-i="' + i + '" onchange="rsGroupSet(+this.dataset.i,\'code\',this.value)" style="width:110px;">' +
+        '<input id="rs-g-code-' + i + '" type="text" placeholder="Код" value="' + escAttrVal(g.code) + '" data-i="' + i + '" oninput="rsGroupSet(+this.dataset.i,\'code\',this.value)" onchange="rsGroupSet(+this.dataset.i,\'code\',this.value)" style="width:110px;">' +
         '<input id="rs-g-name-' + i + '" type="text" placeholder="Група" value="' + escAttrVal(g.name) + '" data-i="' + i + '" onchange="rsGroupSet(+this.dataset.i,\'name\',this.value)" style="width:240px;">' +
         '<button class="btn-sm" id="rs-g-up-' + i + '" data-i="' + i + '" onclick="rsGroupMove(+this.dataset.i,-1)" title="Нагоре"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
         '<button class="btn-sm" id="rs-g-down-' + i + '" data-i="' + i + '" onclick="rsGroupMove(+this.dataset.i,1)" title="Надолу"' + (i === last ? ' disabled' : '') + '>↓</button>' +
@@ -179,7 +194,7 @@ function rsFormHtml(){
     h += '<button class="btn-sm" onclick="rsGroupAdd()">＋ Група</button></div>';
   }
   h += '<div style="margin-top:10px;display:flex;gap:6px;">' +
-    '<button class="btn-sm" onclick="rsSave()" style="background:#2563eb;color:#fff;">Запази</button>' +
+    '<button class="btn-sm" id="rs-f-save" onclick="rsSave()" style="background:#2563eb;color:#fff;"' + (rsSaving ? ' disabled' : '') + '>Запази</button>' +
     '<button class="btn-sm" onclick="rsCancel()">Откажи</button></div>';
   return h + '</div>';
 }
@@ -189,7 +204,9 @@ function rsFormSet(field, val){
   if(field === 'kind') rsRender();
 }
 /* Кодът на групата не се пипа при рендер (фокусът остава) — само лентата
-   с предупреждението за повторен код се обновява. */
+   с предупреждението за повторен код се обновява. Още при писане (oninput):
+   появи ли се чак при излизане от полето, тя избутва „Запази“ между натискането
+   и пускането на мишката и кликът се губи. */
 function rsGroupSet(i, field, val){
   if(!rsForm || !rsForm.groups[i]) return;
   rsForm.groups[i][field] = val;
@@ -246,7 +263,7 @@ function rsSaveErr(res, starts){
   return sbErrMsg(res);
 }
 function rsSave(){
-  if(!rsCanEdit() || !rsForm) return Promise.resolve(false);
+  if(!rsCanEdit() || !rsForm || rsSaving) return Promise.resolve(false);
   var body = rsFormBody();
   if(!body) return Promise.resolve(false);
   var who = currentUser.display_name || currentUser.email;
@@ -254,24 +271,24 @@ function rsSave(){
   if(dup.length) toast('⚠ Повторен код в седмицата: ' + dup.join(', ') + ' — записвам', '#d97706');
   if(rsEditId === 'new'){
     body.created_by = who;
-    return sbPostReturn('revision_schedule', body).then(function(res){
+    return rsOnce(function(){ return sbPostReturn('revision_schedule', body).then(function(res){
       if(!res.ok || !res.row){ toast('Седмицата не е записана: ' + rsSaveErr(res, body.starts_on), '#dc2626'); return false; }
       rsWeeks.push(res.row);
       rsEditId = null; rsForm = null;
       toast('Седмицата е добавена');
       rsRender(); return true;
-    });
+    }); });
   }
   var id = rsEditId;
   body.updated_by = who;
   body.updated_at = new Date().toISOString();
-  return sbPatch('revision_schedule', 'id=eq.' + id, body).then(function(res){
+  return rsOnce(function(){ return sbPatch('revision_schedule', 'id=eq.' + id, body).then(function(res){
     if(!res.ok){ toast('Промяната не е записана: ' + rsSaveErr(res, body.starts_on), '#dc2626'); return false; }
     rsWeeks.forEach(function(w){ if(w.id === id) Object.keys(body).forEach(function(k){ w[k] = body[k]; }); });
     rsEditId = null; rsForm = null;
     toast('Седмицата е обновена');
     rsRender(); return true;
-  });
+  }); });
 }
 function rsDelete(id){
   if(!rsCanEdit()) return Promise.resolve(false);
@@ -541,44 +558,73 @@ function rsImpErrors(){
   if(!rsImp) return [];
   return rsImp.problems.concat(rsImpLiveProblems(rsImp, rsWeeks)).filter(function(p){ return p.level === 'error'; });
 }
+/* Парчетата от прегледа, които зависят от полетата — рисуват се от rsImpHtml и
+   се обновяват на място от rsImpRefresh. */
+function rsImpSumText(){
+  var nG = 0, plan = rsImpPlan();
+  rsImp.weeks.forEach(function(w){ nG += w.groups.length; });
+  return rsImp.weeks.length + ' седмици, ' + nG + ' групи · ще се запишат ' + plan.insert.length + ' нови, ' + plan.replace.length + ' замени, ' + plan.skip.length + ' пропуснати';
+}
+function rsImpProbsHtml(){
+  var probs = rsImp.problems.concat(rsImpLiveProblems(rsImp, rsWeeks));
+  if(!probs.length) return '<div id="rs-imp-problems" style="font-size:12px;color:#15803d;margin-bottom:8px;">✓ Няма проблеми</div>';
+  var col = { error: '#b91c1c', warn: '#b45309', exists: '#1d4ed8' }, ic = { error: '⛔', warn: '⚠', exists: 'ℹ' };
+  var h = '<ul id="rs-imp-problems" style="margin:0 0 8px 18px;padding:0;font-size:12px;">';
+  probs.forEach(function(p){ h += '<li class="rs-imp-' + p.level + '" style="color:' + col[p.level] + ';">' + ic[p.level] + ' ' + esc(p.text) + '</li>'; });
+  return h + '</ul>';
+}
+function rsImpGroupsHtml(w){
+  if(w.kind !== 'groups') return '<span style="color:#94a3b8;">—</span>';
+  var dup = rsDupCodes(w.groups);
+  return w.groups.map(function(g){ return '<div' + (dup.indexOf(g.code) >= 0 ? ' class="rs-imp-dup" style="color:#b45309;font-weight:700;"' : '') + '><span style="font-family:DM Mono,monospace;">' + esc(g.code) + '</span> ' + esc(g.name) + '</div>'; }).join('');
+}
+function rsImpBaseHtml(w, i){
+  return rsImpExisting(w)
+    ? '<select id="rs-imp-act-' + i + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'action\',this.value)"><option value="skip"' + (w.action !== 'replace' ? ' selected' : '') + '>Пропусни</option><option value="replace"' + (w.action === 'replace' ? ' selected' : '') + '>Замени</option></select>'
+    : '<span style="font-size:12px;color:#15803d;">нова</span>';
+}
+function rsImpNothing(){ var p = rsImpPlan(); return !(p.insert.length + p.replace.length); }
+function rsImpWhyHtml(){
+  if(rsImpErrors().length) return '<span id="rs-imp-why" style="font-size:12px;color:#b91c1c;">Записът е спрян: има ⛔ проблем (виж списъка горе) — поправи го в прегледа или във файла.</span>';
+  return rsImpNothing() ? '<span id="rs-imp-why" style="font-size:12px;color:#b45309;">Няма нови седмици за запис — избери „Замени“, ако искаш да презапишеш съществуваща.</span>' : '';
+}
+function rsImpSaveOff(){ return rsSaving || rsImpErrors().length > 0 || rsImpNothing(); }
+/* След промяна на поле в прегледа — на място, БЕЗ rsRender(): пълният рендер
+   сменяше бутона „✅ Запиши“ между mousedown и mouseup (change на бележката идва
+   при blur) и първият клик се губеше; при останалите полета се губеше фокусът. */
+function rsImpRefresh(i, field){
+  var btn = document.getElementById('rs-imp-save'), w = rsImp && rsImp.weeks[i], el;
+  if(!rsImp || !btn) return;
+  document.getElementById('rs-imp-sum').textContent = rsImpSumText();
+  document.getElementById('rs-imp-probs').innerHTML = rsImpProbsHtml();
+  document.getElementById('rs-imp-why-box').innerHTML = rsImpWhyHtml();
+  btn.disabled = rsImpSaveOff();
+  if(w && field === 'kind' && (el = document.getElementById('rs-imp-g-' + i))) el.innerHTML = rsImpGroupsHtml(w);
+  if(w && field === 'starts_on' && (el = document.getElementById('rs-imp-b-' + i))) el.innerHTML = rsImpBaseHtml(w, i);
+}
 function rsImpHtml(){
-  var imp = rsImp, nG = 0;
-  imp.weeks.forEach(function(w){ nG += w.groups.length; });
-  var probs = imp.problems.concat(rsImpLiveProblems(imp, rsWeeks));
-  var nErr = probs.filter(function(p){ return p.level === 'error'; }).length;
-  var plan = rsImpPlan();
+  var imp = rsImp;
   var h = '<div class="card" id="rs-imp" style="border:2px solid #7c3aed;">';
   h += '<div style="font-weight:700;margin-bottom:4px;">📥 Импорт: ' + esc(imp.file) + (imp.sheet ? ' · лист „' + esc(imp.sheet) + '“' : '') + '</div>';
-  h += '<div id="rs-imp-sum" style="font-size:13px;color:#475569;margin-bottom:8px;">' + imp.weeks.length + ' седмици, ' + nG + ' групи · ще се запишат ' + plan.insert.length + ' нови, ' + plan.replace.length + ' замени, ' + plan.skip.length + ' пропуснати</div>';
-  if(probs.length){
-    var col = { error: '#b91c1c', warn: '#b45309', exists: '#1d4ed8' }, ic = { error: '⛔', warn: '⚠', exists: 'ℹ' };
-    h += '<ul id="rs-imp-problems" style="margin:0 0 8px 18px;padding:0;font-size:12px;">';
-    probs.forEach(function(p){ h += '<li class="rs-imp-' + p.level + '" style="color:' + col[p.level] + ';">' + ic[p.level] + ' ' + esc(p.text) + '</li>'; });
-    h += '</ul>';
-  } else h += '<div id="rs-imp-problems" style="font-size:12px;color:#15803d;margin-bottom:8px;">✓ Няма проблеми</div>';
+  h += '<div id="rs-imp-sum" style="font-size:13px;color:#475569;margin-bottom:8px;">' + rsImpSumText() + '</div>';
+  h += '<div id="rs-imp-probs">' + rsImpProbsHtml() + '</div>';
   h += '<div class="tbl-wrap tbl-compact tbl-rs-imp"><table><thead><tr><th>От</th><th>До</th><th>Вид</th><th>Бележка</th><th>Групи</th><th>В базата</th></tr></thead><tbody>';
   imp.weeks.forEach(function(w, i){
-    var ex = rsImpExisting(w), dup = rsDupCodes(w.groups);
     h += '<tr class="rs-imp-row" id="rs-imp-w-' + i + '">' +
       '<td><input id="rs-imp-from-' + i + '" type="date" value="' + escAttrVal(w.starts_on) + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'starts_on\',this.value)"></td>' +
       '<td><input id="rs-imp-to-' + i + '" type="date" value="' + escAttrVal(w.ends_on) + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'ends_on\',this.value)"></td>' +
       '<td><select id="rs-imp-kind-' + i + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'kind\',this.value)">' +
       ['groups', 'none', 'movements'].map(function(k){ return '<option value="' + k + '"' + (w.kind === k ? ' selected' : '') + '>' + RS_KIND_LABEL[k] + '</option>'; }).join('') + '</select></td>' +
-      '<td><div class="rs-imp-grow" data-text="' + escAttrVal(w.note) + '"><textarea id="rs-imp-note-' + i + '" rows="1" placeholder="—" data-i="' + i + '" oninput="this.parentNode.dataset.text=this.value" onchange="rsImpSet(+this.dataset.i,\'note\',this.value)">' + (w.note ? esc(w.note) : '') + '</textarea></div>' +
+      '<td><div class="rs-imp-grow" data-text="' + escAttrVal(w.note) + '"><textarea id="rs-imp-note-' + i + '" rows="1" placeholder="—" data-i="' + i + '" oninput="rsImpNoteInput(this)" onchange="rsImpSet(+this.dataset.i,\'note\',this.value)">' + (w.note ? esc(w.note) : '') + '</textarea></div>' +
       (w.noteRows && w.noteRows.length ? '<div style="font-size:11px;color:#7c3aed;">📝 от ред ' + w.noteRows.join(', ') + '</div>' : '') + '</td>' +
-      '<td style="font-size:12px;">' + (w.kind === 'groups'
-        ? w.groups.map(function(g){ return '<div' + (dup.indexOf(g.code) >= 0 ? ' class="rs-imp-dup" style="color:#b45309;font-weight:700;"' : '') + '><span style="font-family:DM Mono,monospace;">' + esc(g.code) + '</span> ' + esc(g.name) + '</div>'; }).join('')
-        : '<span style="color:#94a3b8;">—</span>') + '</td>' +
-      '<td>' + (ex
-        ? '<select id="rs-imp-act-' + i + '" data-i="' + i + '" onchange="rsImpSet(+this.dataset.i,\'action\',this.value)"><option value="skip"' + (w.action !== 'replace' ? ' selected' : '') + '>Пропусни</option><option value="replace"' + (w.action === 'replace' ? ' selected' : '') + '>Замени</option></select>'
-        : '<span style="font-size:12px;color:#15803d;">нова</span>') + '</td></tr>';
+      '<td id="rs-imp-g-' + i + '" style="font-size:12px;">' + rsImpGroupsHtml(w) + '</td>' +
+      '<td id="rs-imp-b-' + i + '">' + rsImpBaseHtml(w, i) + '</td></tr>';
   });
   h += '</tbody></table></div>';
   h += '<div style="margin-top:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">' +
-    '<button class="btn-sm" id="rs-imp-save" onclick="rsImpSave()" style="background:#7c3aed;color:#fff;"' + (nErr || !(plan.insert.length + plan.replace.length) ? ' disabled' : '') + '>✅ Запиши</button>' +
+    '<button class="btn-sm" id="rs-imp-save" onclick="rsImpSave()" style="background:#7c3aed;color:#fff;"' + (rsImpSaveOff() ? ' disabled' : '') + '>✅ Запиши</button>' +
     '<button class="btn-sm" id="rs-imp-cancel" onclick="rsImpCancel()">Откажи</button>' +
-    (nErr ? '<span id="rs-imp-why" style="font-size:12px;color:#b91c1c;">Записът е спрян: има ⛔ проблем (виж списъка горе) — поправи го в прегледа или във файла.</span>'
-      : !(plan.insert.length + plan.replace.length) ? '<span id="rs-imp-why" style="font-size:12px;color:#b45309;">Няма нови седмици за запис — избери „Замени“, ако искаш да презапишеш съществуваща.</span>' : '') + '</div>';
+    '<span id="rs-imp-why-box">' + rsImpWhyHtml() + '</span></div>';
   return h + '</div>';
 }
 function rsImpSet(i, field, val){
@@ -586,7 +632,18 @@ function rsImpSet(i, field, val){
   var w = rsImp.weeks[i];
   if(field === 'note') w.note = String(val || '').replace(/\s*[\r\n]+\s*/g, ' ').trim() || null; /* textarea: бележката остава на един ред */
   else w[field] = val;
-  rsRender();
+  if(field !== 'note') rsImpRefresh(i, field); /* от бележката не зависи нищо друго */
+}
+/* Бележката е textarea, но на един ред: нов ред → интервал още при писане, за да
+   не се свие полето при излизане. Текстът влиза в rsImp веднага. */
+function rsImpNoteInput(el){
+  if(el.value.indexOf('\n') >= 0){
+    var at = el.selectionStart;
+    el.value = el.value.replace(/\n/g, ' ');
+    el.setSelectionRange(at, at);
+  }
+  el.parentNode.dataset.text = el.value;
+  rsImpSet(+el.dataset.i, 'note', el.value);
 }
 function rsImpCancel(){ rsImp = null; rsRender(); }
 function rsImpPlan(){
@@ -606,18 +663,17 @@ function rsImpBody(w){
 }
 /* Нови → една POST заявка (всичко или нищо); замени → PATCH по id. */
 function rsImpSave(){
-  if(!rsCanEdit() || !rsImp) return Promise.resolve(false);
+  if(!rsCanEdit() || !rsImp || rsSaving) return Promise.resolve(false);
   var errs = rsImpErrors();
   if(errs.length){ toast('Има проблеми, които спират записа: ' + errs[0].text, '#dc2626'); return Promise.resolve(false); }
   var plan = rsImpPlan(), by = 'импорт: ' + rsImp.file;
   var who = currentUser.display_name || currentUser.email;
   if(!plan.insert.length && !plan.replace.length){ toast('Няма какво да се запише', '#d97706'); return Promise.resolve(false); }
-  var btn = document.getElementById('rs-imp-save'); if(btn) btn.disabled = true;
   var ins = plan.insert.map(function(w){ var b = rsImpBody(w); b.created_by = by; return b; });
+  return rsOnce(function(){
   var first = ins.length ? sbPostReturn('revision_schedule', ins) : Promise.resolve({ ok: true });
   return first.then(function(res){
     if(!res.ok){
-      if(btn) btn.disabled = false;
       toast('Импортът не е записан: ' + rsSaveErr(res, ins[0] && ins[0].starts_on) + ' — нищо не е записано', '#dc2626');
       return false;
     }
@@ -636,5 +692,6 @@ function rsImpSave(){
       else toast('Импорт: ' + ins.length + ' нови, ' + plan.replace.length + ' заменени, ' + plan.skip.length + ' пропуснати');
       return loadRevSchedule().then(function(){ return !failed.length; });
     });
+  });
   });
 }

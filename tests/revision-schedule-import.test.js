@@ -24,6 +24,11 @@
      M9 без обяснението „Няма нови седмици“ → пада „пише защо“;
      M10 обяснението не гледа ⛔ → пада „⛔ → текстът казва това“;
      M11 новият ред в бележката се пази → пада „Enter → интервал“.
+   §7 (загубеният първи клик, 22.12.2026) — пада върху 56eefb0e:
+     M12 rsImpSet пак вика rsRender() → падат кликовете след поле;
+     M13 ⚠ за повторен код само при change → пада „код на група“;
+     M14 rsOnce без заключване → пада „двоен клик“ (форма);
+     M15 done() не отключва → пада „след грешка може пак“.
 */
 'use strict';
 
@@ -232,8 +237,10 @@ const hdr = ['Срок', 'групи', 'Име на групата'];
     ok('всички съществуват → „Запиши“ е изключен и пише защо', $('rs-imp-save').disabled && why() === NONE, why());
     setVal(h, 'rs-imp-act-0', 'replace');
     ok('избрано „Замени“ → включен, без обяснение', !$('rs-imp-save').disabled && !$('rs-imp-why'));
-    setVal(h, 'rs-imp-note-0', 'ред 1 \n ред "2" <b>');
-    ok('Enter → интервал; кавички и < > оцеляват', $('rs-imp-note-0').value === 'ред 1 ред "2" <b>' && $('rs-imp-note-0').parentNode.dataset.text === 'ред 1 ред "2" <b>', $('rs-imp-note-0').value);
+    $('rs-imp-note-0').value = 'ред 1\nред "2" <b>'; fire(h.w, $('rs-imp-note-0'), 'input');
+    ok('Enter → интервал още при писане', $('rs-imp-note-0').value === 'ред 1 ред "2" <b>' && $('rs-imp-note-0').parentNode.dataset.text === 'ред 1 ред "2" <b>', $('rs-imp-note-0').value);
+    h.w.rsRender();
+    ok('кавички и < > оцеляват след рендер', $('rs-imp-note-0').value === 'ред 1 ред "2" <b>' && $('rs-imp-note-0').parentNode.dataset.text === 'ред 1 ред "2" <b>', $('rs-imp-note-0').value);
     setVal(h, 'rs-imp-from-1', '2027-01-04');
     ok('⛔ → изключен, текстът казва това', $('rs-imp-save').disabled && why().indexOf('Записът е спрян: има ⛔ проблем') === 0, why());
     setVal(h, 'rs-imp-act-0', 'skip');
@@ -244,6 +251,94 @@ const hdr = ['Срок', 'групи', 'Име на групата'];
     const h2 = env(); await open(h2);
     h2.w.rsImpOpenSheets([AOA.sheets[0]], 'f.xlsx'); await ticks(2);
     ok('има нови → включен, без обяснение', !h2.doc.getElementById('rs-imp-save').disabled && !h2.doc.getElementById('rs-imp-why'));
+  }
+
+  section('7. Първият клик на „Запиши“ / „Запази“ след поправка в поле; двоен клик');
+  {
+    /* Истинската последователност: писане → mousedown → change + blur → mouseup →
+       click. Правилото на браузъра: click има само ако mousedown и mouseup са
+       върху ЕДИН И СЪЩ бутон, който още е в страницата. getBtn() след blur дава
+       бутона, който в момента е под мишката. Във формата бутонът се мести, ако
+       лентата за повторен код се появи / изчезне между двете (jsdom не смята
+       лейаут; мерено в браузър — кликът отива в „＋ Група“). */
+    const press = (h, id, val, getBtn) => {
+      const w = h.w, el = h.doc.getElementById(id), seq = [];
+      const ev = (n, t) => { seq.push(t); n.dispatchEvent(new w.Event(t, { bubbles: true })); };
+      const strip = () => { const d = h.doc.getElementById('rs-dup-warn'); return !!(d && d.textContent); };
+      el.focus(); el.value = val;
+      if (el.getAttribute('oninput')) fire(w, el, 'input');
+      const down = getBtn(), strip0 = strip();
+      if (down.disabled) return { clicked: false, seq: seq };
+      ev(down, 'mousedown');
+      fire(w, el, 'change'); if (el.isConnected) el.blur(); seq.push('blur');
+      const up = getBtn(); ev(up, 'mouseup');
+      const clicked = down === up && down.isConnected && !down.disabled && strip() === strip0;
+      if (clicked) { seq.push('click'); realClick(w, down); }
+      return { clicked: clicked, seq: seq.join(' → '), alive: el.isConnected };
+    };
+    const all = DB.map((w, i) => Object.assign({ id: 'd' + i }, w));
+    const patches = h => h.calls.patch.filter(x => x.table === 'revision_schedule');
+    const preview = async () => {
+      const h = env({ weeks: all }); await open(h);
+      h.w.rsImpOpenSheets([AOA.sheets[0]], 'g.xlsx'); setVal(h, 'rs-imp-act-22', 'replace'); await ticks(2);
+      return h;
+    };
+    const impBtn = h => () => h.doc.getElementById('rs-imp-save');
+    let h = await preview(), r = press(h, 'rs-imp-note-22', 'поправена бележка', impBtn(h)); await ticks(8);
+    ok('бележка: последователността е mousedown → blur → mouseup → click', r.seq === 'mousedown → blur → mouseup → click', r.seq);
+    ok('бележка: ПЪРВИЯТ клик записва с поправения текст', patches(h).length === 1 && patches(h)[0].url.indexOf('id=eq.d22') >= 0 && patches(h)[0].body.note === 'поправена бележка', JSON.stringify(patches(h)));
+    const cases = [
+      ['от', 'rs-imp-from-22', '2027-06-08', x => x.post.length === 1 && x.post[0].body[0].starts_on === '2027-06-08'],
+      ['до', 'rs-imp-to-22', '2027-06-10', x => x.patch.length === 1 && x.patch[0].body.ends_on === '2027-06-10'],
+      ['вид', 'rs-imp-kind-22', 'movements', x => x.patch.length === 1 && x.patch[0].body.kind === 'movements'],
+      ['Пропусни / Замени', 'rs-imp-act-21', 'replace', x => x.patch.length === 2]
+    ];
+    for (const c of cases) {
+      h = await preview(); r = press(h, c[1], c[2], impBtn(h)); await ticks(10);
+      ok(c[0] + ': първият клик записва промяната', r.clicked && c[3](h.calls), r.seq + ' ' + JSON.stringify(h.calls.patch.concat(h.calls.post)).slice(0, 200));
+      ok(c[0] + ': полето не се сменя (фокусът остава)', r.alive);
+    }
+    h = await preview();
+    setVal(h, 'rs-imp-kind-0', 'none');
+    ok('вид „Няма ревизии“ → групите в реда се скриват на място', h.doc.getElementById('rs-imp-w-0').cells[4].textContent === '—');
+    setVal(h, 'rs-imp-kind-0', 'groups');
+    ok('обратно → групите се връщат', h.doc.getElementById('rs-imp-w-0').cells[4].textContent.indexOf('30121510') >= 0);
+    setVal(h, 'rs-imp-from-22', '2027-06-08');
+    ok('нова дата „от“ → „нова“ и броячът се сменя на място', h.doc.getElementById('rs-imp-w-22').cells[5].textContent === 'нова' && h.doc.getElementById('rs-imp-sum').textContent.indexOf('1 нови, 0 замени, 22 пропуснати') >= 0, h.doc.getElementById('rs-imp-sum').textContent);
+    setVal(h, 'rs-imp-from-22', '2027-06-07');
+    ok('върната дата → пак изборът, „Замени“ е запазено', h.doc.getElementById('rs-imp-act-22').value === 'replace');
+
+    /* двоен клик */
+    const dbl = async (h, b) => { realClick(h.w, b); if (!b.disabled) realClick(h.w, b); await ticks(10); };
+    h = await preview(); await dbl(h, h.doc.getElementById('rs-imp-save'));
+    ok('импорт: двоен клик → един запис', patches(h).length === 1);
+    h = await preview(); h.w.rsImpSave(); setVal(h, 'rs-imp-act-21', 'replace');
+    ok('импорт: промяна на поле, докато записът тече, не включва бутона', h.doc.getElementById('rs-imp-save').disabled);
+    h.w.rsImpSave(); await ticks(10);
+    ok('импорт: второ извикване, докато тече → един запис', patches(h).filter(x => x.url.indexOf('d22') >= 0).length === 1);
+
+    const form = async o => { const h = env(Object.assign({ weeks: all }, o)); await open(h); h.w.rsOpenEdit('d0'); return h; };
+    const fBtn = h => () => btn(h.doc.getElementById('rs-form'), 'Запази');
+    const fc = [['бележка', 'rs-f-note', 'нова', b => b.note === 'нова'], ['от', 'rs-f-from', '2027-01-05', b => b.starts_on === '2027-01-05'],
+      ['до', 'rs-f-to', '2027-01-07', b => b.ends_on === '2027-01-07'], ['име на група', 'rs-g-name-0', 'Друго', b => b.groups[0].name === 'Друго'],
+      ['код на група (нов повторен)', 'rs-g-code-1', '30121510', b => b.groups[1].code === '30121510']];
+    for (const c of fc) {
+      h = await form(); r = press(h, c[1], c[2], fBtn(h)); await ticks(6);
+      ok('форма, ' + c[0] + ': първият клик записва', r.clicked && patches(h).length === 1 && c[3](patches(h)[0].body), r.seq);
+    }
+    h = await form(); await dbl(h, fBtn(h)());
+    ok('форма: двоен клик → един PATCH', patches(h).length === 1, patches(h).length);
+    h = env(); await open(h); h.w.rsOpenNew(); setVal(h, 'rs-f-from', '2028-01-03'); setVal(h, 'rs-f-to', '2028-01-05');
+    await dbl(h, fBtn(h)());
+    ok('нова седмица: двоен клик → един POST', h.calls.post.filter(x => x.table === 'revision_schedule').length === 1);
+    h = await form({ fail: { PATCH: /revision_schedule/ } });
+    realClick(h.w, fBtn(h)()); await ticks(6);
+    ok('форма: след грешка може пак (бутонът е включен)', !!h.doc.getElementById('rs-form') && !fBtn(h)().disabled);
+    realClick(h.w, fBtn(h)()); await ticks(6);
+    ok('форма: вторият опит след грешка праща заявка', patches(h).length === 2, patches(h).length);
+    h = env({ fail: { POST: { status: 409, url: /revision_schedule/, body: { code: '23505', message: 'dup' } } } }); await open(h);
+    h.w.rsImpOpenSheets([AOA.sheets[0]], 'g.xlsx'); realClick(h.w, h.doc.getElementById('rs-imp-save')); await ticks(8);
+    ok('импорт: след грешка може пак', !h.doc.getElementById('rs-imp-save').disabled);
   }
 
   report();
