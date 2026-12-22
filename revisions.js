@@ -20,6 +20,7 @@ var rsEditId = null;   /* null = няма форма, 'new' = нова седм�
 var rsForm = null;     /* {starts_on, ends_on, kind, note, groups:[{code,name}]} */
 var rsLoadSeq = 0;
 var rsImp = null;      /* преглед на импорта: {file, weeks:[…], problems:[…]} — виж rsImpOpenSheets */
+var rsFocusNext = false, rsFocusCal = false; /* отворен от задачата → календарната седмица горе (rsOpenFromTask) */
 var rsSaving = false;  /* тече запис (форма или импорт) — виж rsOnce */
 var RS_KIND_LABEL = { groups: 'Ревизия на групи', none: 'Няма ревизии', movements: 'Движения' };
 
@@ -71,11 +72,13 @@ function rsRange(w){
 }
 
 /* ─── Зареждане ────────────────────────────────────────── */
-function loadRevSchedule(){
+/* noCheck — след импорт: изравняването (rsSyncRun) идва веднага след това. */
+function loadRevSchedule(noCheck){
   var el = document.getElementById('mod-rev-schedule');
   if(!el) return Promise.resolve();
   if(!rsCanSeeSchedule()){ el.innerHTML = '<div class="pg-title">📅 График ревизии</div><div class="card">Нямаш достъп до този модул.</div>'; return Promise.resolve(); }
   var seq = ++rsLoadSeq;
+  rsFocusCal = rsFocusNext; rsFocusNext = false;
   el.innerHTML = '<div class="pg-title">📅 График ревизии</div><div style="padding:20px;color:#94a3b8;">⏳ Зареждане...</div>';
   return sbGetOk('revision_schedule', 'select=*&order=starts_on.asc').then(function(res){
     if(seq !== rsLoadSeq) return;
@@ -87,6 +90,7 @@ function loadRevSchedule(){
     }
     rsWeeks = res.rows;
     rsRender();
+    if(rsCanEdit() && noCheck !== true) rsSyncCheck();
   });
 }
 
@@ -110,6 +114,7 @@ function rsWeekHtml(w, isCurrent){
   else if(w.kind === 'movements') h += '<div style="margin-top:6px;font-weight:600;">Движения</div>';
   if(w.note && w.kind !== 'none') h += '<div class="rs-note" style="margin-top:6px;font-size:12px;color:#92400e;">📝 ' + esc(w.note) + '</div>';
   if(w.kind === 'groups'){
+    if(g.length) h += '<div style="margin-top:6px;"><button class="btn-sm rs-copy" style="color:#334155;" data-id="' + escAttr(w.id) + '" onclick="rsCopyCodes(this.dataset.id)">📋 Копирай кодовете</button></div>';
     var dup = edit ? rsDupCodes(g) : [];
     if(dup.length) h += '<div class="rs-dup" style="margin-top:6px;font-size:12px;color:#b45309;">⚠ Повторен код: ' + esc(dup.join(', ')) + '</div>';
     if(!g.length) h += '<div style="margin-top:6px;font-size:12px;color:#94a3b8;">Няма въведени групи.</div>';
@@ -125,16 +130,19 @@ function rsRender(){
   var el = document.getElementById('mod-rev-schedule');
   if(!el) return;
   var parts = rsSplit(rsWeeks, today());
+  if(rsFocusCal) rsFocusParts(parts);
   var h = '<div class="pg-title">📅 График ревизии</div>';
   if(rsCanEdit()){
     h += '<div style="margin-bottom:10px;display:flex;gap:6px;flex-wrap:wrap;"><button class="btn-sm" onclick="rsOpenNew()" style="background:#2563eb;color:#fff;">＋ Седмица</button>' +
       '<button class="btn-sm" id="rs-imp-btn" onclick="document.getElementById(\'rs-imp-file\').click()">📥 Импорт от Excel</button>' +
       '<input type="file" id="rs-imp-file" accept=".xlsx,.xls" style="display:none;" onchange="rsImpFile(this)"></div>';
+    h += '<div id="rs-sync">' + rsSyncHtml() + '</div>';
     if(rsImp) h += rsImpHtml();
     if(rsEditId === 'new') h += rsFormHtml();
   }
   if(!rsWeeks.length) h += '<div class="card" style="color:#94a3b8;">Графикът е празен.</div>';
   h += '<div id="rs-current">';
+  if(rsFocusCal && !parts.current.length) h += '<div class="card" id="rs-no-week" style="color:#92400e;">Няма въведен график за тази седмица</div>';
   parts.current.forEach(function(w){ h += rsWeekHtml(w, true); });
   h += '</div><div id="rs-future">';
   parts.future.forEach(function(w){ h += rsWeekHtml(w, false); });
@@ -276,7 +284,7 @@ function rsSave(){
       rsWeeks.push(res.row);
       rsEditId = null; rsForm = null;
       toast('Седмицата е добавена');
-      rsRender(); return true;
+      rsRender(); return rsSyncRun().then(function(){ return true; });
     }); });
   }
   var id = rsEditId;
@@ -287,7 +295,7 @@ function rsSave(){
     rsWeeks.forEach(function(w){ if(w.id === id) Object.keys(body).forEach(function(k){ w[k] = body[k]; }); });
     rsEditId = null; rsForm = null;
     toast('Седмицата е обновена');
-    rsRender(); return true;
+    rsRender(); return rsSyncRun().then(function(){ return true; });
   }); });
 }
 function rsDelete(id){
@@ -302,7 +310,7 @@ function rsDelete(id){
     }
     rsWeeks = rsWeeks.filter(function(x){ return x.id !== id; });
     toast('Седмицата е изтрита');
-    rsRender(); return true;
+    rsRender(); return rsSyncRun().then(function(){ return true; });
   });
 }
 
@@ -690,8 +698,251 @@ function rsImpSave(){
       rsImp = null;
       if(failed.length) toast('Записани ' + ins.length + ' нови; НЕ са заменени: ' + failed.join(', '), '#dc2626');
       else toast('Импорт: ' + ins.length + ' нови, ' + plan.replace.length + ' заменени, ' + plan.skip.length + ' пропуснати');
-      return loadRevSchedule().then(function(){ return !failed.length; });
+      return loadRevSchedule(true).then(function(){ return rsSyncRun(); }).then(function(){ return !failed.length; });
     });
   });
+  });
+}
+
+/* ═══ ЗАДАЧАТА В БЮЛЕТИНА ↔ ГРАФИКЪТ (22.12.2026, Тенчо) ═══════════════════
+   Задача със „Свързан таб“ = „📅 График ревизии“ (linked_module 'rev-schedule').
+   Връзката е поле на съдържанието ПО СЕДМИЦИ (recurring_task_versions) — „От тази
+   седмица нататък“ = версия без край; „Само за тази седмица“ важи една седмица.
+
+   1) rsTaskBlockHtml — групите от графика за седмицата на задачата, над описанието.
+   2) rsSync* — седмица само с „Няма ревизии“ / „Движения“ → общ ред в
+      recurring_task_skips. Всички (портал, писма, чек лист) го четат както ръчния.
+      Знак: created_by = SKIP_AUTO_REV. Маха се само ред с този знак; ръчният остава.
+      „↩ Върни“ в Бюлетина прави от реда белег store_name = SKIP_RETURNED
+      (unskipRecurring) — такава седмица не се изключва пак. Миналите не се пипат.
+   Редът на седмицата е по КАЛЕНДАРНА седмица на starts_on, не по точна дата. */
+var RS_LINK = 'rev-schedule';
+function rsMondayOf(iso){ return recurringMondayOf(new Date(String(iso).slice(0, 10) + 'T00:00:00')); }
+function rsWeeksOf(rows, monday){
+  return (rows || []).filter(function(w){ return w && w.starts_on && rsMondayOf(w.starts_on) === monday; })
+    .sort(function(a, b){ return String(a.starts_on).localeCompare(String(b.starts_on)); });
+}
+
+/* ─── Групите в задачата ───────────────────────────────── */
+/* state: 'idle' (да се зареди) | 'load' | 'ok' | 'err'. has — има заредени редове:
+   при презареждане се виждат те, не „зареждане“. */
+var rsTs = { state: 'idle', has: false, rows: [], err: '', p: null };
+function rsTsStale(){ if(rsTs.state !== 'load') rsTs.state = 'idle'; }
+function rsTsLoad(){
+  if(rsTs.state === 'load') return rsTs.p;
+  rsTs.state = 'load';
+  rsTs.p = sbGetOk('revision_schedule', 'select=*&order=starts_on.asc').then(function(res){ return res; }, function(e){ return { ok: false, error: (e && e.message) || 'няма връзка' }; })
+    .then(function(res){
+      if(res && res.ok){ rsTs.state = 'ok'; rsTs.has = true; rsTs.rows = res.rows; return true; }
+      rsTs.state = 'err'; rsTs.has = false; rsTs.rows = []; rsTs.err = String((res && res.error) || 'неизвестна грешка');
+      toast('Групите от „График ревизии“ не се заредиха: ' + rsTs.err, '#dc2626');
+      return false;
+    });
+  return rsTs.p;
+}
+function rsTsRerender(){ if(typeof renderBulletin === 'function' && typeof curBul !== 'undefined' && curBul) renderBulletin(); }
+function rsTsRetry(){ rsTs.state = 'idle'; return rsTsLoad().then(function(ok){ rsTsRerender(); return ok; }); }
+/* opts: btn — и бутонът към графика (главният списък; календарът и планът имат свой);
+   print — печат / писмо: без бутони. */
+function rsTaskBlockHtml(monday, opts){
+  opts = opts || {};
+  if(rsTs.state === 'idle') rsTsLoad().then(rsTsRerender);
+  var box = function(cls, css, inner){ return '<div class="rs-task ' + cls + '" style="margin:4px 0;font-size:12px;line-height:1.45;' + css + '">' + inner + '</div>'; };
+  var h;
+  if(rsTs.state === 'err'){
+    h = box('rs-task-err', 'color:#b91c1c;font-weight:600;', '⚠ Групите от графика не се заредиха' +
+      (opts.print ? ' — виж ги в портала.' : ' <button class="rs-task-retry" onclick="rsTsRetry()" style="border:1px solid #dc2626;background:#fff;color:#b91c1c;border-radius:5px;padding:1px 8px;font-size:11px;cursor:pointer;">🔁 Опитай пак</button>'));
+  } else if(!rsTs.has){
+    h = box('rs-task-wait', 'color:#94a3b8;', '⏳ Зареждане на групите от графика…');
+  } else {
+    var ws = rsWeeksOf(rsTs.rows, monday);
+    h = ws.length ? ws.map(function(w){
+      var g = rsGroupsOf(w), note = w.note ? ' — ' + esc(w.note) : '';
+      if(w.kind !== 'groups') return box('rs-task-off', 'color:#92400e;', '📅 По график: ' + esc(RS_KIND_LABEL[w.kind] || w.kind) + note);
+      return box('rs-task-groups', 'color:#0f172a;', '<b>📅 Групи по график ' + esc(rsRange(w)) + '</b>' + note +
+        (g.length ? g.map(function(x){ return '<div class="rs-task-g"><span style="font-family:DM Mono,monospace;font-weight:600;">' + esc(x.code) + '</span> ' + esc(x.name) + '</div>'; }).join('')
+          : '<div style="color:#92400e;">Няма въведени групи.</div>'));
+    }).join('') : box('rs-task-none', 'color:#92400e;font-weight:600;', 'Няма въведен график за тази седмица');
+  }
+  if(opts.btn && !opts.print && rsCanSeeSchedule()) h += '<button class="rs-task-open" onclick="rsOpenFromTask()" style="border:1px solid #e2e8f0;background:#f8fafc;color:#475569;border-radius:5px;padding:3px 9px;font-size:11px;cursor:pointer;margin:2px 0 4px;">📅 График ревизии →</button>';
+  return h;
+}
+/* От задачата: картата на ТАЗИ календарна седмица е най-горе и в четвъртък, когато
+   прозорецът пон–сря вече е минал, и в понеделник, когато започва във вторник. */
+function rsOpenFromTask(){ rsFocusNext = true; showModule('rev-schedule'); }
+function rsFocusParts(parts){
+  var m = recurringMondayOf(new Date()), now = parts.current;
+  var out = function(w){ return rsMondayOf(w.starts_on) !== m; };
+  /* + ред, започнал миналата седмица, но още в срок */
+  parts.current = now.filter(out).concat(rsWeeksOf(parts.past.concat(now, parts.future), m));
+  parts.past = parts.past.filter(out);
+  parts.future = parts.future.filter(out);
+}
+/* Кодовете — по един на ред, без повторения (за поставяне в SAP / Excel). */
+function rsCopyCodes(id){
+  var w = rsWeeks.filter(function(x){ return x.id === id; })[0], codes = [];
+  rsGroupsOf(w).forEach(function(g){ var c = String(g.code || '').trim(); if(c && codes.indexOf(c) < 0) codes.push(c); });
+  if(!codes.length){ toast('Няма кодове за копиране', '#dc2626'); return Promise.resolve(false); }
+  var bad = function(){ toast('Браузърът не позволява копиране — маркирай кодовете в таблицата', '#dc2626'); return false; };
+  if(!navigator.clipboard || !navigator.clipboard.writeText) return Promise.resolve(bad());
+  return navigator.clipboard.writeText(codes.join('\n')).then(function(){ toast('Копирани кодове: ' + codes.length); return true; }, bad);
+}
+
+/* ─── Автоматичните изключвания ────────────────────────── */
+var rsSyncState = null;   /* null = наред / не е проверено; иначе {plan} или {err} → маркерът */
+var rsSyncQ = Promise.resolve();
+function rsWkKey(y, w){ return y + '-' + w; }
+function rsWkMonday(y, w){ var d = new Date(y, 0, 4); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) + (w - 1) * 7); return toLocalISO(d); }
+function rsWkText(monday){ var e = new Date(monday + 'T00:00:00'); e.setDate(e.getDate() + 6); return monday.slice(8, 10) + '.' + monday.slice(5, 7) + ' – ' + fmtDate(toLocalISO(e)); }
+/* Всичко прясно от базата; провал на КОЯ ДА Е заявка → грешка: по непълни данни
+   не се пише и не се маха нищо. */
+function rsSyncLoad(){
+  var y = Number(recurringMondayOf(new Date()).slice(0, 4));
+  return Promise.all([
+    sbGetOk('revision_schedule', 'select=*&order=starts_on.asc'),
+    sbGetOk('recurring_tasks', 'order=sort_order.asc'),
+    sbGetOk('recurring_task_versions', 'select=*&order=from_monday.asc'),
+    sbGetOk('recurring_task_periods', 'select=id,recurring_task_id,from_monday,to_monday&order=from_monday.asc'),
+    sbGetOk('recurring_task_skips', 'year=gte.' + y + '&select=id,recurring_task_id,year,week_number,store_name,created_by')
+  ]).then(function(r){
+    r.forEach(function(x){ if(!x || !x.ok) throw new Error(String((x && x.error) || 'непълни данни')); });
+    return { weeks: r[0].rows, tasks: r[1].rows, versions: r[2].rows, periods: r[3].rows, skips: r[4].rows };
+  });
+}
+/* {add, del, manual, returned} — какво липсва и какво е излишно от текущата седмица нататък. */
+function rsSyncPlan(d){
+  var cur = recurringMondayOf(new Date()), want = {}, mondays = [], plan = { add: [], del: [], manual: [], returned: [] };
+  d.weeks.forEach(function(w){ var m = rsMondayOf(w.starts_on); if(m >= cur && mondays.indexOf(m) < 0) mondays.push(m); });
+  mondays.sort().forEach(function(m){
+    var ws = rsWeeksOf(d.weeks, m);
+    if(!ws.every(function(w){ return w.kind === 'none' || w.kind === 'movements'; })) return;
+    var wk = recurringSkipWeekOf(new Date(m + 'T00:00:00'));
+    recurringTasksForWeek(d.tasks, d.periods, m, d.versions).forEach(function(t){
+      if(t.linked_module !== RS_LINK) return;
+      var mine = d.skips.filter(function(s){ return String(s.recurring_task_id) === String(t.id) && s.year === wk.year && s.week_number === wk.week; });
+      var all = mine.filter(function(s){ return s.store_name === null || s.store_name === undefined; })[0];
+      var it = { task: t, year: wk.year, week: wk.week, monday: m, kind: ws[0].kind, note: ws[0].note };
+      want[t.id + '|' + rsWkKey(wk.year, wk.week)] = 1;
+      if(all){ if(all.created_by !== SKIP_AUTO_REV) plan.manual.push(it); }
+      else if(mine.some(function(s){ return s.store_name === SKIP_RETURNED; })) plan.returned.push(it);
+      else plan.add.push(it);
+    });
+  });
+  d.skips.forEach(function(s){
+    if(s.created_by !== SKIP_AUTO_REV || (s.store_name !== null && s.store_name !== undefined)) return;
+    var m = rsWkMonday(s.year, s.week_number);
+    if(m >= cur && !want[s.recurring_task_id + '|' + rsWkKey(s.year, s.week_number)]) plan.del.push({ id: s.id, monday: m });
+  });
+  return plan;
+}
+function rsSyncClean(plan){ return !plan.add.length && !plan.del.length; }
+function rsSyncSet(st){
+  rsSyncState = st;
+  var el = document.getElementById('rs-sync'); /* на място, без rsRender() — може да има отворена форма */
+  if(el) el.innerHTML = rsSyncHtml();
+}
+function rsSyncHtml(){
+  if(!rsSyncState) return '';
+  var p = rsSyncState.plan, h = '';
+  if(p){
+    var li = function(x){ return esc(rsWkText(x.monday)); };
+    if(p.add.length) h += '<div>Не са изключени: ' + p.add.map(li).join(', ') + '</div>';
+    if(p.del.length) h += '<div>Останали са изключени: ' + p.del.map(li).join(', ') + '</div>';
+  } else h = '<div>' + esc(rsSyncState.err) + '</div>';
+  return '<div id="rs-sync-warn" class="card" style="border:2px solid #dc2626;color:#b91c1c;font-size:13px;margin-bottom:10px;"><b>⚠ ' +
+    (p ? 'Графикът и изключените седмици на задачата се разминават' : 'Изключените седмици на задачата не можаха да се проверят') + '</b>' + h +
+    '<button class="btn-sm" id="rs-sync-retry" onclick="rsSyncRetry(this)" style="margin-top:6px;color:#b91c1c;">🔁 Опитай пак</button></div>';
+}
+/* Само проверка (при отваряне на графика от Контролинг) — нищо не пише. */
+function rsSyncCheck(){
+  var q = rsSyncQ.then(rsSyncLoad).then(function(d){ var p = rsSyncPlan(d); rsSyncSet(rsSyncClean(p) ? null : { plan: p }); },
+    function(e){ rsSyncSet({ err: (e && e.message) || 'няма връзка' }); });
+  rsSyncQ = q; /* в опашката: стара проверка не бива да презапише резултата от запис */
+  return q;
+}
+function rsSyncRetry(btn){ if(btn) btn.disabled = true; return rsSyncRun(); }
+/* Изравнява изключванията с графика. Едно наведнъж. След записа чете ПАК: успехът
+   е по базата, не по отговора на заявката (триене на 0 реда също е „ok“).
+   o.weeks — само потвърдените в прегледа седмици ('година-седмица'). Връща true / false. */
+function rsSyncRun(o){
+  var weeks = o && o.weeks;
+  var p = rsSyncQ.then(function(){ return rsSyncOnce(weeks, 2, 0, 0); }).then(function(r){
+    if(r.add) toast('⏸ Изключени седмици по графика: ' + r.add);
+    if(r.del) toast('↩ Върнати седмици по графика: ' + r.del);
+    if(!r.ok) toast('Изключването на седмиците по графика не е записано' + (r.err ? ': ' + r.err : ''), '#dc2626');
+    rsSyncSet(r.ok ? null : (r.plan ? { plan: r.plan } : { err: r.err }));
+    return r.ok;
+  });
+  rsSyncQ = p.then(function(){}, function(){});
+  return p;
+}
+function rsSyncOnce(weeks, tries, added, removed){
+  var err = '', plan;
+  return rsSyncLoad().then(function(d){
+    plan = rsSyncPlan(d);
+    if(rsSyncClean(plan)) return { ok: true, add: added, del: removed };
+    if(!tries) return { ok: false, plan: plan, add: added, del: removed };
+    var add = plan.add.filter(function(x){ return !weeks || weeks.indexOf(rsWkKey(x.year, x.week)) >= 0; });
+    var rows = add.map(function(x){ return { recurring_task_id: x.task.id, year: x.year, week_number: x.week, store_name: null, reason: 'Няма ревизия по графика', created_by: SKIP_AUTO_REV }; });
+    return (rows.length ? sbPost('recurring_task_skips', rows) : Promise.resolve({ ok: true })).then(function(r1){
+      if(!r1.ok) err = sbErrMsg(r1); else added += rows.length;
+      /* Знакът е и във филтъра: ред, станал междувременно ръчен или върнат, не се трие. */
+      return plan.del.length ? sbDelete('recurring_task_skips', 'id=in.(' + plan.del.map(function(x){ return x.id; }).join(',') + ')&created_by=eq.' + encodeURIComponent(SKIP_AUTO_REV) + '&store_name=is.null') : { ok: true };
+    }).then(function(r2){
+      if(!r2.ok) err = err || sbErrMsg(r2); else removed += r2.count == null ? plan.del.length : r2.count;
+      return rsSyncOnce(weeks, err ? tries - 1 : 0, added, removed);
+    });
+  }).then(function(r){ if(!r.ok && !r.err) r.err = err; return r; },
+    function(e){ return { ok: false, err: (e && e.message) || 'няма връзка', add: added, del: removed }; });
+}
+
+/* ─── Преглед преди свързване ──────────────────────────── */
+/* Данните така, както ще изглеждат СЛЕД записа (огледало на bulSaveRecurringContent). */
+function rsLinkApply(d, o){
+  var id = o.taskId || '__new', W = o.monday, vs = [];
+  if(!o.taskId){
+    d.tasks = d.tasks.concat([Object.assign({}, o.payload, { id: id, active: true })]);
+    d.periods = d.periods.concat([{ recurring_task_id: id, from_monday: W, to_monday: null }]);
+    return d;
+  }
+  d.versions.forEach(function(v){
+    if(String(v.recurring_task_id) !== String(id) || v.from_monday < W) vs.push(v);
+    else if(o.scope === 'one'){
+      if(v.from_monday > W) vs.push(v);
+      else if(!v.to_monday || v.to_monday > W){ var e = new Date(W + 'T00:00:00'); e.setDate(e.getDate() + 7); vs.push(Object.assign({}, v, { from_monday: toLocalISO(e) })); }
+    }
+  });
+  vs.push(Object.assign({}, o.payload, { recurring_task_id: id, from_monday: W, to_monday: o.scope === 'one' ? W : null }));
+  d.versions = vs;
+  return d;
+}
+/* o: {taskId | null, payload, monday, scope}. {ok, weeks} — weeks са потвърдените.
+   Няма ли нови седмици за изключване — без прозорец. Грешка / отказ → {ok:false}. */
+function rsLinkPreview(o){
+  return rsSyncLoad().then(function(d){
+    var plan = rsSyncPlan(rsLinkApply(d, o)), id = String(o.taskId || '__new');
+    var mine = function(x){ return String(x.task.id) === id; };
+    var add = plan.add.filter(mine), keys = add.map(function(x){ return rsWkKey(x.year, x.week); });
+    if(!add.length) return { ok: true, weeks: keys };
+    return new Promise(function(done){
+      var line = function(x){ return '<li>' + esc(rsWkText(x.monday)) + ' — ' + esc(RS_KIND_LABEL[x.kind] || x.kind) + (x.note ? ' (' + esc(x.note) + ')' : '') + '</li>'; };
+      var extra = function(list, title){ return list.length ? '<div style="font-size:12px;color:#64748b;margin-top:8px;">' + title + ': ' + list.map(function(x){ return esc(rsWkText(x.monday)); }).join(', ') + '</div>' : ''; };
+      var old = document.getElementById('rs-link-ov'); if(old) old.remove();
+      var ov = document.createElement('div');
+      ov.className = 'bov open'; ov.id = 'rs-link-ov'; ov.style.zIndex = '10001';
+      ov.innerHTML = '<div class="bmod" style="width:460px;"><div style="font-size:15px;font-weight:600;margin-bottom:6px;">📅 Свързване с График ревизии</div>' +
+        '<div style="font-size:13px;margin-bottom:6px;">Задачата ще се изключи за всички обекти в тези седмици (' + add.length + '):</div>' +
+        '<ul id="rs-link-list" style="margin:0 0 0 18px;padding:0;font-size:13px;max-height:260px;overflow:auto;">' + add.map(line).join('') + '</ul>' +
+        extra(plan.manual.filter(mine), 'Вече изключени ръчно') + extra(plan.returned.filter(mine), 'Върнати ръчно — остават включени') +
+        '<div style="font-size:12px;color:#64748b;margin-top:8px;">При следваща промяна на графика седмиците се обновяват сами. „Откажи“ — нищо не се записва.</div>' +
+        '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;"><button id="rs-link-no" class="btn-sm" style="color:#334155;">Откажи</button>' +
+        '<button id="rs-link-yes" class="btn-sm" style="background:#2563eb;color:#fff;">✅ Запази и изключи</button></div></div>';
+      document.body.appendChild(ov);
+      document.getElementById('rs-link-no').onclick = function(){ ov.remove(); done({ ok: false }); };
+      document.getElementById('rs-link-yes').onclick = function(){ ov.remove(); done({ ok: true, weeks: keys }); };
+    });
+  }).then(null, function(e){
+    toast('Графикът не се зареди — задачата НЕ е записана: ' + ((e && e.message) || 'няма връзка'), '#dc2626');
+    return { ok: false };
   });
 }

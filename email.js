@@ -136,6 +136,8 @@ function buildWeeklyDigestHtml(storeName, tasks, wk, yr) {
            излизаше СУРОВА в писмото — тоест точно там, където никой не може да
            щракне, за да си помогне. linkify живее в shared.js именно защото
            този файл се зарежда след bulletin.js. */
+        /* Групите от „График ревизии" за седмицата на бюлетина — над описанието. */
+        (t.linked_module === 'rev-schedule' && typeof rsTaskBlockHtml === 'function' && digestWeek.length ? rsTaskBlockHtml(digestWeek[0], {print:true}) : '') +
         (t.description ? '<div class="task-meta">' + linkify(t.description) + '</div>' : '') +
         '</div>';
     });
@@ -208,6 +210,11 @@ function sendWeeklyDigest(bulletin, tasks, onDone) {
   var digestToday = localDateISO(new Date());
   tasks = (Array.isArray(tasks) ? tasks : []).filter(function(t){ return !taskIsNotice(t) && taskInForce(t, digestToday); });
 
+  /* Задача към „График ревизии": графикът е зареден ПРЕДИ писмата. */
+  var ready = (typeof rsTsLoad === 'function' && tasks.some(function(t){ return t.linked_module === 'rev-schedule'; })) ? rsTsLoad() : null;
+  if (ready) { ready.then(sendAll); return; }
+  sendAll();
+  function sendAll() {
   /* Вземи всички manager потребители */
   sbGet('users', 'role=eq.manager&active=eq.true&select=email,display_name,store_name').then(function(users) {
     if (!Array.isArray(users) || !users.length) {
@@ -245,6 +252,7 @@ function sendWeeklyDigest(bulletin, tasks, onDone) {
       });
     });
   });
+  }
 }
 
 /* ─── ТЕСТ ИМЕЙЛ ─────────────────────────────────────────── */

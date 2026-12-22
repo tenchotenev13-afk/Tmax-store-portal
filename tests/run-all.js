@@ -102,6 +102,7 @@ const TESTS = [
   'xlsx-real-datenf.test.js',
   'revision-schedule.test.js',
   'revision-schedule-import.test.js',
+  'revision-task-link.test.js',
   'minusi.test.js',
   'minusi-reasons-v2.test.js',
   'minusi-co-values.test.js',

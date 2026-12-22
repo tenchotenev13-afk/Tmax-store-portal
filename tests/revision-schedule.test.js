@@ -10,7 +10,7 @@
      R2 миналите не са свити (#rs-past без display:none)
         → пада „миналите са свити";
      R3 rsCanEdit връща true за всички
-        → пада „обектът: единственият бутон е „Минали““;
+        → пада „обектът: само „Минали“ и „Копирай кодовете““;
      R4 rsSaveErr без разпознаване на 409 / 23505
         → пада „дублиран starts_on → човешко съобщение";
      R5 rsFormBody пази групите и при вид „none“
@@ -96,7 +96,8 @@ function setVal(h, id, val) { const el = h.doc.getElementById(id); el.value = va
   {
     const h = env({ user: MANAGER }); await open(h);
     const b = Array.from(mod(h).querySelectorAll('button')).map(x => x.textContent.trim());
-    ok('обектът: единственият бутон е „Минали“', b.length === 1 && b[0].indexOf('Минали') >= 0, b.join(' | '));
+    /* От 22.12.2026 има и „📋 Копирай кодовете“ — чете, не пише. */
+    ok('обектът: само „Минали“ и „Копирай кодовете“', b.length === 3 && b.filter(x => x.indexOf('Минали') >= 0).length === 1 && b.filter(x => x.indexOf('Копирай кодовете') >= 0).length === 2, b.join(' | '));
     ok('няма форма', !h.doc.getElementById('rs-form'));
     h.w.rsOpenNew();
     ok('rsOpenNew отвън не отваря форма', !h.doc.getElementById('rs-form'));

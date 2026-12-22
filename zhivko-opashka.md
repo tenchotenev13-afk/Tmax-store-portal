@@ -14,6 +14,10 @@
 
 ## Чака изпращане
 
+(без миграция и без нови колони — задачата „РЕВИЗИЯ ГРУПИ“ към „График ревизии“; сесия reviziya-grupi-prouchvane. САМО НОВИ СТОЙНОСТИ — порталът започва да ги пише след push-а и свързването на задачата)
+- 22.12 · recurring_task_skips.created_by — нова стойност 'auto:revision-schedule' (автоматично изключване от графика; не е име на човек)
+- 22.12 · recurring_task_skips.store_name — нова стойност '(върната)' (белег за ръчно върната седмица; НЕ е обект, не се свързва с магазин и не значи изключване)
+
 (grafik-store-regime-schema.sql — режим на работното време по обект и месец по заповед, ВТР чл. 18; миграция grafik_store_regime, версия 20261222105438, приложена 22.12.2026 — таблицата е в базата; сесия grafik-sezoni-portal. САМО ЗА СВЕДЕНИЕ — grafik_store_regime не е в огледалото, без anon и без mirror_reader)
 - 22.12 · нова таблица grafik_store_regime — id uuid, store_name text NOT NULL, month date NOT NULL, regime text NOT NULL, basis text NOT NULL, set_by text, set_by_name text, set_at timestamptz NOT NULL default now()
 

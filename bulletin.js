@@ -298,6 +298,10 @@ var LINKED_MODULES = [
      е само за Стока на път); minusi е автоматичен по друг път — BUL_AUTO_MODULES. */
   { value:'revaluation', label:'🏷️ Преоценка' },
   { value:'minusi', label:'➖ Минуси' },
+  /* 22.12.2026: задачата показва групите от графика за седмицата си, а седмиците
+     „Няма ревизии" / „Движения" се изключват сами — rsTaskBlockHtml / rsSync*
+     в revisions.js. */
+  { value:'rev-schedule', label:'📅 График ревизии' },
   /* Не е самостоятелен модул, а подтаб на Каса. showModule() го пренасочва —
      виж клона за 'oborot' там. */
   { value:'oborot', label:'💰 Вечерен оборот' }
@@ -338,8 +342,18 @@ function linkedModuleAllowed(value){
   if(value==='minusi') return typeof mnTabVisible==='function'&&mnTabVisible();
   /* „🎨 Зареждане" — под-таб на Ревизии от 15.11.2026: по rsCanSee() (revisions.js). */
   if(value==='supply') return typeof rsCanSee==='function'&&rsCanSee();
+  /* Роля kasa няма достъп до графика — вижда групите в задачата, без бутон. */
+  if(value==='rev-schedule') return typeof rsCanSeeSchedule==='function'&&rsCanSeeSchedule();
   return true;
 }
+/* Групите от „📅 График ревизии" над описанието на свързаната задача. monday —
+   седмицата на задачата; без нея — на показания бюлетин. opts — виж rsTaskBlockHtml. */
+function bulRevHtml(t,opts,monday){
+  if(!t||t.linked_module!=='rev-schedule'||typeof rsTaskBlockHtml!=='function') return '';
+  return rsTaskBlockHtml(monday||bulWeekMonday(),opts);
+}
+/* Седмицата на ПЪРВОНАЧАЛНИЯ ден на пренесена задача. */
+function bulRevMonday(iso){ return iso ? recurringMondayOf(new Date(String(iso).slice(0,10)+'T00:00:00')) : null; }
 /* Кои обекти са в пилота, се знае чак след app_settings, който
    setupTabsForRole() чете при входа. Отвори ли се Бюлетинът преди отговора —
    обещание, след което се рисува пак (като кешовете в loadBulletin). */
@@ -371,6 +385,7 @@ function calNoticeRowHtml(t,kind){
   h+='<span style="font-size:11px;flex-shrink:0;margin-top:1px;" title="'+(isRec?'Постоянна задача — само за информация':'Бюлетин — само за информация')+'">'+(isRec?'🔁':'📰')+'</span>';
   h+='<span style="font-size:13px;font-weight:500;flex:1;line-height:1.35;color:#334155;">'+esc(t.title||'')+' '+taskTypeBadgeHtml('notice')+'</span>';
   h+='</div>';
+  h+=bulRevHtml(t);
   if(t.description)h+='<div class="bul-desc" style="margin:0 0 4px 16px;">'+linkify(t.description)+'</div>';
   return h;
 }
@@ -424,7 +439,7 @@ function recSkipReasonTitle(taskId,store){
     return !store||s.store_name===null||s.store_name===undefined||s.store_name===store;
   }).map(function(s){
     var who=(s.store_name===null||s.store_name===undefined)?'Всички обекти':s.store_name;
-    return who+(s.reason?': '+s.reason:'')+(s.created_by?' ('+s.created_by+')':'');
+    return who+(s.reason?': '+s.reason:'')+(s.created_by?' ('+(s.created_by===SKIP_AUTO_REV?'автоматично от График ревизии':s.created_by)+')':'');
   }).join('\n');
 }
 function recSkipBadgeHtml(taskId,store){
@@ -585,7 +600,16 @@ function unskipRecurring(taskId,store,btn){
   var wk=bulSkipWeek();
   var q='recurring_task_id=eq.'+taskId+'&year=eq.'+wk.year+'&week_number=eq.'+wk.week+
         (store?'&store_name=eq.'+encodeURIComponent(store):'&store_name=is.null');
-  return sbDelete('recurring_task_skips',q).then(function(res){
+  /* Задача към „График ревизии" (22.12.2026): общият ред не се трие, а СЪЩИЯТ ред
+     става белег „върната" (една заявка) — иначе следващата промяна или импорт на
+     графика би изключила седмицата пак. 409 = белегът вече го има → само триене. */
+  var linked=!store&&((recurringTasks||[]).some(function(x){ return String(x.id)===String(taskId)&&x.linked_module==='rev-schedule'; })||
+    bulSkips.some(function(s){ return s&&String(s.recurring_task_id)===String(taskId)&&s.created_by===SKIP_AUTO_REV; }));
+  var op=linked
+    ? sbPatch('recurring_task_skips',q,{store_name:SKIP_RETURNED, reason:'Върната от '+(bulActor()||'—')+' на '+fmtDate(today())})
+        .then(function(r){ return r&&r.status===409 ? sbDelete('recurring_task_skips',q) : r; })
+    : sbDelete('recurring_task_skips',q);
+  return op.then(function(res){
     if(!res||!res.ok){
       if(btn) btn.disabled=false;
       toast('Грешка при връщането: '+sbErrMsg(res),'#dc2626');
@@ -1745,6 +1769,7 @@ function bulOpenPending(key){
 /* onclick на съществуващия бутон към модула (календар, „План за деня"):
    при чакащо и НЕотметнато — с филтъра, иначе както досега. */
 function bulLinkedBtnClick(key, done){
+  if(key==='rev-schedule') return 'rsOpenFromTask()'; /* графикът — на тази календарна седмица */
   return (!bulSeesAll() && !done && bulAutoHasPending(key)) ? 'bulOpenPending(this.dataset.linked)' : 'showModule(this.dataset.mod)';
 }
 /* completed_by на автоматичната отметка е служебен низ, не име на човек. */
@@ -2170,6 +2195,7 @@ function bulPlanRowHtml(it, store, weekArr){
   if(!isRec) h+=bulSpanBadgeHtml(t);
   if(it.winDeadline) h+='<span style="font-size:9.5px;color:#7c3aed;font-weight:700;white-space:nowrap;">до '+bulDM(it.winDeadline)+'</span>';
   h+='</div>';
+  h+=bulRevHtml(t,null,it.carried?bulRevMonday(it.carriedFrom):null);
   if(t.description) h+='<div class="bul-desc">'+linkify(t.description)+'</div>';
   /* Жокерът по обект е само при постоянните (store_hints няма в bulletin_tasks).
      Планът е „това, което вижда магазинът" — и при глобален изглед с избран
@@ -2785,6 +2811,7 @@ function bulCarriedRowHtml(row,color){
   h+='<div style="flex:1;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">';
   h+='<div style="font-size:13px;font-weight:500;color:'+(done?'#94a3b8':'#0f172a')+';'+(done?'text-decoration:line-through;':'')+'">'+esc(t.title||'')+'</div>';
   h+=(row.kind==='recurring'?'<span title="Постоянна задача" style="font-size:11px;">🔁</span>':'')+bulCarriedBadgeHtml(row)+'</div>';
+  h+=bulRevHtml(t,{btn:true},bulRevMonday(row.from));
   if(t.description)h+='<div class="bul-desc">'+linkify(t.description)+'</div>';
   h+='<div style="font-size:10px;color:#7c3aed;margin-top:2px;">📅 Пренесена за '+fmtDate2(to)+(row.comp.comment?' · '+esc(row.comp.comment):'')+'</div>';
   h+='</div></div>';
@@ -2965,6 +2992,7 @@ function loadBulletin(){
     if(!results)return; /* curBul беше null - вече показахме renderBulEmpty() по-горе */
     bulPromotions=Array.isArray(results[0])?results[0]:[];
     bulSetRecurring(results[1], results[3], results[5]);
+    if(typeof rsTsStale==='function') rsTsStale(); /* графикът се тегли пак при следващия рендер */
     bulSkips=Array.isArray(results[2])?results[2]:[];
     bulCarried=Array.isArray(results[4])?results[4]:[];
     /* Задачите на ТОЗИ бюлетин + многоседмичните от по-ранни бюлетини, чийто
@@ -3473,6 +3501,7 @@ function renderBulView(){
           html+='<input type="checkbox" '+(done?'checked ':'')+' data-tid="'+t.id+'" data-cdate="'+(singleDate||'')+'" data-span="'+bulSpanOf(t)+'" data-linked="'+bulTaskLinkKey(t)+'" onchange="bulCheckboxChanged(this)"'+(winComp?winDoneAttr(winComp,'regular',t):bulLockAttr(singleDate,bulTaskLinkKey(t),bulSpanOf(t)))+' style="margin-top:2px;width:16px;height:16px;cursor:pointer;accent-color:'+dept.color+';flex-shrink:0;'+(winComp?winDoneStyle(winComp,'regular',t):bulLockStyle(singleDate,bulTaskLinkKey(t),bulSpanOf(t)))+'">';
         }
         html+='<div style="flex:1;"><div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><div style="font-size:13px;font-weight:500;color:'+titleColor+';'+(done?'text-decoration:line-through;':'')+'">'+esc(t.title||'')+'</div>'+taskTypeBadgeHtml(t.task_type,t.id,'regular',!bulSeesAll()&&!isMulti&&!done&&!naComp,singleDate)+bulPostponedBadgeHtml(ppComp)+bulNaBadgeHtml(naComp)+bulSpanBadgeHtml(t)+'</div>';
+        html+=bulRevHtml(t,{btn:true});
         if(t.description)html+='<div class="bul-desc">'+linkify(t.description)+'</div>';
         html+=bulAutoTransitNoteHtml(t,done);
         if(isMulti){
@@ -4265,7 +4294,7 @@ function openEditRecurringModal(taskId) {
     '<select class="fi" id="erec-linked-module">'+linkedModuleOptsHtml(t.linked_module||'')+'</select>' +
     '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px;">' +
     '<button onclick="var e=document.getElementById(&#39;edit-rec-ov&#39;);if(e)e.remove();" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:7px 16px;font-size:13px;cursor:pointer;">Откажи</button>' +
-    '<button data-task-id="'+taskId+'" onclick="submitEditRecurring(this.dataset.taskId)" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">💾 Запази</button>' +
+    '<button data-task-id="'+taskId+'" onclick="submitEditRecurring(this.dataset.taskId,this)" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">💾 Запази</button>' +
     '</div></div>';
   document.body.appendChild(ov);
   bulFillStoreMultiSelect('erec-stores', t.target_stores||[]);
@@ -4274,7 +4303,7 @@ function openEditRecurringModal(taskId) {
   setTimeout(function(){ var el=document.getElementById('erec-title'); if(el)el.focus(); }, 80);
 }
 
-function submitEditRecurring(taskId) {
+function submitEditRecurring(taskId, btn) {
   var title = (document.getElementById('erec-title').value||'').trim();
   if (!title) { toast('Въведи заглавие','#dc2626'); return; }
   /* ✏️ го има само в текущата и бъдещите седмици; тази проверка е за
@@ -4298,8 +4327,17 @@ function submitEditRecurring(taskId) {
      задачата в подредбата на всички останали. Затова тук няма
      преномериране — в новия отдел задачата застава по глобалния си
      sort_order, а ▲▼ остават за подредбата. */
-  bulSaveRecurringContent(taskId, payload, bulWeekMonday(), recReadScope()).then(function(r){
-    if (!r || r.ok === false) { toast('Грешка при запис: '+sbErrMsg(r),'#dc2626'); return; }
+  var W = bulWeekMonday(), scope = recReadScope();
+  /* „График ревизии": преди първия запис — списъкът на седмиците, които ще се
+     изключат; отказ → нищо не се записва. Отвързване — автоматичните се махат. */
+  var wasRev = bulTaskRevLinked(cur);
+  var unlock = function(){ if (btn) btn.disabled = false; };
+  if (btn) btn.disabled = true; /* двоен клик = две версии */
+  bulRevConfirm(payload.linked_module === 'rev-schedule', {taskId:taskId, payload:payload, monday:W, scope:scope}, function(weeks){
+  bulSaveRecurringContent(taskId, payload, W, scope).then(function(r){
+    /* И при провал: записът е верига от заявки и част от нея може да е минала. */
+    if (wasRev || payload.linked_module === 'rev-schedule') bulRevSync(weeks);
+    if (!r || r.ok === false) { toast('Грешка при запис: '+sbErrMsg(r),'#dc2626'); unlock(); return; }
     return trSaveReports(taskId, trc.list).then(function(okRep){
       var el = document.getElementById('edit-rec-ov');
       if (el) el.remove();
@@ -4308,6 +4346,21 @@ function submitEditRecurring(taskId) {
       bulFetchRecurring().then(function(){ renderBulletin(); if (trc.list.length) bulLoadTaskReports(); });
     });
   });
+  }, unlock);
+}
+/* Свързана ли е задачата с „График ревизии" в коя да е своя версия. */
+function bulTaskRevLinked(t){
+  return !!t && (t.linked_module === 'rev-schedule' ||
+    bulTaskVersions(t.id).some(function(v){ return v.linked_module === 'rev-schedule'; }));
+}
+/* go(weeks) — веднага, ако задачата не е към графика; иначе след прегледа. */
+function bulRevConfirm(linked, o, go, cancel){
+  if (!linked || typeof rsLinkPreview !== 'function') { go(null); return; }
+  rsLinkPreview(o).then(function(res){ if (res && res.ok) go(res.weeks); else if (cancel) cancel(); });
+}
+function bulRevSync(weeks){
+  if (typeof rsSyncRun !== 'function') return Promise.resolve();
+  return rsSyncRun({weeks:weeks}).then(function(){ if (curBul) return bulReloadSkips(); });
 }
 
 function deleteRecurring(taskId) {
@@ -5441,6 +5494,7 @@ function printSection(what){
         }
         s+='<div style="flex:1;">';
         s+='<div class="task-title">'+esc(t.title||'')+' '+taskTypeBadgeHtml(t.task_type)+(postponedComp?'<span style="font-size:8pt;font-weight:700;padding:1pt 5pt;border-radius:8pt;background:#fff7ed;color:#b45309;border:0.5pt solid #fed7aa;">⏱ Отложена'+(postponedComp.postponed_to?' → '+bulDM(postponedComp.postponed_to):'')+'</span>':'')+'</div>';
+        s+=bulRevHtml(t,{print:true});
         if(t.description)s+='<div class="task-desc">'+linkify(linkifyPlain(t.description))+'</div>';
         if(isMulti)s+='<div class="task-due">📅 Дни: '+taskDueLabel(t)+' (виж бройки по дни в календара по-горе)</div>';
         /* Прозорец: срокът е последният ден, а предходните са разрешени —
@@ -5495,6 +5549,7 @@ function printSection(what){
         }
         s+='<div style="flex:1;">';
         s+='<div class="task-title"'+(rSkip?' style="color:#94a3b8;"':'')+'>'+esc(t.title||'')+(rSkipLbl?' <span class="p-skip" style="font-size:9pt;font-weight:700;padding:1pt 5pt;border-radius:8pt;background:#f1f5f9;color:#64748b;border:0.5pt solid #cbd5e1;">⏸ '+esc(rSkipLbl)+'</span>':'')+'</div>';
+        s+=bulRevHtml(t,{print:true});
         if(t.description)s+='<div class="task-desc">'+linkify(linkifyPlain(t.description))+'</div>';
         var dueLbl=recurringDueLabel(t);
         if(dueLbl)s+='<div class="task-due">🔁 '+esc(dueLbl)+(isMultiRecPrint?' (виж бройки по дни в календара по-горе)':'')+'</div>';
@@ -5637,6 +5692,7 @@ function renderTasksPanel() {
         h += '<div style="flex:1;">';
         h += '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><div style="font-size:13px;font-weight:500;color:'+(isDone?'#94a3b8':isPostponed?'#b45309':'#0f172a')+';'+(isDone?'text-decoration:line-through;':'')+'">';
         h += esc(t.title||'')+'</div>'+taskTypeBadgeHtml(t.task_type,t.id,'regular',!bulSeesAll()&&!isMulti&&!isDone&&!naComp,singleDate)+bulPostponedBadgeHtml(ppComp)+bulNaBadgeHtml(naComp)+bulSpanBadgeHtml(t)+'</div>';
+        h += bulRevHtml(t,{btn:true});
         if (t.description) h += '<div class="bul-desc">'+linkify(t.description)+'</div>';
         h += renderTaskAttachments(t);
         h += bulAllowHtml(t, true);
@@ -6690,6 +6746,7 @@ function renderRecurringTasks(dk) {
       }
       h += '<div style="flex:1;">';
       h += '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;"><div style="font-size:13px;font-weight:500;color:' + titleColor + ';' + (done?'text-decoration:line-through;':'') + '">' + esc(t.title||'') + '</div>'+taskTypeBadgeHtml(t.task_type,t.id,'recurring',!bulSeesAll()&&!isMultiRec&&!done&&!skipView&&!naRecComp,singleRecDate)+bulPostponedBadgeHtml(ppComp)+bulNaBadgeHtml(naRecComp)+(canEdit()?recSkipEditBadgeHtml(t):recSkipBadgeHtml(t.id,bulSkipViewStore()))+bulFromBadgeHtml(t)+'</div>';
+      h += bulRevHtml(t,{btn:true});
       if (t.description) h += '<div class="bul-desc">' + linkify(t.description) + '</div>';
       /* Жокер по обект (store_hints): обектът вижда своя, глобалният — всички. */
       h += bulStoreHintsHtml(t, store);
@@ -6908,6 +6965,7 @@ function toggleRecurringActive(id, active, btn) {
       return bulReloadRecurring();
     }
     return sbPatch('recurring_tasks','id=eq.'+id,{active:active && bulActiveFrom(W)}).then(function(r2){
+      if (bulTaskRevLinked(t)) bulRevSync(null); /* периодът вече е записан — и при провал на active */
       if (r2 && r2.ok === false) {
         toast('Грешка при запис на active (периодът Е записан): '+sbErrMsg(r2)+' — обновено','#dc2626');
         return bulReloadRecurring();
@@ -7650,6 +7708,7 @@ function submitRecurring(dk, btn) {
      вече е започнал; бъдещ → false до понеделника (крон). */
   var cur = recurringMondayOf(new Date()), shown = bulWeekMonday();
   var from = shown > cur ? shown : cur;
+  bulRevConfirm(linkedModule === 'rev-schedule', {taskId:null, payload:{linked_module:linkedModule}, monday:from, scope:'forward'}, function(weeks){
   /* sbPostReturn — трябва id-то за периода. */
   sbPostReturn('recurring_tasks',{department:dk,title:title,description:desc,active:bulActiveFrom(from),sort_order:recurringTasks.length,due_weekday:due_weekday,due_weekdays:weekdays.length?weekdays:null,due_window:readRecWindow('rec-window','rec-weekdays'),due_time:due_time,task_type:taskType,target_stores:stores.length?stores:null,report_groups:reportGroups.length?reportGroups:null,linked_module:linkedModule||null}).then(function(r){
     if (!r.ok) { toast('Грешка','#dc2626'); if (btn) btn.disabled = false; return; }
@@ -7664,15 +7723,20 @@ function submitRecurring(dk, btn) {
     return periodP.then(function(pr){
       if (!pr || pr.ok === false) toast('Задачата е добавена, но периодът ѝ НЕ е записан: '+sbErrMsg(pr)+' — обновено','#dc2626');
       else toast('✅ Постоянната задача е добавена!');
-      finishNewRecurring();
+      finishNewRecurring(weeks);
+      if (linkedModule === 'rev-schedule') bulRevSync(weeks);
     });
   });
-  function finishNewRecurring() {
+  }, function(){ if (btn) btn.disabled = false; });
+  function finishNewRecurring(offWeeks) {
     /* Push само ако бюлетинът, от който е добавена, е публикуван И периодът
        ѝ вече е започнал. Бъдещ период (from > текущия понеделник) — без push:
        задачата още не важи, а при публикуване на бюлетина ѝ ръчният push
        „📰 Бюлетин публикуван" покрива всичко. */
-    if(bulIsPublished() && from<=cur && typeof pushNewBulletinTask==='function'){
+    /* Тази седмица се изключва по графика → обектите няма да я видят. */
+    var wkNow=recurringSkipWeekOf(new Date(from+'T00:00:00'));
+    var offNow=(offWeeks||[]).indexOf(wkNow.year+'-'+wkNow.week)>=0;
+    if(bulIsPublished() && from<=cur && !offNow && typeof pushNewBulletinTask==='function'){
       pushNewBulletinTask(title, stores.length?stores:null);
     }
     bulFetchRecurring().then(renderBulletin);

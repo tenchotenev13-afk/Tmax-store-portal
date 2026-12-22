@@ -659,8 +659,19 @@ function recurringSkipStores(taskId, skips){
    Провал на заявката: sbGet показва червен toast и връща [], тоест всичко
    се брои като преди изключванията — губи се функционалност, не данни. */
 function loadRecurringSkips(wk){
-  return sbGet('recurring_task_skips','year=eq.'+wk.year+'&week_number=eq.'+wk.week+'&select=id,recurring_task_id,store_name,reason,created_by');
+  return sbGet('recurring_task_skips','year=eq.'+wk.year+'&week_number=eq.'+wk.week+'&select=id,recurring_task_id,store_name,reason,created_by').then(function(rows){
+    /* Белегът „върната ръчно" не е обект — не стига до списъците и баджовете. */
+    if(!Array.isArray(rows)||!rows.some(function(s){ return s&&s.store_name===SKIP_RETURNED; })) return rows;
+    return rows.filter(function(s){ return !(s&&s.store_name===SKIP_RETURNED); });
+  });
 }
+/* АВТОМАТИЧНИ ИЗКЛЮЧВАНИЯ ОТ „ГРАФИК РЕВИЗИИ" (22.12.2026, revisions.js — rsSync*).
+   SKIP_AUTO_REV в created_by  = редът е писан от портала по графика; само такъв се маха сам.
+   SKIP_RETURNED в store_name  = седмицата е върната ръчно и не се изключва пак. Редът
+     не е изключване: общо е само store_name NULL, а този низ не е име на обект, затова
+     портала, едж функциите и checklist_portal_values го подминават. */
+var SKIP_AUTO_REV = 'auto:revision-schedule';
+var SKIP_RETURNED = '(върната)';
 
 /* ПОСТОЯННА ЗАДАЧА ПО СЕДМИЦИ (recurring_task_periods)
    ─────────────────────────────────────────────────────────────

@@ -157,7 +157,8 @@ const hdr = ['Срок', 'групи', 'Име на групата'];
     ok('замени → PATCH само на ex2', pt.length === 1 && pt[0].url.indexOf('id=eq.ex2') >= 0);
     ok('PATCH: данните от файла + updated_by / updated_at', pt[0] && pt[0].body.note === '24.05 понеделник - празник' && pt[0].body.groups[0].code === '29121211' &&
       pt[0].body.updated_by === 'Миглена Павлова (импорт: график 2027.xlsx)' && !!pt[0].body.updated_at && !('created_by' in pt[0].body));
-    ok('прегледът е затворен, графикът — презареден', !h.doc.getElementById('rs-imp') && h.calls.get.filter(u => u.indexOf('/revision_schedule') >= 0).length === 2);
+    /* 4 = отваряне + проверката на изключванията, презареждане + изравняването (rsSync*, 22.12.2026) */
+    ok('прегледът е затворен, графикът — презареден', !h.doc.getElementById('rs-imp') && h.calls.get.filter(u => u.indexOf('/revision_schedule') >= 0).length === 4);
     ok('toast с обобщението', h.calls.toast.some(t => t.indexOf('Импорт: 21 нови, 1 заменени, 1 пропуснати') >= 0), h.calls.toast.join(' | '));
   }
 

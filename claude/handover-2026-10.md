@@ -167,7 +167,16 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - „Сторно преди минуса“ за обекта — последните 7 дни; свръхсторното е над таблицата
   (07–09.12). Име на кода и коментар на офиса — само на екрана, без цени (09.12).
 - График ревизии: пише само admin / accounting; импорт от Excel (22.12).
-- **Отворени:** 07-12-minusi-svrahstorno-gore-live, 09-12-minusi-multi-samo-sedmicata-14-12, 15-10-revision-schedule-2027, 21-10-minusi-miglena-questions, 22-12-revision-schedule-anon-writes, 23-11-minusi-prices-at-sale, 23-11-minusi-tab-preoc-prices, 30-10-minusi-revision-template-live; чат: 06-11-minusi-reasons-instruction, 09-11-minusi-co-values-live, 17-11-minusi-rev-preoc-real-live, 19-11-minusi-open-diff-weekly-live, 19-11-minusi-stores-6-live, 20-11-minusi-help-color-live, 22-10-minusi-all-stores-volume, 23-11-minusi-weekly-prices-stores-live, 26-11-minusi-stores-7-live, 27-10-minusi-transit-link-live, 27-11-minusi-preoc-filter-live, 28-10-minusi-multi-first-mail, 29-10-minusi-multi-scope-monday; Code: 22-12-revision-import-klik-zapishi.
+- Задача с „Свързан таб“ = „📅 График ревизии“ показва групите за календарната си
+  седмица; връзката е по седмици, в `recurring_task_versions` (22.12).
+- Седмица без ревизии / с движения се изключва сама: ред `auto:revision-schedule` в
+  `recurring_task_skips`; ръчните не се пипат, миналите — също (22.12).
+- Върната ръчно седмица не се изключва пак: белег `store_name = '(върната)'` — не е
+  обект (22.12).
+- Роля kasa вижда групите, но не и бутона към графика — известно ограничение (22.12).
+- „РЕВИЗИЯ 953“ не се свързва с графика: чек листът групира метриките по
+  `linked_module` (22.12).
+- **Отворени:** 07-12-minusi-svrahstorno-gore-live, 09-12-minusi-multi-samo-sedmicata-14-12, 15-10-revision-schedule-2027, 21-10-minusi-miglena-questions, 22-12-otlozhena-v-izklyuchena-sedmica, 22-12-reviziya-grupi-live, 22-12-revision-schedule-anon-writes, 23-11-minusi-prices-at-sale, 23-11-minusi-tab-preoc-prices, 30-10-minusi-revision-template-live; чат: 06-11-minusi-reasons-instruction, 09-11-minusi-co-values-live, 17-11-minusi-rev-preoc-real-live, 19-11-minusi-open-diff-weekly-live, 19-11-minusi-stores-6-live, 20-11-minusi-help-color-live, 22-10-minusi-all-stores-volume, 23-11-minusi-weekly-prices-stores-live, 26-11-minusi-stores-7-live, 27-10-minusi-transit-link-live, 27-11-minusi-preoc-filter-live, 28-10-minusi-multi-first-mail, 29-10-minusi-multi-scope-monday; Code: 22-12-revision-import-klik-zapishi.
 
 ### Преоценка (арх. 1691–1950)
 - Включване: `revaluation_stores` ('on' / 'off' / списък имена) (25.10).
