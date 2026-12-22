@@ -158,6 +158,17 @@ function tfArrCs(col, store) {
   return col + '.cs.' + encodeURIComponent('{"' + String(store).replace(/"/g, '\\"') + '"}');
 }
 
+/* Четене на страници (sbGetAll) за товари и отметки. PostgREST реже на
+   1000 реда без грешка: на 22.12.2026 отметките бяха 1537 и sbGet губеше
+   най-новите — получен товар стоеше „в път“, а „Получен“ даваше „вече е
+   отбелязана“. Прекъснато четене → червен toast (sbGet го правеше при грешка). */
+function tfGetAll(t, q) {
+  return sbGetAll(t, q).then(function (rows) {
+    if (rows.partial) { try { toast('⚠️ Непълни данни (' + t + ') — прочетени ' + rows.length + ' реда, презареди', '#dc2626'); } catch (e) {} }
+    return rows;
+  });
+}
+
 function loadTransfers(keepView) {
   var wrap = document.getElementById('mod-transfers');
   if (!wrap) return;
@@ -180,7 +191,7 @@ function loadTransfers(keepView) {
     });
     headersP = Promise.all([
       sbGet('transfers', 'or=(' + hq.join(',') + ')&order=created_at.desc&limit=500'),
-      sbGet('transfer_cargo', 'or=(' + cq.join(',') + ')&select=transfer_id')
+      tfGetAll('transfer_cargo', 'or=(' + cq.join(',') + ')&select=transfer_id&order=id.asc')
     ]).then(function (r) {
       var list = Array.isArray(r[0]) ? r[0] : [];
       var have = {};
@@ -204,8 +215,8 @@ function loadTransfers(keepView) {
     if (!list.length) return [list, [], []];
     var ids = list.map(function (t) { return t.id; });
     return Promise.all([
-      sbGet('transfer_cargo', 'transfer_id=in.(' + ids.join(',') + ')&order=position.asc'),
-      sbGet('transfer_cargo_events', 'transfer_id=in.(' + ids.join(',') + ')&order=created_at.asc')
+      tfGetAll('transfer_cargo', 'transfer_id=in.(' + ids.join(',') + ')&order=position.asc,id.asc'),
+      tfGetAll('transfer_cargo_events', 'transfer_id=in.(' + ids.join(',') + ')&order=created_at.asc,id.asc')
     ]).then(function (x) { return [list, Array.isArray(x[0]) ? x[0] : [], Array.isArray(x[1]) ? x[1] : []]; });
   }).then(function (r) {
     var byT = {};
@@ -278,8 +289,8 @@ function tfLoadChains() {
         .filter(function (id) { return !tfTransferById[id]; });
       var load = tids.length ? Promise.all([
         sbGet('transfers', 'id=in.(' + tids.join(',') + ')'),
-        sbGet('transfer_cargo', 'transfer_id=in.(' + tids.join(',') + ')&order=position.asc'),
-        sbGet('transfer_cargo_events', 'transfer_id=in.(' + tids.join(',') + ')&order=created_at.asc')
+        tfGetAll('transfer_cargo', 'transfer_id=in.(' + tids.join(',') + ')&order=position.asc,id.asc'),
+        tfGetAll('transfer_cargo_events', 'transfer_id=in.(' + tids.join(',') + ')&order=created_at.asc,id.asc')
       ]) : Promise.resolve([[], [], []]);
       return load.then(function (x) {
         tfArr(x[0]).forEach(function (t) { if (t && tids.indexOf(t.id) >= 0) tfTransferById[t.id] = t; });

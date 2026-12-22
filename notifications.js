@@ -594,7 +594,8 @@ function notifTransfersPending(cb){
   var T_SEL='select=id,transfer_num,from_store,mode,stops,end_store,status,created_at,departed_at,depart_date,courier_company';
   Promise.all([
     sbGet('transfers','or=('+hq.join(',')+')&order=created_at.desc&limit=200&'+T_SEL,true),
-    sbGet('transfer_cargo','or=('+cq.join(',')+')&select=transfer_id&limit=1000',true)
+    /* На страници (sbGetAll): товари и отметки минават 1000 реда (22.12.2026). */
+    sbGetAll('transfer_cargo','or=('+cq.join(',')+')&select=transfer_id&order=id.asc')
   ]).then(function(r){
     var list=Array.isArray(r[0])?r[0]:[], have={};
     list.forEach(function(t){ have[t.id]=1; });
@@ -607,8 +608,8 @@ function notifTransfersPending(cb){
     if(!list.length){ cb(null); return; }
     var ids=list.map(function(t){ return t.id; }).join(',');
     return Promise.all([
-      sbGet('transfer_cargo','transfer_id=in.('+ids+')&order=position.asc&select=id,transfer_id,position,kind,qty,recipient_store,transfer_points,loaded_at_store,prev_cargo_id',true),
-      sbGet('transfer_cargo_events','transfer_id=in.('+ids+')&order=created_at.asc&select=id,cargo_id,transfer_id,store_name,event,unit,resolves_id,created_at',true)
+      sbGetAll('transfer_cargo','transfer_id=in.('+ids+')&order=position.asc,id.asc&select=id,transfer_id,position,kind,qty,recipient_store,transfer_points,loaded_at_store,prev_cargo_id'),
+      sbGetAll('transfer_cargo_events','transfer_id=in.('+ids+')&order=created_at.asc,id.asc&select=id,cargo_id,transfer_id,store_name,event,unit,resolves_id,created_at')
     ]).then(function(x){
       var cargo=Array.isArray(x[0])?x[0]:[], evs=Array.isArray(x[1])?x[1]:[], byT={};
       cargo.forEach(function(c){ (byT[c.transfer_id]=byT[c.transfer_id]||[]).push(c); });

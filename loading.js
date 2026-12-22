@@ -7124,8 +7124,15 @@ function llTrfGetIn(table, col, ids, extra){
   if(!ids.length) return Promise.resolve({ ok: true, rows: [] });
   var parts = [];
   for(var i = 0; i < ids.length; i += LL_TRF_CHUNK) parts.push(ids.slice(i, i + LL_TRF_CHUNK));
+  /* Всяка порция — на страници (sbGetAll): отметките минаха 1000 реда
+     (22.12.2026). sbGetAll иска ред с уникален tiebreaker → id, ако
+     извикващият не е дал order. Прекъснато четене → {ok:false}. */
+  var q0 = extra ? '&' + extra : '';
+  if(q0.indexOf('order=') < 0) q0 += '&order=id.asc';
   return Promise.all(parts.map(function(p){
-    return sbGetOk(table, col + '=in.(' + p.join(',') + ')' + (extra ? '&' + extra : ''));
+    return sbGetAll(table, col + '=in.(' + p.join(',') + ')' + q0).then(function(rows){
+      return rows.partial ? { ok: false, error: 'непълно четене на ' + table } : { ok: true, rows: rows };
+    });
   })).then(function(rs){
     var bad = rs.filter(function(r){ return !r || !r.ok; })[0];
     if(bad) return bad;
@@ -7266,14 +7273,15 @@ function llTrfLoad(wh){
   var fail = function(r){ throw new Error((r && r.error) || 'грешка при зареждане'); };
   /* Самостоятелен филтър (col=cs.{…}), не tfArrCs — той е за вътрешността на or=(…). */
   var cs = 'transfer_points=cs.' + encodeURIComponent('{"' + String(wh).replace(/"/g, '\\"') + '"}');
-  return sbGetOk('transfer_cargo', cs + '&order=created_at.asc').then(function(r){
+  return sbGetAll('transfer_cargo', cs + '&order=created_at.asc,id.asc').then(function(rows){
+    var r = rows.partial ? { ok: false, error: 'непълно четене на товарите' } : { ok: true, rows: rows };
     if(!r.ok) fail(r);
     var cargo = r.rows.filter(function(c){ return c && (c.transfer_points || [])[0] === wh; });
     if(!cargo.length) return [];
     var cids = cargo.map(function(c){ return c.id; });
     return Promise.all([
       llTrfGetIn('transfers', 'id', cargo.map(function(c){ return c.transfer_id; }), 'select=id,transfer_num,from_store,mode'),
-      llTrfGetIn('transfer_cargo_events', 'cargo_id', cids, 'order=created_at.asc'),
+      llTrfGetIn('transfer_cargo_events', 'cargo_id', cids, 'order=created_at.asc,id.asc'),
       llTrfGetIn('transfer_cargo', 'prev_cargo_id', cids, 'select=id,prev_cargo_id'),
       llTrfGetIn('loading_list_items', 'transfer_cargo_id', cids, 'select=id,list_id,transfer_cargo_id')
     ]).then(function(x){

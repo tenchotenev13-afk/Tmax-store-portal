@@ -2047,10 +2047,13 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
     /* 🕒 „Трансфери — застояли над N дни" (етап 4, 30.09.2026) — моментна
        снимка, само в седмичния отчет (таб „Днес" няма седмица и не показва
        трансфери). Без филтър по дата: застоял товар от преди месец тежи
-       повече, не по-малко. r[15]–r[18]. */
-    W.toISO ? sbGet('transfers','select=id,transfer_num,from_store,mode,depart_date,departed_at,created_at') : Promise.resolve([]),
-    W.toISO ? sbGet('transfer_cargo','select=id,transfer_id,position,kind,qty,recipient_store,transfer_points,prev_cargo_id') : Promise.resolve([]),
-    W.toISO ? sbGet('transfer_cargo_events','select=id,cargo_id,transfer_id,store_name,event,unit,resolves_id,created_at') : Promise.resolve([]),
+       повече, не по-малко. r[15]–r[18].
+       На страници (reportGetAll): отметките минаха 1000 реда (1537 на
+       22.12.2026) и sbGet губеше най-новите — получен товар оставаше „в път“
+       и се броеше за застоял. */
+    W.toISO ? reportGetAll('transfers','select=id,transfer_num,from_store,mode,depart_date,departed_at,created_at&order=id.asc') : Promise.resolve([]),
+    W.toISO ? reportGetAll('transfer_cargo','select=id,transfer_id,position,kind,qty,recipient_store,transfer_points,prev_cargo_id&order=id.asc') : Promise.resolve([]),
+    W.toISO ? reportGetAll('transfer_cargo_events','select=id,cargo_id,transfer_id,store_name,event,unit,resolves_id,created_at&order=created_at.asc,id.asc') : Promise.resolve([]),
     W.toISO ? sbGet('app_settings','key=eq.transfer_stale_days&select=key,value&limit=1') : Promise.resolve([]),
     /* 📦 „Товарни листи — стока без документ" (03.12.2026, Теодор) — само в
        седмичния отчет (W.toISO): листовете с list_date в отчетната седмица,
@@ -2064,7 +2067,8 @@ function collectCrossModuleWeeklySummary(cb, win, scope){
     var partial = [], rowsRead = {};
     [['goods_transit', r[4]], ['differences_reports', r[12]], ['stock_differences', r[13]],
      ['stock_returns', r[1]], ['kasa_storno', r[2]], ['kasa_storno_week', r[11]],
-     ['loading_lists', r[19]]].forEach(function(p){
+     ['loading_lists', r[19]], ['transfers', r[15]], ['transfer_cargo', r[16]],
+     ['transfer_cargo_events', r[17]]].forEach(function(p){
       rowsRead[p[0]] = Array.isArray(p[1]) ? p[1].length : 0;
       if (Array.isArray(p[1]) && p[1].partial) partial.push({ table: p[0], rows: p[1].length });
     });
