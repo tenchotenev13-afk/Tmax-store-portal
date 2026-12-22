@@ -759,6 +759,20 @@ npm run brief   # -> docs/BRIEF.md: CLAUDE.md + PEOPLE + DECISIONS + PATTERNS + 
   `query_logs` за диагностика по логовете (ClickHouse SQL срещу таблица `logs`,
   филтър по `source` — напр. `edge_logs`, `postgres_logs`, `function_edge_logs`;
   прозорецът е максимум 24 часа)
+- **Четене от PostgREST — `sbGet` / `sbGetOk` страницират сами** (22.12.2026,
+  сесия sbget-autopage). PostgREST реже всеки GET на 1000 реда БЕЗ грешка.
+  Заявка без `limit=`, върнала точно 1000 реда, продължава на страници по 1000
+  с детерминиран ред (`order=id.asc`, или `id` като tiebreaker след твоя
+  `order=`; таблиците без `id` — първичният ключ от `SB_PAGE_KEYS` в
+  `shared.js`). **`limit=` спира страницирането** — сложи го, когато искаш
+  точно толкова. Провал на страница: `sbGet` — toast + `.partial`, `sbGetOk` —
+  `ok:false`. **Не пиши ново ръчно странициране** (`limit=1000&offset=` в
+  цикъл); `sbGetAll` остава за старите 32 места. Нова таблица БЕЗ колона `id`,
+  която се чете със `sbGet` → ред в `SB_PAGE_KEYS`. `rpc/` и **вложените
+  масиви** (`select=…,дете(…)`) не се страницират — дете с над 1000 реда на
+  родител се реже (проверено на живо). Тест: `tests/sbget-autopage.test.js`.
+  Едж функциите (`send-scheduled-report`, `grafik-api`) имат своите четения —
+  това правило не ги покрива.
 - **Edge Functions** — 14 на брой (27.11.2026: папки в репото = живи, + `notify-admin` v1). Изходният код е в `supabase/functions/`
   (таблица с версия, крон задание и кой ги вика — в README-то там).
   **Деплоят е РЪЧЕН през Supabase; файлът в репото е ОГЛЕДАЛО, не източник.**

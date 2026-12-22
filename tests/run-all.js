@@ -70,6 +70,7 @@ const TESTS = [
   'stock-differences.test.js',
   'sbget-errors.test.js',
   'sb-get-all.test.js',
+  'sbget-autopage.test.js',
   'storno-banner-count.test.js',
   'history-kasa-get-all.test.js',
   'history-storno-filter.test.js',

@@ -28,13 +28,118 @@ function sbGet(t,q,silent){
     return r.json().catch(function(){return null;}).then(function(d){
       /* GET към PostgREST връща масив при успех и обект при грешка;
          обект (или нищо) значи, че заявката не е минала. */
-      if(Array.isArray(d))return d;
+      if(Array.isArray(d)){
+        if(!sbNeedsPaging(t,q,d))return d;
+        /* Точно 1000 реда без limit= → PostgREST е отрязал. Виж sbFetchRest. */
+        return sbFetchRest(t,q,d).then(function(res){
+          if(res.ok)return res.rows;
+          try{console.error('sbGet '+res.url+' → '+(res.status||'мрежов срив')+': '+res.error+' (заредени '+res.rows.length+' реда, непълно)');}catch(e){}
+          if(!silent){ try{toast('Заредени са само първите '+res.rows.length+' реда: '+res.error,'#dc2626');}catch(e){} }
+          return res.rows;
+        });
+      }
       return fail(r.status,d);
     });
   }).catch(function(e){
     /* Мрежов срив: fetch отхвърля, преди изобщо да има отговор. Без този
        клон 103-те вериги без .catch пак биха мълчали при офлайн. */
     return fail(0,{message:String((e&&e.message)||e)});
+  });
+}
+/* ── Автоматично странициране (22.12.2026, сесия sbget-autopage) ──────────
+   PostgREST реже ВСЕКИ GET на 1000 реда (max-rows) БЕЗ грешка. Втори инцидент
+   от този тип: Трансфери, 14.12 — transfer_cargo_events минаха 1000, събитията
+   „получен“ отпаднаха, 6 единици на Сливен-0008 стояха „в път“, а отчетът брои
+   71 застояли (първият беше Каса, 11.10 → sbGetAll). Затова sbGet и sbGetOk
+   страницират САМИ:
+   - заявка С изричен limit= не се пипа (извикващият е поискал точно толкова;
+     sbGetAll / reportGetAll / ръчните страници минават оттук);
+   - отговор без limit= с точно 1000 реда → продължава на страници по 1000;
+   - страниците са с детерминиран ред: без order= → order=<ключ>.asc, с order=
+     без ключа → ключът добавен като tiebreaker. Ключът е id, освен таблиците
+     от SB_PAGE_KEYS (без колона id — първичният ключ, сверено с базата
+     22.12.2026). Първата страница е взета БЕЗ този ред, затова при променен
+     ред се тегли пак от offset=0; ако order= вече съдържа ключа — от 1000;
+   - rpc/ не се страницира (резултатът не е таблица с ключ);
+   - провал на страница → {ok:false, rows: събраното}; sbGet показва toast и
+     връща масива с .partial = true, sbGetOk връща ok:false. Нищо не мълчи.
+   Вложените масиви (select=…,дете(…)) също се режат на 1000 — това тук НЕ ги
+   поправя (проверено 22.12.2026: най-много 79 реда на родител в кода). */
+var SB_PAGE_SIZE=1000;
+var SB_PAGE_MAX=200;  /* предпазител: 200 000 реда; отвъд → непълно, не безкраен цикъл */
+var SB_PAGE_KEYS={
+  app_settings:'key', client_order_counters:'store_name', minus_plants:'plant',
+  minus_uom_thresholds:'uom', notification_matrix:'topic_key,group_key',
+  notification_topics:'key', product_catalog:'sap_code', revaluation_codes:'new_sap_code',
+  revaluation_unit_counters:'store_name', transfer_counters:'store_name',
+  weekly_checklist_freezes:'year,week_number', weekly_checklist_metrics:'key',
+  weekly_checklist_snapshots:'year,week_number,metric_key'
+};
+function sbPageKeys(t){ return (SB_PAGE_KEYS[t]||'id').split(','); }
+function sbNeedsPaging(t,q,rows){
+  return rows.length===SB_PAGE_SIZE && !/(^|&)limit=/.test(q||'') && String(t).indexOf('rpc/')!==0;
+}
+/* q с детерминиран ред по ключа на таблицата. */
+function sbOrderedQuery(t,q){
+  q=q||'';
+  var keys=sbPageKeys(t);
+  var m=q.match(/(^|&)order=([^&]*)/);
+  if(!m)return (q?q+'&':'')+'order='+keys.map(function(k){return k+'.asc';}).join(',');
+  var cols=m[2].split(',').map(function(s){return s.split('.')[0];});
+  var add=keys.filter(function(k){return cols.indexOf(k)<0;});
+  if(!add.length)return q;
+  return q.replace(m[0],m[0]+','+add.map(function(k){return k+'.asc';}).join(','));
+}
+/* Един GET → {ok,rows} или {ok:false,status,error,url}. Ядрото на sbGetOk. */
+function sbFetchArr(url){
+  return fetch(url,{headers:H}).then(function(r){
+    return r.json().catch(function(){return null;}).then(function(d){
+      if(r.ok&&Array.isArray(d))return {ok:true,rows:d};
+      return {ok:false,status:r.status,error:(d&&(d.message||d.hint))||('HTTP '+r.status),url:url};
+    });
+  }).catch(function(e){
+    return {ok:false,status:0,error:String((e&&e.message)||e),url:url};
+  });
+}
+/* Останалите страници след first (1000 реда от q). Резултат: {ok:true,rows}
+   или {ok:false,status,error,url,rows} — rows е събраното, с .partial = true. */
+function sbFetchRest(t,q,first){
+  var keys=sbPageKeys(t);
+  var oq=sbOrderedQuery(t,q);
+  var all=(oq===(q||''))?first.slice():[];
+  var off=all.length;
+  var pages=0;
+  var step=function(){
+    if(++pages>SB_PAGE_MAX){
+      return Promise.resolve({ok:false,status:0,error:'над '+(SB_PAGE_MAX*SB_PAGE_SIZE)+' реда',url:API+'/'+t+'?'+oq});
+    }
+    return sbFetchArr(API+'/'+t+'?'+oq+'&limit='+SB_PAGE_SIZE+'&offset='+off).then(function(res){
+      if(!res.ok)return res;
+      all=all.concat(res.rows);
+      off+=SB_PAGE_SIZE;
+      return res.rows.length===SB_PAGE_SIZE?step():{ok:true};
+    });
+  };
+  return step().then(function(res){
+    /* Ред, вмъкнат между две страници, измества следващите с един — същият
+       ред идва два пъти. Дублиран ключ се маха (първото срещане остава). */
+    var seen={},rows=[];
+    all.forEach(function(row){
+      var k=null;
+      if(row&&typeof row==='object'){
+        var parts=[];
+        for(var i=0;i<keys.length;i++){ if(row[keys[i]]==null){parts=null;break;} parts.push(String(row[keys[i]])); }
+        if(parts)k=parts.join('\u0001');
+      }
+      if(k!==null){ if(seen[k])return; seen[k]=1; }
+      rows.push(row);
+    });
+    if(res.ok)return {ok:true,rows:rows};
+    /* Провал още на повторната първа страница → по-добре първите 1000, отколкото нищо. */
+    if(rows.length<first.length)rows=first.slice();
+    rows.partial=true;
+    res.rows=rows;
+    return res;
   });
 }
 /* Четене, което КАЗВА дали е паднало: {ok:true,rows:[…]} или
@@ -45,13 +150,11 @@ function sbGet(t,q,silent){
    екранът мълчеше. Без toast тук - извикващият решава какво да каже. */
 function sbGetOk(t,q){
   var url=API+'/'+t+(q?'?'+q:'');
-  return fetch(url,{headers:H}).then(function(r){
-    return r.json().catch(function(){return null;}).then(function(d){
-      if(r.ok&&Array.isArray(d))return {ok:true,rows:d};
-      return {ok:false,status:r.status,error:(d&&(d.message||d.hint))||('HTTP '+r.status),url:url};
-    });
-  }).catch(function(e){
-    return {ok:false,status:0,error:String((e&&e.message)||e),url:url};
+  return sbFetchArr(url).then(function(res){
+    /* Странициране — виж sbFetchRest. При провал на страница: ok:false,
+       а res.rows носи събраното (.partial = true). */
+    if(res.ok&&sbNeedsPaging(t,q,res.rows))return sbFetchRest(t,q,res.rows);
+    return res;
   });
 }
 /* Всички редове на страници по 1000. PostgREST реже отговора на 1000 реда
