@@ -163,7 +163,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - „Сторно преди минуса“ за обекта — последните 7 дни; свръхсторното е над таблицата
   (07–09.12). Име на кода и коментар на офиса — само на екрана, без цени (09.12).
 - График ревизии: пише само admin / accounting; импорт от Excel (22.12).
-- **Отворени:** 07-12-minusi-svrahstorno-gore-live, 09-12-minusi-multi-samo-sedmicata-14-12, 15-10-revision-schedule-2027, 21-10-minusi-miglena-questions, 22-12-revision-import-live, 22-12-revision-schedule-anon-writes, 23-11-minusi-prices-at-sale, 23-11-minusi-tab-preoc-prices, 30-10-minusi-revision-template-live; чат: 06-11-minusi-reasons-instruction, 09-11-minusi-co-values-live, 17-11-minusi-rev-preoc-real-live, 19-11-minusi-open-diff-weekly-live, 19-11-minusi-stores-6-live, 20-11-minusi-help-color-live, 22-10-minusi-all-stores-volume, 23-11-minusi-weekly-prices-stores-live, 26-11-minusi-stores-7-live, 27-10-minusi-transit-link-live, 27-11-minusi-preoc-filter-live, 28-10-minusi-multi-first-mail, 29-10-minusi-multi-scope-monday.
+- **Отворени:** 07-12-minusi-svrahstorno-gore-live, 09-12-minusi-multi-samo-sedmicata-14-12, 15-10-revision-schedule-2027, 21-10-minusi-miglena-questions, 22-12-revision-schedule-anon-writes, 23-11-minusi-prices-at-sale, 23-11-minusi-tab-preoc-prices, 30-10-minusi-revision-template-live; чат: 06-11-minusi-reasons-instruction, 09-11-minusi-co-values-live, 17-11-minusi-rev-preoc-real-live, 19-11-minusi-open-diff-weekly-live, 19-11-minusi-stores-6-live, 20-11-minusi-help-color-live, 22-10-minusi-all-stores-volume, 23-11-minusi-weekly-prices-stores-live, 26-11-minusi-stores-7-live, 27-10-minusi-transit-link-live, 27-11-minusi-preoc-filter-live, 28-10-minusi-multi-first-mail, 29-10-minusi-multi-scope-monday; Code: 22-12-revision-import-klik-zapishi.
 
 ### Преоценка (арх. 1691–1950)
 - Включване: `revaluation_stores` ('on' / 'off' / списък имена) (25.10).
@@ -202,7 +202,9 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Официалните изходи — азбучно, с майчинството вътре (18.12).
 - ТРЗ поправя кодове в официалния, с причина (18.12). Режим Л / З1 / З2 — по обект и
   месец, от портала (22.12). Давронжон — два записа, не се маха (15.12).
-- **Отворени:** 01-11-grafik-backup-before-release, 01-11-grafik-trz-k-m, 01-12-grafik-vaprosi-trz, 02-11-grafik-vtr-different-hours, 02-12-grafik-dva-dogovora-ostava, 03-12-grafik-sektori-live, 04-12-grafik-oficialen-reshenia, 05-11-grafik-promeni-prisastvena-live, 09-12-grafik-egn-zhivo, 09-12-grafik-ld11-smeni, 09-12-grafik-vatreshna-norma-variant-v, 10-12-grafik-chisla-tablica-ekran, 11-12-grafik-160-proverka-na-zhivo, 11-12-grafik-hristiyana-b-maychinstvo, 13-12-grafik-silistra-ivelina, 13-12-grafik-trz-logika-posledici, 15-12-grafik-davronzhon-dva-zapisa, 15-12-grafik-kozloduy-260-snimka, 16-12-grafik-dokumenti-bolnichni, 16-12-grafik-vratsa-podai, 17-12-grafik-period-deploy, 18-12-grafik-izvestia, 18-12-grafik-trz-fixes, 22-12-grafik-broshuri-2028, 22-12-grafik-regime-montana-skladove, 23-11-grafik-bulletin-task, 23-11-grafik-return-notify, 27-11-grafik-paket1-live, 27-11-grafik-zashtita-live, 28-11-grafik-2b-live, 28-11-grafik-d-a-norma, 28-11-grafik-paket2a-live; Code: 02-11-grafik-engine-es-module, 02-12-grafik-smeni-gaps, 15-12-grafik-max-rows-1000, 16-12-grafik-fk-indexes, 18-12-grafik-period-rab-dni, 20-11-grafik-code-review-leftovers, 20-11-grafik-overview-manager, 20-11-grafik-staff-after-submit, 27-11-trz-portal-admin.
+- Реални часове като число в „Промени“ / „Днес“ — само в работния, официалният не се
+  пипа; за бъдещ ден — отказ (22.12).
+- **Отворени:** 01-11-grafik-backup-before-release, 01-11-grafik-trz-k-m, 01-12-grafik-vaprosi-trz, 02-11-grafik-vtr-different-hours, 02-12-grafik-dva-dogovora-ostava, 03-12-grafik-sektori-live, 04-12-grafik-oficialen-reshenia, 05-11-grafik-promeni-prisastvena-live, 09-12-grafik-egn-zhivo, 09-12-grafik-ld11-smeni, 09-12-grafik-vatreshna-norma-variant-v, 10-12-grafik-chisla-tablica-ekran, 11-12-grafik-160-proverka-na-zhivo, 11-12-grafik-hristiyana-b-maychinstvo, 13-12-grafik-silistra-ivelina, 13-12-grafik-trz-logika-posledici, 15-12-grafik-davronzhon-dva-zapisa, 15-12-grafik-kozloduy-260-snimka, 16-12-grafik-dokumenti-bolnichni, 16-12-grafik-vratsa-podai, 17-12-grafik-period-deploy, 18-12-grafik-izvestia, 18-12-grafik-trz-fixes, 22-12-grafik-broshuri-2028, 22-12-grafik-realni-chasove-live, 22-12-grafik-regime-montana-skladove, 23-11-grafik-bulletin-task, 23-11-grafik-return-notify, 27-11-grafik-paket1-live, 27-11-grafik-zashtita-live, 28-11-grafik-2b-live, 28-11-grafik-d-a-norma, 28-11-grafik-paket2a-live; Code: 02-11-grafik-engine-es-module, 02-12-grafik-smeni-gaps, 15-12-grafik-max-rows-1000, 16-12-grafik-fk-indexes, 18-12-grafik-period-rab-dni, 20-11-grafik-code-review-leftovers, 20-11-grafik-overview-manager, 20-11-grafik-staff-after-submit, 27-11-trz-portal-admin.
 
 ### Стока на път (арх. 2305–2549)
 - Импорт с два файла; ред без ВД спира целия импорт (04.11); сверка по ВД + позиция,
@@ -254,3 +256,25 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   склада и Контролинга.
 - Прагове: `kasa_diff_threshold` 10 €, `storno_small_threshold` 5 €,
   `pallets_drop_threshold` 10, `diff_stale_days` 3.
+
+## 8. Особености на данните (не „поправяй“)
+
+Проверени в кода и базата на 22.12.2026; датата е на въвеждането.
+
+- `today()` в `shared.js` връща МЕСТНА дата, не UTC (13.09, `bd898ea`; `tests/local-date.test.js`).
+- Разлики: снимките от магазина са на ниво бланка (`differences_reports.photos`, 15.07), не на
+  реда; `stock_differences.attachments` са отделните файлове към реда (напр. сторно).
+- Бюлетин, постоянни задачи: съдържанието е по седмици в `recurring_task_versions` (24.09);
+  `attachments`, `sort_order`, `active`, `store_hints` са общи — PATCH върху `recurring_tasks`.
+- Жокерът (`store_hints`, 11.10): обектът вижда само своя ключ, в Бюлетина и „План за деня“;
+  в календара, „Днес“ и печата го няма.
+- Клиентски заявки: `processed` с `co_eta` днес или в бъдещето не ескалира (18.08); транспорт с
+  `awaiting_stock=true` не е просрочен (25.08).
+- Клиентски заявки: `group_id` е изрична връзка, не по телефон (18.08).
+- Клиентски заявки: `in_num` идва от тригера `assign_client_order_num()`, клиентът го чете от
+  `sbPostReturn` (18.08). Старите заявки с дублирани номера (883 тогава, 881 на 22.12) остават така.
+- Зареждане: коментарът на обекта е по ред (`supply_entries.note`, 11.10); на Снабдяването — по
+  обект за седмица и бланка (`supply_store_notes`, 11.10).
+- Разлики → „За връщане“: ред се създава и от модала (`submitSD()` с „Връщане“ →
+  `autoCreateReturnFromDiff`, 19.08), и от бутона „↩️ Връщане“ на реда (в една транзакция,
+  `line_resolve`). Не се дублира. „↩️ Добави в За връщане“ е за ред, останал без запис.
