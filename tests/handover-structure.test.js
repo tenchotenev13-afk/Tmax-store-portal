@@ -57,6 +57,13 @@ function problems(r) {
     if (sec.indexOf('claude/open/') < 0) errs.push('д) секция 6 не сочи към claude/open/');
     if (/^\s*[-*] /m.test(sec)) errs.push('д) секция 6 има точки');
   }
+  // е) handover-ът сочи към архива, а всяко име в „Отворени:“ съществува (open/ или closed/)
+  if (h.indexOf('claude/arhiv/') < 0) errs.push('е) handover-ът не сочи към claude/arhiv/');
+  (h.match(/^- \*\*Отворени:\*\*.*$/mg) || []).forEach(function (l) {
+    (l.match(/\d\d-\d\d-[a-z0-9-]+/g) || []).forEach(function (id) {
+      if (!seen[id + '.md']) errs.push('е) няма такава точка: ' + id);
+    });
+  });
   // ж) „Паралелни сесии“ с точно три точки
   var c = read(path.join(r, 'CLAUDE.md'));
   var m = /\n## Паралелни сесии\n([\s\S]*?)(?=\n## )/.exec(c);
@@ -126,6 +133,10 @@ mutant('двойно-id', function (d) {
 mutant('точка-обратно-в-секция-6', function (d) {
   var f = path.join(d, 'claude', 'handover-2026-10.md');
   fs.writeFileSync(f, read(f).replace(/(\n## 6\. [^\n]*\n)/, '$1\n- **Нова точка**: върната в секция 6. Кой чака: Тенчо.\n'));
+});
+mutant('handover-с-несъществуваща-точка', function (d) {
+  var f = path.join(d, 'claude', 'handover-2026-10.md');
+  fs.writeFileSync(f, read(f).replace('- **Отворени:** ', '- **Отворени:** 01-01-nyama-takava, '));
 });
 mutant('closed-без-затворено', function (d) {
   fs.writeFileSync(path.join(d, 'claude', 'open', 'closed', '01-01-x.md'), 'Отворено: 01.01 · Кой чака: Тенчо · Сесия: x\n\nтекст\n');

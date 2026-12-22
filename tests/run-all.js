@@ -634,6 +634,7 @@ const TESTS = [
   'recurring-store-hints.test.js',
   'banner-split.test.js',
   'handover-structure.test.js',
+  'claude-md-pravila.test.js',
   'limit1000-co-transport.test.js',
   'users-no-plain-password.test.js',
   'grafik-engine.test.js',
