@@ -1,5 +1,6 @@
 [
   { "file": "Товарни-листи-складове.pdf", "path": "instrukcii/tovarni-listi-skladove.pdf", "title": "Транспорт — Товарни листи — складове", "category": "Само за офиса", "description": "Кратка инструкция за складове" },
+  { "file": "Товарни-листи-новото-складове.pdf", "path": "instrukcii/tovarni-listi-novo-skladove.pdf", "title": "Транспорт — Товарни листи — общ камион и Трансфери: складове", "category": "Само за офиса", "description": "Кратка инструкция за складове (22.12.2026)" },
   { "file": "Товарни-листи-обекти.pdf", "path": "instrukcii/tovarni-listi-obekti.pdf", "title": "Транспорт — Товарни листи — обекти", "category": "Само за офиса", "description": "Кратка инструкция за обекти" },
   { "file": "Товарни-листи-инструкция.pdf", "path": "instrukcii/tovarni-listi-palna.pdf", "title": "Транспорт — Товарни листи — пълна справка", "category": "Само за офиса", "description": "Пълна справка за офиса" },
   { "file": "Стока-на-път-магазини.pdf", "path": "instrukcii/stoka-na-pat-magazini.pdf", "title": "Стока на път — магазини", "category": "Само за офиса", "description": "Кратка инструкция за магазини" },

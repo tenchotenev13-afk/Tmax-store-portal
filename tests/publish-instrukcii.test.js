@@ -154,10 +154,10 @@ const OLD_OBJ = { 'docs/1700000000000_sap.pdf': Buffer.from('стар SAP'), 'do
     const split = P.loadSplit(path.join(ROOT, 'docs.js'));
     const v = function (title) { return P.validateTitles([Object.assign({}, ITEM, { title: title })], tabs, split); };
     ok(P.validateTitles(REAL_LIST, tabs, split).length === 0, 'tools/instrukcii.json: всяко заглавие е таб (и подтаб) от портала');
-    ok(REAL_LIST.filter(function (i) { return split(i.title).sub === 'Товарни листи'; }).length === 6 &&
+    ok(REAL_LIST.filter(function (i) { return split(i.title).sub === 'Товарни листи'; }).length === 7 &&
       REAL_LIST.filter(function (i) { return split(i.title).sub === 'Трансфери'; }).length === 2 &&
       REAL_LIST.filter(function (i) { return split(i.title).mod === 'Стока на път' && split(i.title).sub === null; }).length === 3,
-      'реалният списък: 6 в Транспорт/Товарни листи, 2 в Транспорт/Трансфери, 3 направо в Стока на път');
+      'реалният списък: 7 в Транспорт/Товарни листи, 2 в Транспорт/Трансфери, 3 направо в Стока на път');
     ok(v('Каса — обекти').length === 0, '„Каса — обекти" (таб, едно ниво) → без грешка');
     ok(v('Транспорт — Трансфери — обекти').length === 0, '„Транспорт — Трансфери — обекти" (таб + подтаб) → без грешка');
     ok(v('Транспорт — Трансфери — обекти — 2').length === 0, 'трето тире остава в името → без грешка');
