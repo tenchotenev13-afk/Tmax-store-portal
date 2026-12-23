@@ -7,3 +7,4 @@
 - Тест: `handler.test.ts` — 248 (5 нови), `tests/grafik-poluchateli.test.js` — нов; 13 мутанта — всички падат (вкл. „само manager + активен“).
 - Пренесено върху `a1cef20c` (grafik-api v60, с копието на двигателя и корекцията без връщане — непипнати).
 - Пълен пакет върху `51220a71` (същият код): 677 теста, 0 падащи. Деплой: grafik-api v61 от `31b0c57d`, 20:00 UTC, `ezbr_sha256` `04453079eaf7cfe2e60b873fabf5d7d5ea0972b164729dd095171e1083cb3b9c`, обратно четене 10/10.
+- Push `b22bbb15` в 20:10 UTC (върху `a1cef20c`); Pages сверен (`grafik.js`, с и без `?cb=`), CI зелен, `portal_version` = `2026-12-23T20:46:58Z`. Проверката на живо — `23-12-grafik-izvestia-odobren-live`.
