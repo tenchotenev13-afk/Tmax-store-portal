@@ -92,13 +92,15 @@ function loadUsersAdmin(){
        (действията) е без <th>, затова 8, а не 7. Разминаване тук оставя
        празната таблица със стеснен ред, който изглежда счупен. */
     if(!list.length){body.innerHTML='<tr><td colspan="8" style="text-align:center;padding:20px;color:#94a3b8;">Няма потребители.</td></tr>';return;}
-    var roleBg={manager:'#dbeafe',sklad:'#dcfce7',kasa:'#fef9c3',accounting:'#f3e8ff',admin:'#fee2e2',logistics:'#ffedd5',info:'#f1f5f9',supply:'#fce7f3',marketing:'#ecfdf5',user:'#f8fafc'};
+    var roleBg={manager:'#dbeafe',sklad:'#dcfce7',kasa:'#fef9c3',accounting:'#f3e8ff',admin:'#fee2e2',logistics:'#ffedd5',info:'#f1f5f9',supply:'#fce7f3',marketing:'#ecfdf5',user:'#f8fafc',trz:'#e0e7ff'};
     body.innerHTML=list.map(function(u){
       var stores=u.assigned_stores;
       var storesStr='—';
       if(Array.isArray(stores)&&stores.length)storesStr=stores.join(', ');
       else if(typeof stores==='string'&&stores.length>2)storesStr=stores.replace(/^{|}$/g,'');
-      var isGlobalRole=['admin','accounting','logistics','supply','marketing'].indexOf(u.role)>=0;
+      var isGlobalRole=['admin','accounting','logistics','supply','marketing','trz'].indexOf(u.role)>=0;
+      /* ТРЗ без обекти ≠ „всички“: без имейл след одобрение от регионалния (grafik-api). */
+      var noStores=u.role==='trz'?'Без обекти':'Всички магазини';
       return '<tr>'+
         '<td>'+esc(u.email)+'</td>'+
         '<td>'+esc(u.display_name||'')+'</td>'+
@@ -107,12 +109,12 @@ function loadUsersAdmin(){
            нея (В. Филев е admin и регионален; счетоводството не е), а колоната
            „оборот имейл" отдясно е трето, независимо нещо. Трите се четат
            наведнъж, за да не се бъркат. */
-        '<td style="white-space:nowrap;"><span style="background:'+(roleBg[u.role]||'#f3f4f6')+';padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;">'+esc(u.role)+'</span>'+
+        '<td style="white-space:nowrap;"><span style="background:'+(roleBg[u.role]||'#f3f4f6')+';padding:2px 8px;border-radius:20px;font-size:11px;font-weight:600;">'+esc(userRoleLabel(u.role))+'</span>'+
           (u.is_regional?'<span title="Регионален мениджър" style="background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:20px;font-size:10px;font-weight:700;margin-left:4px;">РЕГ.</span>':'')+
         '</td>'+
         '<td style="font-size:11px;color:#64748b;">'+
           (isGlobalRole
-            ? '<span style="color:'+(storesStr==='—'?'#16a34a':'#2563eb')+';">'+(storesStr==='—'?'Всички магазини':esc(storesStr))+'</span>'+
+            ? '<span style="color:'+(storesStr!=='—'?'#2563eb':u.role==='trz'?'#d97706':'#16a34a')+';">'+(storesStr==='—'?noStores:esc(storesStr))+'</span>'+
               ' <button onclick="editAssigned(\''+u.id+'\',\''+esc(u.display_name||u.email)+'\')" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:4px;padding:1px 7px;font-size:10px;cursor:pointer;margin-left:4px;">✏️</button>'
             : esc(u.store_name||'—'))+
         '</td>'+
@@ -133,14 +135,20 @@ function loadUsersAdmin(){
   });
 }
 
+/* Етикет на ролята на екрана; в базата и в одита остава ключът. */
+function userRoleLabel(r){ return r==='trz' ? 'ТРЗ' : r; }
+
 var _assignedEditUserId = null;
 var _assignedEditUserName = null;
+var _assignedEditRole = null;
 
 function editAssigned(userId, userName){
   _assignedEditUserId = userId;
   _assignedEditUserName = userName;
-  sbGet('users','id=eq.'+userId+'&select=assigned_stores').then(function(data){
+  _assignedEditRole = null;
+  sbGet('users','id=eq.'+userId+'&select=assigned_stores,role').then(function(data){
     var current = (Array.isArray(data) && data[0]) ? data[0].assigned_stores : null;
+    _assignedEditRole = (Array.isArray(data) && data[0]) ? data[0].role : null;
     var currentList = [];
     if (Array.isArray(current)) currentList = current;
     else if (typeof current==='string' && current.length>2) {
@@ -165,7 +173,7 @@ function _renderAssignedModal(userName, allStores, currentList){
     '<button onclick="closeAssignedModal()" style="border:none;background:none;font-size:20px;color:#94a3b8;cursor:pointer;">✕</button>' +
     '</div>' +
     '<label style="display:flex;align-items:center;gap:8px;padding:8px 10px;background:'+(noneChecked?'#f0fdf4':'#f8fafc')+';border-radius:8px;margin-bottom:10px;cursor:pointer;font-weight:600;font-size:13px;">' +
-    '<input type="checkbox" id="assigned-all" '+(noneChecked?'checked':'')+' onchange="_toggleAssignedAll()"> ✅ Вижда ВСИЧКИ магазини (без ограничение)' +
+    '<input type="checkbox" id="assigned-all" '+(noneChecked?'checked':'')+' onchange="_toggleAssignedAll()"> ' + (_assignedEditRole==='trz' ? 'Без обекти — не получава имейл за одобрен график' : '✅ Вижда ВСИЧКИ магазини (без ограничение)') +
     '</label>' +
     '<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;font-weight:700;margin:10px 0 6px;">или избери конкретни:</div>' +
     '<div id="assigned-store-list" style="max-height:280px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:8px;">' +
@@ -206,7 +214,7 @@ function submitAssigned(){
   adminUsers('update', _assignedEditUserId, payload).then(function(res){
     if(!res.ok){toast('Грешка при запис','#dc2626');return;}
     logAudit('user_assigned_stores_changed',{details:{target_user_id:_assignedEditUserId,target_user_name:_assignedEditUserName,wants_all:wantsAll,stores:selected}});
-    toast(wantsAll ? '✅ Вижда всички магазини' : '✅ Назначени '+selected.length+' магазина');
+    toast(wantsAll ? (_assignedEditRole==='trz' ? '✅ Без обекти' : '✅ Вижда всички магазини') : '✅ Назначени '+selected.length+' магазина');
     closeAssignedModal();
     loadUsersAdmin();
   });
@@ -402,7 +410,7 @@ function _renderUserModal(u, storeList){
   if(old && typeof old.remove==='function')old.remove();
 
   var isEdit=!!_userEditId;
-  var roles=['admin','accounting','logistics','manager','sklad','kasa','supply','marketing','info','user','controlling'];
+  var roles=['admin','accounting','logistics','manager','sklad','kasa','supply','marketing','info','user','controlling','trz'];
   var stores=userModalStoreOptions(storeList, u.store_name);
 
   var html=
@@ -422,7 +430,7 @@ function _renderUserModal(u, storeList){
     '<label class="fl">Роля *</label>'+
     '<select class="fi" id="um-role">'+
       roles.map(function(r){
-        return '<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+r+'</option>';
+        return '<option value="'+r+'"'+(u.role===r?' selected':'')+'>'+esc(userRoleLabel(r))+'</option>';
       }).join('')+
     '</select>'+
 
@@ -2871,6 +2879,7 @@ function whoRoleOf(u){
   if (u.is_regional === true) put('регионален', 'регионален');
   if (u.role === 'manager') put('управител', 'управител · ' + (u.store_name || '—'));
   if (u.role === 'logistics') put('склад', 'склад · ' + (u.store_name || '—'));
+  if (u.role === 'trz') put('ТРЗ', 'ТРЗ');
   if (g.indexOf('controlling') >= 0) put('контролинг', 'контролинг');
   if (g.indexOf('co') >= 0) put('ЦО', 'ЦО');
   if (g.indexOf('owner') >= 0) put('owner', 'owner');
@@ -3009,12 +3018,12 @@ function whoBuild(by, users, cron){
   return { people: list, err: err, meta: meta, extra: extra };
 }
 
-/* „Обекти" на човека (12.11.2026): регионален → assigned_stores; иначе обектът
+/* „Обекти" на човека (12.11.2026): регионален и ТРЗ → assigned_stores; иначе обектът
    на акаунта (управител / склад / инфо / каса); ЦО и външен адрес → празно.
    Само за показване — кой какво получава решават функциите. */
 function whoOwnStores(u){
   if (!u) return [];
-  if (u.is_regional === true) return (Array.isArray(u.assigned_stores) ? u.assigned_stores : []).filter(Boolean);
+  if (u.is_regional === true || u.role === 'trz') return (Array.isArray(u.assigned_stores) ? u.assigned_stores : []).filter(Boolean);
   return u.store_name && u.store_name !== 'Централен офис' ? [u.store_name] : [];
 }
 /* Едни и същи обекти — като МНОЖЕСТВО, не по ред (функциите връщат и сортирани). */

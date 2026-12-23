@@ -702,7 +702,7 @@ function checkNewTransfers(){
 var _pollLastRun=0; /* ms на последния РЕАЛЕН цикъл (не пропуснат) */
 function checkNewOrders(){
   if(document.hidden)return;
-  if(!currentUser)return;
+  if(!currentUser||roleOnlyGrafik())return; /* и таймерът на предишния вход, преди startPolling() */
   _pollLastRun=Date.now();
   var stores=assignedStores();
   /* Транспортните — както бяха */
@@ -798,6 +798,8 @@ function coAnnounceNewForMe(ids){
 }
 function startPolling(){
   if(_poll)clearInterval(_poll);
+  _poll=null;
+  if(roleOnlyGrafik())return; /* роля ТРЗ — без звънеца за заявки, листи и трансфери */
   _seenIds=null; /* нулираме при всеки нов старт, за да хванем правилния базов snapshot */
   _llWatermark=null;
   _tfWatermark=null;
@@ -828,7 +830,7 @@ renderMetrics=function(){
    верен — картите „над 7 / над 5 дни“ чакат; coFulfillerKnown() вика
    функцията пак след отговора (02.12.2026). */
 function notifLoginBannerIfReady(){
-  if(_metricsCount>=2 && !_notifShown && currentUser && currentUser.co_fulfiller_pending!==true){
+  if(_metricsCount>=2 && !_notifShown && currentUser && !roleOnlyGrafik() && currentUser.co_fulfiller_pending!==true){
     _notifShown=true;
     showLoginBanner();
   }

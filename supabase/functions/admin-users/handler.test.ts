@@ -124,6 +124,22 @@ Deno.test("админ + невалидно тяло → 400 и базата НЕ
   }
 });
 
+// Роля „ТРЗ“ (22.12.2026): стойността на role не се ограничава от функцията — бял списък има само за
+// полетата. Обектите (assigned_stores) се пишат с update, както при регионалните.
+Deno.test("роля trz: create и update с обекти стигат до базата непроменени", async () => {
+  const session = await admin();
+  const fields = { email: "n@temax.bg", display_name: "Н", store_name: "Централен офис", role: "trz", active: true };
+  let f = fakeDb({ data: [{ id: UID }], error: null, status: 201 });
+  let r = await handleAdminUsers(req({ session, action: "create", fields }), f.getDb);
+  assert(r.status === 200, "create trz: " + r.status);
+  assert(f.calls.some((c) => c.op === "insert" && JSON.stringify(c.args[0]) === JSON.stringify(fields)), "insert с друго тяло");
+  f = fakeDb({ data: [{ id: UID }], error: null });
+  const upd = { role: "trz", assigned_stores: ["Кърджали", "Шумен"] };
+  r = await handleAdminUsers(req({ session, action: "update", id: UID, fields: upd }), f.getDb);
+  assert(r.status === 200, "update trz: " + r.status);
+  assert(f.calls.some((c) => c.op === "update" && JSON.stringify(c.args[0]) === JSON.stringify(upd)), "update с друго тяло");
+});
+
 Deno.test("админ: create → id; update/delete → count; 0 реда → 404", async () => {
   const session = await admin();
   let f = fakeDb({ data: [{ id: UID }], error: null, status: 201 });

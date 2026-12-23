@@ -231,7 +231,7 @@ export function makeRepo(client?: any): Repo {
     },
     async usersByEmails(emails) {
       if (!emails.length) return [];
-      return await inChunks(emails, async (p) => ok(await db.from("users").select("email,display_name,active").in("email", p)));
+      return await inChunks(emails, async (p) => ok(await db.from("users").select("email,display_name,active,assigned_stores").in("email", p)));
     },
     async getStaff(ids) {
       if (!ids.length) return [];

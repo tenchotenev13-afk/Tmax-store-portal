@@ -2018,7 +2018,11 @@ function renderMetrics(){
     return '<div class="metric"><div class="metric-val" style="color:'+colors[i]+';">'+cnt+'</div><div class="metric-lbl">'+labels[i]+'</div></div>';
   }).join('');
 }
-function loadAll(){loadTransport();loadClientOrders();loadDocs();}
+function loadAll(){
+  /* Роля ТРЗ: само „📆 График“ — „↻“ обновява него, без заявки към другите модули. */
+  if(roleOnlyGrafik()){ if(typeof loadGrafik==='function') loadGrafik(); return; }
+  loadTransport();loadClientOrders();loadDocs();
+}
 
 /* ─── Входът оцелява при презареждане на същия таб (08.12.2026) ─────────────
    portal-version-refresh. При истински вход пропускът и потребителят се пазят
@@ -2258,6 +2262,23 @@ function doLogout(){
    е само за гледане) + „Днес". Без Каса, История, Чек лист, Администрация.
    НЕ е глобална (isGlobal() не я включва — той решава данни в Транспорт и др.). */
 function isControllingRole(){ return !!currentUser && currentUser.role === 'controlling'; }
+/* Роля 'trz' („ТРЗ“, решение на Тенчо 22.12.2026) — вижда САМО „📆 График“; какво
+   може в него решава grafik_access (grafik-api), не тази роля. Без банера при
+   вход, звънеца и баджовете. assigned_stores = обектите, за които отговаря
+   (известието след одобрение от регионалния). trz@temax.bg остава accounting. */
+function roleOnlyGrafik(){ return !!currentUser && currentUser.role === 'trz'; }
+/* Общите табове нямат своя проверка в setupTabsForRole — връщат се тук, защото
+   същата страница може да смени потребителя без презареждане. */
+function roleApplyOnlyGrafik(){
+  var only=roleOnlyGrafik();
+  ['tab-transport','tab-client','tab-bulletin','tab-docs','tab-handbook','sep-bul','sep-wh','sep-misc'].forEach(function(id){
+    var el=document.getElementById(id);if(el)el.style.display=only?'none':'';
+  });
+  if(!only) return;
+  document.querySelectorAll('.nav-tab').forEach(function(t){ if(t.id!=='tab-grafik') t.style.display='none'; });
+  var b=document.getElementById('notif-banner');
+  if(b){ b.innerHTML='';b.style.display='none'; }
+}
 /* Видимост по роли (решение на Тенчо, 18.10.2026). Само за табовете — isGlobal()
    не се пипа. „Днес" за accounting иска is_regional, който auth-login НЕ връща:
    чете се след входа (rolesLoadRegional), дотогава табът е скрит. */
@@ -2284,7 +2305,7 @@ function roleRegionalScope(){
 var rolesRegionalSeq=0;
 var rolesPendingTodayDeepLink=false;
 function rolesLoadRegional(){
-  if(!currentUser || !currentUser.id) return Promise.resolve(false);
+  if(!currentUser || !currentUser.id || roleOnlyGrafik()) return Promise.resolve(false);
   var seq=++rolesRegionalSeq, me=currentUser;
   /* co_fulfiller (02.12.2026) — Отдел внос (supply в ЦО) не изпълнява заявките
      към ЦО. Докато отговорът не е дошъл, ЦО никому не е изпълнител
@@ -2324,6 +2345,8 @@ function startApp(){
   rolesPendingTodayDeepLink=false;
   rolesLoadRegional();
   if(typeof initTabDrag==='function')setTimeout(initTabDrag,200);
+  /* Роля ТРЗ: направо в графика — без зареждане на другите модули и без deep link. */
+  if(roleOnlyGrafik()){ showModule('grafik'); return; }
   loadAll();
   /* Покажи подходящ таб според роля */
   var startTab=currentUser.role==='kasa'?'kasa':currentUser.role==='info'?'client':isControllingRole()?'revaluation':'transport';
@@ -2451,7 +2474,8 @@ function setupTabsForRole(){
   var oorTab=document.getElementById('tab-online-oborot');
   if(oorTab){
     oorTab.style.display='none';
-    if(typeof oorLoadAccess==='function') oorLoadAccess();
+    if(roleOnlyGrafik()){ if(typeof oorMeSeq!=='undefined'){ oorMeSeq++; oorOk=false; } } /* закъснял отговор за предишния вход не показва таба */
+    else if(typeof oorLoadAccess==='function') oorLoadAccess();
   }
   var sdTab=document.getElementById('tab-stock-diff');
   if(sdTab)sdTab.style.display='';
@@ -2468,8 +2492,11 @@ function setupTabsForRole(){
     if(el.id==='tab-admin') return; /* вече е обработен */
     el.style.display=admRoles.indexOf(currentUser.role)>=0?'inline-flex':'none';
   });
+  roleApplyOnlyGrafik(); /* последно — роля ТРЗ вижда само „📆 График“ */
 }
 function showModule(mod){
+  /* Роля ТРЗ: всеки друг модул (бутон, известие, линк) води в графика; 'print' е печатът му. */
+  if(roleOnlyGrafik()&&mod!=='grafik'&&mod!=='print') mod='grafik';
   /* 'oborot' НЕ е самостоятелен модул — няма контейнер mod-oborot и затова
      не влиза в списъка по-долу. Той е подтаб на Каса, така че показваме
      Каса и подсказваме кой подтаб да отвори. loadKasa() има switch по

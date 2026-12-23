@@ -211,7 +211,7 @@ class MemRepo implements Repo {
   // 18.12.2026 — известията в портала (вместо resend-email type push); pushOk = false — пада.
   pushes: { names: string[]; title: string; message: string }[] = []; pushOk = true;
   async sendPush(names: string[], title: string, message: string) { if (!this.pushOk) return false; this.pushes.push({ names, title, message }); return true; }
-  async usersByEmails(emails: string[]) { return this.users.filter((u) => emails.indexOf(u.email.toLowerCase()) >= 0).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active })); }
+  async usersByEmails(emails: string[]) { return this.users.filter((u) => emails.indexOf(u.email.toLowerCase()) >= 0).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active, assigned_stores: u.assigned_stores })); }
   async getStaff(ids: string[]) { return this.staff.filter((s) => ids.indexOf(s.id) >= 0); }
   async filedMonths(stores: string[], month: string) {
     return this.months.filter((m) => stores.indexOf(m.store_name) >= 0 && m.month === month && (m.status === "submitted" || m.status === "approved_regional" || m.status === "approved"))
@@ -2394,6 +2394,22 @@ const nRegs = (r: MemRepo) => {
   ["reg.k@temax.bg", "reg.other@temax.bg", "reg.off@temax.bg"].forEach((email) => r.access.push({ id: nid(), list: "edit", email, note: null } as AccessRow));
   r.access.push({ id: nid(), list: "view", email: "reg.view@temax.bg", note: null } as AccessRow);
 };
+// Хората на ТРЗ (22.12.2026): роля trz, assigned_stores = обектите, за които отговарят.
+const trzPeople = (r: MemRepo) => {
+  const p = (email: string, name: string, stores: string[] | null, active = true, access = true) => {
+    r.users.push({ id: nid(), email, display_name: name, store_name: "Централен офис", role: "trz", is_regional: false, assigned_stores: stores, active });
+    if (access) r.access.push({ id: nid(), list: "trz", email, note: null } as AccessRow);
+  };
+  p("trz.k@temax.bg", "ТРЗ Кърджали", ["Кърджали"]);
+  p("trz.dve@temax.bg", "ТРЗ две", ["Шумен", "Кърджали"]);
+  p("trz.drug@temax.bg", "ТРЗ друг обект", ["Раднево"]);
+  p("trz.bez@temax.bg", "ТРЗ без обекти", null);
+  p("trz.prazno@temax.bg", "ТРЗ празен списък", []);
+  p("trz.off@temax.bg", "ТРЗ неактивна", ["Кърджали", "Шумен"], false);
+  p("trz.bezpravo@temax.bg", "ТРЗ без право", ["Кърджали", "Шумен"], true, false);
+};
+// имейл → брой писма
+const mailsOf = (r: MemRepo) => { const o: Record<string, number> = {}; r.mails.flatMap((m) => m.to).sort().forEach((e) => { o[e] = (o[e] || 0) + 1; }); return o; };
 const nAudit = (r: MemRepo, ev: string) => r.gaudits.filter((e) => e.event === ev);
 
 Deno.test("известие при „📤 Подай“: само регионалният на обекта с роля edit; без admin, без изпращача; имейл + push", async () => {
@@ -2446,12 +2462,10 @@ Deno.test("известие при „📤 Подай“: паднало изп�
   eq([res.status, res.body.notify.ok, nAudit(r, "grafik_submit_notify")[0].success], [200, false, false], "грешка при получателите → подаден, ok:false, одит неуспешен");
 });
 
-Deno.test("известие при „✔ Одобри работния“: до ТРЗ, ЕДНО писмо за много обекти; без изпращача; нищо одобрено → без известие", async () => {
+Deno.test("известие при „✔ Одобри работния“: trz@ за всички + отговорната за обекта; ЕДНО писмо на получател; нищо одобрено → без известие", async () => {
   const r = new MemRepo();
   nRegs(r);
-  r.users.push({ id: nid(), email: "trz2@temax.bg", display_name: "ТРЗ 2", store_name: "Централен офис", role: "accounting", is_regional: false, assigned_stores: null, active: true },
-    { id: nid(), email: "trz.off@temax.bg", display_name: "ТРЗ неактивен", store_name: "Централен офис", role: "accounting", is_regional: false, assigned_stores: null, active: false });
-  r.access.push({ id: nid(), list: "trz", email: "trz2@temax.bg", note: null } as AccessRow, { id: nid(), list: "trz", email: "trz.off@temax.bg", note: null } as AccessRow);
+  trzPeople(r);
   await submittedK(r);
   // Шумен — също подаден (директно в паметта; подаването му не е предмет тук).
   r.months.push({ ...r.months[0], id: nid(), store_name: "Шумен" });
@@ -2459,17 +2473,39 @@ Deno.test("известие при „✔ Одобри работния“: до
   const reg = r.users.filter((u) => u.email === "reg.k@temax.bg")[0];
   const res = await call(r, reg, { action: "approve_regional", stores: ["Кърджали", "Шумен", "Раднево"], month: "2026-11" });
   eq([res.status, res.body.approved], [200, 2], "две одобрени, Раднево — не е негов");
-  eq(r.mails.length, 1, "ЕДНО писмо за двата обекта");
-  eq(r.mails[0].to.slice().sort(), ["trz2@temax.bg", "trz@temax.bg"], "всички активни с роля trz; без неактивния, без регионалния, без admin");
+  eq(mailsOf(r), { "trz.dve@temax.bg": 1, "trz.k@temax.bg": 1, "trz@temax.bg": 1 }, "по ЕДНО писмо: общият, отговорната за двата, отговорната за Кърджали; без тази без обекти, на друг обект, неактивната, без право в графика");
+  eq(r.mails.length, 2, "еднакъв списък обекти → общо писмо; различен → отделно");
+  eq(r.mails[0].to.slice().sort(), ["trz.dve@temax.bg", "trz@temax.bg"], "двата обекта — общият и отговорната за двата");
+  eq(r.mails[1].to, ["trz.k@temax.bg"], "само Кърджали — нейната");
+  assert(r.mails[1].html.indexOf("Кърджали</b></li>") >= 0 && r.mails[1].html.indexOf("Шумен") < 0 && r.mails[1].subject.indexOf("Кърджали") >= 0, "в писмото ѝ — само нейният обект: " + r.mails[1].subject);
   assert(/<li><b>Кърджали<\/b><\/li>/.test(r.mails[0].html) && /<li><b>Шумен<\/b><\/li>/.test(r.mails[0].html) && r.mails[0].html.indexOf("Раднево") < 0, "списъкът — само одобрените");
   assert(r.mails[0].html.indexOf("Рег Кърджали") >= 0 && /2 обекта/.test(r.mails[0].subject), "кой одобри, брой в темата: " + r.mails[0].subject);
-  eq([r.pushes.length, r.pushes[0].names.slice().sort()], [1, ["ТРЗ", "ТРЗ 2"]], "едно известие в портала до двамата ТРЗ");
+  eq(r.pushes.map((p) => p.names.slice().sort()), [["ТРЗ", "ТРЗ две"], ["ТРЗ Кърджали"]], "известието в портала — същите хора");
   const a = nAudit(r, "grafik_approve_regional_notify");
-  eq([a.length, a[0].success, (a[0].details as { to: number }).to, (a[0].details as { stores: string[] }).stores, a[0].store_name, a[0].month], [1, true, 2, ["Кърджали", "Шумен"], null, "2026-11"], "един одит, двама получатели; много обекти — без обект в колоната");
-  eq(res.body.notify, { to: 2, mail: true, push: true, ok: true }, "отговорът");
+  eq([a.length, a[0].success, (a[0].details as { to: number }).to, (a[0].details as { stores: string[] }).stores, a[0].store_name, a[0].month], [1, true, 3, ["Кърджали", "Шумен"], null, "2026-11"], "един одит, трима получатели; много обекти — без обект в колоната");
+  eq(res.body.notify, { to: 3, mail: true, push: true, ok: true }, "отговорът");
   // Повторно — нищо не е одобрено → без известие.
   const again = await call(r, reg, { action: "approve_regional", stores: ["Кърджали"], month: "2026-11" });
-  eq([again.body.approved, again.body.notify, r.mails.length], [0, undefined, 1], "нищо одобрено → без известие");
+  eq([again.body.approved, again.body.notify, r.mails.length], [0, undefined, 2], "нищо одобрено → без известие");
+});
+
+Deno.test("известие при „✔ Одобри работния“, един обект: trz@ + отговорната; trz@ неактивен / без право → само отговорната", async () => {
+  const run = async (prep: (r: MemRepo) => void) => {
+    const r = new MemRepo();
+    trzPeople(r); prep(r);
+    await submittedK(r);
+    r.mails.length = 0; r.pushes.length = 0;
+    const res = await call(r, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });
+    eq(res.body.approved, 1, "одобрен");
+    return { sent: mailsOf(r), n: r.mails.length, to: res.body.notify.to };
+  };
+  eq(await run(() => {}), { sent: { "trz.dve@temax.bg": 1, "trz.k@temax.bg": 1, "trz@temax.bg": 1 }, n: 1, to: 3 }, "един обект → едно общо писмо");
+  eq(await run((r) => { r.users = r.users.map((u) => u.email === "trz@temax.bg" ? { ...u, active: false } : u); }),
+    { sent: { "trz.dve@temax.bg": 1, "trz.k@temax.bg": 1 }, n: 1, to: 2 }, "trz@ неактивен → не получава");
+  eq(await run((r) => { r.access = r.access.filter((a) => a.email !== "trz@temax.bg"); }),
+    { sent: { "trz.dve@temax.bg": 1, "trz.k@temax.bg": 1 }, n: 1, to: 2 }, "trz@ без право trz → не получава");
+  eq(await run((r) => { r.users = r.users.filter((u) => ["trz.k@temax.bg", "trz.dve@temax.bg"].indexOf(u.email) < 0); }),
+    { sent: { "trz@temax.bg": 1 }, n: 1, to: 1 }, "никой не отговаря за обекта → само trz@");
 });
 
 Deno.test("известие при „✔ Одобри работния“: преди него ТРЗ не получава нищо; паднало → одобрен остава, ok:false; 0 ТРЗ → to:0", async () => {

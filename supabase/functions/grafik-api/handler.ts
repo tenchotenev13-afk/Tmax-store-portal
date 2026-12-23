@@ -177,7 +177,7 @@ export interface Repo {
   sendMail(to: string[], subject: string, html: string): Promise<boolean>;
   // 18.12.2026: известие в портала (push през resend-email, таг display_name) и хората по имейл (за ТРЗ).
   sendPush(names: string[], title: string, message: string): Promise<boolean>;
-  usersByEmails(emails: string[]): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
+  usersByEmails(emails: string[]): Promise<{ email: string | null; display_name?: string | null; active: boolean | null; assigned_stores?: string[] | null }[]>;
   getStaff(ids: string[]): Promise<Staff[]>;
   insertStaff(fields: Record<string, unknown>): Promise<Staff>;
   updateStaff(id: string, fields: Record<string, unknown>): Promise<Staff | null>;
@@ -1529,7 +1529,9 @@ async function notifyReturned(repo: Repo, acc: Access, store: string, start: str
 // ── Известия при „📤 Подай“ и „✔ Одобри работния“ (решение на Тенчо 18.12.2026) ──────────────
 // Подаване → регионалният на обекта (is_regional + обектът в assigned_stores, роля в графика edit —
 // тоест този, който реално одобрява стъпка 1). Admin без is_regional — не.
-// Одобрение от регионалния → всички с роля trz в grafik_access; няколко обекта наведнъж — ЕДНО писмо.
+// Одобрение от регионалния (решение на Тенчо 22.12.2026) → общият trz@temax.bg за всички обекти + всеки с роля
+// trz в grafik_access — само за обектите в неговите assigned_stores (без обекти — нищо). Няколко обекта
+// наведнъж — ЕДНО писмо на получател, със списъка на неговите.
 // Имейл И push (resend-email type push, таг display_name — както revaluation-action). Без изпращача.
 // Паднало не отменя подаването / одобрението, но не се поглъща: одит success=false и отговор към браузъра.
 export type NotifyResult = { to: number; mail: boolean; push: boolean; ok: boolean; error?: boolean };
@@ -1596,18 +1598,38 @@ async function notifySubmitted(repo: Repo, acc: Access, store: string, start: st
     return { to: 0, mail: false, push: false, ok: false, error: true };
   }
 }
+export const TRZ_SHARED_EMAIL = "trz@temax.bg";
+// Получателите, групирани по еднакъв списък обекти: всяка група е едно писмо, всеки човек е в една група.
+export function trzTargets(people: (Person & { assigned_stores?: string[] | null })[], stores: string[], senderEmail: string, keep: (email: string) => boolean): { stores: string[]; to: { email: string; name: string }[] }[] {
+  const own: Record<string, string[]> = {};
+  people.forEach((u) => {
+    const e = String(u.email || "").trim().toLowerCase();
+    const mine = Array.isArray(u.assigned_stores) ? u.assigned_stores : [];
+    own[e] = e === TRZ_SHARED_EMAIL ? stores : stores.filter((s) => mine.indexOf(s) >= 0);
+  });
+  const groups: { stores: string[]; to: { email: string; name: string }[] }[] = [];
+  notifyTargets(people, senderEmail, keep).forEach((t) => {
+    const mine = own[t.email];
+    if (!mine.length) return;
+    const g = groups.filter((x) => x.stores.join("\n") === mine.join("\n"))[0];
+    if (g) g.to.push(t); else groups.push({ stores: mine, to: [t] });
+  });
+  return groups;
+}
 async function notifyRegionalApproved(repo: Repo, acc: Access, stores: string[], start: string): Promise<NotifyResult> {
   const det = { stores, month: start.slice(0, 7) };
   try {
     const rows = await repo.listAccess();
     const trzEmails = Array.from(new Set(rows.filter((r) => r.list === "trz").map((r) => String(r.email || "").trim().toLowerCase()).filter(Boolean)));
     const people = trzEmails.length ? await repo.usersByEmails(trzEmails) : [];
-    const to = notifyTargets(people, acc.email, (e) => roleOf(rows, e) === "trz");
-    if (!to.length) { await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
-    const r = await sendBoth(repo, to, regionalApprovedMail(stores, start, acc.name));
+    const groups = trzTargets(people, stores, acc.email, (e) => roleOf(rows, e) === "trz");
+    const to = groups.reduce((n, g) => n + g.to.length, 0);
+    if (!to) { await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
+    const sent = await Promise.all(groups.map((g) => sendBoth(repo, g.to, regionalApprovedMail(g.stores, start, acc.name))));
+    const r = { mail: sent.every((x) => x.mail), push: sent.every((x) => x.push) };
     const ok = r.mail && r.push;
-    await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to: to.length, mail: r.mail, push: r.push }, ok);
-    return { to: to.length, ...r, ok };
+    await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to, mail: r.mail, push: r.push }, ok);
+    return { to, ...r, ok };
   } catch (e) {
     console.error("grafik_approve_regional_notify: " + ((e as Error).message || String(e)));
     await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, error: true }, false);

@@ -84,6 +84,7 @@ const TESTS = [
   'empty-field-dash.test.js',
   'role-controlling.test.js',
   'role-tabs-matrix.test.js',
+  'role-trz.test.js',
   'today-regional-scope.test.js',
   'revaluation-regional.test.js',
   'revaluation-bugs-1910.test.js',
