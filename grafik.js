@@ -49,7 +49,8 @@ function grExtraWorkList(setup, kind){
 /* Буквата има ли смяна за сезона на месеца (ЗД/1 — само Зима 1; решение на Тенчо 03.12.2026) — ОТМЕНЕНО 16.12.2026
    (решение на Тенчо, сесия grafik-raboten-dopalnenia): буква без ред за сезона се приема в работния като всяка друга
    (вътрешните — от друг сезон), в официалния — обикновената смяна по договора. Функцията остава (извикванията — клетката,
-   списъците, „Промени“, „Днес“, пренасянето от миналия месец), но винаги връща '' — както grafik-api letterSeasonMsg. */
+   списъците, „Промени“, „Днес“, пренасянето от миналия месец), но винаги връща '' — както grafik-api letterSeasonMsg.
+   23.12.2026: „ЗД“ и „ЗД/1“ са едно и също и имат ред за всеки режим — при пренасяне буквата остава, кодът е по режима. */
 function grLetterSeasonMsg(L, st){ return ''; }
 /* Заглавията на легендата — дословно от бланката v70 (ГРАФИК ЗА ЯВЯВАНЕ, A82 и A94; ВТР от 01.11.2026). */
 var GR_LEGEND_TITLE = {
@@ -418,6 +419,20 @@ function grPairNormTxt(x){ return (x.staff.contract_title || (x.pair && x.pair.p
    присъствена, Excel, официален; заключен за редакция. Едно място за проверката: grStFiled. */
 function grStFiled(st){ return st === 'submitted' || st === 'approved_regional' || st === 'approved'; }
 function grFiled(){ return !!grData && grStFiled(grData.status); }
+/* 23.12.2026 (сесия grafik-smeni-po-rezhim): „цял ден“ по режима важи за чернова и върнат; подаден / одобрен — само ако
+   снимката му е строена с него (regime_shifts на редовете), иначе — картата отпреди (GrafikEngine.oldDaySetup). „П“ —
+   първа / втора: на подаден месец от снимката (grSnapCodes), не се дели наново. */
+function grSetupFor(setup, status, snapRows){
+  return grStFiled(status) && !GrafikEngine.regimeShifts(snapRows) ? GrafikEngine.oldDaySetup(setup || {}) : setup || {};
+}
+function grSnapRowsOf(mr){ return (mr && mr.snapshot && mr.snapshot.rows) || []; }
+function grSnapCodes(status, mr){
+  if(!grStFiled(status)) return null;
+  var o = {};
+  grSnapRowsOf(mr).forEach(function(r){ o[r.staff_id] = r.codes || []; });
+  return o;
+}
+function grDataPrep(d){ if(d) d.setup = grSetupFor(d.setup, d.status, grSnapRowsOf(d.month_row)); return d; }
 /* 22.12.2026 (сесия grafik-oficialen-po-chasove): договор под 8 ч. — официалният по часовете (GrafikEngine.hoursFill) в чернова
    и върнат; подаден / одобрен — само ако снимката му е строена с правилото (hours_fill от grSnapshot). Подаденият преди
    правилото не мени официалния си вид (таблицата му се смята наново — claude/open/22-12-grafik-filed-grid-not-snapshot.md),
@@ -699,7 +714,7 @@ function grLoadMonthGo(seq){
       el.innerHTML = grTitle() + grToolbar() + '<div class="card" id="gr-error" style="color:#dc2626;">' + escVal(grErrText(res)) + '</div>';
       return;
     }
-    grData = res.data; grData.gr_for = own;
+    grData = grDataPrep(res.data); grData.gr_for = own;
     grRows = {};
     grUndoReset();
     (grData.rows || []).forEach(function(r){ grRows[r.staff_id] = { letters: (r.letters || []).slice(), locked: r.locked || {} }; });
@@ -931,7 +946,7 @@ function grCtxLoad(store){
   grStore = store; grData = null; grRows = {}; grChanges = null; grPrev = null;
   return grApi('load_month', { store: store, month: grMonth, prev: true }).then(function(res){
     if(!res.ok) throw new Error(grErrText(res));
-    grData = res.data; grRows = {}; grSaved = {}; grDirty = {};
+    grData = grDataPrep(res.data); grRows = {}; grSaved = {}; grDirty = {};
     (grData.rows || []).forEach(function(r){ grRows[r.staff_id] = { letters: (r.letters || []).slice(), locked: r.locked || {} }; grSaved[r.staff_id] = 1; });
     return grLoadPrev(grLoadSeq, res.data);
   }).then(function(){ return grChLoad(); }).then(function(){ grRecalc(); });
@@ -1043,7 +1058,7 @@ function grPeopleModel(data, ym){
   var stores = (data && data.stores) || [], company = {}, out = [], egnOf = data && data.egn;
   stores.forEach(function(st){ company[st.store] = st.company || ''; });
   stores.forEach(function(st){
-    var setup = st.setup || {}, P = GrafikEngine.prepare(setup), snapRows, changes = [], draft = !st.filed;
+    var setup = grSetupFor(st.setup, st.filed ? 'submitted' : '', (st.snapshot && st.snapshot.rows) || []), P = GrafikEngine.prepare(setup), snapRows, changes = [], draft = !st.filed;
     if(st.filed){
       snapRows = grFixApply((st.snapshot && st.snapshot.rows) || [], st.fixes || []);   // 18.12.2026: поправките на ТРЗ
       changes = st.changes || [];
@@ -1285,13 +1300,17 @@ function grExportPeople(){
   }).catch(function(e){ toast('Отчетът не се направи: ' + (e && e.message ? e.message : e), '#dc2626'); });
 }
 
+function grPrevOf(mr, setup, ym, rows){
+  return { setup: grSetupFor(setup, mr.status, grSnapRowsOf(mr)), ym: ym, rows: rows, snap: grSnapCodes(mr.status, mr) };
+}
 /* Предходният месец — само ако първата седмица (пон–нед) почва в него и месецът го има в
    базата. Нужен е за 56-те часа и за поредните дни през границата (ВТР чл. 19). Няма ли го
-   (или няма достъп — ТРЗ виждат само подадени) — grPrev = null и седмицата е „непълна“. */
+   (или няма достъп — ТРЗ виждат само подадени) — grPrev = null и седмицата е „непълна“.
+   23.12.2026: месец, който почва в понеделник, го ползва само за ротацията на „П“ (shifts_only) — чл. 19 както досега. */
 function grLoadPrev(seq, cur){
   grPrev = null;
   var first = GrafikEngine.monthInfo(grMonth, []);
-  if(first.dow[0] === 1) return Promise.resolve();
+  var mon = first.dow[0] === 1;
   var pym = grShiftMonth(grMonth, -1);
   /* grafik-api v11 (11.11.2026): предишният месец идва в отговора на load_month — без втора заявка.
      Няма ли ключа (сървър до v10) — както досега, отделно load_month. null — няма го / не е видим. */
@@ -1300,15 +1319,17 @@ function grLoadPrev(seq, cur){
     if(pm && pm.month_row){
       var pr = {};
       (pm.rows || []).forEach(function(r){ pr[r.staff_id] = { letters: r.letters || [], locked: r.locked || {} }; });
-      grPrev = { setup: pm.setup || {}, ym: pym, rows: pr };
+      grPrev = grPrevOf(pm.month_row, pm.setup, pym, pr);
+      if(mon) grPrev.shifts_only = true;
     }
     return Promise.resolve();
   }
+  if(mon) return Promise.resolve();
   return grApi('load_month', { store: grStore, month: pym }).then(function(res){
     if(seq !== grLoadSeq || !res.ok || !res.data || !res.data.month_row) return;
     var rows = {};
     (res.data.rows || []).forEach(function(r){ rows[r.staff_id] = { letters: r.letters || [], locked: r.locked || {} }; });
-    grPrev = { setup: res.data.setup || {}, ym: pym, rows: rows };
+    grPrev = grPrevOf(res.data.month_row, res.data.setup, pym, rows);
   });
 }
 
@@ -1348,7 +1369,7 @@ function grRecalc(){
     var r = grRows[s.id] || { letters: [], locked: {} };
     return { staff: s, letters: r.letters, locked: r.locked };
   });
-  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn() });
+  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn(), snap: grSnapCodes(grData.status, grData.month_row) });
   /* 22.12.2026 (реални часове, решение на Тенчо): промяна с число в „Промени“ / „Днес“ — само работните полета („Часове“,
      „До нормата“ в работния изглед); официалните (кодовете, Офиц., Цел, Excel за ТРЗ) остават по плана. */
   GrafikEngine.applyRealHours(grData.setup || {}, grMonth, input, grPrev, grCalc, grChanges);
@@ -3038,7 +3059,8 @@ function grSnapshot(){
         // 10.12.2026: official — всички официални часове, вкл. на празник (= нормата); holiday_hours — от тях на празник; вътрешната цел.
         holiday_hours: x.holidayHours, holiday_days: x.holidayDays, norm_internal: x.normInternal,
         // 09.12.2026: вътрешните часове на мрежата („Часове“) и вътрешната цел — за „📤 Месечен отчет по хора“.
-        int_hours: x.intHours, int_target: x.intTarget, not_in_store_hours: x.staff.not_in_store_hours === true };   // 10.12.2026 — бележката в отчета по хора
+        int_hours: x.intHours, int_target: x.intTarget, not_in_store_hours: x.staff.not_in_store_hours === true,   // 10.12.2026 — бележката в отчета по хора
+        regime_shifts: true };                                     // 23.12.2026: смените са по режима (grSetupFor) — на реда, защото report_people дава само редовете
     }),
     totals: { man_days: grCalc.totals.manDays, man_hours: grCalc.totals.manHours, off_norm: grCalc.totals.offNorm, o: grCalc.totals.o, b: grCalc.totals.b, n: grCalc.totals.n },
     work_days: M.workDays, norm: M.norm, engine: 'grafik-engine.js 1д',

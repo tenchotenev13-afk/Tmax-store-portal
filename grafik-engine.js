@@ -644,6 +644,101 @@
     return out;
   };
 
+  /* ── Смените по режима (решение на Тенчо 23.12.2026, сесия grafik-smeni-po-rezhim; ВТР чл. 18–19) ─────────
+     1) Цял ден: „ЗД“ и „ЗД/1“ са едно и също — кодът и вътрешните часове са в grafik_letter_map по вида ден (З1 → Д5/З 10,5;
+        З2 → Д4/З 10; Л → Д4/Л 11; неделя — Д6/1 9). Щом ЗД е със същия код като ЛД, в Зима 1 няма междинна стъпка Д4/З и в
+        изравняването (E.prepare, mid) — ТРЗ я върна като „неприложима смяна за работния режим“ (Кърджали 01.2027).
+        Месец, подаден ПРЕДИ това, остава по старата карта: E.oldDaySetup връща редовете отпреди 23.12.2026. Новите
+        снимки носят regime_shifts: true на всеки ред (grSnapshot) — E.regimeShifts.
+        Числото „10“ → Д4/З само в Зима 2 (grafik_hours_codes); в Зима 1 е без код → E.ordinaryCode. За старите месеци —
+        пак и в Зима 1 (E.oldDaySetup).
+     2) 8-часовите (E.splitShifts, долу): „М“ — първа, „В“ — втора (картата); „П“ — порталът дели. */
+  E.OLD_DAY_ROWS = [['ЗД', 'З1', 'Д4/З'], ['ЗД', 'З2', 'Д4/З'], ['ЗД', 'Л', 'Д4/Л'], ['ЗД/1', 'З1', 'Д5/З', 10.5, '08:00', '19:30']];
+  E.regimeShifts = function (snapRows) { return (snapRows || []).some(function (r) { return !!r && r.regime_shifts === true; }); };
+  E.oldDaySetup = function (setup) {
+    if (!setup || !setup.letter_map) return setup;
+    var mine = function (r) {                                       // само общите редове в делник; редът на магазина — не
+      return (r.letter === 'ЗД' || r.letter === 'ЗД/1') && r.day_kind !== 'Н' && !r.store && (r.hours_per_day === null || r.hours_per_day === undefined);
+    };
+    var had = {}, own = {}, out = {}, k;
+    setup.letter_map.forEach(function (r) {
+      if (mine(r)) had[r.letter] = true;
+      else if (r.store && (r.hours_per_day === null || r.hours_per_day === undefined)) own[r.letter + '|' + r.day_kind] = true;
+    });
+    for (k in setup) if (Object.prototype.hasOwnProperty.call(setup, k)) out[k] = setup[k];
+    out.letter_map = setup.letter_map.filter(function (r) { return !mine(r); });
+    E.OLD_DAY_ROWS.forEach(function (o) {
+      if (!had[o[0]] || own[o[0] + '|' + o[1]]) return;
+      var r = { letter: o[0], day_kind: o[1], code: o[2], hours_per_day: null };
+      if (o[3]) { r.internal_hours = o[3]; r.internal_start = o[4]; r.internal_end = o[5]; }
+      out.letter_map.push(r);
+    });
+    if (setup.hours_codes) out.hours_codes = setup.hours_codes.map(function (r) {
+      return r && +r.hours === 10 && r.code === 'Д4/З' && Array.isArray(r.days) && r.days.join() === 'З2' ? { hours: 10, code: 'Д4/З', days: ['З1', 'З2'] } : r;
+    });
+    return out;
+  };
+  /* „П“ при договор 8 ч. (не на празник / почивен ден): всеки ден хората с „П“ се делят наполовина — първа (кодът на „П“) /
+     втора (кодът на „В“ за вида ден); неделята също — Д6/2 / Д6/3 (допълнение на Тенчо 23.12.2026, по поправките на ТРЗ);
+     при нечетен брой повече са първа. По седмици пон–нед: който е бил първа, следващата седмица е втора, и обратно; без история — по реда в графика. Когато половината не излиза само с
+     ротацията (отпуски, нечетен брой), местят се първо тези с най-много дни в другата смяна до началото на седмицата.
+     Почивка ≥ 12 ч. по часовете на кодовете: след втора, свършила късно → пак втора; втора не се слага пред ден, който започва
+     рано. СЛЕД изравняването и само за ден, останал с кода на „П“ — затова часовете и нормата не мърдат (8 = 8). Заключен
+     (🔒), махнат и увеличен до цял ден — не участват.
+     list: [{id, hpd, letters, locked, x}] (x — computeRow; сменят се x.codes и x.before);
+     o.snap (подаден месец): {id: codes} — смяната е от снимката, не се дели наново; o.state — от предходния месец (седмицата
+     през границата); o.last: {id: код на последния ден от него}. Връща състоянието {id: {wk, n1, n2, last, s, sum, bal}}. */
+  E.REST_MIN = 12 * 60;
+  E.splitShifts = function (P, M, list, o) {
+    o = o || {};
+    var st = o.state || {};
+    var pairOf = function (dk) {                                    // [първа, втора] за вида ден; няма втора със същите часове → null
+      var a = P.map['П|' + dk], b = P.map['В|' + dk], ka = P.codes[a], kb = P.codes[b];
+      return !ka || !kb || a === b || ka.kind !== 'work' || kb.kind !== 'work' || ka.hours !== kb.hours ? null : [a, b];
+    };
+    var wdP = pairOf(P.season), suP = pairOf('Н'), abAt = function (i) { return M.dow[i] === 7 ? suP : wdP; };
+    var elig = function (q, i) {
+      return q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && q.x.codes[i] === abAt(i)[0];
+    };
+    // Стига ли почивката между два поредни дни; непознат час — не пречи.
+    var restOk = function (c1, c2) {
+      var a = P.codes[c1], b = P.codes[c2];
+      return !a || !b || a.kind === 'absence' || b.kind === 'absence' || a.end === null || b.start === null || 1440 + b.start - a.end >= E.REST_MIN;
+    };
+    for (var i = 0; i < M.days; i++) {
+      var day = list.filter(function (q) { return elig(q, i); }), second = {}, wk = Math.floor((toUtc(M.dates[i]) / 86400000 + 3) / 7);
+      if (!day.length) continue;
+      var A = abAt(i)[0], B = abAt(i)[1];
+      day.forEach(function (q) {
+        var h = st[q.id] = st[q.id] || { wk: null, n1: 0, n2: 0, last: 0, s: 0, sum: 0, bal: 0, want: 0 };
+        if (h.wk === wk) return;
+        if (h.wk !== null) h.s = h.n1 > h.n2 ? 1 : h.n2 > h.n1 ? 2 : h.last;   // смяната от последната му седмица с „П“
+        h.wk = wk; h.n1 = 0; h.n2 = 0; h.bal = h.sum; h.want = h.s ? 3 - h.s : 0;
+      });
+      if (o.snap) day.forEach(function (q) { if ((o.snap[q.id] || [])[i] === B) second[q.id] = true; });
+      else {
+        var need = Math.ceil(day.length / 2), free = [];
+        day.forEach(function (q) {
+          var prev = i > 0 ? E.workedCode(q.x, i - 1) : (o.last || {})[q.id] || '';
+          var next = i + 1 < M.days && !elig(q, i + 1) ? E.workedCode(q.x, i + 1) : '';
+          if (!restOk(prev, A)) second[q.id] = true;                // остава на смяната от предишния ден
+          else if (!restOk(B, next)) need--;                       // първа — утре започва рано
+          else free.push(q);
+        });
+        var rank = function (q) { var w = st[q.id].want; return w === 1 ? 0 : w === 2 ? 2 : 1; };
+        var pos = free.slice();
+        free.sort(function (a, b) { return rank(a) - rank(b) || st[a.id].bal - st[b.id].bal || pos.indexOf(a) - pos.indexOf(b); });
+        free.forEach(function (q, j) { if (j >= need) second[q.id] = true; });
+      }
+      day.forEach(function (q) {
+        var h = st[q.id], two = !!second[q.id];
+        if (two) { h.n2++; h.last = 2; h.sum--; q.x.codes[i] = B; q.x.before[i] = B; } else { h.n1++; h.last = 1; h.sum++; }
+        if (!h.want) h.want = h.last;                               // първата му седмица — остава на смяната от първия ден
+      });
+    }
+    return st;
+  };
+
   /* ── Един служител за месеца ─────────────────────────────────────────── */
   // staff: {hours_per_day, hired_on, left_on, maternity_from, maternity_to}; letters: масив до 31; locked: {"5":"Д1/З"}
   // mate (по избор, 17.12.2026) — другият ред на човек с 2 договора; mateLetters — при втория: буквите на първия
@@ -1186,7 +1281,9 @@
   // Целият месец на обекта. rows: [{staff, letters, locked}] → редовете + сборовете.
   // prev (по избор): {setup, ym, rows: {staff_id: {letters, locked}}} — предходният месец,
   // за седмицата и поредните дни през границата. Без него първата седмица е „непълна“.
-  // opts (по избор, 22.12.2026): { noHoursFill: true } — без E.hoursFill (към computeRow; grHoursFillOn в grafik.js).
+  // opts (по избор, 22.12.2026): { noHoursFill: true } — без E.hoursFill (към computeRow; grHoursFillOn в grafik.js);
+  // { snap: {staff_id: codes} } (23.12.2026) — подаден месец: първа / втора за „П“ — от снимката (E.splitShifts). prev.snap — същото;
+  // prev.shifts_only — месецът почва в понеделник: предходният е само за ротацията, без проверките по чл. 19 през границата.
   E.computeMonth = function (setup, ym, rows, prev, opts) {
     var P = E.prepare(setup), M = E.monthInfo(ym, setup.extra_days);
     var out = [], tot = { manDays: 0, manHours: 0, offNorm: 0, o: 0, b: 0, n: 0 }, notes = [];
@@ -1198,20 +1295,36 @@
     var firstOf = {}, secondOf = {}, pairDays = {};                 // т.5: двойките — първият / вторият ред по pair_id
     rows.forEach(function (r) { if (E.pairPart(r.staff) === 1 && E.inMonth(M, r.staff)) firstOf[r.staff.pair_id] = r; });
     rows.forEach(function (r) { if (E.pairPart(r.staff) === 2 && E.inMonth(M, r.staff)) secondOf[r.staff.pair_id] = r; });
+    var list = [], pList = [], pLast = {};
     rows.forEach(function (r) {
       if (!E.inMonth(M, r.staff)) return;
       var part = E.pairPart(r.staff), mate1 = part === 2 ? firstOf[r.staff.pair_id] : null;
       if (mate1) r = { staff: r.staff, letters: E.pairLetters(mate1.letters, P), locked: {} };   // вторият — само от първия
       var mateS = part === 1 ? (secondOf[r.staff.pair_id] || {}).staff || null : part === 2 && mate1 ? mate1.staff : null;
       var x = E.computeRow(P, M, r.staff, r.letters, r.locked, mateS, mate1 ? mate1.letters || [] : null, opts);
+      var hpd0 = r.staff && r.staff.hours_per_day ? +r.staff.hours_per_day : 8, sid = r.staff ? r.staff.id : undefined;
+      var it = { id: sid, hpd: hpd0, letters: r.letters, locked: r.locked, x: x, r: r, part: part, mate1: mate1, mateS: mateS };
+      if (PP) {
+        it.pr = (prev.rows && r.staff && prev.rows[sid]) || { letters: [], locked: {} };
+        it.px = E.computeRow(PP, PM, r.staff, it.pr.letters, it.pr.locked);
+        pList.push({ id: sid, hpd: hpd0, letters: it.pr.letters, locked: it.pr.locked, x: it.px });
+      }
+      list.push(it);
+    });
+    // 23.12.2026: „П“ → първа / втора — върху целия обект, преди проверките за почивките (E.splitShifts).
+    var shiftSt = PP ? E.splitShifts(PP, PM, pList, { snap: prev.snap }) : {};
+    pList.forEach(function (q) { pLast[q.id] = E.workedCode(q.x, PM.days - 1); });
+    E.splitShifts(P, M, list, { snap: opts && opts.snap, state: shiftSt, last: pLast });
+    if (prev && prev.shifts_only) PP = null;
+    list.forEach(function (it) {
+      var r = it.r, x = it.x, part = it.part, mate1 = it.mate1, mateS = it.mateS;
       var mL = mate1 ? mate1.letters || [] : [], pmL = PP && mate1 && prev.rows && prev.rows[mate1.staff.id] ? prev.rows[mate1.staff.id].letters || [] : [];
       x.staff = r.staff;
       if (part) x.pair = { id: r.staff.pair_id, part: part, letters: (r.letters || []).slice() };
       // 17.12.2026: „само П, О, Б, НО“ (pair_letter) отпада — решение на Тенчо.
       var days = [], hpdR = r.staff && r.staff.hours_per_day ? +r.staff.hours_per_day : 8, lkR = E.withMaternity(M, r.staff, r.locked);
       if (PP) {
-        var pr = (prev.rows && r.staff && prev.rows[r.staff.id]) || { letters: [], locked: {} };
-        var px = E.computeRow(PP, PM, r.staff, pr.letters, pr.locked), plk = E.withMaternity(PM, r.staff, pr.locked);
+        var pr = it.pr, px = it.px, plk = E.withMaternity(PM, r.staff, pr.locked);
         for (var p = 0; p < PM.days; p++) {
           var pi = dayInfo(PP, E.workedCode(px, p), (pr.letters || [])[p] || '', hpdR);
           days.push({ date: PM.dates[p], worked: pi.worked, hours: pi.hours, shift: pi.shift, start: pi.start, end: pi.end, own: false,

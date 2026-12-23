@@ -1967,7 +1967,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       !!dc && /24\.12 А1 08:00–16:00 · 7 ч\./.test(dc.textContent) && /25\.12 А2 09:00–17:00 · 7 ч\./.test(dc.textContent) && /31\.12 А3 08:00–15:00 · 6 ч\./.test(dc.textContent), dc && dc.textContent);
     const L = row('st-1'), Ar = row('st-2'), P = row('st-3');
     // 11.12.2026 (правило 1): А1 / А2 / А3 не се съкращават. Редовете тук са буквите от 30.11 (не днешните на Кърджали).
-    ok('11.12: Лилков (буквите от 30.11): П на 25.12 → А2, П на 31.12 → А3 — цели; останалите П — Д1/З (15.12, правило 3: 2.12 → Д5/З)', L.codes[24] === 'А2' && L.codes[30] === 'А3' && L.codes[1] === 'Д5/З' && L.codes[2] === 'Д1/З', L.codes.join(' '));
+    ok('11.12: Лилков (буквите от 30.11): П на 25.12 → А2, П на 31.12 → А3 — цели; останалите П — 8 ч., първа или втора (23.12); 15.12, правило 3: 2.12 → Д5/З', L.codes[24] === 'А2' && L.codes[30] === 'А3' && L.codes[1] === 'Д5/З' && /^Д[13]\/З$/.test(L.codes[2]), L.codes.join(' '));
     // 15.12.2026 (правило 3): до тогава 157, −3, недостижимо; сега точно няма → най-близкото под нормата до 1 ч. — 159,5 (П → Д5/З).
     ok('15.12 (правило 3): Лилков — 157 (18 × 8 + А2 7 + А3 6), точно няма (П нагоре само +2 / +2,5) → 159,5, приет (под нормата с 0,5); вътрешно 160 срещу 184 → −24',
       L.diff === -0.5 && L.under_tol === 0.5 && L.reachable === true && L.holidayHours === 7 && L.official === 159.5 && L.intHours === 160 && L.intDiff === -24 && !L.removed.length, JSON.stringify([L.diff, L.holidayHours, L.official, L.intDiff]));
@@ -2234,7 +2234,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     W.grGroupBy = 'sector';                                   // по-ранна секция оставя „плосък“
     W.grRecalc(); W.grRender();
     const rowM = W.grCalc.rows.filter(r => r.staff.id === 'st-2')[0];
-    ok('редът е в мрежата, с кодове и норма (графикът и нормата остават)', !!d.getElementById('gr-row-st-2') && !!rowM && rowM.codes[1] === 'Д1/З' && rowM.norm > 0, rowM && rowM.codes[1]);
+    ok('редът е в мрежата, с кодове и норма (графикът и нормата остават)', !!d.getElementById('gr-row-st-2') && !!rowM && rowM.codes[1] === 'Д3/З' && rowM.norm > 0, rowM && rowM.codes[1]);
     ok('„На смяна“ на 2.11 — 1 (само Иван)', d.getElementById('gr-foot-onshift').children[2].textContent === '1', d.getElementById('gr-foot-onshift').children[2].textContent);
     const t = W.grDaily();
     ok('дневните сборове: П = 1, Сутрин = 1 на 2.11; на 3.11 — ЛД = 0, Вечер = 0', t.by['П'][1] === 1 && t.morning[1] === 1 && t.by['ЛД'][2] === 0 && t.evening[2] === 0, JSON.stringify([t.by['П'][1], t.morning[1], t.by['ЛД'][2], t.evening[2]]));
@@ -2246,7 +2246,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const tot = W.grCalc.totals, others = W.grCalc.rows.filter(r => r.staff.id !== 'st-2');
     ok('сборовете при „Подай“ (човекодни / човекочасове) — без нея', rowM.manDays === 2 && tot.manDays === others.reduce((a, r) => a + r.manDays, 0) &&
       tot.manHours === others.reduce((a, r) => a + r.official, 0), JSON.stringify([rowM.manDays, tot.manDays, tot.manHours]));
-    ok('снимката за ТРЗ: Мария е вътре с кодовете', W.grSnapshot().rows.some(r => r.staff_id === 'st-2' && r.codes[1] === 'Д1/З'));
+    ok('снимката за ТРЗ: Мария е вътре с кодовете (втора смяна — 23.12, двама с „П“)', W.grSnapshot().rows.some(r => r.staff_id === 'st-2' && r.codes[1] === 'Д3/З'));
     ok('Excel за ТРЗ: Мария е ред', W.grExportModel().rows.some(r => r.name === "Мария Д'Анджело"));
     realClick(W, btn(mod(x), 'Персонал'));
     ok('списъкът: 🧭 „извън човекочасовете“ до Мария, не до Иван', d.getElementById('gr-st-st-2').textContent.indexOf('🧭 извън човекочасовете') >= 0 && d.getElementById('gr-st-st-1').textContent.indexOf('🧭') < 0);

@@ -48,7 +48,7 @@ function compareCase(key, setup, rule2) {
   var M = res.month;
   check(key + ': работни дни ' + c.workDays + ', норма ' + c.norm, M.workDays === c.workDays && M.norm === c.norm, M.workDays + '/' + M.norm);
   check(key + ': в графика ' + c.totals.inGrid, res.rows.length === c.totals.inGrid, res.rows.length);
-  var bad = [], reachedWhereExcelNot = [], codeBad = [], onNorm = 0, cmpCodes = 0, r2 = [], r2Days = 0, r2Hours = 0;
+  var P0 = E.prepare(setup), bad = [], reachedWhereExcelNot = [], codeBad = [], onNorm = 0, cmpCodes = 0, r2 = [], r2Days = 0, r2Hours = 0;
   res.rows.forEach(function (r) {
     var s = c.staff.filter(function (x) { return x.id === r.staff.id; })[0], e = s.expected;
     if (!e) { bad.push(r.staff.id + ' няма го в Excel'); return; }
@@ -67,7 +67,8 @@ function compareCase(key, setup, rule2) {
     }
     if (!r.changed.length && e.diff === 0) {
       cmpCodes++;
-      var d = r.codes.filter(function (x, i) { return x !== e.codes[i]; });
+      // 23.12.2026 (E.splitShifts): „П“ е и втора смяна (Д3/З / Д2/Л, в неделя Д6/3) — бланката пише всички „П“ като първа.
+      var d = r.codes.filter(function (x, i) { return (s.letters[i] === 'П' && x === P0.map['В|' + E.dayKind(P0.season, M.dow[i])] ? P0.map['П|' + E.dayKind(P0.season, M.dow[i])] : x) !== e.codes[i]; });
       if (d.length) codeBad.push(r.staff.id);
     }
   });

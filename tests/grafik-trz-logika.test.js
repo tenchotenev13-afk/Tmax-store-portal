@@ -110,7 +110,7 @@ const cs = r => r.changed.map(c => c.day + ':' + c.from + '>' + c.to).join(' ');
   ok('официален изглед: 24, 25, 31.12 при Ред 330 — празни клетки, жълти, title „махнат — над нормата (както ТРЗ, 11.12.2026)“',
     [24, 25, 31].every(d => { const c = cellOf(gOff, d); return c && c.textContent === '' && /fde68a/i.test(c.getAttribute('style')) && /махнат — над нормата \(както ТРЗ, 11\.12\.2026\)/.test(c.getAttribute('title')); }),
     cellOf(gOff, 24) && cellOf(gOff, 24).outerHTML.slice(0, 260));
-  ok('официален изглед: 23.12 — Д1/З, без маркер', cellOf(gOff, 23) && cellOf(gOff, 23).textContent === 'Д1/З' && !/махнат/.test(cellOf(gOff, 23).getAttribute('title')));
+  ok('официален изглед: 23.12 — 8 ч. („П“: първа или втора, 23.12.2026), без маркер', cellOf(gOff, 23) && /^Д[13]\/З$/.test(cellOf(gOff, 23).textContent) && !/махнат/.test(cellOf(gOff, 23).getAttribute('title')));
   ok('работен изглед: буквата П остава + маркер ✂ с title „не е в официалния — над нормата“',
     [24, 25, 31].every(d => { const c = cellOf(gWork, d), m = c && c.querySelector('.gr-rm-mark'); return c && /^П/.test(c.textContent) && m && m.getAttribute('title') === 'не е в официалния — над нормата'; }),
     cellOf(gWork, 24) && cellOf(gWork, 24).innerHTML.slice(0, 260));
