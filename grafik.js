@@ -5198,13 +5198,37 @@ function grWorkCellTxt(x, d, chMap){
   if(dev && GR_PER_KINDS.indexOf(dev.actual) >= 0) return grChAbsLetter(dev.actual);
   if(dev && GrafikEngine.isHours(dev.actual)) return dev.actual;
   if(x.codes[d] === GrafikEngine.MATERNITY) return L || x.codes[d];
-  // Заключен код без буква: часовете му са в „Часове“ — 🔒, както на екрана, а не празно (почивка).
+  // Заключен код без буква: 🔒, както на екрана, а не празно (почивка).
   return L || (((grRows[x.staff.id] || {}).locked || {})[d + 1] ? '🔒' : '');
 }
-/* „Часове“ и „Цел“ — както в мрежата; 2 договора → сборът (grPairSum). Празен ред — цел нормата, не 0. */
-function grPrintWorkHours(x){
-  var y = grPairSum(x);
-  return { hours: grHrsTxt(y.internal), target: grHrsTxt(grEmptyRow(x) ? y.normInternal : y.intTarget) };
+/* Мащаб на работния печат (решение на Тенчо 22.12.2026): височината на реда и шрифтът се смятат от броя редове
+   (хора + заглавия на сектори), за да запълни таблицата листа. 194 мм = A4 хоризонтално без полетата (8 мм);
+   10,6 мм — заглавието и редът под него; 1 мм резерва. Височините са вързани с grPrintWorkCss (line-height 1.1, padding 0.1 мм). */
+var GRW_PAGE = 194, GRW_TOP = 10.6, GRW_SPARE = 1, GRW_W = 277, GRW_NAME_MAX = 60, GRW_SEC_MAX = 20, GRW_ROW_MAX = 12, GRW_PAD = 0.7;
+var GRW_CELL_PT = [8, 12], GRW_NAME_PT = [9, 12], GRW_PT_MM = 25.4 / 72;
+function grPrintWorkRowMm(pt){ return pt * GRW_PT_MM * 1.1 + 0.5; }
+function grPrintWorkFit(rows, noteMm){
+  var free = GRW_PAGE - GRW_TOP - GRW_SPARE - (noteMm || 0), h = free / (rows + 2), min = grPrintWorkRowMm(GRW_NAME_PT[0]);   // + 2 — заглавните редове
+  var multi = h < min;
+  if(multi) h = min;
+  var name = Math.max(GRW_NAME_PT[0], Math.min(GRW_NAME_PT[1], (h - 0.5) / (GRW_PT_MM * 1.1)));
+  var cell = GRW_CELL_PT[0] + (name - GRW_NAME_PT[0]) * (GRW_CELL_PT[1] - GRW_CELL_PT[0]) / (GRW_NAME_PT[1] - GRW_NAME_PT[0]);
+  return { cell: Math.floor(cell * 10) / 10, name: Math.floor(name * 10) / 10, row: Math.floor(Math.min(h, GRW_ROW_MAX) * 100) / 100, multi: multi };
+}
+/* Ширина на текст в мм при Arial (jsdom и порталът не мерят лейаут) — ширините на буквите в хилядни от шрифта, + 2 % резерва. */
+var GRW_EM = {};
+('А667 Б656 В667 Г542 Д677 Е667 Ж923 З604 И719 Й719 К583 Л656 М833 Н722 О778 П719 Р667 С722 Т611 У635 Ф760 Х667 Ц740 Ч667 Ш917 Щ938 Ъ792 Ь656 Ю1010 Я722 ' +
+ 'а556 б573 в531 г365 д583 е556 ж669 з458 и559 й559 к438 л583 м688 н552 о556 п542 р556 с500 т458 у500 ф823 х500 ц573 ч521 ш802 щ823 ъ625 ь521 ю750 я542 ' +
+ '.278 ,278 :278 -333 (333 )333 /278 +584').split(' ').forEach(function(p){ GRW_EM[p.charAt(0)] = +p.slice(1); });
+function grTxtMm(t, pt){
+  var em = 0;
+  String(t).split('').forEach(function(c){ em += GRW_EM[c] || (c === ' ' ? 278 : /[0-9]/.test(c) ? 556 : c !== c.toLowerCase() ? 760 : 600); });
+  return em * 1.02 / 1000 * pt * GRW_PT_MM;
+}
+/* Текст, по-широк от колоната („10,5“, „Майч“) → само неговият шрифт се свива, без пренасяне. */
+function grPrintWorkShrink(t, pt, mm, min){
+  var w = grTxtMm(t, pt);
+  return w <= mm ? '' : ' style="font-size:' + Math.max(min || 0, Math.floor(pt * mm / w * 10) / 10) + 'pt;"';
 }
 function grPrintStatusTxt(){
   var m = grData.month_row || {}, by = function(n, at){ return (n ? ' от ' + n : '') + (at ? ' · ' + fmtDate(String(at).slice(0, 10)) : ''); };
@@ -5217,17 +5241,18 @@ function grPrintStatusTxt(){
 function grPrintWorkCss(){
   return '@page{size:A4 landscape;margin:8mm 10mm;}' +
     '#grw-wrap{font-family:Arial,sans-serif;color:#000;width:277mm;}' +
-    '.grw-title{text-align:center;font-size:14px;font-weight:700;margin:0 0 1mm;}' +
-    '.grw-sub{text-align:center;font-size:10px;margin-bottom:2mm;}' +
-    '.grw-tbl{width:277mm;border-collapse:collapse;table-layout:fixed;font-size:8px;line-height:1.15;}' +
-    '.grw-tbl th,.grw-tbl td{box-sizing:border-box;border:1px solid #333;padding:0.3mm 0.2mm;white-space:normal;word-wrap:break-word;text-align:center;vertical-align:middle;overflow:hidden;}' +
+    '.grw-title{text-align:center;font-size:14px;line-height:1.2;font-weight:700;margin:0 0 1mm;}' +
+    '.grw-sub{text-align:center;font-size:10px;line-height:1.2;margin-bottom:2mm;}' +
+    '.grw-tbl{width:277mm;border-collapse:collapse;table-layout:fixed;font-size:var(--grw-cell);line-height:1.1;}' +
+    '.grw-tbl thead{display:table-header-group;}' +
+    '.grw-tbl th,.grw-tbl td{box-sizing:border-box;height:var(--grw-row);border:1px solid #333;padding:0.1mm 0.2mm;white-space:normal;word-wrap:break-word;text-align:center;vertical-align:middle;overflow:hidden;}' +
     '.grw-tbl tr:last-child td{border-bottom:1px solid #333;}' +
-    '.grw-tbl th{background:#f1f5f9;color:#000;font-size:8px;font-weight:700;}' +
-    '.grw-tbl td.grw-name{text-align:left;}' +
+    '.grw-tbl th{background:#f1f5f9;color:#000;font-size:var(--grw-cell);line-height:1.1;font-weight:700;}' +
+    '.grw-tbl td.grw-name{text-align:left;font-size:var(--grw-name);}' +
+    '.grw-tbl td.grw-secname{white-space:nowrap;text-overflow:ellipsis;}' +
     '.grw-tbl tr.grw-sec td{text-align:left;font-weight:700;background:#e5e7eb;}' +
     '.grw-tbl .grw-we{background:#e2e8f0;}.grw-tbl .grw-hol{background:#fecaca;}.grw-tbl .grw-out{background:#d9d9d9;}.grw-tbl .grw-mat{background:#e5e7eb;}.grw-tbl td.grw-leaving{background:#bdd7ee;}' +
-    '.grw-tbl td.grw-hours{white-space:nowrap;}.grw-no{font-size:6px;}' +
-    '#grw-mat{font-size:9px;margin-top:2mm;}' +
+    '#grw-mat{font-size:9px;line-height:1.2;margin-top:2mm;}' +
     '@media print{html,body{background:#fff !important;}#grw-page{padding:0 !important;}#grw-wrap,.grw-tbl{-webkit-print-color-adjust:exact;print-color-adjust:exact;}.grw-tbl tr{page-break-inside:avoid;}.grw-tbl tr.grw-sec{page-break-after:avoid;break-after:avoid;}}';
 }
 function grPrintWork(){
@@ -5239,30 +5264,45 @@ function grPrintWork(){
   var M = grCalc.month, nd = M.days, setup = grData.setup || {}, chMap = grChMap(), grp = grGroupMode() === 'sector';
   /* Редът на екрана — всички хора, и от сгънатите сектори (сгъването е само на екрана). */
   var order = grOrderAll, dc = function(d){ return M.holiday[d] ? 'grw-hol' : M.dow[d] >= 6 ? 'grw-we' : ''; };
-  var fixed = grp ? [5, 36] : [5, 32, 20], tail = [13, 9], dayW = (277 - fixed.concat(tail).reduce(function(a, b){ return a + b; }, 0)) / nd;
+  var mat = grCalc.rows.filter(grMatFull), matTxt = mat.length ? 'В майчинство (' + mat.length + '): ' + mat.map(function(x){ return x.staff.short_name || x.staff.full_name || ''; }).join(', ') : '';
+  var secN = 0, last = null;
+  if(grp) order.forEach(function(ci){ var k = grGroupKey(grCalc.rows[ci]); if(k !== last){ secN++; last = k; } });
+  var fit = grPrintWorkFit(order.length + secN, matTxt ? 2 + 2.9 * Math.ceil(grTxtMm(matTxt, 6.75) / GRW_W) : 0);   // 9px = 6,75pt
+  /* Името — на един ред: не се ли събира в GRW_NAME_MAX, остават първото и последното; после се свива до 9 pt. */
+  var names = order.map(function(ci){
+    var x = grCalc.rows[ci], s = x.staff, two = grPairSecond(x), hpd = +s.hours_per_day || 8, n = String(s.short_name || s.full_name || '').trim();
+    var tag = two ? ' (' + grHrsTxt(hpd) + '+' + grHrsTxt(+two.staff.hours_per_day) + ' ч.)' : hpd !== 8 ? ' (' + grHrsTxt(hpd) + ' ч.)' : '', w = n.split(/\s+/);
+    if(w.length > 2 && grTxtMm(n + tag, fit.name) + GRW_PAD > GRW_NAME_MAX) n = w[0] + ' ' + w[w.length - 1];
+    return n + tag;
+  });
+  var secOf = function(s){ return s.sector_id ? grSector(s) : ''; };
+  var widest = function(list, pt, lo, hi){ return Math.max(lo, Math.min(hi, list.reduce(function(m, t){ return Math.max(m, grTxtMm(t, pt)); }, 0) + GRW_PAD)); };
+  var fixed = [widest([String(order.length)], fit.cell, 5, 9), widest(names.concat('Служител'), fit.name, 20, GRW_NAME_MAX)];
+  if(!grp) fixed.push(widest(order.map(function(ci){ return secOf(grCalc.rows[ci].staff); }).concat('Сектор'), fit.cell, 12, GRW_SEC_MAX));
+  var dayW = (GRW_W - fixed.reduce(function(a, b){ return a + b; }, 0)) / nd;
   var col = function(w){ return '<col style="width:' + (Math.round(w * 1000) / 1000) + 'mm;">'; };
-  var cols = fixed.map(col).join('') + new Array(nd + 1).join(col(dayW)) + tail.map(col).join('');
+  var cols = fixed.map(col).join('') + new Array(nd + 1).join(col(dayW));
   var head = '<tr><th rowspan="2">№</th><th rowspan="2">Служител</th>' + (grp ? '' : '<th rowspan="2">Сектор</th>'), d;
   for(d = 0; d < nd; d++) head += '<th class="' + dc(d) + '">' + (d + 1) + '</th>';
-  head += '<th rowspan="2">Часове</th><th rowspan="2">Цел</th></tr><tr>';
+  head += '</tr><tr>';
   for(d = 0; d < nd; d++) head += '<th class="' + dc(d) + '">' + GR_DOW1[M.dow[d]] + '</th>';
   head += '</tr>';
   var prev = null, body = order.map(function(ci, i){
-    var x = grCalc.rows[ci], s = x.staff, two = grPairSecond(x), hrs = grPrintWorkHours(x), h = '', hpd = +s.hours_per_day || 8;
+    var x = grCalc.rows[ci], s = x.staff, h = '';
     if(grp){
       var sk = grGroupKey(x);
-      if(sk !== prev){ h += '<tr class="grw-sec"><td colspan="' + (fixed.length + nd + tail.length) + '">' + escVal(sk) + '</td></tr>'; prev = sk; }
+      if(sk !== prev){ h += '<tr class="grw-sec"><td colspan="' + (fixed.length + nd) + '">' + escVal(sk) + '</td></tr>'; prev = sk; }
     }
     var leaving = s.left_on && s.left_on >= M.start && s.left_on <= M.end;
-    var tag = two ? ' (' + grHrsTxt(hpd) + '+' + grHrsTxt(+two.staff.hours_per_day) + ' ч.)' : hpd !== 8 ? ' (' + grHrsTxt(hpd) + ' ч.)' : '';
-    h += '<tr class="grw-row"><td>' + (i + 1) + '</td><td class="grw-name' + (leaving ? ' grw-leaving' : '') + '">' + escVal((s.short_name || s.full_name || '') + tag) + '</td>' + (grp ? '' : '<td>' + escVal(s.sector_id ? grSector(s) : '') + '</td>');
+    h += '<tr class="grw-row"><td>' + (i + 1) + '</td><td class="grw-name' + (leaving ? ' grw-leaving' : '') + '"' + grPrintWorkShrink(names[i], fit.name, fixed[1] - GRW_PAD, GRW_NAME_PT[0]) + '>' + escVal(names[i]) + '</td>' +
+      (grp ? '' : '<td class="grw-secname"' + grPrintWorkShrink(secOf(s), fit.cell, fixed[2] - GRW_PAD, GRW_CELL_PT[0]) + '>' + escVal(secOf(s)) + '</td>');
     for(var d = 0; d < nd; d++){
-      var out = (s.hired_on && M.dates[d] < s.hired_on) || (s.left_on && M.dates[d] > s.left_on);
-      h += '<td class="' + (x.codes[d] === GrafikEngine.MATERNITY ? 'grw-mat' : out ? 'grw-out' : dc(d)) + '">' + escVal(grWorkCellTxt(x, d, chMap)) + '</td>';
+      var out = (s.hired_on && M.dates[d] < s.hired_on) || (s.left_on && M.dates[d] > s.left_on), t = grWorkCellTxt(x, d, chMap);
+      h += '<td class="' + (x.codes[d] === GrafikEngine.MATERNITY ? 'grw-mat' : out ? 'grw-out' : dc(d)) + '"' + grPrintWorkShrink(t, fit.cell, dayW - GRW_PAD) + '>' + escVal(t) + '</td>';
     }
-    return h + '<td class="grw-hours">' + escVal(hrs.hours) + (x.noDays ? ' <span class="grw-no">НО ' + x.noDays + '</span>' : '') + '</td><td class="grw-target">' + escVal(hrs.target) + '</td></tr>';
+    return h + '</tr>';
   }).join('');
-  var mat = grCalc.rows.filter(grMatFull), season = grSeasonLabel(setup);
+  var season = grSeasonLabel(setup);
   if(setup.season && setup.season !== season) season += ' (' + setup.season + ')';
   wrap.innerHTML = '<style>' + grPrintWorkCss() + '</style>' +
     '<div id="grw-page" style="padding:12px 12px 30px;">' +
@@ -5274,8 +5314,8 @@ function grPrintWork(){
       '<div id="grw-wrap">' +
         '<div class="grw-title" id="grw-title">Работен график — не е за ТРЗ</div>' +
         '<div class="grw-sub" id="grw-sub">Обект: <b>' + escVal(grStore) + '</b> · ' + escVal(grMonthLabel(grMonth)) + ' · режим: ' + escVal(season) + ' · статус: <b>' + escVal(grPrintStatusTxt()) + '</b></div>' +
-        '<table class="grw-tbl" id="grw-tbl"><colgroup>' + cols + '</colgroup><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
-        (mat.length ? '<div id="grw-mat">В майчинство (' + mat.length + '): ' + mat.map(function(x){ return escVal(x.staff.short_name || x.staff.full_name || ''); }).join(', ') + '</div>' : '') +
+        '<table class="grw-tbl' + (fit.multi ? ' grw-multi' : '') + '" id="grw-tbl" style="--grw-cell:' + fit.cell + 'pt;--grw-name:' + fit.name + 'pt;--grw-row:' + fit.row + 'mm;"><colgroup>' + cols + '</colgroup><thead>' + head + '</thead><tbody>' + body + '</tbody></table>' +
+        (matTxt ? '<div id="grw-mat">' + escVal(matTxt) + '</div>' : '') +
       '</div>' +
     '</div>';
   grLogOut('print_grafik');

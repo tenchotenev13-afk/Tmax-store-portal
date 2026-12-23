@@ -1,5 +1,5 @@
 /* Работен график — „🖨 Печат“ печата ГЛЕДАНИЯ изглед (22.12.2026, решение на Тенчо): „✎ Буквите“ → работният
-   (буквите, по реда на екрана, със секторите, „Часове“ / „Цел“, не е за ТРЗ), „👁 Официален график“ → официалният,
+   (буквите, по реда на екрана, със секторите, без „Часове“ / „Цел“, с мащаб по броя редове, не е за ТРЗ), „👁 Официален график“ → официалният,
    както досега. Истински клик по бутона; клетките на печата се сверяват с мрежата на екрана.
    Данните нарочно НЕ са по азбучен ред: Склад (Яна, Георги с 2 договора) → Каса (Ангел, Вера) → Борис (майчинство).
    node tests/grafik-pechat-raboten.test.js . */
@@ -69,8 +69,8 @@ const rowsOf = h => Array.from(h.doc.querySelectorAll('#grw-tbl tbody tr'));
 const people = h => rowsOf(h).filter(r => r.classList.contains('grw-row'));
 const nameOf = r => txt(r.children[1]).replace(/ \(.*$/, '');
 const rowBy = (h, n) => people(h).filter(r => nameOf(r) === n)[0];
-/* Дните на реда — без №, име (и „Сектор“ в плоския списък) и без „Часове“ / „Цел“. */
-const days = (r, flat) => Array.from(r.children).slice(flat ? 3 : 2, -2);
+/* Дните на реда — без №, име (и „Сектор“ в плоския списък). Други колони няма. */
+const days = (r, flat) => Array.from(r.children).slice(flat ? 3 : 2);
 /* Екранът: само текстът на клетката, без отметките (✂, 🔒, ▾) — те са в span. */
 const screen = h => Array.from(h.doc.querySelectorAll('#gr-grid tr[id^="gr-row-"]')).map(tr => Array.from(tr.querySelectorAll('td.gr-c')).map(td => Array.from(td.childNodes).filter(n => n.nodeType === 3).map(n => n.nodeValue).join('')).join('|'));
 const printed = (h, flat) => people(h).map(r => days(r, flat).map(txt).join('|'));
@@ -94,9 +94,10 @@ const CODE = /Д\d|\/З|\/1/;
     ok('заглавие: „Работен график — не е за ТРЗ“', txt(d.getElementById('grw-title')) === 'Работен график — не е за ТРЗ');
     const sub = txt(d.getElementById('grw-sub'));
     ok('обект, месец, режим, статус', /Обект: Кърджали · .*2026 г\. · режим: Зима 1 \(З1\) · статус: чернова$/.test(sub) && /ноември/i.test(sub), sub);
-    ok('последните колони — „Часове“ и „Цел“', Array.from(d.querySelector('#grw-tbl thead tr').children).slice(-2).map(txt).join() === 'Часове,Цел');
-    const x = h.w.grCalcById('st-ya'), ya = rowBy(h, 'ЯНА');
-    ok('Яна: часовете и целта от работния график', x.internal > 0 && txt(ya.querySelector('.grw-hours')) === h.w.grHrsTxt(x.internal) && txt(ya.querySelector('.grw-target')) === h.w.grHrsTxt(x.intTarget), txt(ya));
+    const hd = txt(d.querySelector('#grw-tbl thead'));
+    ok('няма колони „Часове“ / „Цел“ — нито заглавие, нито клетка: №, име и 30 дни', !/Часове|Цел/.test(hd) && d.querySelector('#grw-tbl thead tr').children.length === 32 && people(h).every(r => r.children.length === 32), hd);
+    ok('редът на сектора е през цялата таблица', +d.querySelector('.grw-sec td').getAttribute('colspan') === 32);
+    const ya = rowBy(h, 'ЯНА');
     ok('празник (18.11) — червен, събота / неделя — сиви: клетка и заглавие', days(ya)[17].className === 'grw-hol' && days(ya)[0].className === 'grw-we' && days(ya)[6].className === 'grw-we' && days(ya)[1].className === '' &&
       d.querySelector('#grw-tbl thead tr').children[2 + 17].className === 'grw-hol' && d.querySelector('#grw-tbl thead tr').children[2].className === 'grw-we');
     const ve = rowBy(h, 'ВЕРА');
@@ -105,14 +106,11 @@ const CODE = /Д\d|\/З|\/1/;
     ok('печатът се записва в одита', h.S.logs.join() === 'print_grafik', h.S.logs.join());
   }
 
-  section('2. Два договора — един ред, „Часове“ и „Цел“ за двата');
+  section('2. Два договора — един ред');
   {
     const h = env(); await load(h); await print(h);
-    const W = h.w, g = people(h).filter(r => nameOf(r) === 'ГЕОРГИ');
+    const g = people(h).filter(r => nameOf(r) === 'ГЕОРГИ');
     ok('един ред, с „(4+4 ч.)“', g.length === 1 && /\(4\+4 ч\.\)/.test(txt(g[0].children[1])));
-    const a = W.grCalcById('st-g1'), b = W.grCalcById('st-g2'), f = W.grHrsTxt;
-    ok('Часове — сборът на двата', a.internal > 0 && b.internal > 0 && txt(g[0].querySelector('.grw-hours')) === f(a.internal + b.internal), txt(g[0].querySelector('.grw-hours')));
-    ok('Цел — сборът на двата', a.intTarget > 0 && txt(g[0].querySelector('.grw-target')) === f(a.intTarget + b.intTarget), txt(g[0].querySelector('.grw-target')));
   }
 
   section('3. Официален изглед → както досега');
@@ -126,6 +124,7 @@ const CODE = /Д\d|\/З|\/1/;
     ok('азбучно, двата договора на два реда, майчинството вътре', names.join() === 'Ангел Ангелов,Борис Борисов,Вера Верова,Георги Георгиев,Георги Георгиев,Яна Янева', names.join());
     const ya = Array.from(t.querySelectorAll('tr.grp-row')).pop();
     ok('законови кодове', CODE.test(Array.from(ya.children).slice(3, 33).map(txt).join(' ')) && !Array.from(ya.children).slice(3, 33).some(c => txt(c) === 'П'));
+    ok('официалният — с „чов. часове“ и без мащаба на работния', /чов\.часове/.test(txt(t.querySelector('thead'))) && t.querySelectorAll('col').length === 40 && !/--grw/.test(t.outerHTML) && /\.grp-tbl\{[^}]*font-size:7px/.test(h.doc.querySelector('#mod-print style').textContent));
     ok('„ГРАФИК ЗА ЯВЯВАНЕ НА РАБОТА“, с подписи', /ГРАФИК ЗА ЯВЯВАНЕ НА РАБОТА/.test(txt(h.doc.getElementById('grp-title'))) && !!h.doc.getElementById('grp-made'));
     await toggle(h); await print(h);
     ok('обратно в „✎ Буквите“ → пак работният', !!h.doc.getElementById('grw-tbl') && !h.doc.getElementById('grp-tbl'));
@@ -174,7 +173,7 @@ const CODE = /Д\d|\/З|\/1/;
     ok('без служители — не се печата, без грешка', !e.doc.getElementById('grw-tbl'));
     const n = env({ server: S => { S.letters['st-ya'] = new Array(30).fill(''); S.staff[1].short_name = '<i>Я</i>'; } }); await load(n); await print(n);
     const r = people(n)[0];
-    ok('името е екранирано; празен ред — 0 ч. и цел (нормата), не 0', !r.querySelector('i') && txt(r.querySelector('.grw-hours')) === '0' && +txt(r.querySelector('.grw-target')) === n.w.grCalcById('st-ya').normInternal && n.w.grCalcById('st-ya').normInternal > 0, txt(r));
+    ok('името е екранирано; празен ред — без букви', !r.querySelector('i') && /<i>Я<\/i>/.test(txt(r.children[1])) && days(r).every(c => txt(c) === ''), txt(r));
   }
 
   section('6б. Заключен код без буква — 🔒 в печата, както на екрана');
@@ -194,12 +193,56 @@ const CODE = /Д\d|\/З|\/1/;
     const rule = sel => (css.match(new RegExp(sel.replace(/[.#]/g, '\\$&') + '\\{([^}]*)\\}')) || [])[1] || '';
     ok('A4 хоризонтално', /@page\{size:A4 landscape;/.test(css));
     ok('th и td: white-space:normal, box-sizing:border-box', /white-space:normal/.test(rule('.grw-tbl th,.grw-tbl td')) && /box-sizing:border-box/.test(rule('.grw-tbl th,.grw-tbl td')));
-    ok('th: размер и цвят — изрично (иначе глобалният th на страницата къса „Часове“)', /font-size:8px/.test(rule('.grw-tbl th')) && /color:#000/.test(rule('.grw-tbl th')));
+    ok('th: размер и цвят — изрично (иначе важи глобалният th на страницата)', /font-size:var\(--grw-cell\)/.test(rule('.grw-tbl th')) && /color:#000/.test(rule('.grw-tbl th')));
+    ok('шрифтът и височината — от променливите на таблицата', /font-size:var\(--grw-cell\)/.test(rule('.grw-tbl')) && /font-size:var\(--grw-name\)/.test(rule('.grw-tbl td.grw-name')) && /height:var\(--grw-row\)/.test(rule('.grw-tbl th,.grw-tbl td')) && /line-height:1\.1;/.test(rule('.grw-tbl')));
+    ok('заглавният ред се повтаря на втория лист', /display:table-header-group/.test(rule('.grw-tbl thead')) && h.doc.querySelectorAll('#grw-tbl thead tr').length === 2);
     ok('table-layout:fixed, 277 мм', /table-layout:fixed/.test(rule('.grw-tbl')) && /width:277mm/.test(rule('.grw-tbl')));
     ok('последният ред има долна рамка', /border-bottom:1px solid/.test(rule('.grw-tbl tr:last-child td')));
     ok('цветовете се печатат; ред не се къса; секторът не остава сам в края на листа', /print-color-adjust:exact/.test(css) && /\.grw-tbl tr\{page-break-inside:avoid;\}/.test(css) && /\.grw-sec\{page-break-after:avoid/.test(css));
     const w = Array.from(h.doc.querySelectorAll('#grw-tbl col')).map(c => parseFloat(c.style.width)), sum = w.reduce((a, b) => a + b, 0);
-    ok('колоните: 2 + 30 + 2, общо 277 мм', w.length === 34 && Math.abs(sum - 277) < 0.1, w.length + ' / ' + sum);
+    ok('колоните: 2 + 30, общо 277 мм', w.length === 32 && Math.abs(sum - 277) < 0.1, w.length + ' / ' + sum);
+  }
+
+  section('8. Мащаб според броя редове');
+  {
+    /* n души в 3 сектора; name(i) — името. */
+    const many = async (n, o) => {
+      o = o || {};
+      const h = env({ flat: o.flat, server: S => {
+        S.setup.sectors.push({ id: 'sec-o', name: 'Осветление', sort_order: 3 });
+        S.staff = []; S.letters = {};
+        for (let i = 0; i < n; i++) {
+          const id = 'p' + i, nm = o.name ? o.name(i) : 'Иван Петров';
+          S.staff.push(P(id, nm, nm, ['sec-s', 'sec-k', 'sec-o'][i % 3], { sort_order: i })); S.letters[id] = wd(k => (k === 2 ? '10,5' : 'П'));
+        }
+      } });
+      await load(h); await print(h);
+      const t = h.doc.getElementById('grw-tbl'), v = k => parseFloat((t.getAttribute('style').match(new RegExp('--grw-' + k + ':([\\d.]+)')) || [])[1]);
+      return { h, t, cell: v('cell'), name: v('name'), row: v('row'), multi: t.classList.contains('grw-multi'), cols: Array.from(t.querySelectorAll('col')).map(c => parseFloat(c.style.width)) };
+    };
+    const A = {}; for (const n of [5, 10, 18, 40, 60]) A[n] = await many(n);
+    const s = JSON.stringify(Object.keys(A).map(n => [n, A[n].cell, A[n].name, A[n].row, A[n].multi]));
+    ok('10 души → по-едро от 40', A[10].cell > A[40].cell && A[10].name > A[40].name && A[10].row > A[40].row, s);
+    ok('5 души → не над 12 pt и редът не над 12 мм', A[5].cell === 12 && A[5].name === 12 && A[5].row === 12, s);
+    ok('60 души → точно долната граница: 8 pt клетки, 9 pt имена', A[60].cell === 8 && A[60].name === 9, s);
+    ok('60 души → втори лист (grw-multi); до 40 — един', A[60].multi && !A[40].multi && !A[18].multi && !A[5].multi, s);
+    const H18 = A[18].row * (18 + 3 + 2);
+    ok('18 души: редовете (със секторите и двата заглавни) запълват листа — 175–184 мм', H18 > 175 && H18 <= 184, H18);
+    const F = A[5].h.w.grPrintWorkFit; let bad = [];
+    for (let n = 1; n <= 90; n++) { const a = F(n, 0), b = F(n + 1, 0); if (b.cell > a.cell || b.name > a.name || b.row > a.row || a.cell < 8 || a.cell > 12 || a.name < 9 || a.name > 12 || (!a.multi && a.row * (n + 2) > 183) || a.name * 25.4 / 72 * 1.1 + 0.45 > a.row) bad.push(n); }
+    ok('1–90 реда: никога по-едро при повече редове, в границите, текстът се събира в реда', !bad.length, bad.join());
+    ok('бележката за майчинството намалява мястото', F(20, 10).row < F(20, 0).row);
+    ok('ширините — 277 мм и при 60, и при плосък списък', Math.abs(A[60].cols.reduce((a, b) => a + b, 0) - 277) < 0.1);
+    const long = i => (i ? 'Иван Петров' : 'Александрина Константинова Хаджихристова-Караджова');
+    const L = await many(18, { name: long }), l0 = txt(people(L.h).filter(r => /Александрина/.test(txt(r)))[0].children[1]);
+    ok('много дълго име → първо и последно', l0 === 'Александрина Хаджихристова-Караджова', l0);
+    ok('колоната с имената расте с името, но до 60 мм', L.cols[1] > A[18].cols[1] && L.cols[1] <= 60, L.cols[1] + ' / ' + A[18].cols[1]);
+    const T = await many(18, { name: () => 'Иван Петров Иванов' });
+    ok('три имена, които се събират, остават три', txt(people(T.h)[0].children[1]) === 'Иван Петров Иванов');
+    const c = days(people(A[10].h)[0]);
+    ok('„10,5“ при едър шрифт се свива само в своята клетка', /font-size:/.test(c[2].getAttribute('style') || '') && !c[3].getAttribute('style'), c[2].outerHTML);
+    const fl = await many(18, { flat: true });
+    ok('плосък списък: без редове за сектори → редът е по-висок; 277 мм', fl.row > A[18].row && fl.cols.length === 33 && Math.abs(fl.cols.reduce((a, b) => a + b, 0) - 277) < 0.1);
   }
 
   report();
