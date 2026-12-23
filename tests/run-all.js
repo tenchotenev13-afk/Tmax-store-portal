@@ -170,6 +170,7 @@ const TESTS = [
   'razliki-chete-se-kato.test.js',
   'razliki-pa-mnogo-kodove.test.js',
   'razliki-vhodyashta-palet.test.js',
+  'razliki-buton-palet.test.js',
   'bulletin-problem-articles.test.js',
   'diff-report-no-document.test.js',
   'docs-office-only.test.js',

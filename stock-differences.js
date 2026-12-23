@@ -1038,6 +1038,9 @@ function renderStockDiff() {
   /* От подтаба „Между обекти“ — формата с тази посока (17.12, находка 2),
      само ако опцията я има във формата (sdBsCanSubmitAny). */
   var bsSubmitPre = sdDirTabsActive() && sdDirTab === SD_BS && sdBsCanSubmitAny();
+  /* „🟫 Палет“ (Петрич, 16.12.2026) — същата форма, настроена за палет. При
+     условието на „📝 Подай бланка“, във всички подтабове. */
+  if (canSubmitDiff()) h += '<button id="sd-pallet-btn" onclick="openDiffSubmitModal({direction:\'supplier\',pallet:true})" style="border:1px solid #92400e;background:#fffbeb;color:#92400e;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">🟫 Палет</button>';
   if (canSubmitDiff()) h += '<button id="sd-submit-btn" onclick="openDiffSubmitModal('+(bsSubmitPre ? '{direction:\''+SD_BS+'\'}' : '')+')" style="border:none;background:#7c3aed;color:#fff;border-radius:8px;padding:7px 16px;font-size:13px;font-weight:600;cursor:pointer;">📝 Подай бланка</button>';
   /* Магазинът подава "Сторна по грешен прием" за своя обект - същата форма,
      с посоката избрана предварително. ЦО я избира от селекта, както досега. */
@@ -6035,7 +6038,8 @@ function sdReadsAsFromRow(row, cat){
 /* ══ „🟫 Входяща за палет" (pallet_inbound) ══
    Решение Д1 от срещата на 12.11.2026 + решение на Тенчо 26.11.2026. Списъкът
    с палети е НАСТРОЙКА — app_settings 'diff_pallet_suppliers' (JSON масив
-   {label, code, name}, razliki-pallet-suppliers-data.sql): нов доставчик се
+   {label, code, name, supplier}, razliki-pallet-suppliers-data.sql; supplier —
+   името в „Доставчик“, по избор, виж sdPalletSupplierSync): нов доставчик се
    добавя там, без промяна в кода. Чете се при всяко отваряне на формата.
    Изборът на палет попълва SAP кода и наименованието (само за четене);
    „По входяща доставка" = 0 (само за четене); „Реално получено" става
@@ -6050,7 +6054,7 @@ function sdParsePalletList(v){
   return arr.filter(function(p){
     return p && String(p.label||'').trim() && String(p.code||'').trim() && String(p.name||'').trim();
   }).map(function(p){
-    return { label:String(p.label).trim(), code:String(p.code).trim(), name:String(p.name).trim() };
+    return { label:String(p.label).trim(), code:String(p.code).trim(), name:String(p.name).trim(), supplier:String(p.supplier||'').trim() };
   });
 }
 function sdLoadPalletList(){
@@ -6124,13 +6128,55 @@ function sdPalletPick(sel){
   var p = sdPalletFind(sel.value);
   row.querySelector('.di-sap').value = p ? p.code : '';
   row.querySelector('.di-name').value = p ? p.name : '';
+  sdPalletSupplierSync();
+}
+/* Само за форма, отворена от „🟫 Палет“ (data-pallet-btn): доставчикът в
+   заглавката следва „Палет на“ (поле supplier в настройката; първият ред с
+   избран палет). Ръчно избран доставчик не се презаписва. Без supplier или с
+   име извън списъка — не попълва, а свое предишно попълване изчиства, за да не
+   останат палет и доставчик разминати. Вика се и когато списъкът с доставчици
+   дойде след избора на палета. */
+function sdPalletSupplierSync(){
+  var ov = document.getElementById('diff-submit-ov');
+  if(!ov || ov.getAttribute('data-pallet-btn') !== '1') return;
+  var dirEl = document.getElementById('diff-direction');
+  var cp = document.getElementById('diff-counterpart');
+  if(!dirEl || dirEl.value !== 'supplier' || !cp) return;
+  if(cp.value && cp.getAttribute('data-manual') === '1') return;
+  var sels = ov.querySelectorAll('#diff-items .di-pallet');
+  if(!sels.length) return;
+  var p = null;
+  for(var i=0;i<sels.length && !p;i++) p = sdPalletFind(sels[i].value);
+  var want = p ? p.supplier : '';
+  var known = Array.prototype.some.call(cp.options, function(o){ return o.value === want; });
+  cp.value = known ? want : '';
+}
+/* „🟫 Палет“: първият ред става „🟫 Входяща за палет“ през същия път като
+   ръчния избор — sdPalletCatChange изчаква списъка (паднал / празен →
+   SD_PALLET_FAIL_MSG). Фокусът — върху „Палет на“, освен ако човекът вече
+   пише в друго поле на формата. */
+function sdPalletPrefill(){
+  var ov = document.getElementById('diff-submit-ov');
+  var row = ov ? ov.querySelector('#diff-items .diff-item-row') : null;
+  if(!row) return;
+  ov.setAttribute('data-pallet-btn','1');
+  var cp = document.getElementById('diff-counterpart');
+  if(cp) cp.setAttribute('onchange',"this.setAttribute('data-manual','1')");
+  var cat = row.querySelector('.di-cat');
+  cat.value = 'pallet_inbound';
+  updateDiffItemHint(cat);
+  var focus = function(){
+    var sel = row.querySelector('.di-pallet');
+    if(sel && document.body.contains(sel) && !ov.contains(document.activeElement)) sel.focus();
+  };
+  if(sdPalletLoading) sdPalletLoading.then(focus); else focus();
 }
 /* Смяна на категорията на реда. Списъкът не е прочетен / празен → червен
    toast, категорията се връща на „-- категория --" и се пробва ново четене
    за следващия опит. Докато се чете — изчаква четенето. */
 function sdPalletCatChange(selectEl){
   var row = selectEl.closest('.diff-item-row'); if(!row) return;
-  if(selectEl.value !== 'pallet_inbound'){ sdPalletRowOff(row); return; }
+  if(selectEl.value !== 'pallet_inbound'){ sdPalletRowOff(row); sdPalletSupplierSync(); return; }
   if(row.getAttribute('data-pallet') === '1') return;
   var go = function(){
     if(selectEl.value !== 'pallet_inbound' || row.getAttribute('data-pallet') === '1') return;
@@ -6224,6 +6270,7 @@ function removeDiffItemRow(btn){
   var container=row.parentNode;
   if(container.querySelectorAll('.diff-item-row').length<=1){toast('Трябва поне 1 артикул','#dc2626');return;}
   container.removeChild(row);
+  sdPalletSupplierSync();
 }
 /* Като collectDiffItems(), но пази ВСИЧКИ редове (дори без въведено име) -
    ползва се само за запазване на въведените данни при смяна на посоката,
@@ -6710,6 +6757,7 @@ function updateDiffCounterpartLabel(){
         if(list.indexOf(want)<0) sel.insertAdjacentHTML('beforeend','<option>'+esc(want)+'</option>');
         sel.value=want;
       }
+      sdPalletSupplierSync(); /* само при „🟫 Палет“ */
     });
   } else if(dir===SD_BS){
     /* МО1б: изпращачът е обект от stores — не склад, не ЦО, не получателят. */
@@ -6740,7 +6788,8 @@ function updateDiffCounterpartLabel(){
 
 /* prefill (по избор) — предварително попълнена бланка, подадена отвън:
      {direction, counterpart, document_number, outbound_doc, doc_date, comment,
-      items:[{sap,name,qty}]}
+      items:[{sap,name,qty}], pallet:true}
+   pallet = бутонът „🟫 Палет“: един ред „🟫 Входяща за палет“ (sdPalletPrefill).
    outbound_doc = ИД № (изходящата на склада) — само при междускладов.
    Днес единственият ѝ ползвател е бутонът „⚠️ Разлика" по неполучен палет в
    Товарни листи (llOpenDiffForItem в loading.js): магазинът вече е описал
@@ -6803,6 +6852,7 @@ function openDiffSubmitModal(prefill){
     /* Редовете се рендират ПОСЛЕДНИ: updateDiffCounterpartLabel() по-горе сам
        ги пре-рендира според посоката и би изтрил подадените. */
     if(Array.isArray(prefill.items) && prefill.items.length) renderDiffItemRows(prefill.items);
+    if(prefill.pallet) sdPalletPrefill();
   }
 
   var myStores=assignedStores();
