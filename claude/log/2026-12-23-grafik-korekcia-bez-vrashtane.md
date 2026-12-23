@@ -10,3 +10,4 @@
 - „Възстанови предишното одобрение“ отпадна по решение на Тенчо; констатацията за Троян 01.2027 — `1de8d970`.
 - Тестове: `handler.test.ts` — 8 нови; `tests/grafik-korekcia-bez-vrashtane.test.js`, `tests/grafik-engine-copy.test.js`; мутации 19 от 19.
 - Деплой: `grafik-api` v60 от `25e95286`, 18:25 UTC (`ezbr_sha256` `fc2593d5…61d4`); преди това живата v59 = main 9/9, обратно четене 10/10.
+- Push `d3fd97f3` в 18:31 UTC (върху `2eee4802`; пълният пакет 676/676 е пуснат преди комита); Pages сверен (`grafik.js`, `grafik-engine.js`, с и без `?cb=`), CI зелен, `portal_version` = `2026-12-23T18:58:23Z`.
