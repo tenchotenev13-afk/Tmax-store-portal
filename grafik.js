@@ -908,7 +908,7 @@ function grApproveSelected(){
   return (reg.length ? grApprove(reg, 'approve_regional') : Promise.resolve(0))
     .then(function(){ var note = grApproveNote; return (trz.length ? grApprove(trz, 'approve') : Promise.resolve(0)).then(function(){
       // 18.12.2026: втората стъпка презаписва toast-а — предупреждението за известието до ТРЗ се показва пак накрая.
-      if(note && trz.length) toast('⚠ Одобрените от регионалния' + note, '#d97706');
+      if(note && trz.length) toast('⚠ Одобрените от регионалния' + note + (grApproveNote ? '; окончателно одобрените' + grApproveNote : ''), '#d97706');
     }); })
     .then(function(){ return grLoadOverview(); });
 }
@@ -3537,7 +3537,7 @@ function grApprove(stores, action){
     if(!res.ok){ toast('Не е одобрено: ' + grErrText(res), '#dc2626'); return 0; }
     var bad = (res.data.results || []).filter(function(r){ return !r.ok; });
     var n = res.data.approved || 0;
-    var nn = reg && n ? grNotifyNote(res.data.notify, 'ТРЗ', 'Няма ТРЗ в графика') : '';
+    var nn = !n ? '' : reg ? grNotifyNote(res.data.notify, 'ТРЗ', 'Няма ТРЗ в графика') : grNotifyNote(res.data.notify, 'обекта', 'Няма получатели за обекта');
     grApproveNote = nn;
     toast((n ? (reg ? '✔ Одобрени от регионалния: ' : '✔ Одобрени: ') + n + (bad.length ? ' · без ' + bad.length + ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '') : 'Нищо не е одобрено' + (bad.length ? ': ' + bad.map(function(r){ return r.store + ' (' + (r.message || r.reason) + ')'; }).join(', ') : '.')) +
       nn, bad.length || nn ? '#d97706' : undefined);
@@ -6193,12 +6193,14 @@ function grAdminLoad(){
     var full = !!me.data.can_admin;
     return Promise.all([grApi('access_list', {}), full ? grApi('admin_get', {}) : Promise.resolve({ ok: true, data: null }),
       full ? grApi('common_sector_list', {}) : Promise.resolve({ ok: true, data: null }),
-      full ? grApi('position_list', {}) : Promise.resolve({ ok: true, data: null })]).then(function(r){
+      full ? grApi('position_list', {}) : Promise.resolve({ ok: true, data: null }),
+      full ? grApi('notify_extra_list', {}) : Promise.resolve({ ok: true, data: null })]).then(function(r){
       if(!r[0].ok || !r[1].ok){ card.innerHTML = '<div class="card-title">📆 График</div><div id="gr-adm-error" style="color:#dc2626;">' + escVal(grErrText(r[0].ok ? r[1] : r[0])) + '</div>'; return; }
       /* т.7: общите сектори — паднало четене не спира картата, секцията казва защо */
       grAdm = { access: r[0].data.rows || [], pins: r[0].data.pins || [], data: r[1].data, full: full,
         sectors: r[2].ok ? r[2].data : null, sectorsErr: r[2].ok ? '' : grErrText(r[2]),
-        positions: r[3].ok ? r[3].data : null, positionsErr: r[3].ok ? '' : grErrText(r[3]) };
+        positions: r[3].ok ? r[3].data : null, positionsErr: r[3].ok ? '' : grErrText(r[3]),
+        extra: r[4].ok ? r[4].data : null, extraErr: r[4].ok ? '' : grErrText(r[4]) };
       grAdminRender();
     });
   });
@@ -6269,7 +6271,7 @@ var GR_AUDIT_LABEL = {
   // 03.12.2026 — всички събития на grafik-api с етикет (tests/grafik-audit-labels.test.js сверява списъка)
   grafik_view_daily_range: '👁 лист за подпис', grafik_print_daily: '🖨 лист за подпис', grafik_print_presence_today: '🖨 присъствена към днес',
   grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение', grafik_report_people: '📤 отчет по хора',
-  grafik_submit: '📤 подаде графика', grafik_approve_regional: '✔ одобри работния (стъпка 1)', grafik_approve: '✔✔ одобри официалния и присъствената (стъпка 2)', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане', grafik_submit_notify: '📧 известие до регионалния (подаден)', grafik_approve_regional_notify: '📧 известие до ТРЗ (одобрен от регионалния)',
+  grafik_submit: '📤 подаде графика', grafik_approve_regional: '✔ одобри работния (стъпка 1)', grafik_approve: '✔✔ одобри официалния и присъствената (стъпка 2)', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане', grafik_submit_notify: '📧 известие до регионалния (подаден)', grafik_approve_regional_notify: '📧 известие до ТРЗ (одобрен от регионалния)', grafik_approve_trz_notify: '📧 известие до обекта (одобрен от ТРЗ)',
   grafik_change_create: '✎ нова промяна', grafik_change_update: '✎ смени промяна', grafik_change_delete: '✎ махна промяна',
   grafik_period_create: '📅 нов период на отсъствие', grafik_period_update: '📅 смени период на отсъствие', grafik_period_delete: '📅 махна период на отсъствие',
   grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',
@@ -6281,7 +6283,8 @@ var GR_AUDIT_LABEL = {
   grafik_position_create: '🧑‍💼 нова длъжност', grafik_position_update: '🧑‍💼 смени длъжност', grafik_position_store: '🧑‍💼 длъжност за обект',
   grafik_admin_save: '⚙ запис в настройките', grafik_admin_delete: '⚙ махна от настройките',
   grafik_regime_set: '📅 режим по заповед', grafik_regime_clear: '📅 режим по подразбиране',
-  grafik_access_add: '🔐 даде достъп', grafik_access_set: '🔐 смени достъп', grafik_access_remove: '🔐 махна достъп'
+  grafik_access_add: '🔐 даде достъп', grafik_access_set: '🔐 смени достъп', grafik_access_remove: '🔐 махна достъп',
+  grafik_notify_extra_add: '📨 добави получател на писмата', grafik_notify_extra_remove: '📨 махна получател на писмата'
 };
 function grAdmAuditHtml(){
   return '<div style="margin:16px 0 4px;font-weight:600;">📜 Кой отваря графика</div>' +
@@ -6338,6 +6341,7 @@ function grAdminRender(){
       '<select class="fi" id="gr-adm-role" style="flex:0 0 auto;">' + GR_ROLES.map(function(r){ return '<option value="' + r + '">' + escVal(GR_ROLE_LABEL[r]) + '</option>'; }).join('') + '</select>' +
       '<input class="fi" id="gr-adm-note" placeholder="бележка (по избор)" style="flex:2;min-width:140px;">' +
       '<button class="btn btn-green" onclick="grAdmAccessAdd()">➕ Добави</button></div>' +
+    grAdmExtraHtml() +
     grPinChangeHtml() + grAdmAuditHtml();
   h += '<div style="margin:16px 0 4px;font-weight:600;">🏢 Дружества <button class="btn-sm" onclick="grAdmEdit(\'companies\')">➕ Дружество</button></div>' +
     grAdmTable('gr-adm-companies', ['Име', 'ЕИК', 'МОЛ', 'Адрес', ''], (d.companies || []).map(function(c){
@@ -6566,6 +6570,52 @@ function grAdmAccessRemove(id){
   return grApi('access_remove', { id: id }).then(function(res){
     if(!res.ok){ toast('Не е махнат: ' + grErrText(res), '#dc2626'); return; }
     toast('✔ ' + a.email + ' е махнат.');
+    return grAdminLoad();
+  });
+}
+/* „📨 Кой получава писмата за обекта“ (23.12.2026): допълнителни получатели към писмата при подаване и при
+   одобрение от ТРЗ (grafik_notify_extra). Ред = имейл + обектите му; не дава право в графика. Само admin. */
+function grAdmExtraHtml(){
+  var h = '<div id="gr-adm-extra-mail"><div style="margin:16px 0 4px;font-weight:600;">📨 Кой получава писмата за обекта</div>';
+  if(!grAdm.extra) return h + '<div id="gr-adm-extra-err" style="color:#dc2626;font-size:12px;">Списъкът не е зареден: ' + escVal(grAdm.extraErr || '') + '</div></div>';
+  h += '<div style="font-size:11px;color:#64748b;margin-bottom:4px;">Освен регионалния и управителя: тези хора получават писмата „подаден“ и „одобрен от ТРЗ“ за изброените обекти. Не дава право в графика.</div>';
+  var by = {}, order = [];
+  (grAdm.extra.rows || []).forEach(function(r){ if(!by[r.email]){ by[r.email] = []; order.push(r.email); } by[r.email].push(r); });
+  h += grAdmTable('gr-adm-extra-tbl', ['Имейл', 'Обекти', ''], order.map(function(e){
+    var rs = by[e];
+    return '<tr data-email="' + escAttrVal(e) + '"><td>' + escVal(e) + (rs[0].name ? '<div style="font-size:11px;color:#64748b;">' + escVal(rs[0].name) + '</div>' : '') +
+      (rs[0].active ? '' : '<div class="gr-adm-extra-off" style="font-size:11px;color:#dc2626;">няма активен акаунт — не получава</div>') + '</td><td>' +
+      rs.map(function(r){
+        return '<span style="display:inline-block;white-space:nowrap;margin:2px 6px 2px 0;">' + escVal(r.store_name) +
+          ' <button class="btn-sm" title="Махни само този обект" onclick="grAdmExtraMailRemove(\'' + escAttrVal(r.id) + '\')">✕</button></span>';
+      }).join('') + '</td><td><button class="btn-sm" onclick="grAdmExtraMailRemove(\'' + rs.map(function(r){ return escAttrVal(r.id); }).join(',') + '\')">✕ Махни</button></td></tr>';
+  }));
+  return h + '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px;">' +
+    '<input class="fi" id="gr-adm-extra-email" placeholder="имейл на активен потребител" style="flex:2;min-width:180px;">' +
+    '<button class="btn btn-green" onclick="grAdmExtraMailAdd()">➕ Добави получател</button></div>' +
+    '<div id="gr-adm-extra-stores" style="display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:6px;font-size:12px;">' +
+    ((grAdm.data && grAdm.data.stores) || []).map(function(n){
+      return '<label style="white-space:nowrap;"><input type="checkbox" class="gr-adm-extra-cb" value="' + escAttrVal(n) + '"> ' + escVal(n) + '</label>';
+    }).join('') + '</div></div>';
+}
+function grAdmExtraMailAdd(){
+  var email = String(v('gr-adm-extra-email') || '').trim().toLowerCase();
+  var stores = Array.prototype.slice.call(document.querySelectorAll('.gr-adm-extra-cb')).filter(function(c){ return c.checked; }).map(function(c){ return c.value; });
+  if(!/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(email)){ toast('Невалиден имейл.', '#dc2626'); return; }
+  if(!stores.length){ toast('Избери поне един обект.', '#dc2626'); return; }
+  return grApi('notify_extra_add', { email: email, stores: stores }).then(function(res){
+    if(!res.ok){ toast('Не е добавен: ' + grErrText(res), '#dc2626'); return; }
+    toast('✔ ' + email + ' ще получава писмата за ' + (res.data.added || stores).join(', ') + '.');
+    return grAdminLoad();
+  });
+}
+function grAdmExtraMailRemove(idList){
+  var ids = String(idList).split(',');
+  var rs = ((grAdm && grAdm.extra && grAdm.extra.rows) || []).filter(function(r){ return ids.indexOf(r.id) >= 0; });
+  if(!rs.length || !confirm('Да спра писмата до ' + rs[0].email + ' за ' + rs.map(function(r){ return r.store_name; }).join(', ') + '?')) return;
+  return grApi('notify_extra_remove', { ids: ids }).then(function(res){
+    if(!res.ok){ toast('Не е махнат: ' + grErrText(res), '#dc2626'); return; }
+    toast('✔ ' + rs[0].email + ' — махнат за ' + rs.map(function(r){ return r.store_name; }).join(', ') + '.');
     return grAdminLoad();
   });
 }

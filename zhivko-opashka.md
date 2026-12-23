@@ -20,6 +20,9 @@
 (grafik-otsastvia-kodove-data.sql — още четири отсъствия в кодовете на ВТР; сесия grafik-legenda-otsastvia. САМО ЗА СВЕДЕНИЕ — grafik_vtr_codes не е в огледалото; без нови колони; миграция grafik_otsastvia_kodove, версия 20261223105133, приложена 23.12.2026)
 - 23.12 · grafik_vtr_codes.code — нови стойности 'Майч', 'С', 'Д', 'А' (kind 'absence')
 
+(grafik-notify-extra-schema.sql — допълнителни получатели на писмата от графика по обект; миграция grafik_notify_extra, версия 20261223195600, приложена 23.12.2026; сесия grafik-izvestia-odobren. САМО ЗА СВЕДЕНИЕ — grafik_notify_extra не е в огледалото, без anon и без mirror_reader)
+- 23.12 · нова таблица grafik_notify_extra — id uuid, email text NOT NULL, store_name text NOT NULL, created_at timestamptz NOT NULL default now(), created_by text
+
 (без миграция и без нови колони — нова роля в портала; сесия rolya-trz. САМО НОВА СТОЙНОСТ — порталът я пише, когато Тенчо създаде акаунтите, след push-а)
 - 23.12 · users.role — нова стойност 'trz' (ТРЗ — вижда само Графика)
 

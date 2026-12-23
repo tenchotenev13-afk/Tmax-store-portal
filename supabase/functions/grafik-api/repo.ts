@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -15,6 +15,7 @@ const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
 const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
 // За month_stamp (23.12.2026) — без snapshot: пита се на всеки 60 сек.
 const STATE_COLS = "id,store_name,status,submitted_at,submitted_by_name,regional_approved_at,regional_approved_by_name,approved_at,approved_by_name,returned_at,returned_by_name";
+const EXTRA_COLS = "id,email,store_name,created_at,created_by";   // grafik_notify_extra (23.12.2026)
 const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";   // grafik_store_regime (22.12.2026)
 
 // deno-lint-ignore no-explicit-any
@@ -120,6 +121,16 @@ export function makeRepo(client?: any): Repo {
       const rows = ok<unknown[]>(await db.from("grafik_access").delete().eq("id", id).select("id"));
       return rows.length > 0;
     },
+    // Допълнителни получатели (23.12.2026, миграция grafik_notify_extra). Без таблицата — [].
+    async listNotifyExtra() {
+      return okOrMissing<NotifyExtra[]>(await db.from("grafik_notify_extra").select(EXTRA_COLS).order("email").order("store_name"), []);
+    },
+    async insertNotifyExtra(rows) {
+      return ok<NotifyExtra[]>(await db.from("grafik_notify_extra").upsert(rows, { onConflict: "email,store_name", ignoreDuplicates: true }).select(EXTRA_COLS));
+    },
+    async deleteNotifyExtra(ids) {
+      return ok<NotifyExtra[]>(await db.from("grafik_notify_extra").delete().in("id", ids).select(EXTRA_COLS));
+    },
     async vtrList() {
       return ok<Vtr[]>(await db.from("grafik_vtr").select("id,name").order("name"));
     },
@@ -203,7 +214,7 @@ export function makeRepo(client?: any): Repo {
     },
     // Пакет 1, т.7 — активните потребители на обекта (само имейл и име) и писмото през resend-email.
     async storeUsers(store) {
-      return ok(await db.from("users").select("email,display_name,active").eq("store_name", store));
+      return ok(await db.from("users").select("email,display_name,active,role").eq("store_name", store));
     },
     async regionalUsers(store) {
       return ok(await db.from("users").select("email,display_name,active").eq("is_regional", true).contains("assigned_stores", [store]));

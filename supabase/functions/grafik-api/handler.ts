@@ -92,6 +92,8 @@ export type DailySave = {
 export type AccessList = "beta" | "view" | "trz" | "edit";
 export type GrafikRole = "view" | "trz" | "edit";
 export type AccessRow = { id: string; list: AccessList; email: string; note: string | null; can_reset_pin?: boolean; created_at?: string; created_by?: string | null };
+// Допълнителен получател на писмата за обекта (23.12.2026, grafik_notify_extra) — не дава право в графика.
+export type NotifyExtra = { id: string; email: string; store_name: string; created_at?: string; created_by?: string | null };
 export type Vtr = { id: string; name: string };
 // По месец: колко реда има и последната промяна по тях (кой, кога) — за обзора.
 export type RowStat = { rows: number; last_at: string | null; last_by: string | null };
@@ -153,6 +155,11 @@ export interface Repo {
   insertAccess(fields: Record<string, unknown>): Promise<AccessRow>;
   updateAccess(id: string, fields: Record<string, unknown>): Promise<AccessRow | null>;
   deleteAccess(id: string): Promise<boolean>;
+  // 23.12.2026: допълнителните получатели; без таблицата (преди миграцията) — [].
+  listNotifyExtra(): Promise<NotifyExtra[]>;
+  // Вече добавените двойки имейл + обект се прескачат; връща новите.
+  insertNotifyExtra(rows: { email: string; store_name: string; created_by: string }[]): Promise<NotifyExtra[]>;
+  deleteNotifyExtra(ids: string[]): Promise<NotifyExtra[]>;
   vtrList(): Promise<Vtr[]>;
   storeNames(): Promise<string[]>;
   getMonth(store: string, month: string): Promise<MonthRow | null>;
@@ -177,7 +184,7 @@ export interface Repo {
   // Пакет 1, т.4 — буквите и промените на месеците за „Активни“ (без съдържание към браузъра).
   monthLetters(monthIds: string[]): Promise<{ month_id: string; staff_id: string; letters: string[] }[]>;
   monthChanges(monthIds: string[]): Promise<{ month_id: string; staff_id: string; day: number; actual: string }[]>;
-  storeUsers(store: string): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
+  storeUsers(store: string): Promise<{ email: string | null; display_name?: string | null; active: boolean | null; role?: string | null }[]>;
   // Регионалните на обекта (is_regional + обектът в assigned_stores) — за имейла при връщане (03.12.2026).
   regionalUsers(store: string): Promise<{ email: string | null; display_name?: string | null; active: boolean | null }[]>;
   sendMail(to: string[], subject: string, html: string): Promise<boolean>;
@@ -1635,7 +1642,8 @@ export function mailWhen(iso: string): string {
     .formatToParts(new Date(iso)).forEach((p) => { o[p.type] = p.value; });
   return o.day + "." + o.month + "." + o.year + ", " + o.hour + ":" + o.minute;
 }
-function grafikMail(x: { status: string; tone: MailTone; start: string; by: string; rows: MailRow[]; next: string }): string {
+const MAIL_HEAD = ["Обект", "Месец", "Действие от", "Кога", "Хора в графика"];
+function grafikMail(x: { status: string; tone: MailTone; start: string; by: string; rows: MailRow[]; next: string; head?: string[] }): string {
   const c = MAIL_TONE[x.tone], mt = monthText(x.start);
   // Тесни полета: петте колони се събират и на телефон (375 px); дълго име се пренася.
   const td = (v: string, extra = "") => "<td style=\"padding:9px 4px;font-size:12px;color:#1f2937;border-bottom:1px solid #E5E7EB;vertical-align:top;" + extra + "\">" + v + "</td>";
@@ -1651,7 +1659,7 @@ function grafikMail(x: { status: string; tone: MailTone; start: string; by: stri
     "<div style=\"padding:20px 12px;\">" +
     "<p style=\"margin:0 0 16px;\"><span style=\"display:inline-block;padding:6px 14px;border-radius:14px;font-size:13px;font-weight:700;color:" + c.t + ";background:" + c.bg + ";border:1px solid " + c.bd + ";\">" + htmlEsc(x.status) + "</span></p>" +
     "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:collapse;border:1px solid #e2e8f0;\">" +
-    "<tr>" + ["Обект", "Месец", "Действие от", "Кога", "Хора в графика"].map(th).join("") + "</tr>" +
+    "<tr>" + (x.head || MAIL_HEAD).map(th).join("") + "</tr>" +
     x.rows.map((r) => "<tr>" + td("<b>" + htmlEsc(r.store) + "</b>") + td(htmlEsc(mt)) + td(htmlEsc(x.by), "overflow-wrap:anywhere;") + td(mailWhen(r.at)) + td(r.people === null ? "—" : String(r.people), "text-align:center;") + "</tr>").join("") +
     "</table>" +
     "<p style=\"margin:16px 0 0;padding:12px 14px;background:#F4F6FB;border-radius:8px;font-size:14px;line-height:1.5;color:#1f2937;\"><b>Следваща стъпка:</b> " + htmlEsc(x.next) + "</p></div>" +
@@ -1689,10 +1697,14 @@ async function notifyReturned(repo: Repo, acc: Access, row: MailRow, start: stri
 
 // ── Известия при „📤 Подай“ и „✔ Одобри работния“ (решение на Тенчо 18.12.2026) ──────────────
 // Подаване → регионалният на обекта (is_regional + обектът в assigned_stores, роля в графика edit —
-// тоест този, който реално одобрява стъпка 1). Admin без is_regional — не.
+// тоест този, който реално одобрява стъпка 1) + допълнителните за обекта (grafik_notify_extra, 23.12.2026).
+// Admin без is_regional — само ако е в допълнителните.
 // Одобрение от регионалния (решение на Тенчо 22.12.2026) → общият trz@temax.bg за всички обекти + всеки с роля
 // trz в grafik_access — само за обектите в неговите assigned_stores (без обекти — нищо). Няколко обекта
 // наведнъж — ЕДНО писмо на получател, със списъка на неговите.
+// Окончателно одобрение от ТРЗ (23.12.2026) → управителите на обекта (role manager) С РОЛЯ В ГРАФИКА + регионалният
+// (роля edit) + допълнителните: писмото е „разпечатай графика“ — без роля човек не може да го отвори (решение на Тенчо,
+// вариант А). Няколко обекта наведнъж — едно писмо на получател, със своите обекти.
 // Имейл И push (resend-email type push, таг display_name — както revaluation-action). Без изпращача.
 // Паднало не отменя подаването / одобрението, но не се поглъща: одит success=false и отговор към браузъра.
 export type NotifyResult = { to: number; mail: boolean; push: boolean; ok: boolean; error?: boolean };
@@ -1727,6 +1739,26 @@ export function regionalApprovedMail(rows: MailRow[], start: string, by: string)
     push: (one ? rows[0].store : rows.length + " обекта") + " — одобрен от регионалния за " + mt + ", чака ТРЗ",
   };
 }
+export function finalApprovedMail(rows: MailRow[], start: string, by: string): { subject: string; html: string; push: string } {
+  const mt = monthText(start);
+  const what = rows.length === 1 ? rows[0].store : rows.length + " обекта";
+  return {
+    subject: "График за " + mt + " — " + what + ": одобрен, графикът е окончателен",
+    html: grafikMail({ status: "Одобрен — графикът е окончателен", tone: "ok", start, by, rows, head: ["Обект", "Месец", "Одобрил", "Кога", "Хора"],
+      next: "разпечатай графика от портала и го дай за подпис на служителите." }),
+    push: what + " — графикът за " + mt + " е одобрен и окончателен",
+  };
+}
+// Допълнителните получатели (grafik_notify_extra) по обект — само за исканите обекти.
+async function extraPeople(repo: Repo, stores: string[]): Promise<Record<string, Person[]>> {
+  const out: Record<string, Person[]> = {};
+  stores.forEach((s) => { out[s] = []; });
+  const mine = (await repo.listNotifyExtra()).filter((x) => stores.indexOf(x.store_name) >= 0);
+  if (!mine.length) return out;
+  const people = await repo.usersByEmails(Array.from(new Set(mine.map((x) => x.email))));
+  mine.forEach((x) => { out[x.store_name].push(...people.filter((u) => String(u.email || "").trim().toLowerCase() === x.email)); });
+  return out;
+}
 // Одитът на известията — с обекта и месеца в колоните (не само в details), за да излиза до grafik_submit /
 // grafik_approve_regional при филтър по обект / месец. Много обекти наведнъж — без обект (списъкът е в details).
 const naudit = (repo: Repo, acc: Access, event: string, store: string | null, start: string, details: unknown, success: boolean) =>
@@ -1743,8 +1775,8 @@ async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: str
   const store = row.store;
   const det = { store, month: start.slice(0, 7) };
   try {
-    const [rows, regional] = await Promise.all([repo.listAccess(), repo.regionalUsers(store)]);
-    const to = notifyTargets(regional, acc.email, (e) => roleOf(rows, e) === "edit");
+    const [rows, regional, extra] = await Promise.all([repo.listAccess(), repo.regionalUsers(store), extraPeople(repo, [store])]);
+    const to = notifyTargets(regional.filter((u) => roleOf(rows, String(u.email || "")) === "edit").concat(extra[store]), acc.email, () => true);
     if (!to.length) { await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
     const r = await sendBoth(repo, to, submitMail(row, start, acc.name));
     const ok = r.mail && r.push;
@@ -1757,6 +1789,7 @@ async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: str
   }
 }
 export const TRZ_SHARED_EMAIL = "trz@temax.bg";
+export type MailGroup = { stores: string[]; to: { email: string; name: string }[] };
 // Получателите, групирани по еднакъв списък обекти: всяка група е едно писмо, всеки човек е в една група.
 export function trzTargets(people: (Person & { assigned_stores?: string[] | null })[], stores: string[], senderEmail: string, keep: (email: string) => boolean): { stores: string[]; to: { email: string; name: string }[] }[] {
   const own: Record<string, string[]> = {};
@@ -1792,6 +1825,46 @@ async function notifyRegionalApproved(repo: Repo, acc: Access, done: MailRow[], 
   } catch (e) {
     console.error("grafik_approve_regional_notify: " + ((e as Error).message || String(e)));
     await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, error: true }, false);
+    return { to: 0, mail: false, push: false, ok: false, error: true };
+  }
+}
+
+// Получателите при окончателно одобрение: хората на всеки обект → всеки човек веднъж, със своите обекти.
+export function finalTargets(perStore: { store: string; people: Person[] }[], senderEmail: string): MailGroup[] {
+  const own: Record<string, string[]> = {};
+  const all: Person[] = [];
+  perStore.forEach((s) => notifyTargets(s.people, senderEmail, () => true).forEach((t) => {
+    (own[t.email] || (own[t.email] = [])).push(s.store);
+    all.push({ email: t.email, display_name: t.name, active: true });
+  }));
+  const groups: MailGroup[] = [];
+  notifyTargets(all, senderEmail, () => true).forEach((t) => {
+    const key = own[t.email].join("\n");
+    const g = groups.filter((x) => x.stores.join("\n") === key)[0];
+    if (g) g.to.push(t); else groups.push({ stores: own[t.email], to: [t] });
+  });
+  return groups;
+}
+async function notifyFinalApproved(repo: Repo, acc: Access, done: MailRow[], start: string): Promise<NotifyResult> {
+  const stores = done.map((r) => r.store), one = stores.length === 1 ? stores[0] : null;
+  const det = { stores, month: start.slice(0, 7) };
+  try {
+    const [rows, extra, people] = await Promise.all([repo.listAccess(), extraPeople(repo, stores),
+      Promise.all(stores.map((s) => Promise.all([repo.storeUsers(s), repo.regionalUsers(s)])))]);
+    const groups = finalTargets(stores.map((store, i) => ({ store, people: ([] as Person[]).concat(
+      people[i][0].filter((u) => u.role === "manager" && !!roleOf(rows, String(u.email || ""))),
+      people[i][1].filter((u) => roleOf(rows, String(u.email || "")) === "edit"),
+      extra[store]) })), acc.email);
+    const to = groups.reduce((n, g) => n + g.to.length, 0);
+    if (!to) { await naudit(repo, acc, "grafik_approve_trz_notify", one, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
+    const sent = await Promise.all(groups.map((g) => sendBoth(repo, g.to, finalApprovedMail(done.filter((r) => g.stores.indexOf(r.store) >= 0), start, acc.name))));
+    const r = { mail: sent.every((x) => x.mail), push: sent.every((x) => x.push) };
+    const ok = r.mail && r.push;
+    await naudit(repo, acc, "grafik_approve_trz_notify", one, start, { ...det, to, mail: r.mail, push: r.push }, ok);
+    return { to, ...r, ok };
+  } catch (e) {
+    console.error("grafik_approve_trz_notify: " + ((e as Error).message || String(e)));
+    await naudit(repo, acc, "grafik_approve_trz_notify", one, start, { ...det, error: true }, false);
     return { to: 0, mail: false, push: false, ok: false, error: true };
   }
 }
@@ -2650,6 +2723,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (list.length > 100) throw new HttpError(400, "bad_request", "Най-много 100 обекта наведнъж.");
       const names = await repo.storeNames();
       const results: { store: string; ok: boolean; reason?: string; message?: string }[] = [];
+      const done: MailRow[] = [];
       for (const s of Array.from(new Set(list.map((x) => String(x))))) {
         if (names.indexOf(s) < 0) { results.push({ store: s, ok: false, reason: "bad_request", message: "Няма такъв обект." }); continue; }
         const month = await repo.getMonth(s, m.start);
@@ -2667,8 +2741,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           submitted_by: month.submitted_by, submitted_at: month.submitted_at,
           regional_approved_by: month.regional_approved_by || null, regional_approved_at: month.regional_approved_at || null });
         results.push({ store: s, ok: true });
+        done.push({ store: s, at, people: snapshotPeople(month.snapshot) });
       }
-      return { month: m.start, results, approved: results.filter((r) => r.ok).length };
+      return { month: m.start, results, approved: done.length, ...(done.length ? { notify: await notifyFinalApproved(repo, acc, done, m.start) } : {}) };
     }
 
     // ── „Промени“ ──────────────────────────────────────────────────────────
@@ -3808,6 +3883,46 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!(await repo.deleteAccess(id))) throw new HttpError(404, "not_found", "Записът не е намерен.");
       await audit(repo, acc, "grafik_access_remove", null, { list: cur.list, email: cur.email });
       return { deleted: 1 };
+    }
+
+    // ── „📨 Кой получава писмата за обекта“ (grafik_notify_extra, 23.12.2026) — само admin.
+    case "notify_extra_list": {
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const rows = await repo.listNotifyExtra();
+      const people = await repo.usersByEmails(Array.from(new Set(rows.map((r) => r.email))));
+      const by: Record<string, { name: string; active: boolean }> = {};
+      people.forEach((u) => { by[String(u.email || "").trim().toLowerCase()] = { name: String(u.display_name || ""), active: u.active !== false }; });
+      // active: false — неактивен или изтрит акаунт: редът стои, но писма не получава.
+      return { rows: rows.map((r) => ({ ...r, name: by[r.email] ? by[r.email].name : "", active: !!by[r.email] && by[r.email].active })) };
+    }
+
+    case "notify_extra_add": {
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const email = typeof b.email === "string" ? b.email.trim().toLowerCase() : "";
+      if (!ACCESS_EMAIL_RE.test(email)) throw new HttpError(400, "bad_email", "Невалиден имейл.");
+      const stores = Array.isArray(b.stores) ? Array.from(new Set(b.stores.map((s) => String(s)))) : [];
+      if (!stores.length) throw new HttpError(400, "bad_request", "Избери поне един обект.");
+      const names = await repo.storeNames();
+      const bad = stores.filter((s) => names.indexOf(s) < 0);
+      if (bad.length) throw new HttpError(400, "bad_request", "Няма такъв обект: " + bad.join(", ") + ".");
+      if (!(await repo.usersByEmails([email])).some((u) => u.active !== false)) throw new HttpError(400, "no_user", "Няма активен потребител с този имейл.");
+      const added = (await repo.insertNotifyExtra(stores.map((store_name) => ({ email, store_name, created_by: acc.email })))).map((r) => r.store_name);
+      if (!added.length) throw new HttpError(409, "duplicate", "Вече получава писмата за " + stores.join(", ") + ".");
+      await audit(repo, acc, "grafik_notify_extra_add", added.length === 1 ? added[0] : null, { email, stores: added });
+      return { added };
+    }
+
+    case "notify_extra_remove": {
+      if (!acc.canAdmin) throw new HttpError(403, "forbidden", "Само admin.");
+      const ids = Array.isArray(b.ids) ? Array.from(new Set(b.ids.map((x) => uuid(x, "id")))) : [];
+      if (!ids.length || ids.length > 100) throw new HttpError(400, "bad_request", "Липсва запис.");
+      const gone = await repo.deleteNotifyExtra(ids);
+      if (!gone.length) throw new HttpError(404, "not_found", "Записът не е намерен.");
+      for (const email of Array.from(new Set(gone.map((r) => r.email)))) {
+        const st = gone.filter((r) => r.email === email).map((r) => r.store_name);
+        await audit(repo, acc, "grafik_notify_extra_remove", st.length === 1 ? st[0] : null, { email, stores: st });
+      }
+      return { deleted: gone.length };
     }
   }
   throw new HttpError(400, "bad_request", "Непознато действие.");

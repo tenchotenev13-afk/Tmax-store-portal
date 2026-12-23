@@ -8,7 +8,7 @@ import {
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairMirrorOf, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
-  type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
+  type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type NotifyExtra, type ChangeRow,
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
@@ -208,7 +208,15 @@ class MemRepo implements Repo {
   async monthChanges(ids: string[]) { return this.changes.filter((c) => ids.indexOf(c.month_id) >= 0).map((c) => ({ month_id: c.month_id, staff_id: c.staff_id, day: c.day, actual: c.actual })); }
   // Пакет 1, т.7 — писмата (вместо resend-email); mailOk = false — пада.
   mails: { to: string[]; subject: string; html: string }[] = []; mailOk = true;
-  async storeUsers(store: string) { return this.users.filter((u) => u.store_name === store).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active })); }
+  async storeUsers(store: string) { return this.users.filter((u) => u.store_name === store).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active, role: u.role })); }
+  // 23.12.2026 — grafik_notify_extra.
+  extra: NotifyExtra[] = [];
+  async listNotifyExtra() { return this.extra.map((x) => ({ ...x })); }
+  async insertNotifyExtra(rows: { email: string; store_name: string; created_by: string }[]) {
+    const add = rows.filter((x) => !this.extra.some((e) => e.email === x.email && e.store_name === x.store_name)).map((x) => ({ id: nid(), ...x }));
+    this.extra.push(...add); return add;
+  }
+  async deleteNotifyExtra(ids: string[]) { const gone = this.extra.filter((x) => ids.indexOf(x.id) >= 0); this.extra = this.extra.filter((x) => ids.indexOf(x.id) < 0); return gone; }
   async regionalUsers(store: string) { return this.users.filter((u) => u.is_regional === true && Array.isArray(u.assigned_stores) && u.assigned_stores.indexOf(store) >= 0).map((u) => ({ email: u.email, display_name: u.display_name, active: u.active })); }
   async sendMail(to: string[], subject: string, html: string) { if (!this.mailOk) return false; this.mails.push({ to, subject, html }); return true; }
   // 18.12.2026 — известията в портала (вместо resend-email type push); pushOk = false — пада.
@@ -2534,6 +2542,141 @@ Deno.test("известие при „✔ Одобри работния“: пр
   r2.access = r2.access.filter((a) => a.list !== "trz");
   const res2 = await call(r2, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });
   eq([res2.body.notify, (nAudit(r2, "grafik_approve_regional_notify")[0].details as { to: number }).to], [{ to: 0, mail: false, push: false, ok: true }, 0], "без ТРЗ → to:0");
+});
+
+// ── Окончателно одобрение от ТРЗ и допълнителните получатели (решение на Тенчо 23.12.2026) ──
+const addExtra = (r: MemRepo, email: string, ...stores: string[]) => stores.forEach((store_name) => r.extra.push({ id: nid(), email, store_name }));
+const person = (r: MemRepo, email: string, name: string, o: Partial<User> = {}) => { const u: User = { id: nid(), email, display_name: name, store_name: "Централен офис", role: "accounting", is_regional: false, assigned_stores: null, active: true, ...o }; r.users.push(u); return u; };
+const grant = (r: MemRepo, email: string, list: AccessRow["list"]) => { r.access.push({ id: nid(), list, email, note: null }); };
+// Кърджали и Шумен — одобрени от регионалния, чакат ТРЗ; писмата дотук — изчистени.
+async function waitTrz(r: MemRepo) {
+  await submittedK(r);
+  Object.assign(r.months[0], { status: "approved_regional" });
+  r.months.push({ ...r.months[0], id: nid(), store_name: "Шумен" });
+  r.mails.length = 0; r.pushes.length = 0;
+}
+
+Deno.test("известие при одобрение от ТРЗ: управителите с роля в графика + регионалният + допълнителният; имейл, push, одит", async () => {
+  const r = new MemRepo();
+  nRegs(r);
+  person(r, "dop@temax.bg", "Допълнителен");
+  addExtra(r, "dop@temax.bg", "Кърджали");
+  person(r, "mgr.view@temax.bg", "Управител с view", { store_name: "Кърджали", role: "manager" }); grant(r, "mgr.view@temax.bg", "view");
+  person(r, "drug.dop@temax.bg", "Друг допълнителен"); addExtra(r, "drug.dop@temax.bg", "Шумен");
+  await waitTrz(r);
+  const res = await call(r, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" });
+  eq([res.status, res.body.approved, res.body.notify], [200, 1, { to: 4, mail: true, push: true, ok: true }], "одобрен, 4 получатели");
+  assert(r.users.some((u) => u.email === "drug@temax.bg" && u.role === "manager" && u.store_name === "Кърджали" && u.active !== false) && !r.access.some((a) => a.email === "drug@temax.bg"), "drug@ е активен управител на обекта БЕЗ роля в графика");
+  eq(mailsOf(r), { "dop@temax.bg": 1, "mgr.view@temax.bg": 1, "reg.k@temax.bg": 1, "tencho.tenev13@gmail.com": 1 }, "управителите с роля (edit, view), регионалният с edit, допълнителният — без управителя без роля, склада, неактивния управител, регионалните без роля / view / друг обект, допълнителния на Шумен и ТРЗ");
+  eq(r.mails.length, 1, "един обект → едно общо писмо");
+  const m = r.mails[0];
+  eq(m.subject, "График за ноември 2026 г. — Кърджали: одобрен, графикът е окончателен", "темата");
+  assert(m.html.indexOf(">Одобрен — графикът е окончателен</span>") > 0, "етикетът");
+  assert(["Обект", "Месец", "Одобрил", "Кога", "Хора"].every((h) => m.html.indexOf(";\">" + h + "</td>") > 0) && m.html.indexOf("Действие от") < 0, "колоните");
+  eq(mailRows(m.html), [["Кърджали", "ноември 2026 г.", "ТРЗ", mailWhen(r.months[0].approved_at!), "2"]], "редът");
+  assert(m.html.indexOf("<b>Следваща стъпка:</b> разпечатай графика от портала и го дай за подпис на служителите.") > 0, "следваща стъпка");
+  assert(m.html.indexOf(">Отвори графика</a>") > 0, "бутонът");
+  eq(r.pushes.map((p) => p.names.slice().sort()), [["Допълнителен", "Рег Кърджали", "Управител Кърджали", "Управител с view"]], "push — същите хора");
+  const a = nAudit(r, "grafik_approve_trz_notify");
+  eq([a.length, a[0].success, (a[0].details as { to: number }).to, a[0].store_name, a[0].month], [1, true, 4, "Кърджали", "2026-11"], "одитът");
+});
+
+Deno.test("известие при одобрение от ТРЗ, групово: ЕДНО писмо на получател, само със своите обекти", async () => {
+  const r = new MemRepo();
+  nRegs(r);
+  person(r, "dop@temax.bg", "Допълнителен"); addExtra(r, "dop@temax.bg", "Шумен", "Кърджали");
+  person(r, "mgr.sh@temax.bg", "Управител Шумен", { store_name: "Шумен", role: "manager" }); grant(r, "mgr.sh@temax.bg", "edit");
+  await waitTrz(r);
+  const res = await call(r, U.trz, { action: "approve", stores: ["Кърджали", "Шумен", "Раднево"], month: "2026-11" });
+  eq(res.body.approved, 2, "Раднево не е подаден");
+  const sent = mailsOf(r);
+  assert(Object.keys(sent).every((e) => sent[e] === 1), "по едно писмо: " + JSON.stringify(sent));
+  const rowsFor = (e: string) => mailRows(r.mails.filter((m) => m.to.indexOf(e) >= 0)[0].html).map((x) => x[0]);
+  eq([rowsFor("dop@temax.bg"), rowsFor("reg.k@temax.bg"), rowsFor("tencho.tenev13@gmail.com"), rowsFor("mgr.sh@temax.bg"), rowsFor("reg.other@temax.bg")],
+    [["Кърджали", "Шумен"], ["Кърджали", "Шумен"], ["Кърджали"], ["Шумен"], ["Шумен"]], "всеки — своите обекти");
+  const a = nAudit(r, "grafik_approve_trz_notify");
+  eq([a.length, a[0].store_name, (a[0].details as { to: number }).to, res.body.notify.to], [1, null, Object.keys(sent).length, Object.keys(sent).length], "един одит, броят е хора, не писма");
+  const again = await call(r, U.trz, { action: "approve", stores: ["Кърджали"], month: "2026-11" });
+  eq([again.body.approved, again.body.notify, nAudit(r, "grafik_approve_trz_notify").length], [0, undefined, 1], "нищо одобрено → без известие и без одит");
+});
+
+Deno.test("известие при одобрение от ТРЗ: без получатели → to:0 в одита; паднало → одобрен остава; изпращачът не получава", async () => {
+  const r = new MemRepo();
+  await waitTrz(r);
+  r.users = r.users.filter((u) => u.role !== "manager");
+  const res = await call(r, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" });
+  eq([res.status, r.months[0].status, res.body.notify, r.mails.length], [200, "approved", { to: 0, mail: false, push: false, ok: true }, 0], "0 получатели");
+  const a = nAudit(r, "grafik_approve_trz_notify")[0];
+  eq([a.success, (a.details as { to: number }).to], [true, 0], "одит to:0");
+  const r2 = new MemRepo();
+  await waitTrz(r2); r2.mailOk = false;
+  const res2 = await call(r2, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" });
+  eq([res2.status, r2.months[0].status, res2.body.notify.ok, nAudit(r2, "grafik_approve_trz_notify")[0].success], [200, "approved", false, false], "писмото пада → пак одобрен, ok:false");
+  const r3 = new MemRepo();
+  await waitTrz(r3); r3.listNotifyExtra = () => Promise.reject(new Error("пада"));
+  const res3 = await call(r3, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" });
+  eq([res3.status, r3.months[0].status, res3.body.notify.error], [200, "approved", true], "грешка при получателите → пак одобрен");
+  const r4 = new MemRepo();
+  await waitTrz(r4); addExtra(r4, U.admin.email, "Кърджали");
+  await call(r4, U.admin, { action: "approve", store: "Кърджали", month: "2026-11" });
+  assert(!mailsOf(r4)[U.admin.email], "admin, който сам одобрява — не");
+});
+
+Deno.test("допълнителен получател: при подаване — да; при одобрение от регионалния и връщане — не; дубликат — веднъж; неактивен — не", async () => {
+  const r = new MemRepo();
+  nRegs(r);
+  addExtra(r, U.admin.email, "Кърджали"); addExtra(r, "reg.k@temax.bg", "Кърджали");   // регионалният е и в списъка
+  person(r, "dop.off@temax.bg", "Неактивен доп", { active: false }); addExtra(r, "dop.off@temax.bg", "Кърджали");
+  addExtra(r, "iztrit@temax.bg", "Кърджали");
+  person(r, "dop.sh@temax.bg", "Доп Шумен"); addExtra(r, "dop.sh@temax.bg", "Шумен");
+  await submittedK(r);
+  eq([mailsOf(r), r.mails[0].to.length], [{ "reg.k@temax.bg": 1, "ten.tenev@temax.bg": 1 }, 2], "подаване: регионалният веднъж + допълнителният; без неактивния, изтрития и този на Шумен");
+  eq((nAudit(r, "grafik_submit_notify")[0].details as { to: number }).to, 2, "одит — 2");
+  r.mails.length = 0;
+  const reg = r.users.filter((u) => u.email === "reg.k@temax.bg")[0];
+  await call(r, reg, { action: "approve_regional", store: "Кърджали", month: "2026-11" });
+  eq(mailsOf(r), { "trz@temax.bg": 1 }, "одобрение от регионалния — само ТРЗ");
+  r.mails.length = 0;
+  await call(r, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" });
+  eq([mailsOf(r)["reg.k@temax.bg"], mailsOf(r)["ten.tenev@temax.bg"], mailsOf(r)["dop.off@temax.bg"]], [1, 1, undefined], "ТРЗ: и регионален, и в списъка → веднъж; неактивният — не");
+  // Без регионален (като Раднево / Кърджали): само допълнителният.
+  const r2 = new MemRepo();
+  addExtra(r2, U.admin.email, "Кърджали");
+  await submittedK(r2);
+  eq(mailsOf(r2), { "ten.tenev@temax.bg": 1 }, "без регионален → допълнителният получава подаването");
+  r2.mails.length = 0;
+  await call(r2, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });
+  r2.mails.length = 0;
+  await call(r2, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
+  eq(r2.mails[0].to.indexOf(U.admin.email), -1, "връщане — допълнителният не");
+});
+
+Deno.test("notify_extra_*: само admin; добавяне, дубликат, непознат обект, неактивен / непознат имейл, махане, одит", async () => {
+  const r = new MemRepo();
+  nRegs(r);
+  addExtra(r, "reg.k@temax.bg", "Кърджали");
+  const admReg = U.admReg;   // admin, но регионален → не администрира
+  for (const u of [U.mgrK, U.trz, U.regSh, admReg]) {
+    for (const [action, f] of [["notify_extra_list", {}], ["notify_extra_add", { email: "reg.k@temax.bg", stores: ["Шумен"] }], ["notify_extra_remove", { ids: [r.extra[0].id] }]] as [string, Record<string, unknown>][]) {
+      eq((await call(r, u, { action, ...f })).status, 403, action + " — " + u.email);
+    }
+  }
+  eq(r.extra.length, 1, "след отказите — нищо не е сменено");
+  const add = await call(r, U.admin, { action: "notify_extra_add", email: " Reg.K@temax.bg ", stores: ["Кърджали", "Раднево", "Раднево"] });
+  eq([add.status, add.body.added], [200, ["Раднево"]], "само новият обект");
+  eq((await call(r, U.admin, { action: "notify_extra_add", email: "reg.k@temax.bg", stores: ["Раднево"] })).body.reason, "duplicate", "втори път — дубликат");
+  const bad = async (f: Record<string, unknown>) => (await call(r, U.admin, { action: "notify_extra_add", ...f })).body.reason;
+  eq([await bad({ email: "x", stores: ["Шумен"] }), await bad({ email: "nyama@temax.bg", stores: ["Шумен"] }), await bad({ email: "off@temax.bg", stores: ["Шумен"] }), await bad({ email: "reg.k@temax.bg", stores: [] }), await bad({ email: "reg.k@temax.bg", stores: ["Няма такъв"] })],
+    ["bad_email", "no_user", "no_user", "bad_request", "bad_request"], "отказите");
+  addExtra(r, "off@temax.bg", "Шумен");
+  const l = await call(r, U.admin, { action: "notify_extra_list" });
+  eq(l.body.rows.map((x: { email: string; store_name: string; name: string; active: boolean }) => [x.email, x.store_name, x.name, x.active]),
+    [["reg.k@temax.bg", "Кърджали", "Рег Кърджали", true], ["reg.k@temax.bg", "Раднево", "Рег Кърджали", true], ["off@temax.bg", "Шумен", "Неактивен", false]], "списъкът — с име и дали е активен");
+  const ids = r.extra.filter((x) => x.email === "reg.k@temax.bg").map((x) => x.id);
+  eq((await call(r, U.admin, { action: "notify_extra_remove", ids })).body.deleted, 2, "махнати");
+  eq((await call(r, U.admin, { action: "notify_extra_remove", ids })).status, 404, "втори път — 404");
+  eq((await call(r, U.admin, { action: "notify_extra_remove", ids: ["не-uuid"] })).status, 400, "лош id");
+  eq(r.audits.filter((a) => a.event.indexOf("grafik_notify_extra") === 0).map((a) => a.event), ["grafik_notify_extra_add", "grafik_notify_extra_remove"], "одит — само успешните");
 });
 
 // ── Вид на писмата (решение на Тенчо 23.12.2026) ──
