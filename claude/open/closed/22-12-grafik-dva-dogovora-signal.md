@@ -1,4 +1,5 @@
 Отворено: 22.12 · Кой чака: Тенчо · Сесия: grafik-dva-dogovora-sbor
+Затворено: 22.12 · Как: сигналът е по сбора (GrafikEngine.changeSignals с pairs), tests/grafik-dva-dogovora-signal.test.js т.2; на живо — 22-12-grafik-zarezhdane-signal-live
 
 Сигналът „месец: ± N ч. под / над нормата“ в „✅ Днес“ и в прозореца „Промяна“ при човек с 2 договора е само по ПЪРВИЯ
 договор (GrafikEngine.changeSignals връща по ред от снимката; екранът чете реда на първия). Мрежата от 22.12 е по сбора.

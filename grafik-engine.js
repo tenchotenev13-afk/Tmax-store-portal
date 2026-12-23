@@ -664,6 +664,11 @@
     // 22.12.2026 (решение на Тенчо): БЕЗ ръчно въведените почивни дни (M.extra) — те намаляват и вътрешната цел;
     // делник, който е и празник, и почивен (1.01.2027), също се вади. Отсъствие / Б / НО в такъв ден — нищо.
     var wdAll = 0, hasHol = false;
+    /* 22.12.2026 (сесия grafik-otvoreni-dva-dogovora): два договора, единият само за част от месеца (hired_on / left_on). Буквите
+       са на човека; ден, в който ТОЗИ договор не е назначен, а другият е, не е негов — без код, часове и предупреждение
+       (дотогава целта беше 40, а часовете — 80). Ден извън двата договора — както при един (предупреждение, „Подай“ спира). */
+    var pairOut = {}, onAt = function (s, iso) { return !(s.hired_on && iso < s.hired_on) && !(s.left_on && iso > s.left_on); };
+    if (pairP && mate) M.dates.forEach(function (iso, j) { if (!onAt(staff, iso) && onAt(mate, iso)) pairOut[j] = true; });
     for (var i = 0; i < M.days; i++) {
       var L = (letters && letters[i]) || '';
       var mat = locked[i + 1] === E.MATERNITY;
@@ -673,6 +678,7 @@
         continue;
       }
       if (L || locked[i + 1]) any = true;
+      if (pairOut[i]) { codes.push(''); continue; }
       // ЛД в неделя е грешка (бланката: червено + ПРОВЕРКА „ЛД в неделя“; неделята е ЗД) — не се
       // превежда тихо към Д6/1: кодът остава празен, докато не се смени буквата (05.11.2026).
       var sunLd = L === 'ЛД' && M.dow[i] === 7;
@@ -790,6 +796,7 @@
     var intFill = {}, nFill = 0;
     var sideCode = function (i0, st) {
       for (var j = i0 + st; j >= 0 && j < M.days; j += st) {
+        if (pairOut[j]) return null;                                // краят на този договор — като края на месеца
         if (before[j] || (letters && letters[j])) return before[j] || '';   // буква без код — не е отсъствие
         if (!M.holiday[j] && M.dow[j] <= 5) return '';
       }
@@ -815,6 +822,7 @@
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
       codes: codes, before: before, changed: changed, internal: internal,
+      pairOut: pairOut,                                              // 22.12.2026: дните (индекс) само на другия договор
       removed: removed,                                              // 11.12.2026 (правило 2): махнатите дни — и в changed с to: ''
       added: added,                                                  // 22.12.2026 (E.hoursFill): добавените дни — и в changed с from: '', added: true
       official: off,                                                 // 10.12.2026: всички часове, вкл. на празник (= target)
@@ -1211,7 +1219,7 @@
         }
       }
       for (var d = 0; d < M.days; d++) {
-        var di = dayInfo(P, E.workedCode(x, d), (r.letters || [])[d] || '', hpdR);
+        var di = dayInfo(P, E.workedCode(x, d), x.pairOut[d] ? '' : (r.letters || [])[d] || '', hpdR);
         days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true,
           ih: E.rowDayInternal(P, r.staff, mateS, (r.letters || [])[d] || '', lkR[d + 1], M.dow[d], mL[d] || '') });
       }
@@ -1277,6 +1285,13 @@
      („Часове“, „До нормата“). Официалният изглед, Excel за ТРЗ, присъствената (E.presence) и „Промени за подпис“ —
      по плана. Същото като isRealHours в grafik-api. */
   E.isRealHoursChange = function (c) { return !!c && E.isHours(c.actual); };
+  /* „Реално“ на единия договор → какво записва сървърът на другия ('' — нищо); като pairMirrorOf / pairMark в grafik-api:
+     отсъствие / почивка — същото; реални часове — само на първия; работна буква / „К“ — от първия към втория. */
+  E.pairActual = function (actual, part, P) {
+    if (!actual || E.isHours(actual)) return '';
+    if (Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, actual)) return actual;
+    return part === 1 ? E.pairLetter(actual, P) : '';
+  };
   // Буквите на реда с реалните часове на мястото на плана (копие; другите промени — не).
   E.realHoursLetters = function (letters, staffId, changes) {
     var out = (letters || []).slice();
@@ -1404,10 +1419,26 @@
        warnings — само нарушенията по ВТР чл. 19, които ги НЯМА в подадения график (идват от промените);
        planned  — тези, които са били и в плана (за „Проверка — реално“ — сиви);
        da       — дни Д / А в месеца (бележката към сигнала).
+     pairs (по избор, 22.12.2026, решение на Тенчо): [{first, second, from, to}] — човек с 2 договора: diff на двата реда е
+       СБОРЪТ, както „До нормата“ в мрежата; from / to — назначението на втория. Без pairs — по договор. Отчетът по хора
+       не минава оттук (E.realHoursSum — по договор, без промяна).
      Само предупреждение — нищо не спира записа. */
-  E.changeSignals = function (setup, ym, snapRows, changes) {
+  /* С колко реалните часове местят деня на ЧОВЕКА: N − планът на двата договора заедно (не N − 4 на първия). О / Б / НО в
+     делник: присъствената е намалила нормата с договора — връща се. Ден извън втория — само делът на първия (като мрежата). */
+  E.pairRealDelta = function (P, M, c, h1, h2, on2) {
+    var a = { hours_per_day: h1, pair_id: 'p', pair_part: 1 }, b = { hours_per_day: h2, pair_id: 'p', pair_part: 2 }, d = c.day - 1, w = M.dow[d];
+    var part = function (s, mate, L, L1) {
+      var abs = L === 'О' || L === 'Б' || L === 'НО';
+      return abs ? (w <= 5 && !(M.extra && M.extra[d]) ? s.hours_per_day : 0) : E.rowDayInternal(P, s, mate, L, '', w, L1);
+    };
+    var day = function (L) { return part(a, b, L, '') + (on2 ? part(b, a, E.pairLetter(L, P), L) : 0); };
+    return day(c.actual) - day(typeof c.planned_letter === 'string' ? c.planned_letter : '');
+  };
+  E.changeSignals = function (setup, ym, snapRows, changes, pairs) {
     var real = E.presence(setup, ym, snapRows, changes, 0), plan = E.presence(setup, ym, snapRows, [], 0), out = {};
+    var base = {};                                                  // редът преди реалните часове — за сбора на двойката
     real.rows.forEach(function (r, i) {
+      base[r.staff_id] = { diff: r.intDiff, hpd: r.hpd, under: (snapRows[i] || {}).under_norm };
       // 22.12.2026: реалните часове (присъствената ги прескача) — в сигнала, както „До нормата“ в мрежата.
       var sr = (snapRows || [])[i] || {}, rh = E.realHoursSum(setup, ym, r.staff_id, r.hpd, changes);
       if (rh && typeof r.intDiff === 'number') {
@@ -1423,6 +1454,19 @@
         planned: r.warnings.filter(function (w) { return !!was[w.type + '|' + w.text]; }),
         da: r['Д'] + r['А'], issues: r.issues
       };
+    });
+    (pairs || []).forEach(function (p) {
+      var a = base[p.first], b = base[p.second];
+      if (!a || !b || typeof a.diff !== 'number' || typeof b.diff !== 'number') return;
+      var P = E.prepare(setup || {}), M = real.month, d = a.diff + b.diff;
+      (changes || []).forEach(function (c) {
+        if (c.staff_id !== p.first || !E.isRealHoursChange(c) || !(c.day >= 1)) return;
+        var iso = M.dates[c.day - 1];
+        d += E.pairRealDelta(P, M, c, a.hpd, b.hpd, !(p.from && iso < p.from) && !(p.to && iso > p.to));
+      });
+      d = Math.round(d * 2) / 2;
+      var un = d < 0 && a.under && b.under ? String(a.under) : '';   // разрешено под нормата — и двата (както мрежата)
+      [p.first, p.second].forEach(function (id) { out[id].diff = un ? 0 : d; out[id].under_norm = un; });
     });
     return out;
   };
