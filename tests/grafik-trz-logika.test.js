@@ -77,7 +77,7 @@ const cs = r => r.changed.map(c => c.day + ':' + c.from + '>' + c.to).join(' ');
   const rO = row('s330', set1(ST('s330').letters, 31, 'О'));
   ok('отсъствие (О на 31.12) не се маха — целта 152; махнати 24, 25 (празничните), после 30.12 (делник от края)', rO.codes[30] === 'О' && rO.target === 152 && rO.removed.join() === '24,25,30' && rO.diff === 0, JSON.stringify([rO.target, rO.removed]));
   const mat = row('s330', null, null, { hours_per_day: 8, maternity_from: '2026-12-28' });
-  ok('майчинство (от 28.12) не се маха — дните са „Майч“ / празни; махнатите са преди 28.12', mat.removed.every(d => d < 28) && mat.codes[27] === 'Майч' && mat.diff === 0, JSON.stringify([mat.removed, mat.codes.slice(26)]));
+  ok('майчинство (от 28.12) не се маха — дните са „Майч“ / празни (28.12 е празник — празен, 23.12.2026); махнатите са преди 28.12', mat.removed.every(d => d < 28) && mat.codes[27] === '' && mat.codes[28] === 'Майч' && mat.diff === 0, JSON.stringify([mat.removed, mat.codes.slice(26)]));
   const lkAll = {}; M.dow.forEach((w, j) => { if (w <= 5) lkAll[j + 1] = P.dayCodes[M.dates[j]] || 'Д1/З'; });
   const rUn = row('s330', set1(ST('s330').letters, 5, 'П'), lkAll);
   ok('недостижимо и след всички кандидати (делниците 🔒, свободна е само съботата) → както досега: нищо не се маха, кодовете — същите, reachable = false',

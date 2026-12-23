@@ -117,10 +117,11 @@ async function open(opt) {
   section('3. Недописаното „О“ (чака „О4“) при ▶ остава в стария месец');
   {
     const T = await open();
+    T.w.grSel = { r: 0, d: 3 };                              // 4.01 — делник: О на 1.01 (празник) вече се отказва (23.12.2026)
     T.key('О'); await ticks(1);
     ok('„О“ още е в буфера', T.w.grEdit === 'О' && !T.saves().length, T.w.grEdit);
     T.next(); await ticks(12);
-    ok('записано в януари', T.DB['Враца|' + JAN].s1[0] === 'О', JSON.stringify(T.DB['Враца|' + JAN].s1));
+    ok('записано в януари', T.DB['Враца|' + JAN].s1[3] === 'О', JSON.stringify(T.DB['Враца|' + JAN].s1));
     T.key('ArrowRight'); await wait(950);
     ok('в февруари — нищо', T.w.grMonth === FEB && !T.saves(FEB).length && T.cell(0, 0) === '', JSON.stringify(T.saves(FEB)));
   }

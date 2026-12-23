@@ -20,7 +20,7 @@ const abs = (code, legend, so) => ({ code, hours: null, kind: 'absence', seasons
 const NEW4 = [abs('Майч', 'МАЙЧИНСТВО', 213), abs('С', 'САМООТЛЪЧКА', 214), abs('Д', 'ИЗПЪЛНЕНИЕ НА ДЪРЖАВНИ ЗАДЪЛЖЕНИЯ', 215), abs('А', 'С РАЗРЕШЕНИЕ НА АДМИНИСТРАЦИЯТА', 216)];
 const SO = { 'О': 210, 'Н': 211, 'Б': 212 };
 const oldCodes = () => ET.setups['2026-11'].codes.map((c, i) => Object.assign({}, c, { sort_order: SO[c.code] || i }));
-const ALL = ['О – ПЛАТЕН ГОДИШЕН ОТПУСК', 'Н – НЕПЛАТЕН ГОДИШЕН ОТПУСК', 'Б – ОТПУСК ПО БОЛЕСТ', 'Майч – МАЙЧИНСТВО', 'С – САМООТЛЪЧКА',
+const ALL = ['О – ПЛАТЕН ГОДИШЕН ОТПУСК', 'Н – НЕПЛАТЕН ГОДИШЕН ОТПУСК', 'Б – ОТПУСК ПО БОЛЕСТ', 'М – МАЙЧИНСТВО', 'С – САМООТЛЪЧКА',
   'Д – ИЗПЪЛНЕНИЕ НА ДЪРЖАВНИ ЗАДЪЛЖЕНИЯ', 'А – С РАЗРЕШЕНИЕ НА АДМИНИСТРАЦИЯТА'];
 const mkSetup = codes => Object.assign({}, ET.setups['2026-11'], { codes, missing: [], extra_days: [], day_codes: [], sectors: [],
   company: { name: 'ТЕМАКС ЮГ ЕООД', eik: '202885071', addr: 'София' }, store: { blank_name: 'Темакс – Кърджали' }, approver: 'Теодор Тенев' });
@@ -80,7 +80,7 @@ async function printAbs(h) {
   section('1. Чернова: всичките седем, по sort_order (кодовете идват разбъркани)');
   {
     const h = await env(NEW4.slice().reverse().concat(oldCodes().reverse()));
-    ok('Excel моделът: О, Н, Б, Майч, С, Д, А', same(absOf(h), ALL), absOf(h).join(' | '));
+    ok('Excel моделът: О, Н, Б, М (майчинство, 23.12.2026), С, Д, А', same(absOf(h), ALL), absOf(h).join(' | '));
     ok('…„С“, „Д“, „А“ не са ползвани в месеца, а са в легендата', !h.w.grCalc.rows.some(r => r.codes.some(c => ['С', 'Д', 'А'].indexOf(c) >= 0)));
     ok('самият Excel файл — същите редове, в същия ред', same(excelAbs(h), ALL), excelAbs(h).join(' | '));
     const p = await printAbs(h);
@@ -147,7 +147,7 @@ async function printAbs(h) {
     const n = Array.from({ length: 30 }, (_, d) => ws.getRow(12 + i).getCell(4 + d).value).filter(c => c && out.indexOf(c) < 0).length;
     ok('кодът „С“ е в клетката', ws.getRow(12 + i).getCell(5).value === 'С' && m.blocking.length === 0, m.blocking.join(' | '));
     ok('формулата, сметната по клетките = записания резултат = 20', n === v.result && n === 20, JSON.stringify([n, v]));
-    ok('изключени са всичките седем отсъствия', same(out.slice().sort(), ['О', 'Н', 'Б', 'Майч', 'С', 'Д', 'А'].sort()), out.join(','));
+    ok('изключени са всичките седем отсъствия', same(out.slice().sort(), ['О', 'Н', 'Б', 'М', 'С', 'Д', 'А'].sort()), out.join(','));
   }
   section('6. Миграцията: четирите кода след „Б“, rollback с пазач');
   {

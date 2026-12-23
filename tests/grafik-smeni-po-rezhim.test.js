@@ -142,10 +142,10 @@ const count = (c, d, code) => c.rows.filter(x => x.codes[d - 1] === code).length
     const h4 = month(setup('З1'), ['a', 'b'].map(i => person(i, put({ 10: 'П' }), Object.assign({}, UN, { hours_per_day: 4 }))));
     ok('4 ч. в неделя — без промяна (Д5/1)', at(h4, 10) === 'Д5/1 Д5/1', at(h4, 10));
     const sx = setup('З1'); sx.extra_days = [{ day: '2027-01-10' }];
-    ok('неделя, която е почивен ден — не се дели', at(month(sx, ['a', 'b'].map(i => person(i, put({ 10: 'П' }), UN))), 10) === 'Д6/2 Д6/2');
+    ok('неделя, която е почивен ден — не се дели; само един остава до затваряне (E.coverSunday)', at(month(sx, ['a', 'b', 'c', 'd'].map(i => person(i, put({ 10: 'П' }), UN))), 10) === 'Д6/3 Д6/2 Д6/2 Д6/2');
     const late = setup('З1'); late.codes.forEach(k => { if (k.code === 'Д3/З') k.end_time = '21:00:00'; });
     ok('12 ч.: „В“ в събота до 21:00 → неделя остава втора (Д6/3)', at(month(late, [person('a', put({ 9: 'В', 10: 'П' }), UN)]), 10) === 'Д6/3');
-    ok('реалните часове: 19:30 → 08:30 = 13 ч. — сам в неделя е първа', at(month(setup('З1'), [person('a', put({ 9: 'В', 10: 'П' }), UN)]), 10) === 'Д6/2');
+    ok('реалните часове: 19:30 → 08:30 = 13 ч. — неделята може да е първа', at(month(setup('З1'), [person('a', put({ 9: 'В', 10: 'П' }), UN), person('b', put({ 10: 'В' }), UN)]), 10) === 'Д6/2 Д6/3');
   }
 
   section('Кога не се дели');

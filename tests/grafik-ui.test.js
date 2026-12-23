@@ -795,7 +795,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       ok('редовете: трите служители в графика (без напусналия)', v('B12') === 'Иван Иванов Иванов' && v('B13') === "Мария Д'Анджело" && v('B14') === 'Петя Петрова' && v('B15') === 'ВСИЧКО за обекта:');
       ok('кодовете са след превода/изравняването (Д3/З при В)', v('E13') === 'Д3/З');
       ok('празен ден — наистина празна клетка (без стойност)', ws.getCell('D13').value === null && ws.getCell('D14').value === null);
-      ok('човекодни: COUNTIFS с "?*" и без О/Б/Н/Майч (т.3)', f('AH13') === 'COUNTIFS(D13:AG13,"?*",D13:AG13,"<>О",D13:AG13,"<>Б",D13:AG13,"<>Н",D13:AG13,"<>Майч")', f('AH13'));
+      ok('човекодни: COUNTIFS с "?*" и без О/Б/Н/Майч (т.3)', f('AH13') === 'COUNTIFS(D13:AG13,"?*",D13:AG13,"<>О",D13:AG13,"<>Б",D13:AG13,"<>Н",D13:AG13,"<>М")', f('AH13'));
       ok('човекочасове: буквални кодове × часове, само изработени, К по пълната смяна', /^COUNTIF\(D13:AG13,"Д1\/Л"\)\*8\+/.test(f('AI13')) &&
         /COUNTIF\(D13:AG13,"Д5\/З"\)\*10\.5/.test(f('AI13')) && /COUNTIF\(D13:AG13,"К"\)\*10\.5/.test(f('AI13')) && !/"О"|"Б"|"Н"/.test(f('AI13')), f('AI13').slice(0, 90));
       let bang = 0, star = 0, n = 0;
@@ -2089,11 +2089,11 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('Excel / печат: „Майч“ НЕ спира износа (не е код на ВТР, но не е грешка)', !em.blocking.some(t => t.indexOf('Майч') >= 0), em.blocking.join(' | '));
     const emM = em.rows.filter(r => r.name === "Мария Д'Анджело")[0];
     ok('Excel: Мария — 0 човекодни, сиви клетки с бележка „майчинство“', !!emM && emM.days === 0 && !!emM.cell[2] && emM.cell[2].note.indexOf('майчинство') === 0 && !emM.cell[1], emM && JSON.stringify([emM.days, emM.cell[2]]));
-    ok('Excel (чернова): Мария — „Майч“ в делниците (като снимката)', em.draft === true && !!emM && emM.codes.length === 30 && emM.codes.every((c, i) => c === (W.grCalc.month.dow[i] <= 5 ? 'Майч' : '')), emM && JSON.stringify(emM.codes.slice(0, 3)));
+    ok('Excel (чернова): Мария — „Майч“ в делниците (като снимката)', em.draft === true && !!emM && emM.codes.length === 30 && emM.codes.every((c, i) => c === (W.grCalc.month.dow[i] <= 5 ? 'М' : '')), emM && JSON.stringify(emM.codes.slice(0, 3)));
     // Станислава 07.12: в черновата „👁 Официален график“ — и целият месец майчинство, с „Майч“; блокът „🍼“ — не.
     realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
     const orow = d.getElementById('gr-row-st-2');
-    ok('👁 Официален (чернова): Мария е ред в мрежата, клетките — „Майч“; без блока „🍼“', W.grOfficialOn() && !!orow && /Майч/.test(orow.textContent) && !d.getElementById('gr-maternity'), orow && orow.textContent.slice(0, 120));
+    ok('👁 Официален (чернова): Мария е ред в мрежата, клетките — „М“ (23.12.2026); без блока „🍼“', W.grOfficialOn() && !!orow && /М{3}/.test(orow.textContent) && !/Майч/.test(orow.textContent) && !d.getElementById('gr-maternity'), orow && orow.textContent.slice(0, 120));
     realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
     ok('… обратно към буквите — пак в блока, не в мрежата', !W.grOfficialOn() && !d.getElementById('gr-row-st-2') && !!d.getElementById('gr-maternity'));
     const wi = W.grWarnItems().filter(w => w.t === 'maternity');
@@ -2192,7 +2192,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('18.12: официален — бутонът „☰ Плосък списък / ▤ По сектори“ го няма', !d.getElementById('gr-group-btn'));
     ok('т.3: grDayGaps не вижда „Майчинство“ като сектор', W.grDayGaps().every(l => l.indexOf('🍼 Майчинство') < 0));
     const orow = d.getElementById('gr-row-st-2'), oc = i => d.getElementById('gr-c-' + rowIds.indexOf('st-2') + '-' + i);
-    ok('т.2: официален — клетка 2.11 (пн) „Майч“, 7.11 (сб) празна', !!oc(1) && /Майч/.test(oc(1).textContent) && oc(6).textContent.trim() === '', orow && orow.textContent.slice(0, 80));
+    ok('т.2: официален — клетка 2.11 (пн) „М“, 7.11 (сб) празна', !!oc(1) && oc(1).textContent.trim() === 'М' && oc(6).textContent.trim() === '', orow && orow.textContent.slice(0, 80));
     realClick(W, d.getElementById('gr-official-btn')); await ticks(2);
     const wk = [...d.querySelectorAll('#gr-grid tr.gr-grp')].map(tr => tr.getAttribute('data-sector'));
     ok('18.12: „✎ Буквите“ — пак по сектори (групите се връщат), Мария — в блока „🍼 В майчинство“', wk.length > 0 && !d.getElementById('gr-row-st-2') && !!d.getElementById('gr-maternity'), wk.join(' | '));
@@ -2200,7 +2200,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const em = W.grExportModel(), names = em.rows.map(r => r.name);
     const mi = names.indexOf("Мария Д'Анджело");
     ok('т.3 / 18.12: Excel / печат — азбучно, Мария на мястото си (не последна)', names.join(' | ') === "Иван Иванов Иванов | Мария Д'Анджело | Петя Петрова", names.join(' | '));
-    ok('т.2: Excel / печат — Мария без „Майч“ в събота / неделя', em.rows[mi].codes.every((c, i) => c === (M.dow[i] <= 5 ? 'Майч' : '')) && !em.rows[mi].cell[7]);
+    ok('т.2: Excel / печат — Мария без „Майч“ в събота / неделя', em.rows[mi].codes.every((c, i) => c === (M.dow[i] <= 5 ? 'М' : '')) && !em.rows[mi].cell[7]);
     // Подаден месец със СТАРА снимка („Майч“ всеки ден, Мария втора) — печатът / Excel и присъствената пак я слагат последна, без „М“ в сб / нд.
     const S2 = makeServer();
     S2.staff.filter(s => s.id === 'st-2')[0].maternity_from = '2026-10-01';
@@ -2218,7 +2218,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const pmr = pm.p.rows[pn.indexOf("Мария Д'Анджело")];
     ok('т.2: присъствената (стара снимка) — „М“ 21 дни, събота 7.11 празна', pmr['М'] === 21 && pmr.cells[6].v === '' && pmr.cells[1].v === 'М', JSON.stringify([pmr['М'], pmr.cells[6].v]));
     const em2 = y.w.grExportModel(), n2 = em2.rows.map(r => r.name);
-    ok('т.3 / т.2 / 18.12: Excel / печат от снимката — азбучно, Мария без „Майч“ в събота / неделя', n2.join() === "Иван Иванов Иванов,Мария Д'Анджело,Петя Петрова" && em2.rows[1].codes[6] === '' && em2.rows[1].codes[1] === 'Майч', n2.join(' | '));
+    ok('т.3 / т.2 / 18.12: Excel / печат от снимката — азбучно, Мария без „Майч“ в събота / неделя', n2.join() === "Иван Иванов Иванов,Мария Д'Анджело,Петя Петрова" && em2.rows[1].codes[6] === '' && em2.rows[1].codes[1] === 'М', n2.join(' | '));
   }
 
 
@@ -3078,7 +3078,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const st8 = DATA.stores[1].staff[1], calc = t.w.GrafikEngine.computeMonth(setup, '2026-12', [{ staff: st8, letters: DATA.stores[1].rows[0].letters, locked: {} }], null).rows[0];
       ok('черновата: Георги „Вътрешни“ / „Вътрешна цел“ = intHours / intTarget на двигателя (колона „Часове“ в мрежата)', typeof calc.intHours === 'number' && gv[H('Вътрешни (ч.)')] === calc.intHours && gv[H('Вътрешна цел (ч.)')] === calc.intTarget,JSON.stringify([gv[H('Вътрешни (ч.)')], gv[H('Вътрешна цел (ч.)')], calc.intHours, calc.intTarget, calc.internal]));
     }
-    ok('черновата: Петя (майчинство целия месец) — Майч 23 дни (само делниците, 11.12.2026), 0 отработени', pv[H('Майч дни')] === 23 && pv[H('Отработени (ч.)')] === 0, JSON.stringify(pv));
+    ok('черновата: Петя (майчинство целия месец) — Майч 20 дни (само работните дни, 23.12.2026), 0 отработени', pv[H('Майч дни')] === 20 && pv[H('Отработени (ч.)')] === 0, JSON.stringify(pv));
     const fillOf = name => { for (let i = 4; i <= ws.rowCount; i++) if (ws.getRow(i).getCell(H('Три имена') + 1).value === name) return (ws.getRow(i).getCell(1).fill || {}).fgColor; return null; };
     ok('черновата — жълт ред; подаденият — без запълване', (fillOf('Георги Николов Илиев') || {}).argb === 'FFFEF3C7' && !fillOf('Иван Иванов Иванов'), JSON.stringify([fillOf('Георги Николов Илиев'), fillOf('Иван Иванов Иванов')]));
     const ps = ws.pageSetup || {};

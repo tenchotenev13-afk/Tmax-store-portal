@@ -10,7 +10,7 @@ import {
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type ChangeRow,
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
-  periodPlan, periodMonthMsg, PERIOD_ACTUALS,
+  periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
@@ -3695,10 +3695,10 @@ Deno.test("т.5б changes_save (17.12): работна буква на първ�
   r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
   const w = await chg(r, U.mgrK, { staff_id: a, day: 6, actual: "П", reason: "размяна" });
   eq([w.status, pch(r, b).map((c) => [c.day, c.actual, c.trip_store])], [200, [[6, "В", null]]], "П на първия в почивен ден → В на втория (17.12)");
-  await chg(r, U.mgrK, { staff_id: a, day: 7, actual: "О", reason: "отпуск" });
-  eq(pch(r, b, 7).length, 1, "О на 7-ми — огледано");
+  await chg(r, U.mgrK, { staff_id: a, day: 7, actual: "Б", reason: "болничен" });
+  eq(pch(r, b, 7).length, 1, "Б на 7-ми (събота; О там е отказ от 23.12) — огледано");
   const back = await chg(r, U.mgrK, { id: pch(r, a, 7)[0].id, staff_id: a, day: 7, actual: "П", reason: "дойде" });
-  eq([back.status, pch(r, b, 7).map((c) => c.actual), pch(r, a, 7)[0].actual], [200, ["В"], "П"], "О → П (събота, почивка по график): огледалото на втория става В — същият ред");
+  eq([back.status, pch(r, b, 7).map((c) => c.actual), pch(r, a, 7)[0].actual], [200, ["В"], "П"], "Б → П (събота, почивка по график): огледалото на втория става В — същият ред");
   const k = await chg(r, U.mgrK, { staff_id: a, day: 9, actual: "К", reason: "командировка", trip_store: "Шумен" });
   eq([k.status, pch(r, b, 9).map((c) => [c.actual, c.trip_store])], [200, [["К", "Шумен"]]], "К на първия → К на втория, същият обект (17.12): " + JSON.stringify(k.body));
   const kz = await chg(r, U.mgrK, { id: pch(r, a, 9)[0].id, staff_id: a, day: 9, actual: "ЛД", reason: "остана" });
@@ -4164,7 +4164,7 @@ Deno.test("период: граничните дни — първи и посл�
   const r = new MemRepo();
   const ids = await periodSub(r);
   r.rows.filter((q) => q.staff_id === ids[0])[0].letters[0] = "П";   // 1-ви — работен
-  const a = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-01", to: "2026-11-02", reason: "молба 1" });
+  const a = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-01", to: "2026-11-02", reason: "БЛ 1" });
   eq([a.status, days(r, ids[0])], [200, [1, 2]], "1-ви влиза");
   const z = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-30", to: "2026-11-30", reason: "молба 2" });
   eq([z.status, days(r, ids[0])], [200, [1, 2, 30]], "30-и (последният) влиза");
@@ -4199,7 +4199,7 @@ Deno.test("период (18.12, вариант А): задна дата — 3 д
   const ex = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-10", reason: "БЛ № 1 + № 2" }, dayClock("2026-11", 20));
   eq([ex.status, days(r, ids[0])], [200, [2, 3, 4, 5, 6, 9, 10]], "днес 20.11: удължаване в стари дни — да");
   r.rows.filter((q) => q.staff_id === ids[1])[0].letters[0] = "П";
-  const d1 = await per(r, U.mgrK, { staff_id: ids[1], actual: "О", from: "2026-11-01", to: "2026-11-01", reason: "молба № 3" }, dayClock("2026-11", 20));
+  const d1 = await per(r, U.mgrK, { staff_id: ids[1], actual: "Б", from: "2026-11-01", to: "2026-11-01", reason: "БЛ № 3" }, dayClock("2026-11", 20));
   eq([d1.status, days(r, ids[1])], [200, [1]], "първият ден на месеца, днес 20.11 — да");
   r.changes.filter((c) => c.staff_id === ids[0] && c.day === 2)[0].trz_done = true;
   eq((await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-03", to: "2026-11-10", reason: "БЛ" }, dayClock("2026-11", 20))).body.reason, "trz_done", "отразеният в ТРЗ 02.11 не излиза от периода");
@@ -4678,4 +4678,71 @@ Deno.test("month_stamp: права, ТРЗ, обектите и ПИН ключ�
   const s = await st(U.admin);
   eq([s.status, s.by_name, s.state === await ov(U.admin), s.state !== "draft||||"], ["submitted", "Управител Кърджали", true, true], "подаден — сменено");
   eq((await stamp(r, U.regSh, null)).body.stores.filter((q: { store: string }) => q.store === "Кърджали"), [], "регионален — само своите обекти");
+});
+
+// ── 23.12.2026 (Тенчо): О, НО / Н, С, Д, А не се въвеждат в събота, неделя и официален празник; Б и Майч — може ──
+Deno.test("почивен ден: save_rows — ново О / НО отказ с деня; празник (24.12) също; Б, О4 и делник — да; завареното минава", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r);
+  const save = (L: string[], month = "2026-11") => call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month, rows: [{ staff_id: ids[0], letters: L }] });
+  const at = (o: Record<number, string>, n = 30) => { const a = new Array(n).fill(""); Object.keys(o).forEach((d) => { a[+d - 1] = o[+d]; }); return a as string[]; };
+  for (const v of ["О", "НО"]) {
+    const x = await save(at({ 6: "П", 7: v }));
+    eq([x.status, x.body.reason, x.body.message, x.body.errors], [400, "rest_absence", REST_ABS_TXT, [{ staff_id: ids[0], cells: ["7: " + v] }]], v + " в събота 7.11");
+  }
+  eq(r.rows.length, 0, "нищо не е записано");
+  eq((await save(at({ 24: "О" }, 31), "2026-12")).body.reason, "rest_absence", "24.12 — празник");
+  eq((await save(at({ 28: "О" }, 31), "2026-12")).body.reason, "rest_absence", "28.12 — ползваният ден за 26.12 (събота)");
+  eq((await save(at({ 6: "О", 7: "Б", 8: "О4" }))).status, 200, "О в петък, Б в събота, О4 в неделя — да");
+  r.rows.filter((q) => q.staff_id === ids[0])[0].letters[14] = "О";   // заварено: неделя 15.11
+  eq((await save(at({ 9: "П", 15: "О" }))).status, 200, "завареното О на 15.11 минава");
+  eq((await save(at({ 9: "П", 14: "О", 15: "О" }))).body.errors, [{ staff_id: ids[0], cells: ["14: О"] }], "отказ само за новото");
+});
+Deno.test("почивен ден: changes_save — О, Н, С, Д, А в неделя 8.11 отказ; Б и Майч — да; завареното — само основанието", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  for (const a of ["О", "Н", "С", "Д", "А"]) eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 8, actual: a, reason: "молба" })).body.reason, "rest_absence", a);
+  eq(r.changes.length, 0, "нищо не е записано");
+  eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 8, actual: "Б", reason: "БЛ" })).status, 200, "Б — да");
+  eq((await chg(r, U.mgrK, { staff_id: ids[1], day: 8, actual: "Майч", reason: "док" })).status, 200, "Майч — да");
+  const c = r.changes[0]; c.actual = "О";
+  eq((await chg(r, U.mgrK, { id: c.id, staff_id: ids[0], day: 8, actual: "О", reason: "молба № 5" })).status, 200, "заварено О: основанието");
+  eq((await chg(r, U.mgrK, { id: c.id, staff_id: ids[0], day: 7, actual: "О", reason: "молба № 5" })).body.reason, "rest_absence", "преместено на друга събота — отказ");
+});
+Deno.test("почивен ден: период О пет–вт → само пет, пон, вт (съботата и неделята са работни по график); Б — всичките", async () => {
+  const r = new MemRepo();
+  const ids = await periodSub(r);
+  r.rows.forEach((q) => { q.letters[6] = "П"; q.letters[7] = "П"; });
+  const x = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-06", to: "2026-11-10", reason: "молба" });
+  eq([x.status, days(r, ids[0])], [200, [6, 9, 10]], "О: " + JSON.stringify(x.body));
+  eq((x.body.skipped as { date: string; rest?: boolean }[]).filter((s) => s.rest).map((s) => s.date), ["2026-11-07", "2026-11-08"], "прескочените — с датите");
+  eq((await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-14", to: "2026-11-15", reason: "молба" })).body.message, REST_ABS_TXT, "само почивни дни → текстът");
+  const y = await per(r, U.mgrK, { staff_id: ids[1], actual: "Б", from: "2026-11-06", to: "2026-11-10", reason: "БЛ" });
+  eq([y.status, days(r, ids[1])], [200, [6, 7, 8, 9, 10]], "Б — и събота, и неделя");
+  // Заварен ред в самия период остава при ново записване.
+  const c = r.changes.filter((q) => q.staff_id === ids[0] && q.day === 6)[0];
+  r.changes.push({ ...c, id: nid(), day: 7 });
+  await per(r, U.mgrK, { period_id: x.body.period_id, staff_id: ids[0], actual: "О", from: "2026-11-06", to: "2026-11-11", reason: "молба" });
+  eq(days(r, ids[0]), [6, 7, 9, 10, 11], "завареният 7.11 остава");
+});
+Deno.test("почивен ден: daily_save и daily_resolve — О / С в неделя отказ; Б — да; вече записаното минава", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r), D8 = dayClock("2026-11", 8);
+  r.rows.filter((q) => q.staff_id === ids[0])[0].letters[7] = "П";
+  const go = (m: Record<string, unknown>) => dsave(r, U.mgrK, "2026-11-08", [{ staff_id: ids[0], ...m }, { staff_id: ids[1], state: "off" }], {}, D8);
+  for (const a of ["О", "С"]) { const x = await go({ state: "absent", actual: a }); eq([x.status, x.body.reason, String(x.body.message).indexOf(REST_ABS_TXT) > 0], [400, "bad_marks", true], a); }
+  eq([r.dailies.length, r.changes.length], [0, 0], "нищо не е записано");
+  eq((await go({ state: "unknown" })).status, 200, "неуточнено — да");
+  const res = (actual: string) => call(r, U.mgrK, { action: "daily_resolve", store: "Кърджали", month: "2026-11", date: "2026-11-08", staff_id: ids[0], actual }, { now: D8 });
+  eq((await res("Н")).body.reason, "rest_absence", "Уточни: Н — отказ");
+  eq((await res("Б")).status, 200, "Уточни: Б — да");
+  r.dailies[0].marks.filter((m) => m.staff_id === ids[0])[0].actual = "О"; r.changes[0].actual = "О";
+  eq((await go({ state: "absent", actual: "О" })).status, 200, "вече записаното О минава");
+});
+Deno.test("почивен ден: колега е изтрил завареното О → първо row_changed (обнови), не отказ за почивния ден", async () => {
+  const r = new MemRepo();
+  const ids = kStaff(r), L = (o: Record<number, string>) => { const a = new Array(30).fill(""); Object.keys(o).forEach((d) => { a[+d - 1] = o[+d]; }); return a as string[]; };
+  await saveV(r, U.mgrK, [{ staff_id: ids[0], letters: L({ 9: "П" }) }]);
+  const x = await saveV(r, U.mgrK, [{ staff_id: ids[0], letters: L({ 9: "П", 10: "П", 15: "О" }), version: "2026-11-01T08:00:00.000Z" }]);
+  eq([x.status, x.body.reason], [409, "row_changed"], JSON.stringify(x.body));
 });

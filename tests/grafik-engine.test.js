@@ -176,7 +176,7 @@ var r4sun = E.computeRow(P11, M11, four, lSun, {});
 check('4 ч. договор: П в неделя → обикновената смяна Д5/1 (без „няма код“); над нормата → махната по правило 2', r4sun.before[0] === 'Д5/1' &&
   !r4sun.warnings.some(function (w) { return w.type === 'unknown'; }) && r4sun.official === 84 && r4sun.removed.join() === '1', r4sun.before[0] + ' ' + r4sun.official);
 var lB = workdayLetters('П'); lB[0] = 'Б';
-check('4 ч. договор: Б в неделя → Б (отсъствията са вписани и за неделя)', E.computeRow(P11, M11, four, lB, {}).codes[0] === 'Б');
+check('4 ч. договор: Б в неделя → почивка в официалния (23.12.2026), пази се в absOff за работния', (function () { var x = E.computeRow(P11, M11, four, lB, {}); return x.codes[0] === '' && x.absOff[1] === 'Б'; })());
 var r4short = E.computeRow(P11, M11, four, workdayLetters('П', [3]), {});
 check('4 ч. договор: −4 ч. → само маркира', r4short.diff === -4 && !r4short.reachable && !r4short.changed.length, r4short.diff);
 // Изравняване при договор под 8 ч. — не. Ако някой ден договорът има 8-часов код с ход
@@ -275,9 +275,9 @@ var only = function (ws, t) { return ws.filter(function (x) { return x.type === 
 
 var w7 = warnsOf(L30(onDays(2, 8, 'П')));                                       // пон 2 – нед 8: точно 7
 // Кодовете имат начало/край (миграция 20261104073847) → седмичната почивка се мери по часовник.
-check('точно 7 поредни работни дни (с часове) → „няма непрекъсната почивка ≥ 36 ч.“, най-дългата 15,5 ч. (сб 17:00 → нд 08:30)',
+check('точно 7 поредни работни дни (с часове) → „няма непрекъсната почивка ≥ 36 ч.“, най-дългата 16,5 ч. (сб 17:00 → нд 09:30 — сам в неделя затваря, 23.12.2026)',
   only(w7, 'no_weekly_rest').length === 1 && only(w7, 'no_weekly_rest')[0].day === 2 &&
-  /^няма непрекъсната почивка ≥ 36 ч\. в 7 поредни дни \(02\.11–08\.11\) — най-дългата е 15,5 ч\.$/.test(only(w7, 'no_weekly_rest')[0].text),
+  /^няма непрекъсната почивка ≥ 36 ч\. в 7 поредни дни \(02\.11–08\.11\) — най-дългата е 16,5 ч\.$/.test(only(w7, 'no_weekly_rest')[0].text),
   JSON.stringify(only(w7, 'no_weekly_rest')));
 var w6 = warnsOf(L30(onDays(2, 7, 'П')));                                       // 6 дни, после свободна неделя
 check('6 поредни работни дни → без предупреждение', !only(w6, 'no_weekly_rest').length);
@@ -785,8 +785,8 @@ check('12г: computeMonth — целият месец в майчинство н
    всички събота / неделя — празни. Периодът не се мени: нормата и „общо ч. вкл. О/Б/Н“ — същите числа. */
 var MD12 = E.monthInfo('2026-12', S11.extra_days), PD12 = E.prepare(S11);
 var mDec = E.computeRow(PD12, MD12, { hours_per_day: 8, maternity_from: '2026-09-01' }, [], {});
-check('12м: целият декември — „Майч“ в 23-те делника (вкл. 24, 25 и 28.12), празно в събота / неделя',
-  mDec.codes.filter(function (c) { return c === 'Майч'; }).length === 23 && mDec.codes[23] === 'Майч' && mDec.codes[24] === 'Майч' && mDec.codes[27] === 'Майч' &&
+check('12м (23.12.2026): целият декември — „Майч“ в 20-те работни дни; празно в празник (24, 25, 28.12), събота и неделя',
+  mDec.codes.filter(function (c) { return c === 'Майч'; }).length === 20 && mDec.codes[23] === '' && mDec.codes[24] === '' && mDec.codes[27] === '' && mDec.absOff[24] === 'Майч' &&
   mDec.codes[25] === '' && mDec.codes[26] === '' && mDec.codes[4] === '' && mDec.codes[5] === '', JSON.stringify(mDec.codes));
 check('12м: целият декември — норма / цел / вътрешна цел 0, разлика 0', mDec.norm === 0 && mDec.target === 0 && mDec.intTarget === 0 && mDec.diff === 0 && mDec.intDiff === 0,
   JSON.stringify([mDec.norm, mDec.target, mDec.intTarget, mDec.diff, mDec.intDiff]));

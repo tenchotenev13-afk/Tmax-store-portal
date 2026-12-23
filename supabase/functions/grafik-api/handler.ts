@@ -20,6 +20,8 @@ import { signPinToken, verifyPinToken } from "./pin-token.ts";
 import { egnClean, egnDecrypt, egnEncrypt, egnKey, egnMask, egnValid } from "./egn.ts";
 // Поправки на ТРЗ (18.12.2026): допустимите кодове — копие текст в текст на grFixCodes от grafik.js.
 import { grFixCodes } from "./fix-rule.js";
+// Отпуск / отсъствие по молба в почивен / празничен ден (23.12.2026) — копие текст в текст от grafik.js.
+import { grRestAbs } from "./rest-rule.js";
 
 // ── Типове ────────────────────────────────────────────────────────────────
 export type User = {
@@ -1129,11 +1131,14 @@ export function periodMonthMsg(m: { start: string; end: string }, from: string, 
   if (from < m.start) return "Периодът е от " + ddmm(m.start) + tail(BG_MONTHS[(mi + 11) % 12]);
   return null;
 }
+// 23.12.2026 (Тенчо): О, НО / Н, С, Д, А в събота, неделя или официален празник — отказ при ново въвеждане (= GR_REST_ABS_TXT в
+// grafik.js); завареното минава, периодът прескача деня. Б и Майч (по документ) — може.
+export const REST_ABS_TXT = "Отпуска / отсъствие по молба не се пише в почивен или празничен ден — денят остава почивка.";
 export type PeriodPlan = {
   upsert: PeriodSave["upsert"]; deleteIds: string[];
   conflicts: string[];                                   // „Име дд.мм: X“ — отказ на целия период
   trzLocked: string[];                                   // дни на периода извън новия обхват, отразени в ТРЗ — отказ
-  skipped: { staff_id: string; date: string; why: string }[];
+  skipped: { staff_id: string; date: string; why: string; rest?: boolean }[];
   added: string[]; removed: string[];                    // дати (за прозореца на обекта)
   mainDays: number;                                      // дни на служителя (без огледалото) в периода след записа
 };
@@ -1161,6 +1166,8 @@ export function periodPlan(o: {
         : inMaternity(st as Record<string, unknown>, date) ? "майчинство"
         : sameAsPlanned(o.actual, pl) ? "по график е " + pl
         : !onShift(pl, o.extra) ? (pl ? "по график е " + pl : "почивка по график") : "";
+      // Почивен / празничен ден при отпуск по молба — прескача се; ред, който вече е в периода, остава.
+      if (grRestAbs(date, o.actual) && !own) { out.skipped.push({ staff_id: t, date, why: "почивен / празничен ден", rest: true }); continue; }
       if (why) { out.skipped.push({ staff_id: t, date, why }); if (own && ex!.trz_done) keep[t + "|" + day] = true; continue; }
       if (ex && !own) {
         if (ex.actual === o.actual && !ex.period_id) {
@@ -1263,6 +1270,13 @@ export function markError(m: Record<string, unknown>, planned: string, extra?: R
   if (st === "other_shift" && sameHoursAsPlanned(a, planned, ph)) return a + " ч. е колкото смяната по график (" + planned + ") — „Дошъл“";
   if (st === "trip" && !(typeof m.trip_store === "string" && m.trip_store.trim())) return "избери обекта на командировката";
   return null;
+}
+// 23.12.2026: отпуск / отсъствие по молба в почивен или празничен ден — отказ; същото по график или вече записаното минава.
+export function restMarkError(mk: Record<string, unknown>, p: { planned_letter: string; mark?: MarkRow | null; change?: ChangeRow | null }, date: string): string | null {
+  const a = typeof mk.actual === "string" ? mk.actual : "";
+  if (mk.state !== "absent" || !grRestAbs(date, a) || sameAsPlanned(a, p.planned_letter)) return null;
+  if ((p.mark && p.mark.state === "absent" && p.mark.actual === a) || (p.change && p.change.actual === a)) return null;
+  return REST_ABS_TXT;
 }
 // Основанието на реда в „Промени“: „Дневна присъствена — болничен: бележка“.
 export function dailyReason(actual: string, note: unknown): string {
@@ -2370,6 +2384,17 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           throw new HttpError(409, "row_changed", conflicts.map((c) => "Редът на " + c.name + " е сменен от " + c.by_name + (c.at ? " в " + hhmm(c.at) : "")).join("; ") + " — обнови.", { conflicts });
         }
       }
+      // 23.12.2026: ново О / НО / С / Д / А в почивен или празничен ден — отказ; клетка, която вече е записана така, минава.
+      // След row_changed: сменен от колега ред първо се обновява — иначе изтритото от него заварено О спира всеки запис.
+      const xw = extraWork(sSetup), restCells = (b.rows as Record<string, unknown>[]).map((r) => ({ staff_id: r.staff_id as string,
+        days: (r.letters as unknown[]).map((v, i) => typeof v === "string" && grRestAbs(addDay(m.start, i + 1), v) && !xw[v] ? i + 1 : 0).filter((d) => d > 0), letters: r.letters as string[] }))
+        .filter((r) => r.days.length);
+      if (restCells.length) {
+        const was: Record<string, string[]> = {};
+        (await repo.listRows(month.id)).forEach((r) => { was[r.staff_id] = r.letters || []; });
+        const rest = restCells.map((r) => ({ staff_id: r.staff_id, cells: r.days.filter((d) => (was[r.staff_id] || [])[d - 1] !== r.letters[d - 1]).map((d) => d + ": " + r.letters[d - 1]) })).filter((r) => r.cells.length);
+        if (rest.length) throw new HttpError(400, "rest_absence", REST_ABS_TXT, { errors: rest });
+      }
       const nowIso = new Date().toISOString();
       await repo.upsertRows((b.rows as Record<string, unknown>[]).concat(derived).map((r) => ({
         month_id: month!.id, staff_id: r.staff_id as string, letters: r.letters as string[],
@@ -2565,6 +2590,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const self = b.id === undefined || b.id === null ? null : uuid(b.id, "id");
       const cur = self ? all.filter((c) => c.id === self)[0] : null;
       if (self && !cur) throw new HttpError(404, "not_found", "Промяната не е намерена в този месец.");
+      if (grRestAbs(addDay(m.start, b.day as number), b.actual as string) && !(cur && cur.staff_id === ch.sid && cur.day === b.day && cur.actual === b.actual)) throw new HttpError(400, "rest_absence", REST_ABS_TXT);
       // Пакет 2А, решение 2 (+ 28.11: бъдещите дни — да): обектът не пипа дни преди днес − STORE_BACK_DAYS;
       // там — само основанието на съществуваща промяна („уточнява причина по-късно“). Офисът — без промяна.
       if (!isOffice(acc)) {
@@ -2674,6 +2700,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         extra: extraWork(resolveSetup(raw, m.start, m.end)) });
       if (plan.conflicts.length) throw new HttpError(409, "period_conflict", "Периодът не е записан — в тези дни вече има друга промяна (редактирай / махни я първо):\n· " + plan.conflicts.join("\n· "), { days: plan.conflicts });
       if (plan.trzLocked.length) throw new HttpError(409, "trz_done", "Периодът не е записан — тези дни излизат от периода, а са отразени в ТРЗ (първо ТРЗ махат отметката): " + plan.trzLocked.join(", ") + ".");
+      if (!plan.mainDays && plan.skipped.length && plan.skipped.every((x) => x.rest)) throw new HttpError(409, "rest_absence", REST_ABS_TXT);
       if (!plan.mainDays) throw new HttpError(409, "empty_period", "В периода няма работен ден по график — няма какво да се запише.");
       // 18.12.2026 (решение на Тенчо, вариант А): периодът е само отсъствие — без прозореца на обекта (и задна дата).
       const id = pid || crypto.randomUUID();
@@ -2806,9 +2833,12 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         else sent[sp.pair_staff_id] = pm;
       }
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
+      const pair2: Record<string, boolean> = {}; ctx.shown.forEach((x) => { if (x.pair_staff_id) pair2[x.pair_staff_id] = true; });
       for (const p of ctx.people) {
         const mk = sent[p.staff_id];
         const e = mk ? markError(mk, p.planned_letter, ctx.extra, plannedHours(ctx.setup, p.planned_letter, p.hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0)) : "не е отбелязан";
+        const re = !e && !pair2[p.staff_id] ? restMarkError(mk, p, date) : null;
+        if (re) errors.push({ staff_id: p.staff_id, name: p.name, error: re });
         if (e) errors.push({ staff_id: p.staff_id, name: p.name, error: e });
       }
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
@@ -2862,6 +2892,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const q = sp && sp.pair_staff_id ? ctx.people.filter((x) => x.staff_id === sp.pair_staff_id)[0] : null;
       const who = [p].concat(q && q.mark && q.mark.state === "unknown" ? [q] : []);
       if (who.some((x) => x.change && x.change.trz_done && !acc.canAdmin)) throw new HttpError(409, "trz_done", "Промяната за деня е отразена в ТРЗ — само admin може да я променя.");
+      const re = restMarkError({ state: "absent", actual }, p, date);
+      if (re) throw new HttpError(400, "rest_absence", re);
       const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 200) : p.mark.note;
       const up: DailySave["changes_upsert"] = [], del: string[] = [], ids: Record<string, boolean> = {};
       for (const x of who) {
