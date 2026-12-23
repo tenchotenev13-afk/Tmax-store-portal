@@ -89,7 +89,7 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
 
   section('3. Т. 5: изравняването и за дни с число; 🔒 заключва кода');
   const r4 = E.computeRow(P, M, { hours_per_day: 8 }, L4, {});
-  ok('договор 8 ч.: „10“ на 02.12 (Д4/З) → изравнено до Д1/З (жълто: changed), официални 160 / 160', r4.diff === 0 && r4.official === 160 && r4.changed.length === 1 && r4.changed[0].day === 2 && r4.changed[0].from === 'Д4/З' && r4.changed[0].to === 'Д1/З', JSON.stringify(r4.changed));
+  ok('договор 8 ч.: „10“ на 02.12 (Д4/З) → втората смяна Д3/З (23.12.2026; жълто: changed), официални 160 / 160', r4.diff === 0 && r4.official === 160 && r4.changed.length === 1 && r4.changed[0].day === 2 && r4.changed[0].from === 'Д4/З' && r4.changed[0].to === 'Д3/З', JSON.stringify(r4.changed));
   ok('…работните остават по числото: 162', r4.intHours === 162, r4.intHours);
   const r4l = E.computeRow(P, M, { hours_per_day: 8 }, L4, { '2': 'Д4/З' });
   // 11.12.2026: 162 / 160 без точна комбинация → правило 2 маха цял ден (не заключения) и изравнява останалите.

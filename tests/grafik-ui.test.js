@@ -1971,15 +1971,15 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     // 15.12.2026 (правило 3): до тогава 157, −3, недостижимо; сега точно няма → най-близкото под нормата до 1 ч. — 159,5 (П → Д5/З).
     ok('15.12 (правило 3): Лилков — 157 (18 × 8 + А2 7 + А3 6), точно няма (П нагоре само +2 / +2,5) → 159,5, приет (под нормата с 0,5); вътрешно 160 срещу 184 → −24',
       L.diff === -0.5 && L.under_tol === 0.5 && L.reachable === true && L.holidayHours === 7 && L.official === 159.5 && L.intHours === 160 && L.intDiff === -24 && !L.removed.length, JSON.stringify([L.diff, L.holidayHours, L.official, L.intDiff]));
-    ok('11.12: Стоянова — над нормата → правило 2 маха 24.12 (А1, празничният код първи); А3 на 31.12 — цяла; 26, 28.12 на празник, в сбора 160',
-      Ar.codes[23] === '' && Ar.removed.join() === '24' && Ar.codes[30] === 'А3' && Ar.diff === 0 && Ar.official === 160 && Ar.holidayDays === 2, Ar.codes[23] + ' ' + Ar.diff + ' ' + JSON.stringify(Ar.removed));
+    ok('23.12: Стоянова — над нормата с по-малко от цял ден → дълги дни стават Д3/З, нищо не се маха; А1 на 24.12 и А3 на 31.12 — цели; 159,5',
+      Ar.codes[23] === 'А1' && !Ar.removed.length && Ar.codes[30] === 'А3' && Ar.diff === -0.5 && Ar.official === 159.5 && Ar.changed.every(c => c.from === 'Д5/З' && c.to === 'Д3/З'), Ar.codes[23] + ' ' + Ar.diff + ' ' + JSON.stringify(Ar.removed));
     ok('договор 4 ч.: П на 24.12 — своят код (Д5/1), не А1', P.codes[23] === 'Д5/1' && P.codes[22] === 'Д5/1', P.codes[23]);
     ok('без „смяна на празник“ за А2 на 25.12 (Лилков)', !L.warnings.some(w => w.type === 'holiday' && w.day === 25), JSON.stringify(L.warnings));
     ok('ЛД на 26.12 (събота, Коледа 2 — без празнична смяна) — предупреждението остава', Ar.warnings.some(w => w.type === 'holiday' && w.day === 26), JSON.stringify(Ar.warnings));
     W.grOfficial = true; W.grRender();
     const lkD = d.getElementById('gr-row-st-1').querySelector('.gr-diff');
-    ok('15.12 (правило 3): Лилков официално −0,5 — без 💡, не червено, title „до 1 ч. под нормата — както ТРЗ (правило 3, 15.12.2026)“',
-      !!lkD && !lkD.querySelector('.gr-hint') && !/dc2626/i.test(lkD.getAttribute('style')) && lkD.getAttribute('title').indexOf('правило 3, 15.12.2026') >= 0, lkD && lkD.outerHTML.slice(0, 260));
+    ok('15.12 (правило 3): Лилков официално −0,5 — без 💡, не червено, title „до 3 ч. под нормата — както ТРЗ (правило 3, 23.12.2026)“',
+      !!lkD && !lkD.querySelector('.gr-hint') && !/dc2626/i.test(lkD.getAttribute('style')) && lkD.getAttribute('title').indexOf('правило 3, 23.12.2026') >= 0, lkD && lkD.outerHTML.slice(0, 260));
     W.grOfficial = false; W.grRender();
     // 11.12.2026: Лилков с П и на 24.12 — 164; А1 / А2 не се свалят (правило 1) → правило 2 маха 24, после 25.12 (по дата), +10 с 4 × Д5/З → 160.
     W.grRows['st-1'] = { letters: Object.assign(KL.slice(), { 23: 'П' }), locked: {} }; W.grRecalc(); W.grOfficial = true; W.grRender();
@@ -2315,9 +2315,9 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       let at = 0; while (at < fast.length && fast[at] === full[at]) at++;
       ok('Г: ' + label + ' — без пълен рендер, а резултатът е същият', kept && fast === full, kept ? 'разлика от знак ' + at + ': …' + fast.slice(at - 60, at + 60) + ' ≠ …' + full.slice(at - 60, at + 60) : 'кутията е сменена (пълен рендер)');
     };
-    // 🔒 може да смени подсказката (по-малко ходове): при заключени 3, 6, 8.11 четвъртото (9.11) прави „една П“ → „две П“.
+    // 🔒 може да смени подсказката (по-малко ходове): при заключени 3, 6, 8 и 12.11 (прагът е 3 ч., 23.12.2026) следващото (9.11) прави „една П“ → „две П“.
     const iv = W.grCalc.rows.filter(z => z.staff.id === 'st-1')[0];
-    W.grRows['st-1'].locked = { 3: iv.codes[2], 6: iv.codes[5], 8: iv.codes[7] }; W.grRecalc(); W.grRender();
+    W.grRows['st-1'].locked = { 3: iv.codes[2], 6: iv.codes[5], 8: iv.codes[7], 12: iv.codes[11] }; W.grRecalc(); W.grRender();
     const before = d.getElementById('gr-warn-box').textContent;
     same('🔒, което сменя подсказката в предупреждението', () => { W.grSelect(1, 8); W.grToggleLock(); });
     ok('Г: …подсказката в предупреждението е новата („две П“)', /добави една П/.test(before) && Array.from(d.querySelectorAll('#gr-warnings tr.gr-warn-norm')).some(tr => wName(tr) === 'ИВАН' && /^💡 добави две П/.test(tr.querySelector('.gr-w-todo').textContent)), d.getElementById('gr-warn-box').textContent.slice(0, 300));

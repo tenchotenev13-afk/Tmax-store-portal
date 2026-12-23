@@ -6,6 +6,8 @@
    Настройката — tests/fixtures/grafik-kardzhali-2026-12.json (декември 2026: норма 160, сезон З1).
    Ходовете там: П (Д1/З, 8 ч.) → +2 / +2,5; ЗД в делник (Д4/З, 10 ч.) → +0,5 / −2; ЛД (Д5/З, 10,5 ч.) → −0,5 / −2,5;
    ЗД в неделя (Д6/1, 9 ч.) → −1. 🔒 заключен код — без ходове.
+   23.12.2026 (ТРЗ, сесия grafik-trz-pravila-norma): прагът е 3 ч. (дотогава 1 ч.) — границите тук са сменени; над нормата с
+   по-малко от цял ден — tests/grafik-trz-pravila-norma.test.js.
    node tests/grafik-pravilo-3.test.js . */
 'use strict';
 const path = require('path');
@@ -36,10 +38,10 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
 (async () => {
   section('0. Помощните: E.underTol / E.diffInTol / E.normOk — граници');
   ok('норма 20 делника → 160', WD.length === 20);
-  ok('underTol: 159,5 → 0,5; 159 → 1; 160 → 0; 158,5 → 0; 160,5 → 0',
-    E.underTol(159.5, 160) === 0.5 && E.underTol(159, 160) === 1 && E.underTol(160, 160) === 0 && E.underTol(158.5, 160) === 0 && E.underTol(160.5, 160) === 0);
-  ok('diffInTol / normOk: 0 и −0,5 и −1 — да; −1,5, +0,5, +1, null — не',
-    E.normOk(0) && E.normOk(-0.5) && E.normOk(-1) && !E.normOk(-1.5) && !E.normOk(0.5) && !E.normOk(1) && !E.normOk(null) && !E.diffInTol(0));
+  ok('underTol: 159,5 → 0,5; 159 → 1; 157 → 3; 160 → 0; 156,5 → 0; 160,5 → 0',
+    E.underTol(159.5, 160) === 0.5 && E.underTol(159, 160) === 1 && E.underTol(157, 160) === 3 && E.underTol(160, 160) === 0 && E.underTol(156.5, 160) === 0 && E.underTol(160.5, 160) === 0);
+  ok('diffInTol / normOk: 0, −0,5, −1 и −3 — да; −3,5, +0,5, +1, null — не',
+    E.normOk(0) && E.normOk(-0.5) && E.normOk(-1) && E.normOk(-3) && !E.normOk(-3.5) && !E.normOk(0.5) && !E.normOk(1) && !E.normOk(null) && !E.diffInTol(0));
 
   section('1. Без правило 2 (под нормата): най-близкото под нормата, точното с предимство');
   // 157: 18 П (144) + 🔒 Д6/1 (9) + 🔒 Д9 (4). Нужни +3 ч.; от П — само +2 / +2,5 на ден → +3 няма; +2,5 (159,5) и +2 (159) има.
@@ -59,13 +61,16 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
   ok('158 → 159, когато точно няма (−1 е в толеранса)',
     offBefore(r158t) === 158 && r158t.official === 159 && r158t.diff === -1 && r158t.under_tol === 1 && r158t.reachable === true && r158t.changed.length === 2, sh(r158t));
 
-  section('2. Граници: точно −1 се приема, −1,5 — не; над нормата — никога');
+  section('2. Граници: −1 и −3 се приемат, −3,5 — не; над нормата — никога');
   // 159: 18 🔒 Д3 (144) + 🔒 Д6/1 (9) + 🔒 Д8 (6) → без ходове, сумата е крайна.
   const t159 = run([[18, '🔒Д3'], [1, '🔒Д6/1'], [1, '🔒Д8']]);
   ok('точно −1 (159, без ходове) — приема се: under_tol 1, reachable, без смени', offBefore(t159) === 159 && t159.official === 159 && t159.under_tol === 1 && t159.reachable === true && !t159.changed.length, sh(t159));
-  // 158,5: 17 🔒 Д3 (136) + 🔒 Д5/З (10,5) + 🔒 Д9 (4) + 🔒 Д6/2 (8) = 158,5.
-  const t1585 = run([[17, '🔒Д3'], [1, '🔒Д5/З'], [1, '🔒Д9'], [1, '🔒Д6/2']]);
-  ok('−1,5 (158,5, без ходове) — не: reachable false, under_tol 0, diff −1,5', offBefore(t1585) === 158.5 && t1585.reachable === false && t1585.under_tol === 0 && t1585.diff === -1.5, sh(t1585));
+  // 157: 18 🔒 Д3 (144) + 🔒 Д6/1 (9) + 🔒 Д9 (4).
+  const t157 = run([[18, '🔒Д3'], [1, '🔒Д6/1'], [1, '🔒Д9']]);
+  ok('точно −3 (157, без ходове) — приема се', offBefore(t157) === 157 && t157.reachable === true && t157.under_tol === 3 && t157.diff === -3, sh(t157));
+  // 156,5: 17 🔒 Д3 (136) + 🔒 Д5/З (10,5) + 🔒 Д9 (4) + 🔒 Д8 (6) = 156,5.
+  const t1565 = run([[17, '🔒Д3'], [1, '🔒Д5/З'], [1, '🔒Д9'], [1, '🔒Д8']]);
+  ok('−3,5 (156,5, без ходове) — не: reachable false, under_tol 0, diff −3,5', offBefore(t1565) === 156.5 && t1565.reachable === false && t1565.under_tol === 0 && t1565.diff === -3.5, sh(t1565));
   // 160,5: 19 🔒 Д3 (152) + 🔒 Д9 (4) + 🔒 Д5/1 (4) + … → 18 🔒 Д3 (144) + 🔒 Д5/З (10,5) + 🔒 Д8 (6) = 160,5.
   const t1605 = run([[18, '🔒Д3'], [1, '🔒Д5/З'], [1, '🔒Д8']]);
   ok('+0,5 (160,5, без ходове) — не: над нормата никога', offBefore(t1605) === 160.5 && t1605.reachable === false && t1605.under_tol === 0 && t1605.diff === 0.5, sh(t1605));
@@ -86,7 +91,7 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
   // Без толеранса на стъпка 4 (съботата — 🔒 Д5/З): нищо не е постижимо → както досега, нищо не се маха.
   const ex3 = Object.assign({}, ex2, { 19: '🔒Д5/З' });
   const r3 = run([[18, '🔒Д3'], [1, '🔒А2']], ex3);
-  ok('същото със 🔒 събота → недостижимо, нищо не се маха (над 1 ч. — „Подай“ спира, както досега)',
+  ok('същото със 🔒 събота → недостижимо, нищо не се маха (над 3 ч. — „Подай“ спира, както досега)',
     r3.reachable === false && !r3.removed.length && !r3.changed.length && r3.under_tol === 0, sh(r3));
 
   section('4. Точното с предимство пред толеранса — и през стъпките на правило 2');
@@ -114,7 +119,7 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
     maternity_from: null, maternity_to: null, pair_id: null, pair_part: null, official_store: null, not_in_store_hours: false });
   const staff = [mk('t1', 'Толеранс', 1), mk('t2', 'Извън', 2), mk('t3', 'Точно', 3)];
   const inA = build([[18, 'П'], [1, '🔒Д6/1'], [1, '🔒Д9']]);             // 157 → 159,5
-  const inB = build([[17, '🔒Д3'], [1, '🔒Д5/З'], [1, '🔒Д9'], [1, '🔒Д6/2']]);   // 158,5 → извън
+  const inB = build([[17, '🔒Д3'], [1, '🔒Д5/З'], [1, '🔒Д9'], [1, '🔒Д8']]);   // 156,5 → извън
   const inC = build([[18, 'П'], [1, '🔒Д4/З'], [1, '🔒Д9']]);             // 158 → 160
   const rows = [{ staff_id: 't1', letters: inA.L, locked: inA.lk }, { staff_id: 't2', letters: inB.L, locked: inB.lk }, { staff_id: 't3', letters: inC.L, locked: inC.lk }];
   await guard('grRecalc', () => {
@@ -125,12 +130,12 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
     w.grRecalc();
   });
   const xOf = id => w.grCalc.rows.filter(x => x.staff.id === id)[0];
-  ok('мрежата: Толеранс 159,5 (under_tol 0,5), Извън 158,5 (недостижим), Точно 160',
+  ok('мрежата: Толеранс 159,5 (under_tol 0,5), Извън 156,5 (недостижим), Точно 160',
     xOf('t1').official === 159.5 && xOf('t1').under_tol === 0.5 && xOf('t2').reachable === false && xOf('t3').diff === 0, JSON.stringify([xOf('t1').official, xOf('t2').diff, xOf('t3').diff]));
   let iss = [];
   await guard('grSubmitIssues', () => { iss = w.grSubmitIssues(); });
-  ok('„Подай“: не спира за реда в толеранса, спира за −1,5', !iss.some(t => /^Толеранс/.test(t)) && iss.some(t => /^Извън/.test(t)) && !iss.some(t => /^Точно/.test(t)), iss.join(' | '));
-  ok('брояч: 1 извън нормата (не 2); „1 в рамките на 1 ч. под нормата“', w.grOffCount() === 1 && /1 извън нормата/.test(w.grOffText(1)) && /1 в рамките на 1 ч\. под нормата/.test(w.grOffText(1)), w.grOffText(1));
+  ok('„Подай“: не спира за реда в толеранса, спира за −3,5', !iss.some(t => /^Толеранс/.test(t)) && iss.some(t => /^Извън/.test(t)) && !iss.some(t => /^Точно/.test(t)), iss.join(' | '));
+  ok('брояч: 1 извън нормата (не 2); „1 в рамките на 3 ч. под нормата“', w.grOffCount() === 1 && /1 извън нормата/.test(w.grOffText(1)) && /1 в рамките на 3 ч\. под нормата/.test(w.grOffText(1)), w.grOffText(1));
   ok('computeMonth totals.offNorm — 1 (за overview при „Подай“)', w.grCalc.totals.offNorm === 1, w.grCalc.totals.offNorm);
   const wi = w.grWarnItems().filter(i => i.t === 'norm');
   ok('предупрежденията „норма“ — само за Извън', wi.length === 1 && /ИЗВЪН|Извън/.test(wi[0].name), JSON.stringify(wi.map(i => i.name)));
@@ -142,10 +147,10 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
   await guard('grGridHtml', () => { gOff = gridOf(true); });
   const diffCell = id => { const i = w.grOrder.indexOf(w.grCalc.rows.indexOf(xOf(id))); const tr = gOff && gOff.querySelector('#gr-c-' + i + '-0'); const row = tr && tr.closest('tr'); return row && row.querySelector('td.gr-diff'); };
   const dT = diffCell('t1'), dX = diffCell('t2'), dE = diffCell('t3');
-  ok('официален изглед, „До нормата“ на Толеранс: „-0.5“ се вижда, НЕ е червено, title „до 1 ч. под нормата — както ТРЗ (правило 3, 15.12.2026)“',
-    !!dT && /^-0\.5/.test(dT.textContent) && !/dc2626/i.test(dT.getAttribute('style')) && dT.getAttribute('title').indexOf('до 1 ч. под нормата — както ТРЗ (правило 3, 15.12.2026)') >= 0 && !dT.querySelector('.gr-hint'),
+  ok('официален изглед, „До нормата“ на Толеранс: „-0.5“ се вижда, НЕ е червено, title „до 3 ч. под нормата — както ТРЗ (правило 3, 23.12.2026)“',
+    !!dT && /^-0\.5/.test(dT.textContent) && !/dc2626/i.test(dT.getAttribute('style')) && dT.getAttribute('title').indexOf('до 3 ч. под нормата — както ТРЗ (правило 3, 23.12.2026)') >= 0 && !dT.querySelector('.gr-hint'),
     dT && dT.outerHTML.slice(0, 300));
-  ok('…Извън (−1,5) — червено, Точно (0) — зелено', !!dX && /dc2626/i.test(dX.getAttribute('style')) && !!dE && /16a34a/i.test(dE.getAttribute('style')), (dX && dX.getAttribute('style')) + ' / ' + (dE && dE.getAttribute('style')));
+  ok('…Извън (−3,5) — червено, Точно (0) — зелено', !!dX && /dc2626/i.test(dX.getAttribute('style')) && !!dE && /16a34a/i.test(dE.getAttribute('style')), (dX && dX.getAttribute('style')) + ' / ' + (dE && dE.getAttribute('style')));
   let gWork = null;
   await guard('grGridHtml work', () => { gWork = gridOf(false); w.grOfficial = false; });
   ok('работният изглед — без маркера на правило 3 (там е вътрешната цел)', !!gWork && !gWork.querySelector('td.gr-tol'));

@@ -454,6 +454,10 @@ function grHoursFillOn(){
   var s = grData.month_row && grData.month_row.snapshot;
   return !!s && s.hours_fill === true;
 }
+/* 23.12.2026 (ТРЗ, сесия grafik-trz-pravila-norma): прагът 3 ч. под нормата; над нея — дълъг ден → втората смяна и неделята ±1 ч.,
+   вместо махнат ден. В чернова и върнат — да; подаден / одобрен — само ако снимката му е по тях (trz_rules на реда, от grSnapshot). */
+function grTrzRows(rows){ return (rows || []).some(function(r){ return !!r && r.trz_rules === true; }); }
+function grTrzRulesOn(){ return !grFiled() || grTrzRows(grSnapRowsOf(grData.month_row)); }
 /* ─── Д — „Официално на обект“ (Станислава т.2, решения на Тенчо 03.12.2026) ─────────
    Работният график — в обекта на човека; официалният график / Excel за ТРЗ / присъствената — в
    official_store. grafik-api (load_month) дава official: elsewhere (нашите, официално другаде — излизат
@@ -590,8 +594,8 @@ function grTailCols(){ return grOfficialOn() ? 3 : 2; }          // работе
    законовата — от 10.12.2026 (заменя В2): ТОЧНО нормата, вкл. часовете на празник (x.official = всички,
    x.diff = всички − нормата, и плюс, и минус); празничните — само пояснение „(вкл. N пр.)“ за ТРЗ. */
 function grDiffOf(x){ return grOfficialOn() ? x.diff : x.intDiff; }
-function grDiffOk(x){ return grOfficialOn() ? GrafikEngine.rowNormOk(x) : x.intDiff >= 0 || !!x.under_norm_int; }   // правило 3 (15.12.2026): до 1 ч. под законовата — наред
-// Правило 3: редът е приет до 1 ч. под законовата норма (официалният изглед) — стойността се вижда, не е червена.
+function grDiffOk(x){ return grOfficialOn() ? GrafikEngine.rowNormOk(x) : x.intDiff >= 0 || !!x.under_norm_int; }   // правило 3 (15.12.2026): до 3 ч. под законовата — наред
+// Правило 3: редът е приет до 3 ч. под законовата норма (официалният изглед) — стойността се вижда, не е червена.
 function grTolRow(x){ return !!x && grOfficialOn() && x.under_tol > 0; }
 var GR_TOL_COLOR = '#b45309';
 // Разрешено под нормата (решение на Тенчо 16.12.2026): разликата се вижда, не е червена; title — причината.
@@ -615,14 +619,14 @@ function grEmptyRow(x){
 }
 function grOffCount(){ return grCalc.rows.filter(function(x){ return !GrafikEngine.rowNormOk(x) || !!grEmptyRow(x); }).length; }
 function grUnormCount(){ return grCalc.rows.filter(function(x){ return !!x.under_norm && !grEmptyRow(x); }).length; }
-// Правило 3 (15.12.2026): приети до 1 ч. под нормата — не са „извън“, броят се отделно.
+// Правило 3 (15.12.2026): приети до 3 ч. под нормата — не са „извън“, броят се отделно.
 function grTolCount(){ return grCalc.rows.filter(function(x){ return x.under_tol > 0 && !grEmptyRow(x); }).length; }
 /* Броячът е по законовата норма (тя спира „Подай“), а „До нормата“ в работния изглед — по вътрешната цел (т.3 В);
    затова там пише „(офиц.)“, за да не се бъркат (09.12.2026). В „👁 Официален график“ — без бележката. */
 function grOffText(off){
   var tl = grCalc ? grTolCount() : 0;
   var un = grCalc ? grUnormCount() : 0;
-  var t = (off ? off + ' извън нормата' : 'всички на нормата') + (tl ? ' · ' + tl + ' в рамките на 1 ч. под нормата' : '') + (un ? ' · ' + un + ' ' + GrafikEngine.UNDER_NORM_TXT : '') + (grOfficialOn() ? '' : ' (офиц.)');
+  var t = (off ? off + ' извън нормата' : 'всички на нормата') + (tl ? ' · ' + tl + ' в рамките на ' + GrafikEngine.TOL_UNDER + ' ч. под нормата' : '') + (un ? ' · ' + un + ' ' + GrafikEngine.UNDER_NORM_TXT : '') + (grOfficialOn() ? '' : ' (офиц.)');
   if(grOfficialOn()) return t;
   var u = grUnderInternal().length, n = grHrsTxt(grIntNormMonth());   // вътрешната — само предупреждение (09.12.2026)
   return (u ? u + ' под ' + n : 'всички ≥ ' + n) + ' · ' + t;
@@ -1324,7 +1328,7 @@ function grExportPeople(){
 }
 
 function grPrevOf(mr, setup, ym, rows){
-  return { setup: grSetupFor(setup, mr.status, grSnapRowsOf(mr)), ym: ym, rows: rows, snap: grSnapCodes(mr.status, mr) };
+  return { setup: grSetupFor(setup, mr.status, grSnapRowsOf(mr)), ym: ym, rows: rows, snap: grSnapCodes(mr.status, mr), old_trz: grStFiled(mr.status) && !grTrzRows(grSnapRowsOf(mr)) };
 }
 /* Предходният месец — само ако първата седмица (пон–нед) почва в него и месецът го има в
    базата. Нужен е за 56-те часа и за поредните дни през границата (ВТР чл. 19). Няма ли го
@@ -1392,7 +1396,7 @@ function grRecalc(){
     var r = grRows[s.id] || { letters: [], locked: {} };
     return { staff: s, letters: r.letters, locked: r.locked };
   });
-  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn(), snap: grSnapCodes(grData.status, grData.month_row) });
+  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn(), oldTrz: !grTrzRulesOn(), snap: grSnapCodes(grData.status, grData.month_row) });
   /* 22.12.2026 (реални часове, решение на Тенчо): промяна с число в „Промени“ / „Днес“ — само работните полета („Часове“,
      „До нормата“ в работния изглед); официалните (кодовете, Офиц., Цел, Excel за ТРЗ) остават по плана. */
   GrafikEngine.applyRealHours(grData.setup || {}, grMonth, input, grPrev, grCalc, grChanges);
@@ -2125,7 +2129,7 @@ function grRowHtml(ci, r, ctx){
   var y = grRowSum(x), y2 = off ? x2 : null;
   var er = grEmptyRow(x), tg = er ? grNormOf(y) : x.target, df = er ? -tg : grDiffOf(y);
   var ex = !off && grIntExempt(x);                                     // 10.12.2026: без вътрешна норма — без цвят
-  var tol = !er && (grTolRow(y) || grTolRow(y2)) && grDiffOk(y) && !(y2 && !grDiffOk(y2));   // правило 3: до 1 ч. под нормата — не червено
+  var tol = !er && (grTolRow(y) || grTolRow(y2)) && grDiffOk(y) && !(y2 && !grDiffOk(y2));   // правило 3: до 3 ч. под нормата — не червено
   var und = !er && (grUnormRow(y) || grUnormRow(y2)) && grDiffOk(y) && !(y2 && !grDiffOk(y2));   // разрешено под нормата (16.12.2026)
   var dc = !er && ex ? '#64748b' : und ? GR_UNORM_COLOR : tol ? GR_TOL_COLOR : !er && grDiffOk(y) && !(y2 && !grDiffOk(y2)) ? '#16a34a' : '#dc2626';   // работният изглед: на / над целта — зелено
   /* т.5: двойка — в официалния „До нормата“ е по договор („−4 · 0“); в работния — сборът. Разбивката — в подсказката. */
@@ -2360,7 +2364,7 @@ function grWarnItems(){
         what: grOffHrs(x.official, x.holidayHours) + ' по график, целта е ' + grHrsTxt(x.target) + ' ч. (' + grHrsTxt(x.diff) + ') — ' + grUnormTxt(x),
         todo: 'не спира „Подай“ — изключението се маха в 👥 Персонал (регионален / admin) или от реда (ТРЗ)', block: false });
     }
-    if(!GrafikEngine.rowNormOk(x)){                            // правило 3 (15.12.2026): до 1 ч. под нормата — не е предупреждение
+    if(!GrafikEngine.rowNormOk(x)){                            // правило 3 (15.12.2026): до 3 ч. под нормата — не е предупреждение
       var ht = er ? '' : grHintText(grNormHint(x, true));
       list.push({ cat: x.diff > 0 ? 'over' : 'under', t: 'norm', name: name, day: 'месеца',
         what: grOffHrs(x.official, x.holidayHours) + ' по график, целта е ' + grHrsTxt(x.target) + ' ч. (' + (x.diff > 0 ? '+' : '') + grHrsTxt(x.diff) + ')',
@@ -3217,6 +3221,7 @@ function grSnapshot(){
         holiday_hours: x.holidayHours, holiday_days: x.holidayDays, norm_internal: x.normInternal,
         // 09.12.2026: вътрешните часове на мрежата („Часове“) и вътрешната цел — за „📤 Месечен отчет по хора“.
         int_hours: x.intHours, int_target: x.intTarget, not_in_store_hours: x.staff.not_in_store_hours === true,   // 10.12.2026 — бележката в отчета по хора
+        trz_rules: true,                                           // 23.12.2026: нормата по ТРЗ (grTrzRulesOn)
         regime_shifts: true };                                     // 23.12.2026: смените са по режима (grSetupFor) — на реда, защото report_people дава само редовете
     }),
     totals: { man_days: grCalc.totals.manDays, man_hours: grCalc.totals.manHours, off_norm: grCalc.totals.offNorm, o: grCalc.totals.o, b: grCalc.totals.b, n: grCalc.totals.n },
@@ -3301,7 +3306,7 @@ function grSubmitIssues(){
     var fol = grPairFollower(x);
     var name = (x.staff.full_name || x.staff.short_name || '') + (grPairPart(x.staff) && x.staff.contract_title ? ' (' + x.staff.contract_title + ')' : ''), er = fol ? '' : grEmptyRow(x);
     if(er) out.push(name + ': ' + er);
-    else if(!GrafikEngine.rowNormOk(x)) out.push(name + ': ' + grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч.');   // правило 3: до 1 ч. под — минава
+    else if(!GrafikEngine.rowNormOk(x)) out.push(name + ': ' + grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч.');   // правило 3: до 3 ч. под — минава
     var L = fol ? [] : (grRows[x.staff.id] || {}).letters || [];
     for(var d = 0; d < M.days; d++){
       // 11.12.2026: по кода ПРЕДИ изравняването / махането (x.before) — махнатият по правило 2 ден не е „число без код“.
@@ -5140,7 +5145,7 @@ function grExportModel(){
       if(r.snap) blocking.push(r.name + ': ' + x.day + '-ви — ' + grHrsTxt(x.hours) + ' ч. без код (няма смяна с толкова часа).');
       else cell[x.day] = { fill: GR_FILL.bad, note: grHrsTxt(x.hours) + ' ч. — няма смяна с толкова часа', text: grHrsTxt(x.hours) + ' ч.' };
     });
-    // правило 3 (15.12.2026): до 1 ч. под нормата — не е „извън“ (и по diff, и по часовете от кодовете)
+    // правило 3 (15.12.2026): до 3 ч. под нормата — не е „извън“ (и по diff, и по часовете от кодовете)
     var off = r.snap ? !GrafikEngine.normOk(r.diff) || (r.hasTarget && Math.abs(T.hours - r.target) > 1e-9 && !GrafikEngine.underTol(T.hours, r.target)) : !GrafikEngine.normOk(r.diff);   // снимката — и по часовете от кодовете (11.12.2026)
     // Разрешено под нормата (16.12.2026): под нормата — не е „извън“; бележка за ТРЗ. Над нормата — както за всички.
     var und = !r.empty && !!r.under_norm && r.hasTarget !== false && T.hours < r.target;

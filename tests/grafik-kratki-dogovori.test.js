@@ -47,8 +47,11 @@ const offOf = (PP, r, h) => E.officialTotals(PP, M, r.before, h).hours;
   const r3 = E.computeRow(P, M, { hours_per_day: 4 }, L(WD.slice(0, 18), 'П'), {});
   ok('18 × П → 72 / 80: недостижимо, нищо не е махнато / сменено', r3.official === 72 && r3.reachable === false && !r3.removed.length && !r3.changed.length && r3.diff === -8, sh(r3));
   const b39 = L(WD.slice(0, 19), 'П'), lk39 = {}; lk39[SAT[0]] = 'Д8';  // 76 + 🔒 6 ч. = 82
-  const r39 = E.computeRow(P, M, { hours_per_day: 4 }, b39, lk39);
-  ok('82 / 80 без точна (махане на 4 ч. → 78, −2 извън толеранса) → недостижимо, кодовете непипнати', offOf(P, r39, 4) === 82 && r39.reachable === false && !r39.removed.length && !r39.changed.length && r39.diff === 2, sh(r39));
+  const OLD = { oldTrz: true };                                 // прагът до 23.12.2026 — 1 ч.; новият — 3 ч.
+  const n39 = E.computeRow(P, M, { hours_per_day: 4 }, b39, lk39);
+  ok('82 / 80, прагът от 23.12.2026 (3 ч.): махнат един ден → 78, приет (−2)', n39.official === 78 && n39.under_tol === 2 && n39.removed.join() === '30' && n39.reachable === true, sh(n39));
+  const r39 = E.computeRow(P, M, { hours_per_day: 4 }, b39, lk39, null, null, OLD);
+  ok('старият праг: 82 / 80 без точна (махане на 4 ч. → 78, −2 извън толеранса) → недостижимо, кодовете непипнати', offOf(P, r39, 4) === 82 && r39.reachable === false && !r39.removed.length && !r39.changed.length && r39.diff === 2, sh(r39));
   // Под нормата с код, който ИМА ходове (8 ч. Д1/З → Д4/З +2 / Д5/З +2,5): пак без изравняване — както досега.
   const S4M = JSON.parse(JSON.stringify(SETUP));
   ['З1', 'З2', 'Л'].forEach(dk => S4M.letter_map.push({ letter: 'М', day_kind: dk, code: 'Д1/З', hours_per_day: 4 }));
@@ -93,8 +96,8 @@ const offOf = (PP, r, h) => E.officialTotals(PP, M, r.before, h).hours;
     u8.official === 144 && !u8.changed.length && u8.under_norm === 'по молба' && u8.reachable && n8.official >= 159 && n8.changed.length > 0, sh(u8) + ' / ' + sh(n8));
   const uOver = E.computeRow(P, M, UN, L(WDH, 'П'), {});
   ok('над нормата с изключение — както за всички: правило 2 → 80 / 80, under_norm празно', uOver.official === 80 && uOver.removed.join() === '29,30,31' && uOver.under_norm === '', sh(uOver));
-  const uOverX = E.computeRow(P, M, UN, b39, lk39);
-  ok('над нормата без точна (82 / 80) с изключение — недостижимо (спира)', uOverX.reachable === false && uOverX.under_norm === '' && !E.rowNormOk(uOverX), sh(uOverX));
+  const uOverX = E.computeRow(P, M, UN, b39, lk39, null, null, OLD);
+  ok('старият праг: над нормата без точна (82 / 80) с изключение — недостижимо (спира)', uOverX.reachable === false && uOverX.under_norm === '' && !E.rowNormOk(uOverX), sh(uOverX));
   ok('rowNormOk на ред от снимка: under_norm + diff < 0 — да; under_norm + diff > 0 — не; без under_norm −26 — не',
     E.rowNormOk({ diff: -26, under_norm: 'x' }) && !E.rowNormOk({ diff: 4, under_norm: 'x' }) && !E.rowNormOk({ diff: -26, under_norm: '' }) && E.rowNormOk({ diff: -0.5 }));
   ok('normHint (72 / 80) с изключение — няма 💡; без него — „добави 2 П“', E.normHint(P, M, UN, L(WD.slice(0, 18), 'П'), {}) === null && (E.normHint(P, M, { hours_per_day: 4 }, L(WD.slice(0, 18), 'П'), {}) || {}).count === 2);

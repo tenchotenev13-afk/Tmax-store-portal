@@ -1075,12 +1075,12 @@ Deno.test("snapshotOffNorm: празно, стара снимка без norm, �
   eq(snapshotOffNorm({ rows: [{ short_name: "В", codes: ["Д1/З"], official: 168.5, target: 168, diff: 0.5 }] }), ["В: 168,5 ч. вместо 168 ч."], "над нормата, кратко име");
 });
 
-Deno.test("правило 3 (15.12.2026): до 1 ч. под нормата минава, над — никога, над 1 ч. — спира", () => {
-  eq([0, -0.5, -1].map(normOkDiff), [true, true, true], "точно, −0,5, −1 — наред");
-  eq([-1.5, 0.5, 1, -2, null, undefined, "0"].map(normOkDiff), [false, false, false, false, false, false, false], "−1,5 / над нормата / не число — не");
+Deno.test("правило 3 (15.12.2026; прагът от 23.12.2026 — 3 ч.): под нормата до прага минава, над — никога, под прага — спира", () => {
+  eq([0, -0.5, -1, -2, -3].map(normOkDiff), [true, true, true, true, true], "точно, −0,5 … −3 — наред");
+  eq([-3.5, 0.5, 1, -4, null, undefined, "0"].map(normOkDiff), [false, false, false, false, false, false, false], "−3,5 / над нормата / не число — не");
   const row = (n: string, off: number) => ({ full_name: n, codes: ["Д1/З"], official: off, target: 160, diff: off - 160, norm: 160 });
-  eq(snapshotOffNorm({ rows: [row("А", 159.5), row("Б", 159), row("В", 158.5), row("Г", 160.5)] }),
-    ["В: 158,5 ч. вместо 160 ч.", "Г: 160,5 ч. вместо 160 ч."], "снимката — само извън толеранса");
+  eq(snapshotOffNorm({ rows: [row("А", 159.5), row("Б", 157), row("В", 156.5), row("Г", 160.5)] }),
+    ["В: 156,5 ч. вместо 160 ч.", "Г: 160,5 ч. вместо 160 ч."], "снимката — само извън толеранса");
 });
 
 // ── „Промени“ (П1, 05.11.2026; решения а–з) ─────────────────────────────────
