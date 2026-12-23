@@ -1,10 +1,10 @@
 // supabase/functions/grafik-api/handler.test.ts
-// deno test supabase/functions/grafik-api/handler.test.ts --allow-env
+// deno test supabase/functions/grafik-api/handler.test.ts --allow-env --allow-read
 // База в паметта (MemRepo) — без мрежа. Проверява правата по вид × действие ×
 // свой/чужд обект, пропуска, beta/ТРЗ списъците, клетките, снимката и валидността по дати.
 import {
   handleGrafik, HttpError, accessEmails, parseMonth, resolveSetup, badCells, validAt, staffInMonth,
-  snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, PORTAL_URL, sofiaMonthStart,
+  snapshotOffNorm, sameAsPlanned, staleChanges, roleOf, activeInMonth, returnMail, submitMail, regionalApprovedMail, mailWhen, snapshotPeople, type MailRow, PORTAL_URL, sofiaMonthStart,
   sofiaToday, shiftDate, inStoreWindow, markError, markActual, dailyReason, STORE_BACK_DAYS, inMaternity, maternityError,
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairMirrorOf, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
@@ -2338,8 +2338,8 @@ Deno.test("т.7 „↩ Върни с коментар“ → писмо до п�
   const m = r.mails[0];
   eq(m.to.slice().sort(), ["sklad.k@temax.bg", "tencho.tenev13@gmail.com"], "само активните на обекта с роля");
   assert(/Кърджали/.test(m.subject) && /ноември 2026/.test(m.subject), "темата — обект и месец: " + m.subject);
-  assert(m.html.indexOf(PORTAL_URL) >= 0 && /върнат с коментар — виж го в портала/.test(m.html), "линк и текстът по решението");
-  assert(!/Иван|8 ч/.test(m.subject + m.html), "текстът на коментара (имена) НЕ е в писмото");
+  assert(!/Иван|8 ч/.test(m.subject + m.html + plainOf(m.html)), "текстът на коментара (имена) НЕ е в писмото — нито в текстовата версия (27.11, потвърдено 23.12.2026)");
+  eq(mailRows(m.html), [["Кърджали", "ноември 2026 г.", U.trz.display_name, mailWhen(r.months[0].returned_at!), "2"]], "редът: обект, месец, кой върна, кога, хора от снимката");
   const a = r.gaudits.filter((e) => e.event === "grafik_return_mail")[0];
   eq([a.success, (a.details as { to: number }).to], [true, 2], "одит — брой получатели, без адресите");
 });
@@ -2386,6 +2386,11 @@ Deno.test("писмото при връщане — и до регионални
   assert(r2.mails[0].to.indexOf("reg.k@temax.bg") < 0, "без този, който връща");
 });
 
+// Редовете на таблицата в писмото (без заглавния), клетките като текст.
+function mailRows(html: string): string[][] {
+  const t = html.slice(html.indexOf("<table"), html.indexOf("</table>"));
+  return t.split("</tr>").slice(1, -1).map((r) => r.split("</td>").slice(0, -1).map((c) => c.replace(/<[^>]+>/g, "")));
+}
 // ── Известия при подаване / одобрение от регионалния (решение на Тенчо 18.12.2026) ──
 const nRegs = (r: MemRepo) => {
   const reg = (email: string, stores: string[], name: string, active = true, role: string = "accounting"): User => ({ id: nid(), email, display_name: name, store_name: "Централен офис", role, is_regional: true, assigned_stores: stores, active });
@@ -2422,7 +2427,7 @@ Deno.test("известие при „📤 Подай“: само регион�
   eq(r.mails.length, 1, "едно писмо");
   eq(r.mails[0].to, ["reg.k@temax.bg"], "само регионалният на Кърджали с роля edit (не: без роля, view, друг обект, неактивен, admin, ТРЗ)");
   assert(/Кърджали/.test(r.mails[0].subject) && /ноември 2026/.test(r.mails[0].subject), "темата — обект и месец: " + r.mails[0].subject);
-  assert(r.mails[0].html.indexOf("Управител Кърджали") >= 0 && r.mails[0].html.indexOf(PORTAL_URL) >= 0, "кой подаде и линк");
+  eq(mailRows(r.mails[0].html), [["Кърджали", "ноември 2026 г.", "Управител Кърджали", mailWhen(r.months[0].submitted_at!), "2"]], "редът: обект, месец, кой подаде, кога, хора от снимката");
   eq(r.pushes.length, 1, "едно известие в портала");
   eq(r.pushes[0].names, ["Рег Кърджали"], "push — по името на регионалния");
   assert(r.mails[0].to.indexOf("ten.tenev@temax.bg") < 0 && r.mails[0].to.indexOf("trz@temax.bg") < 0, "admin и ТРЗ — не");
@@ -2477,8 +2482,9 @@ Deno.test("известие при „✔ Одобри работния“: trz@
   eq(r.mails.length, 2, "еднакъв списък обекти → общо писмо; различен → отделно");
   eq(r.mails[0].to.slice().sort(), ["trz.dve@temax.bg", "trz@temax.bg"], "двата обекта — общият и отговорната за двата");
   eq(r.mails[1].to, ["trz.k@temax.bg"], "само Кърджали — нейната");
-  assert(r.mails[1].html.indexOf("Кърджали</b></li>") >= 0 && r.mails[1].html.indexOf("Шумен") < 0 && r.mails[1].subject.indexOf("Кърджали") >= 0, "в писмото ѝ — само нейният обект: " + r.mails[1].subject);
-  assert(/<li><b>Кърджали<\/b><\/li>/.test(r.mails[0].html) && /<li><b>Шумен<\/b><\/li>/.test(r.mails[0].html) && r.mails[0].html.indexOf("Раднево") < 0, "списъкът — само одобрените");
+  eq(mailRows(r.mails[1].html).map((x) => x[0]), ["Кърджали"], "отговорната за Кърджали — един ред");
+  assert(r.mails[1].html.indexOf("Шумен") < 0 && r.mails[1].subject.indexOf("Кърджали") >= 0, "в писмото ѝ — само нейният обект: " + r.mails[1].subject);
+  eq(mailRows(r.mails[0].html), ["Кърджали", "Шумен"].map((n) => [n, "ноември 2026 г.", "Рег Кърджали", mailWhen(r.months.filter((x) => x.store_name === n)[0].regional_approved_at!), "2"]), "по един ред на одобрен обект (без Раднево)");
   assert(r.mails[0].html.indexOf("Рег Кърджали") >= 0 && /2 обекта/.test(r.mails[0].subject), "кой одобри, брой в темата: " + r.mails[0].subject);
   eq(r.pushes.map((p) => p.names.slice().sort()), [["ТРЗ", "ТРЗ две"], ["ТРЗ Кърджали"]], "известието в портала — същите хора");
   const a = nAudit(r, "grafik_approve_regional_notify");
@@ -2524,10 +2530,70 @@ Deno.test("известие при „✔ Одобри работния“: пр
   eq([res2.body.notify, (nAudit(r2, "grafik_approve_regional_notify")[0].details as { to: number }).to], [{ to: 0, mail: false, push: false, ok: true }, 0], "без ТРЗ → to:0");
 });
 
-Deno.test("returnMail: екранира обекта; само обект, месец, линк", () => {
-  const x = returnMail("<Обект & \"1\">", "2026-12-01");
-  assert(x.html.indexOf("&lt;Обект &amp; &quot;1&quot;&gt;") >= 0 && x.html.indexOf("<Обект") < 0, "екраниран обект");
-  assert(/декември 2026/.test(x.subject), "месецът с думи");
+// ── Вид на писмата (решение на Тенчо 23.12.2026) ──
+const AT = "2026-12-23T12:05:00.000Z";
+const mr = (store: string, people: number | null = 18): MailRow => ({ store, at: AT, people });
+// Истинската htmlToPlainText от resend-email — тя прави текстовата версия на писмото.
+const plainOf = (() => {
+  const src = Deno.readTextFileSync(new URL("../resend-email/send-email.ts", import.meta.url));
+  const i = src.indexOf("function htmlToPlainText("), j = src.indexOf("\n}", i);
+  assert(i >= 0 && j > i, "htmlToPlainText е в send-email.ts");
+  return new Function("return (" + src.slice(i, j + 2).replace("(html: string): string", "(html)") + ")")() as (h: string) => string;
+})();
+const MAILS = () => [
+  { n: "подаден", m: submitMail(mr("Раднево"), "2027-01-01", "Управител Раднево"), by: "Управител Раднево", status: "Подаден — чака регионалния", next: "одобри или го върни",
+    subject: "График за януари 2027 г. — Раднево: подаден, чака одобрението ти" },
+  { n: "одобрен", m: regionalApprovedMail([mr("Раднево")], "2027-01-01", "Рег Раднево"), by: "Рег Раднево", status: "Одобрен от регионалния — чака ТРЗ", next: "официалния график и присъствената",
+    subject: "График за януари 2027 г. — Раднево: одобрен от регионалния, чака ТРЗ" },
+  { n: "върнат", m: returnMail(mr("Раднево"), "2027-01-01", "Рег Раднево"), by: "Рег Раднево", status: "Върнат за поправка", next: "причината и какво да се поправи са в портала.",
+    subject: "График за януари 2027 г. — Раднево: върнат за корекция" },
+];
+
+Deno.test("писмата: лента, етикет, таблица, следваща стъпка, бутон; темата е същата", () => {
+  for (const x of MAILS()) {
+    const h = x.m.html;
+    eq(x.m.subject, x.subject, x.n + ": темата");
+    assert(/background:#1E2761;padding:26px 24px;[^]*<h1[^>]*>📆 Работен график<\/h1>/.test(h), x.n + ": заглавна лента");
+    assert(h.indexOf(">" + x.status + "</span>") > 0, x.n + ": етикет със статуса");
+    eq(mailRows(h), [["Раднево", "януари 2027 г.", x.by, "23.12.2026, 14:05", "18"]], x.n + ": таблицата");
+    const next = /<b>Следваща стъпка:<\/b> ([^<]+)<\/p>/.exec(h);
+    assert(next && next[1].indexOf(x.next) >= 0, x.n + ": следваща стъпка");
+    const btn = /<a href="([^"]+)"[^>]*>Отвори графика<\/a>/.exec(h);
+    eq(btn && btn[1], PORTAL_URL, x.n + ": бутон към портала");
+  }
+});
+
+Deno.test("писмата: текстовата версия (htmlToPlainText на resend-email) носи същото, вкл. адреса", () => {
+  for (const x of MAILS()) {
+    const lines = plainOf(x.m.html).split("\n").map((l) => l.trim());
+    const has = (l: string) => assert(lines.indexOf(l) >= 0, x.n + ": ред „" + l + "“ в:\n" + lines.join("\n"));
+    has(x.status);
+    has("Обект  Месец  Действие от  Кога  Хора в графика");
+    has("Раднево  януари 2027 г.  " + x.by + "  23.12.2026, 14:05  18");
+    has("Портал, таб „📆 График“: " + PORTAL_URL);
+    assert(lines.some((l) => l.indexOf("Следваща стъпка: ") === 0 && l.indexOf(x.next) > 0), x.n + ": следваща стъпка на свой ред");
+    assert(!/[<>]|style=/.test(lines.join("")), x.n + ": без остатъци от HTML");
+  }
+});
+
+Deno.test("писмото при групово одобрение: по един ред на обект, със своите хора; темата — броят", () => {
+  const m = regionalApprovedMail([mr("Кърджали", 18), mr("Раднево", 7), mr("Шумен", null)], "2027-01-01", "Рег");
+  eq(mailRows(m.html).map((x) => [x[0], x[4]]), [["Кърджали", "18"], ["Раднево", "7"], ["Шумен", "—"]], "три реда; без снимка — „—“");
+  eq(m.subject, "График за януари 2027 г. — 3 обекта: одобрен от регионалния, чака ТРЗ", "темата");
+});
+
+Deno.test("писмата: екранирани обект и име", () => {
+  const bad = "<img src=x> & \"1\"", esc = "&lt;img src=x&gt; &amp; &quot;1&quot;";
+  const all = [submitMail(mr(bad), "2026-12-01", bad), regionalApprovedMail([mr(bad), mr(bad)], "2026-12-01", bad), returnMail(mr(bad), "2026-12-01", bad)];
+  all.forEach((m, i) => {
+    assert(m.html.indexOf("<img") < 0, "писмо " + i + ": нищо сурово");
+    eq(mailRows(m.html)[0].slice(0, 3), [esc, "декември 2026 г.", esc], "писмо " + i + ": обект и име");
+  });
+});
+
+Deno.test("mailWhen — по София, лято и зима, полунощ; snapshotPeople — редовете или null", () => {
+  eq([mailWhen("2026-12-23T12:05:00Z"), mailWhen("2026-07-01T12:05:00Z"), mailWhen("2026-12-22T22:00:00Z")], ["23.12.2026, 14:05", "01.07.2026, 15:05", "23.12.2026, 00:00"], "час");
+  eq([snapshotPeople({ rows: [1, 2] }), snapshotPeople({ rows: [] }), snapshotPeople(null), snapshotPeople({})], [2, 0, null, null], "хора");
 });
 
 Deno.test("log: новите видове — ZIP, обобщение, присъствена към днес", async () => {

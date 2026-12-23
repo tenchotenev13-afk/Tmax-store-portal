@@ -941,8 +941,7 @@ export function lastSubmittedView(month: MonthRow): { month_row: MonthRow; rows:
 // Връщане в чернова — „↩ Върни в чернова“ (reopen) и „↩ Върни с коментар“ (return, етап Б).
 // Последното подаване се пази в снимката (reopenedOf / lastSubmittedView) — за ТРЗ; одобрението
 // се нулира; коментарът — в колоните (последното връщане) и в reopened.
-async function returnToDraft(repo: Repo, acc: Access, store: string, m: { start: string }, month: MonthRow, comment: string | null) {
-  const at = new Date().toISOString();
+async function returnToDraft(repo: Repo, acc: Access, store: string, m: { start: string }, month: MonthRow, comment: string | null, at = new Date().toISOString()) {
   const letters: Record<string, { letters: string[]; locked: Record<string, string> }> = {};
   (await repo.listRows(month.id)).forEach((r) => { letters[r.staff_id] = { letters: r.letters || [], locked: r.locked || {} }; });
   const keptStaff = JSON.parse(JSON.stringify(await repo.listStaff(store))) as Staff[];   // копие — както в jsonb
@@ -1493,29 +1492,76 @@ export async function handleGrafik(req: Request, getRepo: () => Repo, now?: numb
 // ── Имейл до обекта при „↩ Върни с коментар“ (пакет 1, т.7, решение на Тенчо 27.11.2026) ──────
 // До активните потребители на обекта и регионалните на обекта (от 03.12.2026) — всички с роля в
 // grafik_access (без този, който връща). Без текста на
-// коментара (може да съдържа имена) — само обект, месец и линк; коментарът е на екрана на обекта.
+// коментара (може да съдържа имена; потвърдено от Тенчо 23.12.2026) — коментарът е на екрана на обекта.
 // Паднало изпращане не спира връщането — пише се в одита.
 export const PORTAL_URL = "https://tenchotenev13-afk.github.io/Tmax-store-portal/";
 const BG_MONTHS = ["януари", "февруари", "март", "април", "май", "юни", "юли", "август", "септември", "октомври", "ноември", "декември"];
 export function monthText(start: string): string { return BG_MONTHS[+start.slice(5, 7) - 1] + " " + start.slice(0, 4) + " г."; }
 const htmlEsc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-export function returnMail(store: string, start: string): { subject: string; html: string } {
-  const mt = monthText(start);
+// ── Вид на писмата (решение на Тенчо 23.12.2026) ─────────────────────────────
+// Стилът е на reportEmailShell (send-scheduled-report): тъмносиня лента, бяла кутия, същите цветове и шрифт.
+// Текстовата версия я прави resend-email (htmlToPlainText) от същия HTML: нов ред дават само </p>, </tr> и
+// <br>, а адресът на <a> се губи — затова редовете са в <p> / <tr>, а адресът на портала е и като текст.
+export type MailRow = { store: string; at: string; people: number | null };
+export type MailTone = "wait" | "ok" | "back";
+const MAIL_TONE: Record<MailTone, { t: string; bg: string; bd: string }> = {
+  wait: { t: "#b45309", bg: "#FFFBEB", bd: "#FDE68A" },
+  ok: { t: "#2F7D5C", bg: "#E9F5EF", bd: "#B7DEC9" },
+  back: { t: "#b91c1c", bg: "#FEF2F2", bd: "#FECACA" },
+};
+// Брой редове от снимката на подадения месец; без снимка — null („—“ в писмото).
+export function snapshotPeople(snap: unknown): number | null {
+  return isObj(snap) && Array.isArray(snap.rows) ? snap.rows.length : null;
+}
+// „23.12.2026, 14:05“ — час по София.
+export function mailWhen(iso: string): string {
+  const o: Record<string, string> = {};
+  new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(iso)).forEach((p) => { o[p.type] = p.value; });
+  return o.day + "." + o.month + "." + o.year + ", " + o.hour + ":" + o.minute;
+}
+function grafikMail(x: { status: string; tone: MailTone; start: string; by: string; rows: MailRow[]; next: string }): string {
+  const c = MAIL_TONE[x.tone], mt = monthText(x.start);
+  // Тесни полета: петте колони се събират и на телефон (375 px); дълго име се пренася.
+  const td = (v: string, extra = "") => "<td style=\"padding:9px 4px;font-size:12px;color:#1f2937;border-bottom:1px solid #E5E7EB;vertical-align:top;" + extra + "\">" + v + "</td>";
+  const th = (v: string) => "<td style=\"padding:7px 4px;font-size:11px;font-weight:700;color:#6B7280;background:#F9FAFC;border-bottom:1px solid #e2e8f0;vertical-align:bottom;\">" + v + "</td>";
+  const sub = mt + " · " + (x.rows.length === 1 ? x.rows[0].store : x.rows.length + " обекта");
+  return "<!DOCTYPE html><html lang=\"bg\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>" +
+    "<body style=\"margin:0;padding:20px 10px;background:#e8ecf3;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;font-family:-apple-system,'Segoe UI',Arial,sans-serif;\">" +
+    "<div style=\"max-width:600px;margin:0 auto;background:#fff;border-radius:10px;overflow:hidden;box-shadow:0 2px 18px rgba(30,39,97,.12);\">" +
+    "<div style=\"background:#1E2761;padding:26px 24px;\">" +
+    "<p style=\"color:#CADCFC;font-size:12px;letter-spacing:1px;text-transform:uppercase;margin:0 0 6px;\">ТеМАХ Портал</p>" +
+    "<h1 style=\"color:#fff;font-size:22px;margin:0 0 4px;font-weight:700;\">📆 Работен график</h1>" +
+    "<p style=\"color:#9DB3E8;font-size:13px;margin:0;\">" + htmlEsc(sub) + "</p></div>" +
+    "<div style=\"padding:20px 12px;\">" +
+    "<p style=\"margin:0 0 16px;\"><span style=\"display:inline-block;padding:6px 14px;border-radius:14px;font-size:13px;font-weight:700;color:" + c.t + ";background:" + c.bg + ";border:1px solid " + c.bd + ";\">" + htmlEsc(x.status) + "</span></p>" +
+    "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:collapse;border:1px solid #e2e8f0;\">" +
+    "<tr>" + ["Обект", "Месец", "Действие от", "Кога", "Хора в графика"].map(th).join("") + "</tr>" +
+    x.rows.map((r) => "<tr>" + td("<b>" + htmlEsc(r.store) + "</b>") + td(htmlEsc(mt)) + td(htmlEsc(x.by), "overflow-wrap:anywhere;") + td(mailWhen(r.at)) + td(r.people === null ? "—" : String(r.people), "text-align:center;") + "</tr>").join("") +
+    "</table>" +
+    "<p style=\"margin:16px 0 0;padding:12px 14px;background:#F4F6FB;border-radius:8px;font-size:14px;line-height:1.5;color:#1f2937;\"><b>Следваща стъпка:</b> " + htmlEsc(x.next) + "</p></div>" +
+    "<div style=\"padding:4px 24px 26px;text-align:center;\">" +
+    "<p style=\"margin:0;\"><a href=\"" + PORTAL_URL + "\" style=\"display:inline-block;background:#1E2761;color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 36px;border-radius:8px;\">Отвори графика</a></p>" +
+    "<p style=\"font-size:11px;color:#9aa4b2;margin:14px 0 0;\">Портал, таб „📆 График“: " + PORTAL_URL + "</p>" +
+    "<p style=\"font-size:11px;color:#9aa4b2;margin:6px 0 0;\">Писмото е автоматично от „Работен график“.</p>" +
+    "</div></div></body></html>";
+}
+export function returnMail(row: MailRow, start: string, by: string): { subject: string; html: string } {
   return {
-    subject: "График за " + mt + " — " + store + ": върнат за корекция",
-    html: "<p>Графикът на обект <b>" + htmlEsc(store) + "</b> за <b>" + htmlEsc(mt) + "</b> е върнат с коментар — виж го в портала.</p>" +
-      "<p><a href=\"" + PORTAL_URL + "\">Отвори портала → „📆 График“</a></p>" +
-      "<p style=\"color:#64748b;font-size:12px;\">Писмото е автоматично от „Работен график“.</p>",
+    subject: "График за " + monthText(start) + " — " + row.store + ": върнат за корекция",
+    html: grafikMail({ status: "Върнат за поправка", tone: "back", start, by, rows: [row],
+      next: "причината и какво да се поправи са в портала." }),
   };
 }
-async function notifyReturned(repo: Repo, acc: Access, store: string, start: string): Promise<{ to: number; ok: boolean }> {
+async function notifyReturned(repo: Repo, acc: Access, row: MailRow, start: string): Promise<{ to: number; ok: boolean }> {
+  const store = row.store;
   try {
     const [rows, own, regional] = await Promise.all([repo.listAccess(), repo.storeUsers(store), repo.regionalUsers(store)]);
     const to = Array.from(new Set(own.concat(regional).filter((u) => u.active !== false && typeof u.email === "string" && u.email)
       .map((u) => String(u.email).trim().toLowerCase())
       .filter((e) => e !== acc.email && !!roleOf(rows, e))));
     if (!to.length) { await gaudit(repo, acc, "grafik_return_mail", { store, month: start.slice(0, 7), to: 0 }, true); return { to: 0, ok: true }; }
-    const mail = returnMail(store, start);
+    const mail = returnMail(row, start, acc.name);
     const ok = await repo.sendMail(to, mail.subject, mail.html);
     await gaudit(repo, acc, "grafik_return_mail", { store, month: start.slice(0, 7), to: to.length }, ok);
     return { to: to.length, ok };
@@ -1547,27 +1593,23 @@ export function notifyTargets(people: Person[], senderEmail: string, keep: (emai
   });
   return out;
 }
-export function submitMail(store: string, start: string, by: string): { subject: string; html: string; push: string } {
-  const mt = monthText(start);
+export function submitMail(row: MailRow, start: string, by: string): { subject: string; html: string; push: string } {
+  const mt = monthText(start), store = row.store;
   return {
     subject: "График за " + mt + " — " + store + ": подаден, чака одобрението ти",
-    html: "<p>Графикът на обект <b>" + htmlEsc(store) + "</b> за <b>" + htmlEsc(mt) + "</b> е подаден от <b>" + htmlEsc(by) + "</b> и чака одобрението ти (стъпка 1 — работният график).</p>" +
-      "<p><a href=\"" + PORTAL_URL + "\">Отвори портала → „📆 График“</a></p>" +
-      "<p style=\"color:#64748b;font-size:12px;\">Писмото е автоматично от „Работен график“.</p>",
+    html: grafikMail({ status: "Подаден — чака регионалния", tone: "wait", start, by, rows: [row],
+      next: "прегледай работния график и го одобри или го върни с коментар (стъпка 1 — регионалният)." }),
     push: store + " подаде графика за " + mt + " — чака одобрението ти",
   };
 }
-export function regionalApprovedMail(stores: string[], start: string, by: string): { subject: string; html: string; push: string } {
+export function regionalApprovedMail(rows: MailRow[], start: string, by: string): { subject: string; html: string; push: string } {
   const mt = monthText(start);
-  const one = stores.length === 1;
+  const one = rows.length === 1;
   return {
-    subject: "График за " + mt + " — " + (one ? stores[0] : stores.length + " обекта") + ": одобрен от регионалния, чака ТРЗ",
-    html: "<p>Регионалният <b>" + htmlEsc(by) + "</b> одобри работния график за <b>" + htmlEsc(mt) + "</b> на " + (one ? "обект" : "обектите") + ":</p>" +
-      "<ul>" + stores.map((s) => "<li><b>" + htmlEsc(s) + "</b></li>").join("") + "</ul>" +
-      "<p>Чака одобрението на ТРЗ (стъпка 2 — официалният график и присъствената).</p>" +
-      "<p><a href=\"" + PORTAL_URL + "\">Отвори портала → „📆 График“</a></p>" +
-      "<p style=\"color:#64748b;font-size:12px;\">Писмото е автоматично от „Работен график“.</p>",
-    push: (one ? stores[0] : stores.length + " обекта") + " — одобрен от регионалния за " + mt + ", чака ТРЗ",
+    subject: "График за " + mt + " — " + (one ? rows[0].store : rows.length + " обекта") + ": одобрен от регионалния, чака ТРЗ",
+    html: grafikMail({ status: "Одобрен от регионалния — чака ТРЗ", tone: "ok", start, by, rows,
+      next: "прегледай официалния график и присъствената и ги одобри или върни графика с коментар (стъпка 2 — ТРЗ)." }),
+    push: (one ? rows[0].store : rows.length + " обекта") + " — одобрен от регионалния за " + mt + ", чака ТРЗ",
   };
 }
 // Одитът на известията — с обекта и месеца в колоните (не само в details), за да излиза до grafik_submit /
@@ -1582,13 +1624,14 @@ async function sendBoth(repo: Repo, to: { email: string; name: string }[], m: { 
   ]);
   return { mail, push };
 }
-async function notifySubmitted(repo: Repo, acc: Access, store: string, start: string): Promise<NotifyResult> {
+async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: string): Promise<NotifyResult> {
+  const store = row.store;
   const det = { store, month: start.slice(0, 7) };
   try {
     const [rows, regional] = await Promise.all([repo.listAccess(), repo.regionalUsers(store)]);
     const to = notifyTargets(regional, acc.email, (e) => roleOf(rows, e) === "edit");
     if (!to.length) { await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
-    const r = await sendBoth(repo, to, submitMail(store, start, acc.name));
+    const r = await sendBoth(repo, to, submitMail(row, start, acc.name));
     const ok = r.mail && r.push;
     await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, to: to.length, mail: r.mail, push: r.push }, ok);
     return { to: to.length, ...r, ok };
@@ -1616,7 +1659,8 @@ export function trzTargets(people: (Person & { assigned_stores?: string[] | null
   });
   return groups;
 }
-async function notifyRegionalApproved(repo: Repo, acc: Access, stores: string[], start: string): Promise<NotifyResult> {
+async function notifyRegionalApproved(repo: Repo, acc: Access, done: MailRow[], start: string): Promise<NotifyResult> {
+  const stores = done.map((r) => r.store);
   const det = { stores, month: start.slice(0, 7) };
   try {
     const rows = await repo.listAccess();
@@ -1625,7 +1669,7 @@ async function notifyRegionalApproved(repo: Repo, acc: Access, stores: string[],
     const groups = trzTargets(people, stores, acc.email, (e) => roleOf(rows, e) === "trz");
     const to = groups.reduce((n, g) => n + g.to.length, 0);
     if (!to) { await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
-    const sent = await Promise.all(groups.map((g) => sendBoth(repo, g.to, regionalApprovedMail(g.stores, start, acc.name))));
+    const sent = await Promise.all(groups.map((g) => sendBoth(repo, g.to, regionalApprovedMail(done.filter((r) => g.stores.indexOf(r.store) >= 0), start, acc.name))));
     const r = { mail: sent.every((x) => x.mail), push: sent.every((x) => x.push) };
     const ok = r.mail && r.push;
     await naudit(repo, acc, "grafik_approve_regional_notify", stores.length === 1 ? stores[0] : null, start, { ...det, to, mail: r.mail, push: r.push }, ok);
@@ -2324,7 +2368,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       for (const c of stale) await repo.deleteChange(c.id);
       await audit(repo, acc, "grafik_submit", store, { month: m.start, rows: inMonthIds.length, skipped_out_of_month: rows.filter((r) => inMonthIds.indexOf(r.staff_id) < 0).length,
         changes_removed: stale.map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })) });
-      return { status: "submitted", submitted_at: at, submitted_by_name: acc.name, changes_removed: stale.length, notify: await notifySubmitted(repo, acc, store, m.start) };
+      return { status: "submitted", submitted_at: at, submitted_by_name: acc.name, changes_removed: stale.length, notify: await notifySubmitted(repo, acc, { store, at, people: snapshotPeople(snapshot) }, m.start) };
     }
 
     case "reopen": {
@@ -2355,8 +2399,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         throw new HttpError(403, "forbidden", month!.status === "submitted" && acc.kind === "trz" ? "Графикът чака одобрението на регионалния — връща го регионалният."
           : month!.status !== "submitted" ? "Одобреният от регионалния и одобреният график връщат ТРЗ и admin." : "Нямате права да връщате графика на този обект.");
       }
-      const out = await returnToDraft(repo, acc, store, m, month!, comment);
-      return { ...out, mail: await notifyReturned(repo, acc, store, m.start) };
+      const row: MailRow = { store, at: new Date().toISOString(), people: snapshotPeople(month!.snapshot) };
+      const out = await returnToDraft(repo, acc, store, m, month!, comment, row.at);
+      return { ...out, mail: await notifyReturned(repo, acc, row, m.start) };
     }
 
     case "approve_regional": {
@@ -2369,13 +2414,14 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (list.length > 100) throw new HttpError(400, "bad_request", "Най-много 100 обекта наведнъж.");
       const names = await repo.storeNames();
       const results: { store: string; ok: boolean; reason?: string; message?: string }[] = [];
+      const done: MailRow[] = [];
       for (const s of Array.from(new Set(list.map((x) => String(x))))) {
         if (names.indexOf(s) < 0) { results.push({ store: s, ok: false, reason: "bad_request", message: "Няма такъв обект." }); continue; }
         if (!canApproveRegional(acc, s)) { results.push({ store: s, ok: false, reason: "forbidden", message: "Не е ваш обект." }); continue; }
         const month = await repo.getMonth(s, m.start);
         if (!month || month.status !== "submitted") {
-          const done = !!month && (month.status === "approved_regional" || month.status === "approved");
-          results.push({ store: s, ok: false, reason: done ? "approved" : "not_submitted", message: done ? "Вече е одобрен от регионалния." : "Графикът не е подаден." });
+          const already = !!month && (month.status === "approved_regional" || month.status === "approved");
+          results.push({ store: s, ok: false, reason: already ? "approved" : "not_submitted", message: already ? "Вече е одобрен от регионалния." : "Графикът не е подаден." });
           continue;
         }
         const at = new Date().toISOString();
@@ -2383,9 +2429,9 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         if (!ok) { results.push({ store: s, ok: false, reason: "not_submitted", message: "Графикът не е подаден." }); continue; }
         await audit(repo, acc, "grafik_approve_regional", s, { month: m.start, step: 1, scope: "работен график", submitted_by: month.submitted_by, submitted_at: month.submitted_at });
         results.push({ store: s, ok: true });
+        done.push({ store: s, at, people: snapshotPeople(month.snapshot) });
       }
       // 18.12.2026: ЕДНО известие до ТРЗ за всички одобрени сега (нито едно одобрено — без известие).
-      const done = results.filter((r) => r.ok).map((r) => r.store);
       return { month: m.start, results, approved: done.length, ...(done.length ? { notify: await notifyRegionalApproved(repo, acc, done, m.start) } : {}) };
     }
 
