@@ -21,7 +21,7 @@ import { egnClean, egnDecrypt, egnEncrypt, egnKey, egnMask, egnValid } from "./e
 // Поправки на ТРЗ (18.12.2026): допустимите кодове — копие текст в текст на grFixCodes от grafik.js.
 import { grFixCodes } from "./fix-rule.js";
 // Отпуск / отсъствие по молба в почивен / празничен ден (23.12.2026) — копие текст в текст от grafik.js.
-import { grRestAbs } from "./rest-rule.js";
+import { grRestAbs, grRestNo } from "./rest-rule.js";
 
 // ── Типове ────────────────────────────────────────────────────────────────
 export type User = {
@@ -1104,6 +1104,11 @@ async function mirrorCheck(repo: Repo, store: string, m: { start: string; end: s
     throw e;
   }
 }
+async function restNoFor(repo: Repo, store: string, m: { start: string; end: string }, month: MonthRow, codes?: unknown): Promise<RestNo> {
+  const snap = (isObj(month.snapshot) && Array.isArray(month.snapshot.rows) ? month.snapshot.rows : []) as Record<string, unknown>[];
+  const [fixes, list] = await Promise.all([repo.listFixes([month.id]), codes ? Promise.resolve(codes) : repo.setupRaw(store).then((raw) => resolveSetup(raw, m.start, m.end, seasonPin(month)).codes)]);
+  return restNoOf(snap, fixes, list, m.start);
+}
 const trzLocked = (c: ChangeRow | null, acc: Access) => !!c && !!c.trz_done && !acc.canAdmin;
 
 // Решение а: след ново подаване остават само промените, които още важат — човекът е в графика
@@ -1132,8 +1137,19 @@ export function periodMonthMsg(m: { start: string; end: string }, from: string, 
   return null;
 }
 // 23.12.2026 (Тенчо): О, НО / Н, С, Д, А в събота, неделя или официален празник — отказ при ново въвеждане (= GR_REST_ABS_TXT в
-// grafik.js); завареното минава, периодът прескача деня. Б и Майч (по документ) — може.
+// grafik.js); завареното минава, периодът прескача деня; смяна в
+// официалния за деня (снимката с поправката на ТРЗ; и на другия договор) — разрешено (restNoOf). Б и Майч (по документ) — може.
 export const REST_ABS_TXT = "Отпуска / отсъствие по молба не се пише в почивен или празничен ден — денят остава почивка.";
+export function restNoOf(snap: Record<string, unknown>[], fixes: FixRow[], codes: unknown, start: string) {
+  const code = (sid: string, day: number) => {
+    const f = fixes.filter((x) => x.staff_id === sid && x.day === day)[0];
+    if (f) return f.code || "";
+    const r = snap.filter((x) => x.staff_id === sid)[0];
+    return r && Array.isArray(r.codes) ? String(r.codes[day - 1] || "") : "";
+  };
+  return (sids: string[], day: number, actual: string): boolean => grRestNo(addDay(start, day), actual, sids.map((s) => code(s, day)), codes);
+}
+export type RestNo = ReturnType<typeof restNoOf>;
 export type PeriodPlan = {
   upsert: PeriodSave["upsert"]; deleteIds: string[];
   conflicts: string[];                                   // „Име дд.мм: X“ — отказ на целия период
@@ -1145,7 +1161,7 @@ export type PeriodPlan = {
 // Чисто изчисление — без база. targets: служителят и (при 2 договора) другият му договор.
 export function periodPlan(o: {
   m: { start: string; end: string }; sid: string; targets: string[]; actual: string; from: string; to: string; reason: string; pid: string | null;
-  changes: ChangeRow[]; snap: Record<string, unknown>[]; rows: RowRec[]; staff: Staff[]; extra?: Record<string, string>;
+  changes: ChangeRow[]; snap: Record<string, unknown>[]; rows: RowRec[]; staff: Staff[]; extra?: Record<string, string>; restNo: RestNo;
 }): PeriodPlan {
   const out: PeriodPlan = { upsert: [], deleteIds: [], conflicts: [], trzLocked: [], skipped: [], added: [], removed: [], mainDays: 0 };
   const keep: Record<string, boolean> = {};
@@ -1167,7 +1183,7 @@ export function periodPlan(o: {
         : sameAsPlanned(o.actual, pl) ? "по график е " + pl
         : !onShift(pl, o.extra) ? (pl ? "по график е " + pl : "почивка по график") : "";
       // Почивен / празничен ден при отпуск по молба — прескача се; ред, който вече е в периода, остава.
-      if (grRestAbs(date, o.actual) && !own) { out.skipped.push({ staff_id: t, date, why: "почивен / празничен ден", rest: true }); continue; }
+      if (!own && o.restNo(o.targets, day, o.actual)) { out.skipped.push({ staff_id: t, date, why: "почивен / празничен ден", rest: true }); continue; }
       if (why) { out.skipped.push({ staff_id: t, date, why }); if (own && ex!.trz_done) keep[t + "|" + day] = true; continue; }
       if (ex && !own) {
         if (ex.actual === o.actual && !ex.period_id) {
@@ -1272,9 +1288,9 @@ export function markError(m: Record<string, unknown>, planned: string, extra?: R
   return null;
 }
 // 23.12.2026: отпуск / отсъствие по молба в почивен или празничен ден — отказ; същото по график или вече записаното минава.
-export function restMarkError(mk: Record<string, unknown>, p: { planned_letter: string; mark?: MarkRow | null; change?: ChangeRow | null }, date: string): string | null {
+export function restMarkError(mk: Record<string, unknown>, p: { planned_letter: string; mark?: MarkRow | null; change?: ChangeRow | null }, restNo: (a: string) => boolean): string | null {
   const a = typeof mk.actual === "string" ? mk.actual : "";
-  if (mk.state !== "absent" || !grRestAbs(date, a) || sameAsPlanned(a, p.planned_letter)) return null;
+  if (mk.state !== "absent" || !restNo(a) || sameAsPlanned(a, p.planned_letter)) return null;
   if ((p.mark && p.mark.state === "absent" && p.mark.actual === a) || (p.change && p.change.actual === a)) return null;
   return REST_ABS_TXT;
 }
@@ -1438,8 +1454,11 @@ async function dailyView(repo: Repo, acc: Access, store: string, m: { start: str
   const unknown = edit ? unknownList(await repo.listUnknownMarks(store, m.start, maxDate), base0.staff) : [];
   const can = edit && date <= today && (inWin || office);
   const names = await repo.storeNames();
+  // 23.12.2026: има ли човекът смяна в официалния за деня (снимката + поправките на ТРЗ, и на втория договор) — „Днес“ няма графика.
+  const restNo = await restNoFor(repo, store, m, month!, ctx.setup.codes);
+  const people = ctx.shown.map((p) => ({ ...p, rest_ok: !restNo([p.staff_id].concat(p.pair_staff_id || []), ctx.day, "О") }));
   return {
-    ...base, daily: ctx.daily, people: ctx.shown, missing: ctx.missing, norm_ctx: ctx.norm_ctx,
+    ...base, daily: ctx.daily, people, missing: ctx.missing, norm_ctx: ctx.norm_ctx,
     can_mark: can, needs_reason: can && !inWin, late: date < today,
     // „Неуточнено“ се уточнява и след прозореца (решение 3) — от който пише в обекта.
     can_resolve: edit && date <= today, unknown,
@@ -2590,7 +2609,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const self = b.id === undefined || b.id === null ? null : uuid(b.id, "id");
       const cur = self ? all.filter((c) => c.id === self)[0] : null;
       if (self && !cur) throw new HttpError(404, "not_found", "Промяната не е намерена в този месец.");
-      if (grRestAbs(addDay(m.start, b.day as number), b.actual as string) && !(cur && cur.staff_id === ch.sid && cur.day === b.day && cur.actual === b.actual)) throw new HttpError(400, "rest_absence", REST_ABS_TXT);
+      if (grRestAbs(addDay(m.start, b.day as number), b.actual as string) && !(cur && cur.staff_id === ch.sid && cur.day === b.day && cur.actual === b.actual)) {
+        const pm = await pairMateOf(repo, store, ch.sid), no = await restNoFor(repo, store, m, month);
+        if (no(pm ? [ch.sid, pm.id] : [ch.sid], b.day as number, b.actual as string)) throw new HttpError(400, "rest_absence", REST_ABS_TXT);
+      }
       // Пакет 2А, решение 2 (+ 28.11: бъдещите дни — да): обектът не пипа дни преди днес − STORE_BACK_DAYS;
       // там — само основанието на съществуваща промяна („уточнява причина по-късно“). Офисът — без промяна.
       if (!isOffice(acc)) {
@@ -2697,7 +2719,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const me = staff.filter((s) => s.id === sid)[0];
       const mate = me && isPaired(me) ? staff.filter((x) => x.id !== sid && x.pair_id === me.pair_id && isPaired(x))[0] || null : null;
       const plan = periodPlan({ m, sid, targets: mate ? [sid, mate.id] : [sid], actual, from, to, reason, pid, changes: all, snap, rows, staff,
-        extra: extraWork(resolveSetup(raw, m.start, m.end)) });
+        extra: extraWork(resolveSetup(raw, m.start, m.end)), restNo: await restNoFor(repo, store, m, month, resolveSetup(raw, m.start, m.end, seasonPin(month)).codes) });
       if (plan.conflicts.length) throw new HttpError(409, "period_conflict", "Периодът не е записан — в тези дни вече има друга промяна (редактирай / махни я първо):\n· " + plan.conflicts.join("\n· "), { days: plan.conflicts });
       if (plan.trzLocked.length) throw new HttpError(409, "trz_done", "Периодът не е записан — тези дни излизат от периода, а са отразени в ТРЗ (първо ТРЗ махат отметката): " + plan.trzLocked.join(", ") + ".");
       if (!plan.mainDays && plan.skipped.length && plan.skipped.every((x) => x.rest)) throw new HttpError(409, "rest_absence", REST_ABS_TXT);
@@ -2834,10 +2856,12 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       }
       if (errors.length) throw new HttpError(400, "bad_marks", "Отбелязването не е записано:\n" + errors.map((e) => "· " + e.name + ": " + e.error).join("\n"), { errors });
       const pair2: Record<string, boolean> = {}; ctx.shown.forEach((x) => { if (x.pair_staff_id) pair2[x.pair_staff_id] = true; });
+      const restNo = await restNoFor(repo, store, m, month, ctx.setup.codes);
+      const pairIds: Record<string, string> = {}; ctx.shown.forEach((x) => { if (x.pair_staff_id) pairIds[x.staff_id] = x.pair_staff_id; });
       for (const p of ctx.people) {
         const mk = sent[p.staff_id];
         const e = mk ? markError(mk, p.planned_letter, ctx.extra, plannedHours(ctx.setup, p.planned_letter, p.hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0)) : "не е отбелязан";
-        const re = !e && !pair2[p.staff_id] ? restMarkError(mk, p, date) : null;
+        const re = !e && !pair2[p.staff_id] ? restMarkError(mk, p, (a) => restNo([p.staff_id].concat(pairIds[p.staff_id] || []), ctx.day, a)) : null;
         if (re) errors.push({ staff_id: p.staff_id, name: p.name, error: re });
         if (e) errors.push({ staff_id: p.staff_id, name: p.name, error: e });
       }
@@ -2892,7 +2916,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const q = sp && sp.pair_staff_id ? ctx.people.filter((x) => x.staff_id === sp.pair_staff_id)[0] : null;
       const who = [p].concat(q && q.mark && q.mark.state === "unknown" ? [q] : []);
       if (who.some((x) => x.change && x.change.trz_done && !acc.canAdmin)) throw new HttpError(409, "trz_done", "Промяната за деня е отразена в ТРЗ — само admin може да я променя.");
-      const re = restMarkError({ state: "absent", actual }, p, date);
+      const restNo = await restNoFor(repo, store, m, month, ctx.setup.codes);
+      const re = restMarkError({ state: "absent", actual }, p, (a) => restNo([sid].concat((sp && sp.pair_staff_id) || []), ctx.day, a));
       if (re) throw new HttpError(400, "rest_absence", re);
       const note = typeof b.note === "string" && b.note.trim() ? b.note.trim().slice(0, 200) : p.mark.note;
       const up: DailySave["changes_upsert"] = [], del: string[] = [], ids: Record<string, boolean> = {};

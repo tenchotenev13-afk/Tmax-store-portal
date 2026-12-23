@@ -25,7 +25,7 @@ const mk = (id, n) => ({ id, store_name: 'Кърджали', short_name: n.toUpp
 const STAFF = [mk('s1', 'Анна'), mk('s2', 'Борис')];
 
 async function env(status) {
-  const S = { calls: [], status: status || 'draft', changes: [], letters: { s1: new Array(31).fill(''), s2: new Array(31).fill('') }, period: null };
+  const S = { calls: [], status: status || 'draft', changes: [], letters: { s1: new Array(31).fill(''), s2: new Array(31).fill('') }, period: null, codes: {}, fixes: [], pair: false };
   S.letters.s2[1] = 'О';   // заварено: О в събота 2.01
   const h = boot({ modules: ['grafik-engine.js', 'grafik.js'], user: MGR, data: {}, confirm: true, globals: { currentSession: 'sess.sig' } });
   h.w.localStorage.setItem('gr-grid-group', 'flat');
@@ -34,8 +34,8 @@ async function env(status) {
     S.calls.push(b);
     if (b.action === 'me') return { ok: true, kind: 'manager', can_admin: false, name: 'У', email: MGR.email, unlocked: true, stores: [{ name: 'Кърджали', can_edit: true, in_scope: true }] };
     if (b.action === 'load_month') return { ok: true, store: b.store, month: b.month + '-01', can_edit: S.status === 'draft', can_reopen: false, status: S.status,
-      month_row: S.status === 'draft' ? null : { id: 'm-1', store_name: b.store, month: b.month + '-01', status: S.status, snapshot: { rows: STAFF.map(s => ({ staff_id: s.id, full_name: s.full_name, hours_per_day: 8, trz_rules: true, codes: new Array(31).fill('') })), header: {} } },
-      staff: STAFF.map(s => Object.assign({}, s)), rows: STAFF.map(s => ({ staff_id: s.id, letters: S.letters[s.id].slice(), locked: {} })), prev_month: null, setup: JSON.parse(JSON.stringify(SETUP)), fixes: [], fix_names: {}, can_fix: false };
+      month_row: S.status === 'draft' ? null : { id: 'm-1', store_name: b.store, month: b.month + '-01', status: S.status, snapshot: { rows: STAFF.map(s => ({ staff_id: s.id, full_name: s.full_name, hours_per_day: 8, trz_rules: true, trz_days: true, codes: (S.codes[s.id] || new Array(31).fill('')).slice() })), header: {} } },
+      staff: STAFF.map((s, i) => Object.assign({}, s, S.pair ? { pair_id: 'pp', pair_part: i + 1 } : {})), rows: STAFF.map(s => ({ staff_id: s.id, letters: S.letters[s.id].slice(), locked: {} })), prev_month: null, setup: JSON.parse(JSON.stringify(SETUP)), fixes: S.fixes.map(f => Object.assign({}, f)), fix_names: {}, can_fix: false };
     if (b.action === 'changes_list') return { ok: true, rows: S.changes.map(c => Object.assign({}, c)), names: {}, trip_stores: [] };
     if (b.action === 'changes_period_save') return Object.assign({ ok: true }, S.period);
     return { ok: true };
@@ -59,8 +59,8 @@ async function env(status) {
 
 (async () => {
   section('1. Правилото: текст в текст със сървъра и същите празници като GrafikEngine');
-  ['grRestAbs', 'grRestDate'].forEach(n => ok(n + ' — еднакъв текст', !!fn(UI, n) && fn(UI, n) === fn(RULE, n)));
-  ok('handler.ts го внася и текстът на отказа е същият', /import \{ grRestAbs \} from "\.\/rest-rule\.js";/.test(HANDLER) && HANDLER.indexOf('REST_ABS_TXT = "' + NO + '"') > 0 && UI.indexOf("GR_REST_ABS_TXT = '" + NO + "'") > 0);
+  ['grRestAbs', 'grRestNo', 'grRestDate'].forEach(n => ok(n + ' — еднакъв текст', !!fn(UI, n) && fn(UI, n) === fn(RULE, n)));
+  ok('handler.ts го внася и текстът на отказа е същият', /import \{ grRestAbs, grRestNo \} from "\.\/rest-rule\.js";/.test(HANDLER) && HANDLER.indexOf('REST_ABS_TXT = "' + NO + '"') > 0 && UI.indexOf("GR_REST_ABS_TXT = '" + NO + "'") > 0);
   const sb = {}; vm.runInNewContext(RULE.replace(/^export\s*\{[^}]*\};?\s*$/m, '') + '\nthis.a=grRestAbs;this.d=grRestDate;', sb);
   let bad = [], n = 0;
   for (let y = 2024; y <= 2040; y++) for (let m = 1; m <= 12; m++) {
@@ -144,5 +144,39 @@ async function env(status) {
   ok('вече записаното О в събота минава', !p.toasts.length);
   day(YM + '-02', { mark: { state: 'unknown' } }); p.w.grAttResolveOpen('s1'); p.set('gr-att-res-abs', 'Н'); await p.w.grAttResolve('s1');
   ok('„Уточни“: Н в събота → отказ, без заявка', p.last() === NO && !p.sent('daily_resolve').length, p.last());
+
+  section('5. Смяна в официалния за деня → разрешено; без смяна → отказ (решение на Тенчо 23.12.2026)');
+  p.w.grRender = () => {};
+  const cd = o => { const a = new Array(31).fill(''); Object.keys(o).forEach(d => { a[d - 1] = o[d]; }); return a; };
+  const setS = async (codes, fixes, pair) => { Object.assign(p.S, { codes, fixes: fixes || [], pair: !!pair, changes: [], calls: p.S.calls }); await p.w.grLoadMonth(); await ticks(6); await p.w.grChLoad(); await ticks(2); p.S.calls.length = 0; p.toasts.length = 0; };
+  const fx = (staff_id, d, code) => ({ id: 'f' + d, month_id: 'm-1', staff_id, day: d, code, prev_code: '', reason: 'п', created_by: 'x', updated_by: 'x' });
+  const go = async (d, a) => { const n = p.sent('changes_save').length; p.w.grChOpen(''); await chg(d, a); return p.sent('changes_save').length > n; };
+  await setS({ s1: cd({ 1: 'Д1/З', 10: 'Д6/1' }) });
+  for (const a of ['С', 'О', 'Н', 'Д', 'А']) ok('Промени: ' + a + ' в неделя 10.01 със смяна Д6/1 → минава', await go(10, a), p.last());
+  ok('…и на 1.01 (празник) със смяна Д1/З', await go(1, 'С'), p.last());
+  ok('С в неделя 17.01 без смяна → отказ', !(await go(17, 'С')) && p.last() === NO, p.last());
+  await setS({ s1: cd({ 10: 'О' }) });
+  ok('официално отсъствие (О) в неделя не е смяна → отказ', !(await go(10, 'С')) && p.last() === NO, p.last());
+  await setS({ s1: cd({ 10: 'Д6/1' }) }, [fx('s1', 10, ''), fx('s1', 17, 'Д6/1')]);
+  ok('поправката на ТРЗ решава: махната смяна → отказ, сложена → минава', !(await go(10, 'С')) && p.last() === NO && await go(17, 'С'), p.last());
+  await setS({ s2: cd({ 10: 'Д6/1' }) });
+  ok('смяната на друг човек не важи', !(await go(10, 'С')));
+  await setS({ s2: cd({ 10: 'Д6/1' }) }, [], true);
+  ok('…но на другия му договор — важи', await go(10, 'С'), p.last());
+  await setS({ s1: cd({ 10: 'Д6/1' }) });
+  p.w.grPerOpen(''); p.set('gr-per-staff', 's1'); p.set('gr-per-actual', 'О'); p.set('gr-per-from', YM + '-08'); p.set('gr-per-to', YM + '-12'); p.w.grPerRestShow();
+  const r2 = p.doc.getElementById('gr-per-rest').textContent;
+  ok('Период: прескача се само 09.01 (на 10.01 има смяна)', /: 09\.01\./.test(r2) && r2.indexOf('10.01') < 0, r2);
+  const sel = p.doc.getElementById('gr-per-staff'); sel.value = 's2'; H.fire(p.w, sel, 'change');
+  ok('…смени ли се служителят, бележката се преизчислява', /09\.01, 10\.01/.test(p.doc.getElementById('gr-per-rest').textContent), p.doc.getElementById('gr-per-rest').textContent);
+  const gd = p.w.grData; p.w.grData = null;   // „Днес“ на телефона е първият екран — графикът не е зареден; решава rest_ok от daily_get
+  p.toasts.length = 0; day(YM + '-10', { rest_ok: true }); p.w.grAttQuick('s1', 'О');
+  ok('Днес: О в неделя със смяна → минава', !!p.w.grAttEdit.s1 && p.w.grAttEdit.s1.actual === 'О' && !p.toasts.length, p.last());
+  day(YM + '-17', { rest_ok: false }); p.w.grAttQuick('s1', 'О');
+  ok('…rest_ok: false → отказ, и без зареден график', p.last() === NO && !p.w.grAttEdit.s1); p.toasts.length = 0; p.w.grData = gd;
+  day(YM + '-10', { rest_ok: true, mark: { state: 'unknown' } }); p.w.grAttResolveOpen('s1'); p.set('gr-att-res-abs', 'С'); await p.w.grAttResolve('s1');
+  ok('Уточни: С в неделя със смяна → заявката тръгва', p.sent('daily_resolve').length === 1 && p.sent('daily_resolve')[0].actual === 'С', p.last());
+  day(YM + '-17'); p.w.grAttQuick('s1', 'О');
+  ok('Днес: О в неделя без смяна → отказ', p.last() === NO && !p.w.grAttEdit.s1);
   report();
 })();

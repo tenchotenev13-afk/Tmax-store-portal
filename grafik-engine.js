@@ -1553,6 +1553,12 @@
      число (HOURS_RE) влияе САМО на работния график — в работния изглед денят е с толкова часа, както число в клетката
      („Часове“, „До нормата“). Официалният изглед, Excel за ТРЗ, присъствената (E.presence) и „Промени за подпис“ —
      по плана. Същото като isRealHours в grafik-api. */
+  /* Подаден месец: празник с официален работен код + отсъствие от „Промени“ → денят е почивка и в Excel за ТРЗ (часовете
+     отпадат), а редът е в „Промени за подпис“ (решение на Тенчо 23.12.2026). „почивка“ (размяна) не е отсъствие. */
+  E.absDrop = function (P, M, i, code, actual, neu) {
+    return !!neu && !!M.holiday[i] && !!code && !!P.codes[code] && !E.isAbsCode(P, code) &&
+      typeof actual === 'string' && actual !== 'почивка' && Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, actual);
+  };
   E.isRealHoursChange = function (c) { return !!c && E.isHours(c.actual); };
   /* „Реално“ на единия договор → какво записва сървърът на другия ('' — нищо); като pairMirrorOf / pairMark в grafik-api:
      отсъствие / почивка — същото; реални часове — само на първия; работна буква / „К“ — от първия към втория. */

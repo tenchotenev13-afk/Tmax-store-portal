@@ -144,7 +144,30 @@ const fix = (staff_id, day, code) => ({ id: 'f' + staff_id + day, month_id: 'm-1
   ok('присъствената: Б само на 11, 12 и 16.01 — брой 3; 1.01 — празно, не часове', p4['Б'] === 3 && p4.cells[0].v === '' && p4.cells[8].v === '' && p4.cells[15].v === 'Б', JSON.stringify([p4['Б'], p4.cells.map(c => c.v)]));
   ok('присъствената: Болен — Б 5, Майка — М 20', pres('s3')['Б'] === 5 && pres('s2')['М'] === 20, JSON.stringify([pres('s3')['Б'], pres('s2')['М']]));
   const days = h.w.grPrintChangesList().reduce((a, i) => a.concat(i.days), []).sort((a, b) => a - b).join();
-  ok('„Промени за подпис“: само 11, 12, 16.01', days === '11,12,16', days);
+  ok('„Промени за подпис“: 1.01 (празник със смяна), 11, 12, 16.01; без дните без код', days === '1,11,12,16', days);
+  /* Решение 3 (Тенчо, 23.12.2026): празник с официален код + отсъствие → Excel за ТРЗ без часовете. */
+  const x4 = () => h.w.grExportModel().rows.filter(q => q.name.indexOf('Промяна') === 0)[0], with4 = x4(), code1 = h.x('s4').codes[0];
+  h.w.grChanges = C4.filter(c => c.day !== 1); const wo4 = x4(); h.w.grChanges = C4.slice();
+  ok('Excel: 1.01 е празно, 8 ч. по-малко, без празнични часове; без тази промяна — кодът си е там', with4.codes[0] === '' && !!code1 && wo4.codes[0] === code1 && wo4.hours - with4.hours === 8 && wo4.holHours === 8 && with4.holHours === 0 && wo4.days - with4.days === 1, JSON.stringify([code1, with4.codes[0], wo4.codes[0], wo4.hours, with4.hours]));
+  h.view(true); const offT = () => h.doc.querySelector('#gr-row-s4 .gr-off').textContent;
+  h.w.grMob.staff = 's4'; const mobT = () => { const q = h.doc.createElement('div'); q.innerHTML = h.w.grMobPersonHtml(P, h.w.grCalc.month); return q.querySelector('#gr-mob-off').parentNode.textContent; };
+  ok('мрежата и телефонът — същите часове като Excel, без „пр.“', offT() === String(with4.hours) && mobT() === 'Офиц.: ' + with4.hours, offT() + ' / ' + mobT() + ' / ' + with4.hours);
+  h.w.grChanges = []; h.view(true); ok('…без промяната — с празничните часове', offT().indexOf(String(wo4.hours)) === 0 && /8/.test(offT().slice(3)) && /пр/.test(mobT()), offT() + ' / ' + mobT()); h.w.grChanges = C4.slice(); h.view(true);
+  ok('…другите дни с Б (11, 12, 16.01) остават по графика, както досега', [11, 12, 16].every(d => with4.codes[d - 1] === wo4.codes[d - 1] && with4.codes[d - 1]));
+  ok('…не спира файла и не е „извън нормата“; бележката казва деня и часовете', !with4.off && !h.w.grExportModel().blocking.length && /01\.01.*без 8 ч\./.test(with4.under) && /отсъствие „Б“/.test(with4.cell[1].note), JSON.stringify([with4.off, with4.under, h.w.grExportModel().blocking]));
+  const ws4 = h.w.grBuildTrzWorkbook(h.w.grExportModel(), ExcelJS).worksheets[0]; let r4 = null; ws4.eachRow(q => { if (String(q.getCell(2).value || '').indexOf('Промяна') === 0) r4 = q; });
+  const v4 = []; r4.eachCell({ includeEmpty: true }, c => v4.push(c.value)); ok('самият Excel: клетката на 1.01 е празна', v4[3] === null && v4[7] !== undefined, JSON.stringify(v4.slice(0, 8)));
+  ok('присъствената и Excel — същите часове за деня', pres('s4').holHours === 0);
+  h.w.grChanges = [chg('s4', 1, 'почивка', 'П')]; ok('размяна „почивка“ в празник — часовете в Excel остават', x4().codes[0] === code1);
+  h.w.grChanges = [chg('s4', 1, 'О', 'П')]; ok('О в празник със смяна — също отпада, редът е в списъка', x4().codes[0] === '' && h.w.grPrintChangesList().length === 1);
+  h.w.grChanges = C4.slice(); h.w.grChErr = true; ok('„Промени“ не са се заредили → файлът спира', h.w.grExportModel().blocking.some(t => /Промените не са заредени/.test(t))); h.w.grChErr = false;
+  ok('списъкът „Промени“ казва „в официалния — почивка“ за 1.01 и „само в работния“ за 9.01', h.w.grChOffDay(C4[0]) === 'празник' && h.w.grChOffDay(C4[1]) === 'без код' && h.w.grChOffDay(C4[3]) === '');
+  /* Гостът — от своята снимка и своите промени. */
+  const gR = h.w.grOffGuestRows, gC = h.w.grOffGuestChanges, gG = h.w.grOffGuests, gr = Object.assign(clone(snap.rows.filter(q => q.staff_id === 's4')[0]), { staff_id: 'g1', full_name: 'Гост Тест' });
+  h.w.grOffGuestRows = () => [gr]; h.w.grOffGuestChanges = () => [chg('g1', 1, 'Б', 'П')]; h.w.grOffGuests = () => [{ store: 'Враца', rows: [gr], changes: [], fixes: [] }];
+  ok('гост: 1.01 без часове и редът е в „Промени за подпис“', h.w.grExportModel().rows.filter(q => q.name === 'Гост Тест')[0].codes[0] === '' && h.w.grPrintChangesList().some(i => i.c.staff_id === 'g1'));
+  ok('…и в кутията на гостите — часовете от Excel', h.w.grGuestHrs(gr) === String(h.w.grExportModel().rows.filter(q => q.name === 'Гост Тест')[0].hours), h.w.grGuestHrs(gr));
+  h.w.grOffGuestRows = gR; h.w.grOffGuestChanges = gC; h.w.grOffGuests = gG;
   const people = () => h.w.grPeopleModel({ month: YM + '-01', egn: {}, stores: [{ store: 'Кърджали', company: 'Д', status: 'approved', filed: true, setup: clone(SETUP), snapshot: { rows: clone(h.S.snapshot.rows) }, changes: clone(h.S.changes), fixes: clone(h.S.fixes) }] }, YM);
   const HD = h.w.GR_PEOPLE_HEAD, pc = (n, col) => people().rows.filter(q => q.join('|').indexOf(n) >= 0)[0][HD.findIndex(t => t.indexOf(col) === 0)];
   const cB = HD.filter(t => /^Б/.test(t) || /олни|олест/.test(t))[0], cM = HD.filter(t => /^Майч/.test(t))[0];
@@ -180,11 +203,12 @@ const fix = (staff_id, day, code) => ({ id: 'f' + staff_id + day, month_id: 'm-1
   ok('таблицата = снимката: Майч 21, Б и в събота / неделя, нито един Д3/З', STAFF.every(s => h.x(s.id).codes.join() === o.rows.filter(q => q.staff_id === s.id)[0].codes.join()) && count(h.x('s2').codes, 'Майч') === 21 && h.cell('s3', 2).textContent === 'Б' && h.x('s1').codes.indexOf('Д3/З') < 0);
   p4 = pres('s4');
   ok('присъствената: Б 7 (и празникът, и уикендите) — както досега', p4['Б'] === 7 && pres('s3')['Б'] === 10 && pres('s2')['М'] === 21, JSON.stringify([p4['Б'], pres('s3')['Б'], pres('s2')['М']]));
+  ok('Excel за стария месец — 1.01 си остава с часовете', !!xl()('Промяна').codes[0]);
   ok('„Промени за подпис“ — всичките седем', h.w.grPrintChangesList().reduce((a, i) => a + i.days.length, 0) === 7);
   /* Подаден между двата комита: нормата — по новото (trz_rules), отсъствията — както бяха (без trz_days). */
   o.rows.forEach(q => { const i = STAFF.findIndex(s => s.id === q.staff_id), x = row(LET[q.staff_id], {}, STAFF[i], { oldDays: true }); q.trz_rules = true; q.codes = x.codes.slice(); q.official = x.official; q.diff = x.diff; });
   await h.reload(); h.view(true);
-  ok('подаден само с trz_rules: Д3/З на 23.01 е по снимката, Майч 21, Б в събота; присъствената Б 10', h.x('s1').codes[22] === 'Д3/З' && count(h.x('s2').codes, 'Майч') === 21 && h.cell('s3', 2).textContent === 'Б' && pres('s3')['Б'] === 10 &&
+  ok('подаден само с trz_rules: Д3/З на 23.01 е по снимката, Майч 21, Б в събота; присъствената Б 10', h.x('s1').codes[22] === 'Д3/З' && count(h.x('s2').codes, 'Майч') === 21 && h.cell('s3', 2).textContent === 'Б' && pres('s3')['Б'] === 10 && !!xl()('Промяна').codes[0] &&
     STAFF.every(s => h.x(s.id).codes.join() === o.rows.filter(q => q.staff_id === s.id)[0].codes.join()), JSON.stringify([h.x('s1').codes[22], count(h.x('s2').codes, 'Майч'), pres('s3')['Б']]));
   h.S.status = 'draft'; h.S.changes = [];
   await h.reload(); h.view(true);
