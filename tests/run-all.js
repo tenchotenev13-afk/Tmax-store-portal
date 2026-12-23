@@ -682,6 +682,7 @@ const TESTS = [
   'grafik-raboten-kato-excel.test.js',
   'grafik-oficialen-po-chasove.test.js',
   'grafik-legenda-otsastvia.test.js',
+  'grafik-obnovyavane-kolegi.test.js',
   'delete-tables-whitelist.test.js',
   'preocenka-buletin-vrazka.test.js',
   'preocenka-dovarshvane.test.js',

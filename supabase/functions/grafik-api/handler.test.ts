@@ -193,6 +193,8 @@ class MemRepo implements Repo {
   }
   async userNames(emails: string[]) { const o: Record<string, string> = {}; this.users.forEach((u) => { if (emails.indexOf(u.email.toLowerCase()) >= 0 && u.display_name) o[u.email.toLowerCase()] = u.display_name; }); return o; }
   async listRows(monthId: string) { return this.rows.filter((r) => r.month_id === monthId); }
+  async rowVersions(monthId: string) { return this.rows.filter((r) => r.month_id === monthId).map((r) => ({ staff_id: r.staff_id, updated_at: r.updated_at || null, updated_by: r.updated_by || null })); }
+  async monthStates(month: string, stores: string[]) { return this.months.filter((m) => m.month === month && stores.indexOf(m.store_name) >= 0).map((m) => { const { snapshot: _s, ...rest } = m; return { ...rest }; }); }
   async upsertRows(rows: RowRec[]) {
     for (const r of rows) {
       const cur = this.rows.filter((x) => x.month_id === r.month_id && x.staff_id === r.staff_id)[0];
@@ -4594,4 +4596,86 @@ Deno.test("реални часове: бъдещ ден в „Промени“ 
   eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[0], day: 3, actual: "10", reason: "днес" }, { now })).status, 200, "днес — да");
   eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[0], day: 2, actual: "9", reason: "вчера" }, { now })).status, 200, "вчера — да");
   eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 20, actual: "Б", reason: "планиран" }, { now })).status, 200, "буква (отсъствие) за бъдещ ден — както досега");
+});
+
+// ── Едновременна работа (23.12.2026, grafik-obnovyavane-kolegi) ─────────────
+const saveV = (r: MemRepo, who: User, rows: Record<string, unknown>[], store = "Кърджали") => call(r, who, { action: "save_rows", store, month: "2026-11", rows });
+// Ред, записан от колега в 10:20 българско време.
+async function colleague(r: MemRepo, id: string, letters: string[]) {
+  await saveV(r, U.admin, [{ staff_id: id, letters }]);
+  const row = r.rows.filter((x) => x.staff_id === id)[0]; row.updated_at = "2026-11-05T08:20:00.123+00:00"; return row;
+}
+
+Deno.test("row_changed: остаряла версия → 409 с име и час, нищо не се записва; текуща → минава; без версия → минава", async () => {
+  const r = new MemRepo();
+  const [a, b] = await filled(r);
+  const lm = await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" });
+  const ver = (id: string) => lm.body.rows.filter((x: RowRec) => x.staff_id === id)[0].updated_at;
+  await colleague(r, a, L30(["ЛД", "ЛД"]));
+  const x = await saveV(r, U.mgrK, [{ staff_id: a, letters: L30(["М"]), version: ver(a) }, { staff_id: b, letters: L30(["М"]), version: ver(b) }]);
+  eq([x.status, x.body.reason], [409, "row_changed"], "отказ");
+  const adm = U.admin.display_name;
+  eq(x.body.message, "Редът на " + r.staff.filter((s) => s.id === a)[0].full_name + " е сменен от " + adm + " в 10:20 — обнови.", "кой и кога");
+  eq(x.body.conflicts.map((c: Record<string, unknown>) => [c.staff_id, c.by_name, c.at]), [[a, adm, "2026-11-05T08:20:00.123+00:00"]], "само смененият ред");
+  eq(r.rows.map((y) => y.letters[0]), ["ЛД", "П"], "нито смененият, нито другият ред са записани");
+  // Текущата версия — и в другия запис на същия момент („Z“ срещу „+00:00“).
+  eq((await saveV(r, U.mgrK, [{ staff_id: a, letters: L30(["М"]), version: "2026-11-05T08:20:00.123Z" }])).status, 200, "текуща");
+  eq(r.rows[0].letters[0], "М", "записано");
+  await colleague(r, a, L30(["ЛД"]));
+  eq([(await saveV(r, U.mgrK, [{ staff_id: a, letters: L30(["В"]) }])).status, r.rows[0].letters[0]], [200, "В"], "без версия (стар портал) — както досега");
+});
+
+Deno.test("row_changed: null („няма ред при мен“), същото съдържание, версията от отговора на записа", async () => {
+  const r = new MemRepo();
+  const [a] = kStaff(r);
+  const s1 = await saveV(r, U.mgrK, [{ staff_id: a, letters: L30(["П"]), version: null }]);
+  eq(s1.status, 200, "нов ред");
+  eq((await saveV(r, U.mgrK, [{ staff_id: a, letters: L30(["В"]), version: s1.body.updated_at }])).status, 200, "версията от отговора важи за следващия запис");
+  await colleague(r, a, L30(["ЛД"]));
+  eq((await saveV(r, U.mgrK, [{ staff_id: a, letters: [], version: null }])).body.reason, "row_changed", "колега е създал реда междувременно — празният не го изтрива");
+  eq((await saveV(r, U.mgrK, [{ staff_id: a, letters: ["ЛД"], version: null }])).status, 200, "същото съдържание не е конфликт");
+  await colleague(r, a, L30(["ЛД"]));
+  eq((await saveV(r, U.mgrK, [{ staff_id: a, letters: ["ЛД"], locked: { "1": "Д1/З" }, version: null }])).body.reason, "row_changed", "същите букви, друг заключен код — конфликт");
+});
+
+const stamp = async (r: MemRepo, who: User, store: string | null = "Кърджали") => await call(r, who, { action: "month_stamp", ...(store ? { store } : {}), month: "2026-11" });
+Deno.test("month_stamp: сменя се при запис и при смяна на статус; load_month носи същото състояние", async () => {
+  const r = new MemRepo();
+  const s0 = (await stamp(r, U.mgrK)).body;
+  eq([s0.state, s0.rows, r.months.length], ["draft||||", [], 0], "няма месец — празно, без създаване");
+  const ids = await filled(r);
+  const row = await colleague(r, ids[0], L30(["ЛД"]));
+  const s1 = (await stamp(r, U.mgrK)).body;
+  eq(s1.state, "draft||||", "първият запис не е смяна на статуса");
+  eq(s1.rows.filter((x: { staff_id: string }) => x.staff_id === ids[0]), [{ staff_id: ids[0], updated_at: row.updated_at, by_name: U.admin.display_name }], "ред: кога и кой");
+  await saveV(r, U.mgrK, [{ staff_id: ids[0], letters: L30(["М"]) }]);
+  assert(JSON.stringify((await stamp(r, U.mgrK)).body.rows) !== JSON.stringify(s1.rows), "запис → друг печат");
+  await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
+  const s2 = (await stamp(r, U.mgrK)).body;
+  eq([s2.status, s2.state_by, s2.state !== s1.state], ["submitted", "Управител Кърджали", true], "подаден");
+  eq((await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.state, s2.state, "load_month — същото състояние");
+  await call(r, U.admin, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
+  const s3 = (await stamp(r, U.mgrK)).body;
+  eq([s3.status, s3.state_by, s3.state !== s2.state && s3.state !== s1.state], ["draft", U.admin.display_name, true], "върнат");
+});
+
+Deno.test("month_stamp: права, ТРЗ, обектите и ПИН ключът", async () => {
+  const r = new MemRepo();
+  const ids = await filled(r);
+  eq((await stamp(r, U.regSh)).status, 403, "чужд обект");
+  eq((await call(r, U.mgrK, { action: "month_stamp", store: "Кърджали", month: "2026-11" }, { pin: false })).body.reason, "pin_required", "без ПИН — не");
+  const t = (await stamp(r, U.trz)).body;
+  eq([t.state, t.rows, t.state_by], ["draft||||", [], null], "ТРЗ: черновата — без редове и имена");
+  const g = r.gaudits.length, x = (await stamp(r, U.mgrK)).body;
+  eq([x.pin_token, r.gaudits.length], [undefined, g], "не подновява ПИН ключа и не пише в одита");
+  const au = (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11", auto: true })).body;
+  eq([au.ok, au.pin_token, r.gaudits.length], [true, undefined, g + 1], "тихото обновяване: без нов ключ, но в одита");
+  assert(!!(await call(r, U.mgrK, { action: "pin_touch" })).body.pin_token, "другите действия — подновяват");
+  const ov = async (who: User) => (await call(r, who, { action: "overview", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0].state;
+  const st = async (who: User) => (await stamp(r, who, null)).body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0];
+  eq([(await st(U.admin)).state, (await st(U.trz)).state], [await ov(U.admin), await ov(U.trz)], "обзорът и печатът — едно състояние");
+  await call(r, U.mgrK, { action: "submit", store: "Кърджали", month: "2026-11", snapshot: snap(ids) });
+  const s = await st(U.admin);
+  eq([s.status, s.by_name, s.state === await ov(U.admin), s.state !== "draft||||"], ["submitted", "Управител Кърджали", true, true], "подаден — сменено");
+  eq((await stamp(r, U.regSh, null)).body.stores.filter((q: { store: string }) => q.store === "Кърджали"), [], "регионален — само своите обекти");
 });

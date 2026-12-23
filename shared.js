@@ -2185,6 +2185,7 @@ function portalDirtyMark(e){
 }
 function portalHasUnsaved(){
   if(document.getElementById('kasa-reauth')) return true;
+  if(typeof grUnsaved==='function'&&grUnsaved()) return true;   // 23.12.2026: График — незаписан ред (вкл. сменен от колега)
   var login=document.getElementById('s-login'), pass=document.getElementById('l-pass');
   if(login&&login.style.display!=='none'&&pass&&pass.value) return true;
   var els=document.querySelectorAll('[data-portal-dirty]'), found=false;

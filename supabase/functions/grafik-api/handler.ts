@@ -160,6 +160,9 @@ export interface Repo {
   changeStats(monthIds: string[]): Promise<Record<string, { n: number; open: number }>>;
   userNames(emails: string[]): Promise<Record<string, string>>;
   listRows(monthId: string): Promise<RowRec[]>;
+  // 23.12.2026: леките четения за month_stamp — без снимката и без буквите.
+  rowVersions(monthId: string): Promise<{ staff_id: string; updated_at: string | null; updated_by: string | null }[]>;
+  monthStates(month: string, stores: string[]): Promise<(MonthState & { id: string })[]>;
   upsertRows(rows: RowRec[]): Promise<void>;
   listStaff(store: string): Promise<Staff[]>;
   // Д2 (03.12.2026): хората с official_store = обекта (от всички обекти); null — колоната я няма (преди миграцията).
@@ -916,6 +919,39 @@ export function canApproveMonth(acc: Access, month: MonthRow | null | undefined)
 export function canFixMonth(acc: Access, month: MonthRow | null | undefined): boolean {
   return !!month && (month.status === "approved_regional" || month.status === "approved") && (acc.kind === "trz" || acc.canAdmin);
 }
+// ── Едновременна работа (23.12.2026, сесия grafik-obnovyavane-kolegi) ──────────────────────────
+// Състоянието на месеца като низ: сменя се при подаване, двете одобрения и връщане — не при запис на ред (за него са
+// версиите на редовете). Черновата, която ТРЗ не вижда, е само със статуса си (както в обзора).
+export type MonthState = { store_name: string; status: string; submitted_at?: string | null; submitted_by_name?: string | null; approved_at?: string | null; approved_by_name?: string | null;
+  regional_approved_at?: string | null; regional_approved_by_name?: string | null; returned_at?: string | null; returned_by_name?: string | null };
+export function monthState(acc: Access, m: MonthState | null | undefined): string {
+  if (!m) return "draft||||";                                       // няма ред = празна чернова: първият запис не е „смяна на статуса“
+  if (acc.kind === "trz" && !filedStatus(m.status) && !m.returned_at) return "draft||||";
+  return [m.status, m.submitted_at, m.regional_approved_at, m.approved_at, m.returned_at].map((x) => x || "").join("|");
+}
+const filedStatus = (s: string) => s === "submitted" || s === "approved_regional" || s === "approved";
+function stateBy(m: MonthState | null | undefined): string | null {
+  if (!m) return null;
+  return (m.status === "approved" ? m.approved_by_name : m.status === "approved_regional" ? m.regional_approved_by_name : m.status === "submitted" ? m.submitted_by_name : m.returned_by_name) || null;
+}
+// Съдържанието на ред — без празните накрая и без значение от реда на ключовете.
+function rowKey(letters: unknown, locked: unknown): string {
+  const L = (Array.isArray(letters) ? letters : []).map((x) => x || "");
+  while (L.length && L[L.length - 1] === "") L.pop();
+  const K = isObj(locked) ? locked : {};
+  return JSON.stringify([L, Object.keys(K).sort().map((k) => [k, K[k]])]);
+}
+// Кои от пратените редове са сменени, след като браузърът ги е заредил. version: липсва → стар портал, минава; null →
+// „при мен няма ред“; низ → updated_at на заредения ред. Същото съдържание не е конфликт (изгубен отговор, повторен запис).
+export function rowConflicts(sent: Record<string, unknown>[], cur: RowRec[]): RowRec[] {
+  const by: Record<string, RowRec> = {};
+  cur.forEach((r) => { by[r.staff_id] = r; });
+  return sent.filter((r) => r.version !== undefined && !!by[r.staff_id as string]).filter((r) => {
+    const c = by[r.staff_id as string];
+    if (typeof r.version === "string" && Date.parse(r.version) === Date.parse(c.updated_at || "")) return false;
+    return rowKey(r.letters, r.locked) !== rowKey(c.letters, c.locked);
+  }).map((r) => by[r.staff_id as string]);
+}
 export function reopenedOf(month: MonthRow | null | undefined): Reopened | null {
   if (!month || month.status !== "draft" || !isObj(month.snapshot) || !isObj(month.snapshot.reopened)) return null;
   return month.snapshot.reopened as Reopened;
@@ -1473,7 +1509,8 @@ export async function handleGrafik(req: Request, getRepo: () => Repo, now?: numb
     // Етап В: кой какво е отворил (без съдържанието) — след успешно четене.
     if (READ_EVENTS[action]) await later(readLog(repo, acc, READ_EVENTS[action], body, true, nowS));
     // Плъзгащият се срок: всяка заявка с валиден ключ връща нов за още 15 мин.
-    if (unlocked && !result.pin_token) {
+    // Без month_stamp и тихото обновяване след него (auto; 23.12.2026): браузърът ги вика сам — иначе ключът не изтича. Одитът ги пише.
+    if (unlocked && !result.pin_token && action !== "month_stamp" && body.auto !== true) {
       const t = await signPinToken(String(sess.uid), sess.iat, nowS);
       result.pin_token = t.token; result.pin_exp = t.exp;
     }
@@ -2017,6 +2054,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         fixes, fix_names: fixNames,
         can_fix: canFixMonth(acc, month),
         store, month: m.start, days: m.days, can_edit: canEdit(acc, store) && (!month || month.status === "draft"),
+        state: monthState(acc, month),                               // 23.12.2026 — срещу month_stamp
         can_reopen: acc.canReopen && canEdit(acc, store) && canReturn(acc, store, month),
         // Две одобрения (16.12.2026): „✔ Одобри работния“ — регионален / admin на подаден (стъпка 1);
         // „✔ Одобри официалния“ — ТРЗ / admin на одобрен от регионалния (стъпка 2); „↩ Върни с коментар“ — canReturn.
@@ -2030,6 +2068,28 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         // Предишният месец за ВТР чл. 19 през границата (първата седмица) — вместо втора заявка
         // load_month от браузъра. null — няма го или (ТРЗ) не е подаден.
         ...(wantPrev ? { prev_month: pmSeen ? { month_row: pmRow, rows: pRows, setup: resolveSetup(raw, pmP.start, pmP.end, seasonPin(pmRow)) } : null } : {}),
+      };
+    }
+
+    // 23.12.2026: „има ли промяна“ — браузърът пита на всеки 60 сек. Със store: версиите на редовете и състоянието на
+    // месеца; без store („🏬 Обекти“): само състоянията на видимите обекти. Само четене, без одит и без буквите.
+    case "month_stamp": {
+      const m = needMonth(b.month);
+      if (b.store === undefined || b.store === null) {
+        const names = await repo.storeNames();
+        const visible = acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0);
+        const list = await repo.monthStates(m.start, visible);
+        return { month: m.start, stores: list.map((r) => ({ store: r.store_name, state: monthState(acc, r), status: r.status, by_name: acc.kind === "trz" && monthState(acc, r) === "draft||||" ? null : stateBy(r) })) };
+      }
+      const store = await needStore(repo, acc, b.store, "read");
+      const mo = (await repo.monthStates(m.start, [store]))[0] || null;
+      // ТРЗ не вижда черновата — нито кога и от кого се пише (load_month: 404 / последното подаване).
+      const vers = mo && acc.kind !== "trz" ? await repo.rowVersions(mo.id) : [];
+      const who = await repo.userNames(Array.from(new Set(vers.map((r) => (r.updated_by || "").toLowerCase()).filter(Boolean))));
+      const state = monthState(acc, mo);
+      return {
+        store, month: m.start, state, status: mo ? mo.status : "draft", state_by: acc.kind === "trz" && state === "draft||||" ? null : stateBy(mo),
+        rows: vers.map((r) => { const e = (r.updated_by || "").toLowerCase(); return { staff_id: r.staff_id, updated_at: r.updated_at, by_name: who[e] || e || null }; }),
       };
     }
 
@@ -2295,6 +2355,20 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       }
       if (!month) month = await repo.ensureMonth(store, m.start);
       if (month.status !== "draft") throw new HttpError(409, "submitted", "Графикът е подаден — промени само след връщане в чернова.");
+      // 23.12.2026: ред, сменен от друг след зареждането → 409, нищо не се записва. Непосредствено преди записа;
+      // между сверката и записа остават няколко десетки ms (без заключване в базата).
+      const sent = b.rows as Record<string, unknown>[];
+      if (sent.some((r) => r.version !== undefined)) {
+        const bad = rowConflicts(sent, await repo.listRows(month.id));
+        if (bad.length) {
+          const who = await repo.userNames(Array.from(new Set(bad.map((r) => (r.updated_by || "").toLowerCase()).filter(Boolean))));
+          const conflicts = bad.map((r) => {
+            const e = (r.updated_by || "").toLowerCase(), s = byId[r.staff_id];
+            return { staff_id: r.staff_id, name: String(s.full_name || s.short_name || ""), by_name: who[e] || e || "колега", at: r.updated_at || null, letters: r.letters || [], locked: r.locked || {} };
+          });
+          throw new HttpError(409, "row_changed", conflicts.map((c) => "Редът на " + c.name + " е сменен от " + c.by_name + (c.at ? " в " + hhmm(c.at) : "")).join("; ") + " — обнови.", { conflicts });
+        }
+      }
       const nowIso = new Date().toISOString();
       await repo.upsertRows((b.rows as Record<string, unknown>[]).concat(derived).map((r) => ({
         month_id: month!.id, staff_id: r.staff_id as string, letters: r.letters as string[],
@@ -3082,7 +3156,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const r = byStore[n], st = r ? stats[r.id] : null, sub = !!r && asSub(r), reo = reopenedOf(r), trzReo = sub && !!reo;
         const lastBy = st && st.last_by ? st.last_by.toLowerCase() : null;
         return {
-          store: n, company: sc.company[n], status: r ? (trzReo ? "submitted" : r.status) : byAll[n] ? byAll[n].status : null,
+          store: n, state: monthState(acc, byAll[n]), company: sc.company[n], status: r ? (trzReo ? "submitted" : r.status) : byAll[n] ? byAll[n].status : null,
           submitted_at: r ? (trzReo ? reo!.submitted_at : r.submitted_at) : null,
           submitted_by_name: r ? (trzReo ? reo!.submitted_by_name : r.submitted_by_name) : null, rows: st ? st.rows : 0,
           reopened: reo ? { at: reo.at, by_name: reo.by_name, comment: reo.comment || null } : null,
