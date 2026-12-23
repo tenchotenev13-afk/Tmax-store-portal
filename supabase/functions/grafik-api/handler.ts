@@ -144,6 +144,8 @@ export interface Repo {
   insertFix(fields: Record<string, unknown>): Promise<FixRow>;
   updateFix(id: string, fields: Record<string, unknown>): Promise<FixRow | null>;
   deleteFix(id: string): Promise<boolean>;
+  // 23.12.2026: остарелите наведнъж (една заявка — или всички, или нито една); връща колко са изтрити.
+  deleteFixes(ids: string[]): Promise<number>;
   // Пакет 2А: денят на обекта, отметките му и записът (функцията grafik_daily_save — една транзакция).
   getDaily(store: string, day: string): Promise<DailyRow | null>;
   listMarks(dailyId: string): Promise<MarkRow[]>;
@@ -237,6 +239,8 @@ export interface Repo {
   egnDel(staffId: string): Promise<void>;
   // 23.12.2026: корекциите в работния след подаването (grafik_work_fix) — от since насам, по реда на записа.
   workFixLog(store: string, ym: string, since: string): Promise<{ at: string; user_email: string | null; details: unknown }[]>;
+  // 23.12.2026: последното grafik_official_fixes_auto_removed за обекта и месеца (null — няма).
+  fixAutoLast(store: string, ym: string): Promise<{ details: unknown } | null>;
   auditList(q: { since: string; email: string | null; store: string | null; limit: number }): Promise<GAuditRow[]>;
   // Етап Б (27.11.2026): ПИН за графика (grafik_pin, без права за anon). Хешът не излиза от repo
   // освен в pinReserve — за сравнението в handler-а.
@@ -1171,6 +1175,51 @@ export function staleChanges(changes: ChangeRow[], staff: Staff[], start: string
     const date = addDay(start, c.day);
     return (typeof s.hired_on === "string" && date < s.hired_on) || (typeof s.left_on === "string" && date > s.left_on);
   });
+}
+
+// ── Остарели поправки на ТРЗ (решение на Тенчо 23.12.2026, вариант А — замества решение Г за ново подаване) ──
+// При ново подаване поправка се маха, ако денят е друг спрямо кода, върху който е правена (changed), или
+// подаденото вече е същото като нея (same — с предимство). Останалите важат. По staff_id на реда: двата договора
+// са отделни редове, гостът е в снимката на работния си обект. „Върни“ и корекцията без връщане не махат нищо
+// (не сменят снимката).
+export const FIX_AUTO_EVENT = "grafik_official_fixes_auto_removed";
+export const FIX_CLEAN_MSG = "Графикът е подаден, но старите поправки на ТРЗ не са махнати. Натисни „Подай“ още веднъж.";
+export type FixRemoved = { id: string; staff_id: string; day: number; code: string; prev_code: string; new_code: string; reason: string; created_by: string | null; updated_by: string | null; why: "changed" | "same" };
+export function staleFixes(fixes: FixRow[], snap: Record<string, unknown>[]): FixRemoved[] {
+  const by: Record<string, unknown[]> = {};
+  snap.forEach((r) => { by[String(r.staff_id)] = Array.isArray(r.codes) ? r.codes as unknown[] : []; });
+  const out: FixRemoved[] = [];
+  fixes.forEach((f) => {
+    const now = String((by[f.staff_id] || [])[f.day - 1] || ""), code = f.code || "", prev = f.prev_code || "";
+    const why = now === code ? "same" : prev !== now ? "changed" : null;
+    if (why) out.push({ id: f.id, staff_id: f.staff_id, day: f.day, code, prev_code: prev, new_code: now, reason: f.reason, created_by: f.created_by ?? null, updated_by: f.updated_by ?? null, why });
+  });
+  return out;
+}
+// Недовършено чистене (триенето се е провалило): снимката е подадена с правилото (fixes_rule) и носи остаряла
+// поправка, пипана ПРЕДИ подаването. Подадените преди правилото и одобреният от ТРЗ месец не се пипат.
+export function pendingFixes(month: MonthRow | null, fixes: FixRow[]): FixRemoved[] {
+  if (!month || !month.submitted_at || (month.status !== "submitted" && month.status !== "approved_regional")) return [];
+  if (!isObj(month.snapshot) || month.snapshot.fixes_rule !== true) return [];
+  const at = Date.parse(month.submitted_at);
+  return staleFixes(fixes.filter((f) => !(Date.parse(String(f.updated_at || f.created_at || "")) >= at)), snapRows(month) || []);
+}
+// Одитът — ПРЕДИ триенето (падне ли, нищо не се трие) и само в grafik_audit: лентата при ТРЗ се чете от него. Един на
+// подаване (dedup_key) — повторното „Подай“ не го дублира.
+async function removeFixes(repo: Repo, acc: Access, store: string, m: { start: string }, monthId: string, submittedAt: string, list: FixRemoved[]): Promise<number> {
+  if (!list.length) return 0;
+  const at = new Date(submittedAt).toISOString();
+  await repo.gAudit(gEntry(acc, FIX_AUTO_EVENT, store, m.start.slice(0, 7), true, { month: m.start, submitted_at: at, removed: list }, "fixes_auto|" + monthId + "|" + at));
+  return await repo.deleteFixes(list.map((f) => f.id));
+}
+// За лентата (само ТРЗ и admin): махнатите при текущото подаване. Още неизтрита (провалено триене) — не се брои за махната.
+async function fixesRemovedOf(repo: Repo, acc: Access, store: string, m: { start: string }, shown: MonthRow | null, fixes: FixRow[]) {
+  if ((acc.kind !== "trz" && !acc.canAdmin) || !isFiled(shown) || !shown!.submitted_at) return null;
+  const e = await repo.fixAutoLast(store, m.start.slice(0, 7));
+  const d = e && isObj(e.details) ? e.details : null;
+  if (!d || !Array.isArray(d.removed) || Date.parse(String(d.submitted_at)) !== Date.parse(shown!.submitted_at)) return null;
+  const rows = (d.removed as FixRemoved[]).filter((r) => !fixes.some((f) => f.id === r.id));
+  return rows.length ? { submitted_at: shown!.submitted_at, rows } : null;
 }
 
 // ── Период на отсъствие в „✎ Промени“ (решение на Тенчо 17.12.2026, по сигнал от Станислава) ──────
@@ -2200,13 +2249,16 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         month && (view || isFiled(month)) ? repo.listFixes([month.id]) : Promise.resolve([] as FixRow[]),
         month && isFiled(month) ? workFixList(repo, month, rows) : Promise.resolve([]),
       ]);
+      const removed = await fixesRemovedOf(repo, acc, store, m, view ? view.month_row : month, fixes);
       const gFix = official ? (official.guests as { fixes?: FixRow[] }[]).flatMap((g) => g.fixes || []) : [];
-      const fixEmails = Array.from(new Set(fixes.concat(gFix).flatMap((f) => [f.created_by, f.updated_by]).filter((e): e is string => typeof e === "string" && !!e).map((e) => e.toLowerCase())));
+      const fixEmails = Array.from(new Set([...fixes, ...gFix, ...(removed ? removed.rows : [])].flatMap((f) => [f.created_by, f.updated_by]).filter((e): e is string => typeof e === "string" && !!e).map((e) => e.toLowerCase())));
       const fixNames = fixEmails.length ? await repo.userNames(fixEmails) : {};
       return {
         ...(official ? { official } : {}),
         fixes, fix_names: fixNames,
         can_fix: canFixMonth(acc, month),
+        ...(removed ? { fixes_removed: removed } : {}),              // 23.12.2026: лентата — само ТРЗ и admin
+        ...(canEdit(acc, store) && pendingFixes(month, fixes).length ? { fixes_pending: true } : {}),
         // 23.12.2026: корекция в работния след подаването — същите права като за черновата (save_rows с work_fix).
         can_work_fix: canEdit(acc, store) && isFiled(month), work_fixes: workFixes,
         store, month: m.start, days: m.days, can_edit: canEdit(acc, store) && (!month || month.status === "draft"),
@@ -2587,7 +2639,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const m = needMonth(b.month);
       const month = await repo.getMonth(store, m.start);
       if (!month) throw new HttpError(404, "not_found", "Няма въведен график за този месец.");
-      if (month.status !== "draft") throw new HttpError(409, "submitted", "Графикът вече е подаден.");
+      if (month.status !== "draft") {
+        // 23.12.2026: повторно „Подай“ след провалено чистене — само го довършва; снимката и писмата не се повтарят.
+        const left = pendingFixes(month, await repo.listFixes([month.id]));
+        if (!left.length) throw new HttpError(409, "submitted", "Графикът вече е подаден.");
+        const n = await removeFixes(repo, acc, store, m, month.id, month.submitted_at!, left);
+        return { status: month.status, submitted_at: month.submitted_at, submitted_by_name: month.submitted_by_name, fixes_removed: n, resumed: true };
+      }
       const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
       if (setup.missing.length) throw new HttpError(409, "missing_company", "Липсват данни за дружеството — админ (" + setup.missing.join(", ") + ").");
       // Редове на хора извън месеца (датата им на назначаване/напускане е сменена след
@@ -2633,6 +2691,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           approver: setup.approver, compiled_by: acc.name, vtr_id: setup.vtr_id, season: setup.season,
           month: m.start, days: m.days,
         },
+        fixes_rule: true,                                            // 23.12.2026: pendingFixes
       };
       const at = new Date().toISOString();
       const ok = await repo.updateMonth(month.id, {
@@ -2641,12 +2700,19 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         return_comment: null, returned_at: null, returned_by_name: null,
       }, "draft");
       if (!ok) throw new HttpError(409, "submitted", "Графикът вече е подаден.");
+      // Остарелите поправки на ТРЗ (23.12.2026). Провал не разваля подаването (одитът и писмата вървят), но излиза като грешка накрая.
+      let fixesRemoved = 0, fixesFailed = false;
+      try {
+        fixesRemoved = await removeFixes(repo, acc, store, m, month.id, at, staleFixes(await repo.listFixes([month.id]), snapshot.rows));
+      } catch (e) { fixesFailed = true; console.error("grafik-api fixes_cleanup:", e); }
       // Решение а: промените от предишното подаване остават; махат се само невалидните.
       const stale = staleChanges(await repo.listChanges(month.id), monthStaff, m.start);
       for (const c of stale) await repo.deleteChange(c.id);
       await audit(repo, acc, "grafik_submit", store, { month: m.start, rows: inMonthIds.length, skipped_out_of_month: rows.filter((r) => inMonthIds.indexOf(r.staff_id) < 0).length,
         changes_removed: stale.map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual })) });
-      return { status: "submitted", submitted_at: at, submitted_by_name: acc.name, changes_removed: stale.length, notify: await notifySubmitted(repo, acc, { store, at, people: snapshotPeople(snapshot) }, m.start) };
+      const notify = await notifySubmitted(repo, acc, { store, at, people: snapshotPeople(snapshot) }, m.start);
+      if (fixesFailed) throw new HttpError(500, "fixes_cleanup", FIX_CLEAN_MSG);
+      return { status: "submitted", submitted_at: at, submitted_by_name: acc.name, changes_removed: stale.length, fixes_removed: fixesRemoved, notify };
     }
 
     case "reopen": {
@@ -2732,6 +2798,11 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           results.push(st === "approved" ? { store: s, ok: false, reason: "approved", message: "Вече е одобрен." }
             : st === "submitted" ? { store: s, ok: false, reason: "needs_regional", message: "Чака одобрението на регионалния." }
             : { store: s, ok: false, reason: "not_submitted", message: "Графикът не е подаден." });
+          continue;
+        }
+        // 23.12.2026: недовършено чистене — официалният още носи стари поправки; след одобрението вече не се довършва.
+        if (pendingFixes(month, await repo.listFixes([month.id])).length) {
+          results.push({ store: s, ok: false, reason: "fixes_pending", message: "Старите поправки на ТРЗ още не са махнати — обектът (или admin) да натисне „📤 Подай още веднъж“." });
           continue;
         }
         const at = new Date().toISOString();

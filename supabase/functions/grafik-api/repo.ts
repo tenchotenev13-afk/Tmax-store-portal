@@ -81,6 +81,11 @@ export function makeRepo(client?: any): Repo {
       const rows = ok<unknown[]>(await db.from("grafik_official_fixes").delete().eq("id", id).select("id"));
       return rows.length > 0;
     },
+    async deleteFixes(ids) {
+      if (!ids.length) return 0;
+      const rows = await inChunks(ids, async (p) => ok<{ id: string }[]>(await db.from("grafik_official_fixes").delete().in("id", p).select("id")));
+      return rows.length;
+    },
     // ── Пакет 2А: „✅ Днес“ (миграция grafik_daily). Записът — само през функцията (една транзакция).
     async getDaily(store, day) {
       return ok<DailyRow | null>(await db.from("grafik_daily").select("*").eq("store_name", store).eq("day", day).maybeSingle());
@@ -442,6 +447,10 @@ export function makeRepo(client?: any): Repo {
     async workFixLog(store, ym, since) {
       return ok(await db.from("grafik_audit").select("at,user_email,details").eq("event", "grafik_work_fix").eq("store_name", store).eq("month", ym)
         .gte("at", since).order("at", { ascending: true }).order("id", { ascending: true }));
+    },
+    async fixAutoLast(store, ym) {
+      return ok(await db.from("grafik_audit").select("details").eq("event", "grafik_official_fixes_auto_removed").eq("store_name", store).eq("month", ym)
+        .order("at", { ascending: false }).order("id", { ascending: false }).limit(1).maybeSingle());
     },
     // ── Етап Б: grafik_pin. Хешът се чете само в pinReserve (за сравнението).
     async pinGet(userId) {

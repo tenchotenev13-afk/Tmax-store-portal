@@ -113,6 +113,7 @@ class MemRepo implements Repo {
   async insertFix(f: Record<string, unknown>) { const x = { id: nid(), prev_code: null, ...f } as FixRow; this.fixes.push(x); return { ...x }; }
   async updateFix(id: string, f: Record<string, unknown>) { const x = this.fixes.filter((y) => y.id === id)[0]; if (!x) return null; Object.assign(x, f); return { ...x }; }
   async deleteFix(id: string) { const n = this.fixes.length; this.fixes = this.fixes.filter((f) => f.id !== id); return this.fixes.length < n; }
+  async deleteFixes(ids: string[]) { const n = this.fixes.length; this.fixes = this.fixes.filter((f) => ids.indexOf(f.id) < 0); return n - this.fixes.length; }
   // ── Пакет 2А: „✅ Днес“ — dailySave повтаря функцията grafik_daily_save (една транзакция).
   dailies: (DailyRow & { marks: MarkRow[] })[] = []; dailyCalls: DailySave[] = [];
   async getDaily(store: string, day: string) { const d = this.dailies.filter((x) => x.store_name === store && x.day === day)[0]; if (!d) return null; const { marks: _m, ...rest } = d; return { ...rest }; }
@@ -343,6 +344,7 @@ class MemRepo implements Repo {
   async workFixLog(store: string, ym: string, since: string) {
     return this.gaudits.filter((e) => e.event === "grafik_work_fix" && e.store_name === store && e.month === ym && e.at >= since).map((e) => ({ at: e.at, user_email: e.user_email, details: e.details }));
   }
+  async fixAutoLast(store: string, ym: string) { const l = this.gaudits.filter((e) => e.event === "grafik_official_fixes_auto_removed" && e.store_name === store && e.month === ym); return l.length ? { details: l[l.length - 1].details } : null; }
   // ── Етап Б: grafik_pin. pinReserve повтаря логиката на SQL функцията grafik_pin_reserve.
   pins: Record<string, PinState & { hash: string }> = {};
   async pinGet(u: string) { const p = this.pins[u]; if (!p) return null; const { hash: _h, ...rest } = p; return { ...rest }; }
@@ -5082,4 +5084,155 @@ Deno.test("work_fix: знакът — последният, който е пип
   eq(await marks(), [[4, "ЛД", U.admin.display_name]], "върнатата клетка е без знак");
   m.submitted_at = new Date(Date.now() + 60000).toISOString();
   eq(await marks(), [], "ново подаване — знаците започват отначало");
+});
+
+// ── Остарели поправки на ТРЗ при ново подаване (решение на Тенчо 23.12.2026, вариант А; сесия grafik-trz-fixes-ostareli) ──
+// Маха се: денят е друг спрямо prev_code (changed) или подаденото вече е същото като поправката (same — с предимство).
+// Провалено триене: снимката ОСТАВА записана и месецът е подаден (одитът и писмата вървят), но „Подай“ връща 500
+// fixes_cleanup → червен toast; load_month дава fixes_pending на който подава; второто „Подай“ само довършва триенето
+// (resumed) — без нова снимка, второ писмо и втори одит. Триенето е една заявка: или всички, или нито една. Одитът е
+// преди него: падне ли той, нищо не е изтрито. Подаден преди правилото и одобрен от ТРЗ месец — 409, както досега.
+const fixRow = (r: MemRepo, sid: string, day: number, prev: string | null, code: string, reason = "р" + day): FixRow => {
+  const f = { id: nid(), month_id: r.months[0].id, staff_id: sid, day, code, prev_code: prev, reason, created_by: "trz@temax.bg", updated_by: "ten.tenev@temax.bg", created_at: "2026-10-01T10:00:00Z", updated_at: "2026-10-01T10:00:00Z" } as FixRow;
+  r.fixes.push(f); return f;
+};
+const snapC = (ids: string[], by: Record<string, Record<number, string>>) => { const s = snap(ids); s.rows.forEach((x) => { const c = by[String(x.staff_id)] || {}; Object.keys(c).forEach((d) => { (x.codes as string[])[+d - 1] = c[+d]; }); }); return s; };
+const autoEv = (r: MemRepo) => r.gaudits.filter((e) => e.event === "grafik_official_fixes_auto_removed");
+const back = (r: MemRepo) => call(r, U.admin, { action: "return", store: "Кърджали", month: "2026-11", comment: "поправи" });
+const loadK = (r: MemRepo, u: User) => call(r, u, { action: "load_month", store: "Кърджали", month: "2026-11" });
+
+Deno.test("остарели поправки: като Троян — 9 (2 same, 7 changed) → 0; одитът с точния списък; лентата — само ТРЗ / admin", async () => {
+  const r = new FixRepo(), ids = await submittedK(r), now: Record<number, string> = {};
+  const fs = [2, 3, 4, 5, 6, 9, 10, 11, 12].map((d, i) => { now[d] = i < 2 ? "Д1/З" : "Д5/З"; return fixRow(r, ids[0], d, "Д4/З", "Д1/З"); });
+  eq((await back(r)).status, 200, "върнат");
+  eq([r.fixes.length, autoEv(r).length], [9, 0], "връщането не маха нищо");
+  const s = await sub(r, snapC(ids, { [ids[0]]: now }));
+  eq([s.status, s.body.fixes_removed, r.fixes.length], [200, 9, 0], "ново подаване");
+  const ev = autoEv(r);
+  eq([ev.length, ev[0].store_name, ev[0].month, ev[0].user_email], [1, "Кърджали", "2026-11", U.mgrK.email], "едно събитие");
+  eq(ev[0].details, { month: "2026-11-01", submitted_at: s.body.submitted_at, removed: fs.map((f, i) => ({ id: f.id, staff_id: ids[0], day: f.day, code: "Д1/З", prev_code: "Д4/З", new_code: i < 2 ? "Д1/З" : "Д5/З",
+    reason: f.reason, created_by: "trz@temax.bg", updated_by: "ten.tenev@temax.bg", why: i < 2 ? "same" : "changed" })) }, "точният списък");
+  eq(r.audits.filter((e) => e.event === "grafik_official_fixes_auto_removed").length, 0, "не и в audit_log (четим с публичния ключ)");
+  for (const u of [U.trz, U.admin]) {
+    const l = (await loadK(r, u)).body;
+    eq([l.fixes_removed.submitted_at, l.fixes_removed.rows.length, l.fixes.length, !!l.fix_names["ten.tenev@temax.bg"], "fixes_pending" in l], [s.body.submitted_at, 9, 0, true, false], u.email + ": лентата");
+  }
+  eq("fixes_removed" in (await loadK(r, U.mgrK)).body, false, "обектът — без списъка");
+  await back(r);
+  eq([(await loadK(r, U.trz)).body.fixes_removed.rows.length, "fixes_removed" in (await loadK(r, U.admin)).body], [9, false], "върнат: ТРЗ гледа последното подаване — с лентата; admin гледа черновата — без");
+  // submitted_at е с точност до мс — следващото подаване да е в друга.
+  await new Promise((ok) => setTimeout(ok, 5));
+  const s2 = await sub(r, snapC(ids, { [ids[0]]: now }));
+  eq([s2.body.fixes_removed, autoEv(r).length, "fixes_removed" in (await loadK(r, U.trz)).body], [0, 1, false], "следващо подаване без махнати — без събитие и без старата лента");
+});
+
+Deno.test("остарели поправки: непипнат ден остава; same и без смяна на деня; почивка = '' / null", async () => {
+  const r = new FixRepo(), ids = await submittedK(r);
+  const keep = fixRow(r, ids[0], 2, "Д1/З", "Д5/З"), keepRest = fixRow(r, ids[0], 7, null, "Д1/З");
+  fixRow(r, ids[0], 3, "Д5/З", "Д5/З");                        // денят непипнат, но поправката не променя нищо
+  fixRow(r, ids[0], 4, "Д1/З", "");                            // сега почивка = поправката
+  fixRow(r, ids[0], 5, "Д1/З", "Д5/З");                        // сега почивка
+  fixRow(r, ids[0], 6, null, "Д5/З");                          // беше почивка, сега работен
+  const before = JSON.stringify([keep, keepRest]);
+  await back(r);
+  const s = await sub(r, snapC(ids, { [ids[0]]: { 2: "Д1/З", 3: "Д5/З", 6: "Д1/З" } }));
+  eq([s.body.fixes_removed, JSON.stringify(r.fixes)], [4, before], "останалите две — без промяна");
+  eq((autoEv(r)[0].details as { removed: { day: number; why: string; new_code: string }[] }).removed.map((x) => [x.day, x.why, x.new_code]), [[3, "same", "Д5/З"], [4, "same", ""], [5, "changed", ""], [6, "changed", "Д1/З"]], "защо");
+});
+
+Deno.test("остарели поправки: без поправки — нищо; чужд месец не се пипа", async () => {
+  const r = new FixRepo(), ids = await submittedK(r);
+  const other = { ...fixRow(r, ids[0], 2, "Д4/З", "Д1/З"), month_id: nid() }; r.fixes = [other];
+  await back(r);
+  const s = await sub(r, snap(ids));
+  eq([s.status, s.body.fixes_removed, autoEv(r).length, r.fixes.length], [200, 0, 0, 1], "0, без събитие");
+});
+
+Deno.test("остарели поправки: гост (официално в друг обект) и двата договора — по staff_id на реда", async () => {
+  const r = new FixRepo(); withOfficial(r);
+  const ids = await submittedK(r);
+  (r.staff.filter((x) => x.id === ids[0])[0] as Record<string, unknown>).official_store = "Шумен";
+  fixRow(r, ids[0], 2, "Д4/З", "Д1/З"); const k = fixRow(r, ids[0], 3, "Д1/З", "Д5/З");
+  await back(r);
+  const s = await sub(r, snapC(ids, { [ids[0]]: { 2: "Д5/З", 3: "Д1/З" } }));
+  eq([s.body.fixes_removed, r.fixes.map((f) => f.id)], [1, [k.id]], "гостът — в месеца на работния обект");
+  const g = await call(r, U.admin, { action: "load_month", store: "Шумен", month: "2026-11" });
+  eq(g.body.official.guests[0].fixes.map((f: FixRow) => f.id), [k.id], "официалният обект вижда само останалата");
+  const p = new FixRepo(), q = await pairedSub(p);
+  fixRow(p, q.a, 2, "Д5/1", "О"); const kb = fixRow(p, q.b, 2, "Д5/2", "О");
+  await back(p);
+  const s2 = await sub(p, snapC(q.ids, { [q.a]: { 2: "Д1/З" }, [q.b]: { 2: "Д5/2" } }));
+  eq([s2.status, s2.body.fixes_removed, p.fixes.map((f) => f.id)], [200, 1, [kb.id]], "първият договор — махната; вторият, същият ден — остава");
+});
+
+Deno.test("остарели поправки: провалено триене / одит → 500, снимката е записана; второто „Подай“ довършва", async () => {
+  for (const what of ["deleteFixes", "gAudit", "listFixes"] as const) {
+    const r = new FixRepo(), ids = await submittedK(r);
+    const f = fixRow(r, ids[0], 2, "Д4/З", "Д1/З");
+    await back(r);
+    const R = r as unknown as Record<string, unknown>;
+    const orig = (r as unknown as Record<string, (...a: unknown[]) => unknown>)[what];
+    R[what] = async (...a: unknown[]) => { if (what !== "gAudit" || (a[0] as GAuditEntry).event === "grafik_official_fixes_auto_removed") throw new Error("базата"); return await orig.apply(r, a); };
+    const nSub = () => r.audits.filter((e) => e.event === "grafik_submit").length, nMail = () => r.gaudits.filter((e) => e.event === "grafik_submit_notify").length;
+    const n0 = nSub();
+    const s = await sub(r, snapC(ids, { [ids[0]]: { 2: "Д5/З" } }));
+    eq([s.status, s.body.ok, s.body.reason], [500, false, "fixes_cleanup"], what + ": не изглежда успешно");
+    assert(/Натисни „Подай“ още веднъж/.test(s.body.message), "текстът казва какво да се направи");
+    const mo = r.months[0], code = () => (mo.snapshot as { rows: { codes: string[] }[] }).rows[0].codes[1], at = mo.submitted_at;
+    eq([mo.status, code(), r.fixes.length, nSub() - n0], ["submitted", "Д5/З", 1, 1], what + ": подаден с новата снимка, поправката стои, подаването е в одита");
+    const m1 = nMail();
+    R[what] = orig;
+    const lm = (await loadK(r, U.mgrK)).body, lt = (await loadK(r, U.trz)).body;
+    eq([lm.fixes_pending, "fixes_pending" in lt, "fixes_removed" in lt], [true, false, false], what + ": обектът вижда, че не е довършено; лентата не брои неизтритата");
+    mo.submitted_at = at!.replace("Z", "+00:00");                  // както го връща базата
+    const s2 = await sub(r, snapC(ids, { [ids[0]]: { 2: "Д1/З" } }));
+    eq([s2.status, s2.body.resumed, s2.body.fixes_removed, r.fixes.length, code()], [200, true, 1, 0, "Д5/З"], what + ": довършено, снимката е първата");
+    eq([autoEv(r).length, nSub() - n0, nMail() - m1, (autoEv(r)[0].details as { removed: { id: string }[] }).removed[0].id], [1, 1, 0, f.id], what + ": един одит, без второ подаване и писмо");
+    eq([(await loadK(r, U.trz)).body.fixes_removed.rows.length, "fixes_pending" in (await loadK(r, U.mgrK)).body], [1, false], what + ": лентата е при ТРЗ");
+    eq((await sub(r, snap(ids))).body.reason, "submitted", what + ": трети път — 409, както досега");
+  }
+});
+
+Deno.test("остарели поправки: ТРЗ не одобрява, докато чистенето не е довършено", async () => {
+  const r = new FixRepo(), ids = await submittedK(r);
+  fixRow(r, ids[0], 2, "Д4/З", "Д5/З"); r.months[0].status = "approved_regional";
+  const ap = async () => (await call(r, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" })).body.results[0];
+  const a = await ap();
+  eq([a.ok, a.reason, r.months[0].status], [false, "fixes_pending", "approved_regional"], "спряно");
+  eq([(await sub(r, snap(ids))).body.resumed, r.months[0].status], [true, "approved_regional"], "довършено и след регионалния, статусът остава");
+  eq([(await ap()).ok, r.months[0].status], [true, "approved"], "после — одобрен");
+});
+
+Deno.test("остарели поправки: отказано одобрение от ТРЗ не праща писмо, push и одит; в групово — само одобреният обект", async () => {
+  const mk = async () => {
+    const r = new FixRepo();
+    nRegs(r);
+    person(r, "dop@temax.bg", "Допълнителен"); addExtra(r, "dop@temax.bg", "Кърджали", "Шумен");
+    await waitTrz(r);
+    fixRow(r, String((r.months[0].snapshot as { rows: { staff_id: string }[] }).rows[0].staff_id), 2, "Д4/З", "Д5/З");
+    return r;
+  };
+  const sent = (r: MemRepo) => [r.mails.length, r.pushes.length, nAudit(r, "grafik_approve_trz_notify").length, r.audits.filter((e) => e.event === "grafik_approve").length];
+  const r = await mk();
+  const a = await call(r, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" });
+  eq([a.body.results[0].reason, a.body.approved, "notify" in a.body, r.months[0].status], ["fixes_pending", 0, false, "approved_regional"], "отказано");
+  eq(sent(r), [0, 0, 0, 0], "нито писмо, нито push, нито одит");
+  // Чистенето е довършено → същото одобрение минава и писмото тръгва веднъж (контролата, че получатели има).
+  r.fixes.length = 0;
+  eq((await call(r, U.trz, { action: "approve", store: "Кърджали", month: "2026-11" })).body.approved, 1, "после — одобрен");
+  eq([mailsOf(r)["dop@temax.bg"], nAudit(r, "grafik_approve_trz_notify").length], [1, 1], "писмото — едва сега");
+  const g = await mk();
+  const b = await call(g, U.trz, { action: "approve", stores: ["Кърджали", "Шумен"], month: "2026-11" });
+  eq([b.body.approved, g.months.map((m) => m.status)], [1, ["approved_regional", "approved"]], "групово: само Шумен");
+  assert(g.mails.length > 0 && g.mails.every((m) => mailRows(m.html).every((x) => x[0] === "Шумен") && (m.subject + m.html).indexOf("Кърджали") < 0), "писмата не споменават отказания обект");
+  assert(g.pushes.length > 0 && JSON.stringify(g.pushes).indexOf("одобрен") > 0 && g.pushes.every((p) => JSON.stringify({ ...p, names: [] }).indexOf("Кърджали") < 0), "push — също");
+});
+
+Deno.test("остарели поправки: повторното „Подай“ не пипа месец отпреди правилото, одобрен и поправка след подаването", async () => {
+  const mk = async () => { const r = new FixRepo(), ids = await submittedK(r); const f = fixRow(r, ids[0], 2, "Д4/З", "Д5/З"); return { r, ids, f, sn: r.months[0].snapshot as Record<string, unknown> }; };
+  const again = async (x: { r: MemRepo; ids: string[] }) => [(await sub(x.r, snap(x.ids))).status, x.r.fixes.length];
+  const a = await mk(); eq(await again(a), [200, 0], "контролата: недовършено → довършва се");
+  const b = await mk(); delete b.sn.fixes_rule; eq(await again(b), [409, 1], "подаден преди правилото — поправката важи (само подсказката)");
+  const c = await mk(); c.r.months[0].status = "approved"; eq(await again(c), [409, 1], "одобрен от ТРЗ");
+  const d = await mk(); d.r.fixes[0].updated_at = new Date(Date.now() + 60000).toISOString(); eq(await again(d), [409, 1], "ТРЗ е пипнал поправката след подаването");
 });

@@ -686,6 +686,7 @@ const TESTS = [
   'grafik-legenda-otsastvia.test.js',
   'grafik-obnovyavane-kolegi.test.js',
   'grafik-korekcia-bez-vrashtane.test.js',
+  'grafik-trz-fixes-ostareli.test.js',
   'grafik-engine-copy.test.js',
   'grafik-trz-pravila-norma.test.js',
   'grafik-otsastvia-oficialen.test.js',

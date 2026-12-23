@@ -1773,7 +1773,7 @@ function grMobileHtml(){
   var M = grCalc.month, setup = grData.setup || {}, P = GrafikEngine.prepare(setup), mode = grMobMode();
   var h = '<div class="card" id="gr-mob" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">' + grStatusBadge() +
     '<span style="font-size:12px;color:#64748b;">📵 На телефона — само преглед; графикът се пише от компютър.</span>' + grApproveButtonsHtml() + '</div>';
-  h += grReturnBannerHtml();
+  h += grReturnBannerHtml() + grFixPendHtml() + grFixAutoHtml();
   h += '<div class="card" style="display:flex;gap:6px;">' +
     '<button class="filter-btn' + (mode === 'day' ? ' active' : '') + '" id="gr-mob-day-btn" onclick="grMobSetMode(\'day\')">📅 По ден</button>' +
     '<button class="filter-btn' + (mode === 'person' ? ' active' : '') + '" id="gr-mob-person-btn" onclick="grMobSetMode(\'person\')">👤 По човек</button></div>';
@@ -1934,7 +1934,7 @@ function grGridPageHtml(){
   h += '<button class="btn-sm" id="gr-print-btn" onclick="grPrintView()" title="' + (grOfficialOn() ? 'Печата ОФИЦИАЛНИЯ график — за явяване на работа, кодовете по ВТР, A4 хоризонтално, с подписи' : 'Печата РАБОТНИЯ график — буквите, както са на екрана, A4 хоризонтално (не е за ТРЗ). За официалния — първо „👁 Официален график“') + '">🖨 Печат</button>';
   if(grFiled()) h += grPresenceButtons();
   h += '</div>';
-  h += grReturnBannerHtml();
+  h += grReturnBannerHtml() + grFixPendHtml() + grFixAutoHtml();
   h += grOffBoxHtml();
   h += '<div id="gr-warn-box">' + grWarningsHtml() + '</div>';
   /* Подсказката е НАД мрежата: кутията на мрежата залепва под лентата и трябва да е последна в
@@ -3454,7 +3454,9 @@ function grSubmitRun(data, moved){
       return grApi('submit', { store: grStore, month: grMonth, snapshot: grSnapshot() }).then(function(res){
         var d = res.data || {};
         if(!res.ok && d.reason === 'off_norm' && d.issues && d.issues.length){ grSubmitBlocked(d.issues); return; }
+        if(!res.ok && d.reason === 'fixes_cleanup'){ toast(grErrText(res), '#dc2626'); return grLoadMonth(); }   // подаден е, но чистенето — не (grFixPendHtml)
         if(!res.ok){ toast('Не е подаден: ' + grErrText(res), '#dc2626'); return; }
+        if(d.resumed){ toast(GR_FIX_RESUMED); return grLoadMonth(); }
         var nn = grNotifyNote(d.notify, 'регионалния', 'Няма регионален за ' + grStore);
         toast(nn ? 'Подаден' + nn : '✔ Графикът е подаден.', nn ? '#d97706' : undefined);
         return grLoadMonth();
@@ -5033,6 +5035,37 @@ function grFixSnapCode(sid, day){
   if(!r) grOffGuestRows().forEach(function(x){ if(x.staff_id === sid) r = x; });
   return r ? String((r.codes || [])[day - 1] || '') : null;
 }
+/* Остарелите поправки (решение на Тенчо 23.12.2026, вариант А — замества решение Г за ново подаване): grafik-api ги маха при
+   „Подай“; ТРЗ и admin виждат списъка в лента над таблицата (fixes_removed). Само на екрана — не в писмата, Excel, печата и
+   присъствената. „тогава … сега …“ в grFixTip остава за поправки отпреди правилото. */
+function grFixAutoHtml(){
+  var fr = grData && grData.fixes_removed, list = (fr && fr.rows) || [];
+  if(!list.length || !grFiled() || !grMe || !(grMe.kind === 'trz' || grMe.can_admin)) return '';
+  var names = {}, nm = function(c){ return grOffCode(c || '') || 'почивка'; };
+  grSnapRowsOf(grData.month_row).forEach(function(r){ names[r.staff_id] = r.full_name || r.short_name; });
+  var name = function(id){ var s = grStaffById(id) || {}; return s.full_name || s.short_name || names[id] || 'служител извън графика'; };
+  var rows = list.map(function(r){ return { r: r, n: name(r.staff_id) }; }).sort(function(a, b){ return a.n.localeCompare(b.n, 'bg') || a.r.day - b.r.day; });
+  return '<div class="card" id="gr-fixauto" style="border-left:4px solid #0f766e;background:#f0fdfa;font-size:13px;"><details id="gr-fixauto-d"><summary style="cursor:pointer;">🧹 При подаването на ' + escVal(grFmtAt(fr.submitted_at).replace(/\.\d{4} /, ' ')) +
+    ' порталът махна <b>' + list.length + (list.length === 1 ? ' поправка' : ' поправки') + '</b> на ТРЗ — вече не ' + (list.length === 1 ? 'отговаря' : 'отговарят') + ' на подадения график. <span class="btn-sm" style="display:inline-block;">Покажи / скрий</span></summary>' +
+    '<div class="tbl-wrap" style="margin-top:8px;"><table id="gr-fixauto-tbl"><thead><tr><th>Служител</th><th>Ден</th><th>Тогава → поправка</th><th>Сега</th><th>Причина</th><th>Кой</th></tr></thead><tbody>' +
+    rows.map(function(x){
+      return '<tr><td>' + escVal(x.n) + '</td><td>' + escVal(grPad(x.r.day) + '.' + grMonth.slice(5, 7)) + '</td><td>' + escVal(nm(x.r.prev_code) + ' → ' + nm(x.r.code)) + '</td><td>' + escVal(nm(x.r.new_code)) + '</td>' +
+        '<td style="white-space:normal;">' + escVal(x.r.reason || '') + '</td><td>' + escVal(grFixWho(x.r.updated_by || x.r.created_by)) + '</td></tr>';
+    }).join('') + '</tbody></table></div></details></div>';
+}
+/* Триенето се е провалило след записа на снимката: графикът е подаден, „Подай“ още веднъж само довършва чистенето. */
+var GR_FIX_RESUMED = '✔ Графикът вече е подаден; старите поправки на ТРЗ са махнати.';
+function grFixPendHtml(){
+  if(!grData || !grData.fixes_pending || !grFiled()) return '';
+  return '<div class="card" id="gr-fixpend" style="border-left:4px solid #dc2626;color:#991b1b;">⚠ Графикът е подаден, но старите поправки на ТРЗ не са махнати. <button class="btn btn-green" id="gr-fixpend-btn" onclick="grFixPendGo()">📤 Подай още веднъж</button></div>';
+}
+function grFixPendGo(){
+  if(!grData || grLocked()) return;
+  return grApi('submit', { store: grStore, month: grMonth }).then(function(res){
+    toast(res.ok ? GR_FIX_RESUMED : grErrText(res), res.ok ? undefined : '#dc2626');
+    return grLoadMonth();
+  });
+}
 function grFixCan(){ return !!grData && grData.can_fix === true && !!grMe && (grMe.kind === 'trz' || !!grMe.can_admin); }
 /* Официалният изглед: поправките върху изчисленото (grCalc) + сборовете от кодовете (GrafikEngine.officialTotals —
    същата функция като Excel и присъствената). Само подаден месец; редът се смята наново при всеки grRecalc. */
@@ -6277,6 +6310,7 @@ var GR_AUDIT_LABEL = {
   grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',
   grafik_work_fix: '✎ корекция в работния след подаване',
   grafik_official_fix_create: '✏️ поправка от ТРЗ', grafik_official_fix_update: '✏️ промени поправка от ТРЗ', grafik_official_fix_delete: '↩ махна поправка от ТРЗ',
+  grafik_official_fixes_auto_removed: '🧹 при подаване — махнати остарели поправки на ТРЗ',
   grafik_staff_create: '👥 нов служител', grafik_staff_update: '👥 смени служител', grafik_staff_move: '👥 премести служител', grafik_staff_under_norm: '👥 разрешено под нормата',
   grafik_sector_create: '🗂 нов сектор', grafik_sector_update: '🗂 смени сектор', grafik_sector_store_update: '🗂 скри / покажи сектор',
   grafik_common_sector_create: '🗂 нов общ сектор', grafik_common_sector_update: '🗂 смени общ сектор',
