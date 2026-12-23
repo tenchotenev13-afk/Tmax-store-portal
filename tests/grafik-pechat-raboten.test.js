@@ -211,9 +211,10 @@ const CODE = /Д\d|\/З|\/1/;
       const h = env({ flat: o.flat, server: S => {
         S.setup.sectors.push({ id: 'sec-o', name: 'Осветление', sort_order: 3 });
         S.staff = []; S.letters = {};
+        if (o.server) o.server(S);
         for (let i = 0; i < n; i++) {
           const id = 'p' + i, nm = o.name ? o.name(i) : 'Иван Петров';
-          S.staff.push(P(id, nm, nm, ['sec-s', 'sec-k', 'sec-o'][i % 3], { sort_order: i })); S.letters[id] = wd(k => (k === 2 ? '10,5' : 'П'));
+          S.staff.push(P(id, nm, nm, ['sec-s', 'sec-k', 'sec-o'][i % 3], { sort_order: i })); S.letters[id] = wd(k => (k === 2 ? (o.long || 'П') : 'П'));
         }
       } });
       await load(h); await print(h);
@@ -239,8 +240,21 @@ const CODE = /Д\d|\/З|\/1/;
     ok('колоната с имената расте с името, но до 60 мм', L.cols[1] > A[18].cols[1] && L.cols[1] <= 60, L.cols[1] + ' / ' + A[18].cols[1]);
     const T = await many(18, { name: () => 'Иван Петров Иванов' });
     ok('три имена, които се събират, остават три', txt(people(T.h)[0].children[1]) === 'Иван Петров Иванов');
-    const c = days(people(A[10].h)[0]);
-    ok('„10,5“ при едър шрифт се свива само в своята клетка', /font-size:/.test(c[2].getAttribute('style') || '') && !c[3].getAttribute('style'), c[2].outerHTML);
+    /* 23.12.2026: един размер за всички клетки — най-дългата стойност в месеца решава за цялата таблица. */
+    const noFont = X => !Array.from(X.t.querySelectorAll('tbody td, thead th')).some(c => /font/.test(c.getAttribute('style') || ''));
+    const Z = await many(18, { long: 'ЗД/1' }), dz = days(people(Z.h)[0]);
+    ok('„ЗД/1“ и „П“: никоя клетка няма свой font-size', txt(dz[2]) === 'ЗД/1' && txt(dz[3]) === 'П' && noFont(Z), dz[2].outerHTML);
+    ok('само еднобуквени → по-едър шрифт от месеца със „ЗД/1“', A[18].cell > Z.cell && Z.cell >= 8, A[18].cell + ' / ' + Z.cell);
+    const need = (X, v) => X.h.w.grTxtMm(v, X.cell) + 0.6;
+    ok('„ЗД/1“ се събира в деня и е най-едрото възможно', need(Z, 'ЗД/1') <= Z.cols[2] && Z.h.w.grTxtMm('ЗД/1', Z.cell + 0.3) + 0.7 > Z.cols[2], Z.cell + ' / ' + Z.cols[2]);
+    const nameNeed = X => Math.max.apply(null, people(X.h).map(r => X.h.w.grTxtMm(txt(r.children[1]), X.name)));
+    ok('колоната с имената — точно колкото най-дългото име, не повече', Math.abs(Z.cols[1] - nameNeed(Z) - 0.7) < 0.05, Z.cols[1] + ' / ' + nameNeed(Z));
+    const ZL = await many(18, { long: 'ЗД/1', name: () => 'Десислава Константинова' });
+    ok('по-къси имена → по-широки дни и по-едри букви', Z.cols[2] > ZL.cols[2] && Z.cell > ZL.cell, Z.cell + ' / ' + ZL.cell);
+    const My = await many(18, { long: 'Майч', name: () => 'Десислава Константинова' }), m0 = days(people(My.h)[0]);
+    ok('не се ли събира и на 8 pt („Майч“) → 8 pt и по-тясно между буквите, само там', My.cell === 8 && /^letter-spacing:-0\.\d+mm;$/.test(m0[2].getAttribute('style') || '') && !m0[3].getAttribute('style') && noFont(My), m0[2].outerHTML);
+    const Sx = await many(18, { flat: true, server: S => { S.setup.sectors[2].name = 'Домашни потреби и осветление'; } });
+    ok('„Сектор“ — един размер, дългото име с „…“', noFont(Sx) && Sx.cols[2] === 20 && /Домашни потреби и осветление/.test(txt(Sx.t)) && /\.grw-secname\{white-space:nowrap;font-size:var\(--grw-cell\);text-overflow:ellipsis;\}/.test(Sx.h.doc.querySelector('#mod-print style').textContent));
     const fl = await many(18, { flat: true });
     ok('плосък списък: без редове за сектори → редът е по-висок; 277 мм', fl.row > A[18].row && fl.cols.length === 33 && Math.abs(fl.cols.reduce((a, b) => a + b, 0) - 277) < 0.1);
   }
