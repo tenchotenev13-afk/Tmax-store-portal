@@ -1483,6 +1483,8 @@
         } else if (!code) v = '';
         else if (code === 'О' || code === 'Б' || code === 'Н') v = code;
         else if (code === E.MATERNITY) v = 'М';                    // т.3: майчинство от „👥 Персонал“
+        // 23.12.2026: другите отсъствия от ВТР (Д, А, С — поправка на ТРЗ) — с буквата си, не „0“ часа.
+        else if (E.isAbsence(P, code)) v = Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, code) ? E.PRESENCE_ABSENCE[code] : code;
         else if (P.codes[code]) v = E.codeHours(P, code, hpd);
         else { v = code + '?'; issues.push(dd(d) + ': кодът „' + code + '“ липсва в настройката на ВТР'); }
         cells.push({ v: v, code: code, change: ch || null });

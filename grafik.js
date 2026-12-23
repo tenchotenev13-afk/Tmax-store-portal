@@ -4990,7 +4990,7 @@ function grExportModel(){
   // Подаденият — режимът от снимката (22.12.2026; grafik-api вече го подава като setup.season — тук е втората защита).
   var season = (snap && h.season) || setup.season || '', sl = (season === setup.season && setup.season_label) || season;
   /* Легендата — за ДВАТА сезона, както под графика в бланката (решение 05.11.2026): лятото и
-     зимата поотделно (кодовете без сезон — и в двете), после О / Н / Б. */
+     зимата поотделно (кодовете без сезон — и в двете), после отсъствията. */
   /* Код от другия сезон, ползван в месеца (изключение „⚠ извън сезона“ — Д4/Л за Монтана през зимата,
      02.12.2026), излиза и в списъка на сезона на месеца — ТРЗ го търси там. */
   var monthCh = String(season || '').charAt(0), usedCodes = {};
@@ -5001,14 +5001,18 @@ function grExportModel(){
       return k && k.kind === 'work' && c.legend && (!c.seasons || !c.seasons.length || c.seasons.indexOf(ch) >= 0 || (ch === monthCh && !!usedCodes[c.code]));
     }).map(function(c){ return c.code + ' – ' + c.legend; });
   };
-  var absences = [];
-  ['О', 'Н', 'Б'].forEach(function(c){ var x = (setup.codes || []).filter(function(k){ return k.code === c; })[0]; if(x && x.legend) absences.push(c + ' – ' + x.legend); });
+  /* Отсъствията (23.12.2026, ТРЗ): всички кодове от ВТР с kind = 'absence' и легенда, по sort_order — и неползваните
+     в месеца, както в бланката. Код, който го няма в таблицата, не се измисля. */
+  var absences = (setup.codes || []).filter(function(c){ return c.kind === 'absence' && c.legend; })
+    .sort(function(a, b){ return (a.sort_order || 0) - (b.sort_order || 0); }).map(function(c){ return c.code + ' – ' + c.legend; });
   var legend = [
     { title: GR_LEGEND_TITLE.Л, items: bySeason('Л') },
     { title: GR_LEGEND_TITLE.З, items: bySeason('З') },
     { title: '', items: absences }
   ];
-  return { draft: draft, blocking: blocking, M: M, fcodes: fcodes, rows: rows, legend: legend,
+  // Другите отсъствия от ВТР (Д, А, С — поправка на ТРЗ, 23.12.2026) — и те не са работен ден във формулата за човекодните.
+  var absMore = (setup.codes || []).filter(function(c){ return c.kind === 'absence' && ['О', 'Б', 'Н', GrafikEngine.MATERNITY].indexOf(c.code) < 0; }).map(function(c){ return c.code; });
+  return { draft: draft, blocking: blocking, M: M, fcodes: fcodes, absMore: absMore, rows: rows, legend: legend,
     note: snap ? grOffNote(snap.rows || [], function(r){ return r.staff_id; }) : grOffNote(grCalc.rows, function(x){ return x.staff.id; }),
     header: { company: company.name || '', eik: company.eik || '', addr: company.addr || '', store: store.blank_name || '', approver: approver || '',
       compiledBy: snap ? (h.compiled_by || '') : '', monthText: GR_MONTHS[M.month - 1] + ' ' + M.year + ' г.', seasonLabel: sl, workDays: M.workDays, norm: M.norm,
@@ -5085,7 +5089,7 @@ function grBuildTrzWorkbook(m, ExcelJS){
     // „К“ при договор под 8 ч. — с часовете по договора (17.12.2026, както GrafikEngine.codeHours)
     var hrsF = m.fcodes.map(function(k){ return 'COUNTIF(' + rng + ',"' + k.code + '")*' + (k.kind === 'trip' && r.hpd < 8 ? r.hpd : k.hours); }).join('+') || '0';
     var num = { font: { name: 'Arial', size: 9 }, border: box, alignment: { horizontal: 'center', vertical: 'middle' } };
-    put(C(cDays) + row, { formula: 'COUNTIFS(' + rng + ',"?*",' + rng + ',"<>О",' + rng + ',"<>Б",' + rng + ',"<>Н",' + rng + ',"<>' + GrafikEngine.MATERNITY + '")', result: r.days }, num);
+    put(C(cDays) + row, { formula: 'COUNTIFS(' + rng + ',"?*",' + rng + ',"<>О",' + rng + ',"<>Б",' + rng + ',"<>Н",' + rng + ',"<>' + GrafikEngine.MATERNITY + '"' + m.absMore.map(function(c){ return ',' + rng + ',"<>' + c + '"'; }).join('') + ')', result: r.days }, num);
     put(C(cHrs) + row, { formula: hrsF, result: r.hours }, num);
     put(C(cSig) + row, null, num);
     put(C(cO) + row, { formula: 'COUNTIF(' + rng + ',"О")', result: r.o }, num);
@@ -5102,7 +5106,7 @@ function grBuildTrzWorkbook(m, ExcelJS){
   put(C(cDays) + tr, sum(C(cDays), 'days'), tot); put(C(cHrs) + tr, sum(C(cHrs), 'hours'), tot); put(C(cSig) + tr, null, tot);
   put(C(cO) + tr, sum(C(cO), 'o'), tot); put(C(cB) + tr, sum(C(cB), 'b'), tot); put(C(cN) + tr, sum(C(cN), 'n'), tot); put(C(cTot) + tr, sum(C(cTot), 'total'), tot);
   if(m.note) put('A' + (tr + 1), m.note, norm9);   // Д2: „N служител е официално в …“ — между сбора и легендата
-  /* Легендата — двата сезона, както в бланката (A82 лято, A94 зима, после О / Н / Б). */
+  /* Легендата — двата сезона, както в бланката (A82 лято, A94 зима, после отсъствията). */
   var lr = tr + 1;
   m.legend.forEach(function(g){
     lr++;
