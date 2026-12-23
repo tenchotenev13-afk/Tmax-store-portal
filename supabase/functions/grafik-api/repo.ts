@@ -428,6 +428,10 @@ export function makeRepo(client?: any): Repo {
       if (q.store) x = x.eq("store_name", q.store);
       return ok(await x.order("at", { ascending: false }).limit(q.limit));
     },
+    async workFixLog(store, ym, since) {
+      return ok(await db.from("grafik_audit").select("at,user_email,details").eq("event", "grafik_work_fix").eq("store_name", store).eq("month", ym)
+        .gte("at", since).order("at", { ascending: true }).order("id", { ascending: true }));
+    },
     // ── Етап Б: grafik_pin. Хешът се чете само в pinReserve (за сравнението).
     async pinGet(userId) {
       return ok(await db.from("grafik_pin").select(PIN_COLS).eq("user_id", userId).maybeSingle());

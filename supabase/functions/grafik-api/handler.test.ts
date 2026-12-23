@@ -13,6 +13,7 @@ import {
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
+import GrafikEngine from "./grafik-engine.js";
 import { signSession } from "../_shared/session.ts";
 import { signPinToken } from "./pin-token.ts";
 import { egnClean, egnMask, egnValid } from "./egn.ts";
@@ -330,6 +331,9 @@ class MemRepo implements Repo {
   async auditList(q: { since: string; email: string | null; store: string | null; limit: number }) {
     return this.gaudits.filter((e) => e.at >= q.since && (!q.email || e.user_email === q.email) && (!q.store || e.store_name === q.store))
       .slice().reverse().slice(0, q.limit).map((e, i) => ({ ...e, id: i + 1 }));
+  }
+  async workFixLog(store: string, ym: string, since: string) {
+    return this.gaudits.filter((e) => e.event === "grafik_work_fix" && e.store_name === store && e.month === ym && e.at >= since).map((e) => ({ at: e.at, user_email: e.user_email, details: e.details }));
   }
   // ── Етап Б: grafik_pin. pinReserve повтаря логиката на SQL функцията grafik_pin_reserve.
   pins: Record<string, PinState & { hash: string }> = {};
@@ -4785,4 +4789,154 @@ Deno.test("почивен ден: колега е изтрил заварено�
   await saveV(r, U.mgrK, [{ staff_id: ids[0], letters: L({ 9: "П" }) }]);
   const x = await saveV(r, U.mgrK, [{ staff_id: ids[0], letters: L({ 9: "П", 10: "П", 15: "О" }), version: "2026-11-01T08:00:00.000Z" }]);
   eq([x.status, x.body.reason], [409, "row_changed"], JSON.stringify(x.body));
+});
+
+// ── Корекция в работния на подаден / одобрен месец, без връщане (23.12.2026, сесия grafik-korekcia-bez-vrashtane) ──
+class WfRepo extends FixRepo {
+  override async setupRaw(store: string): Promise<SetupRaw> {
+    const s = await super.setupRaw(store);
+    const c = (code: string, hours: number) => ({ vtr_id: VTR, code, hours, kind: "work", seasons: null, legend: null, sort_order: 90, valid_from: null, valid_to: null });
+    s.codes = s.codes.concat([c("Д3/З", 8), c("Д4/З", 10)] as SetupRaw["codes"]);
+    const l = (letter: string, day_kind: string, code: string) => ({ vtr_id: VTR, letter, day_kind, code, hours_per_day: null, valid_from: null, valid_to: null });
+    s.letterMap = s.letterMap.concat([l("ЗД", "З1", "Д5/З"), l("М", "З1", "Д1/З"), l("В", "З1", "Д3/З"), l("О", "З1", "О"), l("Б", "З1", "Б")] as SetupRaw["letterMap"]);
+    return s;
+  }
+}
+type Snap = { hours_fill?: boolean; rows: Record<string, unknown>[] };
+type EngineT = { computeMonth: (s: unknown, ym: string, rows: unknown[], prev: null, o: unknown) => { rows: { staff: Staff; codes: string[] }[] } };
+const NOV = Array.from({ length: 30 }, (_, i) => new Date(Date.UTC(2026, 10, i + 1)).getUTCDay());
+const wdays = (L: string, n = 99) => { let k = 0; return NOV.map((w) => (w === 0 || w === 6 || k >= n ? "" : (k++, L))); };
+// a — „П“ във всеки делник (21 × 8 = 168); b — „ЛД“ в първите 16 (16 × 10,5 = 168); останалите — „П“. Снимката — от двигателя, както grSnapshot.
+async function wfReady(status: MonthRow["status"] = "approved") {
+  const r = new WfRepo(), ids = kStaff(r);
+  const rows = ids.map((id, i) => ({ staff_id: id, letters: i === 1 ? wdays("ЛД", 16) : wdays("П") }));
+  eq((await saveV(r, U.mgrK, rows)).status, 200, "черновата");
+  const m = r.months[0], setup = resolveSetup(await r.setupRaw("Кърджали"), "2026-11-01", "2026-11-30");
+  const calc = (GrafikEngine as unknown as EngineT).computeMonth(setup, "2026-11", r.staff.filter((s) => s.store_name === "Кърджали").map((s) => ({ staff: s, letters: rows.filter((x) => x.staff_id === s.id)[0].letters, locked: {} })), null, {});
+  Object.assign(m, { status, submitted_at: new Date(Date.now() - 60000).toISOString(), submitted_by: U.mgrK.email, submitted_by_name: "Управител Кърджали",
+    regional_approved_by_name: "Регионален", regional_approved_at: "2026-11-02T08:00:00Z", approved_by_name: "ТРЗ", approved_at: "2026-11-03T08:00:00Z",
+    snapshot: { header: { season: "З1" }, hours_fill: true, rows: calc.rows.map((x) => ({ staff_id: x.staff.id, codes: x.codes, trz_rules: true, trz_days: true, regime_shifts: true })) } });
+  r.gaudits = [];
+  const letters = (id: string) => r.rows.filter((x) => x.staff_id === id)[0].letters;
+  const code = (id: string, d: number) => ((m.snapshot as Snap).rows.filter((x) => x.staff_id === id)[0].codes as string[])[d - 1];
+  const fix = (who: User, id: string, d: number, L: string, extra: Record<string, unknown> = {}) => {
+    const a = letters(id).slice(); a[d - 1] = L;
+    return call(r, who, { action: "save_rows", store: "Кърджали", month: "2026-11", work_fix: true, rows: [{ staff_id: id, letters: a, ...extra }] });
+  };
+  return { r, m, ids, letters, code, fix };
+}
+const wfAudit = (r: MemRepo) => r.gaudits.filter((e) => e.event === "grafik_work_fix");
+const WF_TXT = "Тази промяна сменя официалния график — запиши я в ✎ Промени или върни графика.";
+
+Deno.test("work_fix: официалният е същият → записано; статус, одобрения и снимка — непипнати; одит беше → става; без писмо и push", async () => {
+  for (const st of ["submitted", "approved_regional", "approved"] as const) {
+    const { r, m, ids, letters, fix } = await wfReady(st);
+    const before = JSON.stringify(m);
+    const x = await fix(U.mgrK, ids[1], 3, "ЗД");
+    eq([x.status, letters(ids[1])[2]], [200, "ЗД"], st + " " + JSON.stringify(x.body));
+    eq(JSON.stringify(r.months[0]), before, st + ": месецът е байт в байт същият");
+    const a = wfAudit(r);
+    eq([a.length, a[0].user_email, a[0].store_name, a[0].month], [1, U.mgrK.email, "Кърджали", "2026-11"], st + ": одит");
+    eq((a[0].details as Record<string, unknown>).cells, [{ staff_id: ids[1], day: 3, was: "ЛД", now: "ЗД" }], st + ": ред, ден, беше → става");
+    eq([r.mails.length, r.pushes.length], [0, 0], st + ": без писмо и push");
+    eq(x.body.work_fixes.map((c: Record<string, unknown>) => [c.staff_id, c.day, c.was, c.by_name]), [[ids[1], 3, "ЛД", U.mgrK.display_name]], st + ": знакът в отговора");
+  }
+});
+
+Deno.test("work_fix: официалният се сменя → 409, нищо не се записва, без одит (сървърът сам, без доверие към браузъра)", async () => {
+  const { r, ids, letters, code, fix } = await wfReady();
+  const second = code(ids[0], 3) === "Д3/З";
+  for (const [id, d, L] of [[ids[0], 3, "О"], [ids[0], 3, ""], [ids[0], 3, "ЛД"], [ids[1], 3, "О"], [ids[0], 3, second ? "М" : "В"]] as [string, number, string][]) {
+    const was = letters(id).join("|"), x = await fix(U.mgrK, id, d, L);
+    eq([x.status, x.body.reason, x.body.message], [409, "official_changed", WF_TXT], d + "→" + L);
+    eq(letters(id).join("|"), was, d + "→" + L + ": буквите — същите");
+  }
+  eq(wfAudit(r).length, 0, "без одит");
+  const y = await fix(U.mgrK, ids[0], 3, second ? "В" : "М");
+  eq(y.status, 200, "„П“ → буквата на същата смяна (по снимката) — минава " + JSON.stringify(y.body));
+  // Официалният се докарва до нормата: ден „П“ вместо „ЛД“ пак излиза Д5/З, работен ден над нормата не влиза в него → минават.
+  eq([(await fix(U.mgrK, ids[1], 5, "П")).status, (await fix(U.mgrK, ids[0], 7, "П")).status], [200, 200], "сменен е само работният");
+  const two = letters(ids[1]).slice(); two[2] = "ЗД"; two[3] = "О";
+  eq((await call(r, U.mgrK, { action: "save_rows", store: "Кърджали", month: "2026-11", work_fix: true, rows: [{ staff_id: ids[1], letters: two }] })).status, 409, "една лоша клетка спира целия запис");
+  eq(letters(ids[1])[2], "ЛД", "…и добрата не е записана");
+});
+
+Deno.test("work_fix: поправките на ТРЗ са наслагани — ден с поправка не мести официалния, нормата — да", async () => {
+  const { r, m, ids, code, fix } = await wfReady();
+  r.fixes.push({ id: nid(), month_id: m.id, staff_id: ids[0], day: 3, code: "Д5/З", prev_code: "Д1/З", reason: "x" });
+  const other = code(ids[0], 3) === "Д3/З" ? "М" : "В";
+  eq((await fix(U.mgrK, ids[0], 3, other)).status, 200, "под поправката смяната е на ТРЗ");
+  eq((await fix(U.mgrK, ids[0], 4, code(ids[0], 4) === "Д3/З" ? "М" : "В")).body.reason, "official_changed", "съседният ден — не");
+  eq((await fix(U.mgrK, ids[0], 3, "О")).body.reason, "official_changed", "отпуск под поправка сваля нормата");
+});
+
+Deno.test("work_fix: месец, подаден преди новите правила, или с друга карта след подаването — не изглежда променен", async () => {
+  const { r, m, ids, fix } = await wfReady();
+  const s = m.snapshot as Snap;
+  // подаден преди „ЗД по режима“ (без знаците на редовете): цял ден ЗД беше Д4/З
+  s.rows.forEach((x) => { delete x.trz_rules; delete x.trz_days; delete x.regime_shifts; }); delete s.hours_fill;
+  s.rows.forEach((x) => { x.codes = (x.codes as string[]).map((c) => c === "Д3/З" ? "Д1/З" : c); });   // тогава „П“ не се е делило
+  eq((await fix(U.mgrK, ids[0], 3, "М")).status, 200, "старият месец: П → М");
+  eq((await fix(U.mgrK, ids[0], 4, "В")).body.reason, "official_changed", "старият месец: П → В — друга смяна");
+  // старата карта (E.oldDaySetup): ЗД е Д4/З, ЛД — Д5/З; по новата са едно и също и корекцията би минала
+  const E = GrafikEngine as unknown as EngineT & { oldDaySetup: (x: unknown) => unknown };
+  const L = wdays("П").map((x, i) => i >= 24 ? "" : i >= 1 && i <= 4 ? "ЗД" : x), row1 = r.rows.filter((x) => x.staff_id === ids[1])[0];
+  row1.letters = L;
+  const old = E.oldDaySetup(resolveSetup(await r.setupRaw("Кърджали"), "2026-11-01", "2026-11-30"));
+  const codes1 = E.computeMonth(old, "2026-11", [{ staff: r.staff.filter((x) => x.id === ids[1])[0], letters: L, locked: {} }], null, { noHoursFill: true, oldTrz: true, oldDays: true }).rows[0].codes;
+  s.rows.filter((x) => x.staff_id === ids[1])[0].codes = codes1;
+  eq((await fix(U.mgrK, ids[1], 3, "ЛД")).body.reason, "official_changed", "старата карта: ЗД Д4/З → ЛД Д5/З");
+  // снимка, която днешният двигател не възпроизвежда (сменена карта): корекция другаде и в същия ред минава
+  const row = s.rows.filter((x) => x.staff_id === ids[0])[0].codes as string[];
+  row[9] = "Д5/З"; row[10] = "Д5/З";
+  eq((await fix(U.mgrK, ids[0], 5, "М")).status, 200, "разминаване, което не е от корекцията, не я спира");
+  eq((await fix(U.mgrK, ids[0], 10, "М")).status, 200, "и в самия разминат ден: сметнатото преди и след е еднакво");
+});
+
+Deno.test("work_fix: права — като за черновата; без права → 403; ТРЗ — не", async () => {
+  const { r, ids, fix } = await wfReady();
+  for (const [who, st] of [[U.trz, 403], [U.regSh, 403], [U.outside, 403], [U.admin, 200]] as [User, number][]) eq((await fix(who, ids[1], 3, "ЗД")).status, st, who.email);
+  eq(wfAudit(r).length, 1, "одит само за записаното");
+  const lm = async (who: User) => (await call(r, who, { action: "load_month", store: "Кърджали", month: "2026-11" })).body;
+  eq([(await lm(U.mgrK)).can_edit, (await lm(U.mgrK)).can_work_fix, (await lm(U.trz)).can_work_fix], [false, true, false], "load_month");
+});
+
+Deno.test("work_fix: без флага — отказ, както досега (стар таб); с флага върху чернова — отказ; 🔒 не се сменя; версията се пази", async () => {
+  const { r, m, ids, letters, fix } = await wfReady();
+  eq((await fix(U.mgrK, ids[1], 3, "ЗД", {})).status, 200, "с флага");
+  const L = letters(ids[1]).slice(); L[3] = "ЗД";
+  eq((await saveV(r, U.mgrK, [{ staff_id: ids[1], letters: L }])).body.reason, "submitted", "без флага");
+  eq((await fix(U.mgrK, ids[1], 4, "ЗД", { locked: { "4": "Д5/З" } })).body.reason, "work_fix_locked", "🔒");
+  eq((await fix(U.mgrK, ids[1], 4, "ЗД", { version: "2026-01-01T00:00:00Z" })).body.reason, "row_changed", "остаряла версия");
+  m.status = "draft";
+  eq((await fix(U.mgrK, ids[1], 4, "ЗД")).body.reason, "not_filed", "върнат междувременно");
+  eq(letters(ids[1])[3], "ЛД", "нищо от отказаните не е записано");
+});
+
+Deno.test("work_fix: ден с „Промяна“ → отказ; върнат, докато се смята → отказ; паднал одит → няма запис", async () => {
+  const { r, m, ids, letters, fix } = await wfReady();
+  r.changes.push({ id: nid(), month_id: m.id, staff_id: ids[1], day: 3, planned_letter: "ЛД", planned_code: "Д5/З", actual: "Б", reason: "x", trz_done: false });
+  eq((await fix(U.mgrK, ids[1], 3, "ЗД")).body.reason, "work_fix_change", "промяна в деня");
+  r.dailies.push({ id: "d-wf", store_name: "Кърджали", day: "2026-11-05", marks: [{ staff_id: ids[1], planned_letter: "ЛД", state: "present", actual: null }] } as unknown as MemRepo["dailies"][number]);
+  eq((await fix(U.mgrK, ids[1], 5, "ЗД")).body.reason, "work_fix_marked", "отбелязан в „Днес“");
+  eq(letters(ids[1])[4], "ЛД", "отбелязаният ден е непипнат");
+  const g = r.getMonth.bind(r); let n = 0;
+  r.getMonth = async (s: string, mo: string) => { const x = await g(s, mo); return x && ++n > 1 ? { ...x, status: "draft" as const } : x; };
+  eq((await fix(U.mgrK, ids[1], 4, "ЗД")).body.reason, "not_filed", "върнат, докато се смята");
+  r.getMonth = g;
+  const ga = r.gAudit.bind(r);
+  r.gAudit = async (e: GAuditEntry) => { if (e.event === "grafik_work_fix") throw new Error("одитът падна"); return await ga(e); };
+  eq((await fix(U.mgrK, ids[1], 4, "ЗД")).status, 500, "без следа — без запис");
+  eq([letters(ids[1])[2], letters(ids[1])[3]], ["ЛД", "ЛД"], "нищо не е записано");
+});
+
+Deno.test("work_fix: знакът — последният, който е пипал; върната буква → без знак; корекция отпреди подаването — не", async () => {
+  const { r, m, ids, fix } = await wfReady();
+  const marks = async () => (await call(r, U.mgrK, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.work_fixes.map((c: Record<string, unknown>) => [c.day, c.was, c.by_name]);
+  await fix(U.mgrK, ids[1], 3, "ЗД"); await fix(U.admin, ids[1], 4, "ЗД");
+  eq(await marks(), [[3, "ЛД", U.mgrK.display_name], [4, "ЛД", U.admin.display_name]], "двама");
+  await fix(U.admin, ids[1], 3, "ЛД");
+  eq(await marks(), [[4, "ЛД", U.admin.display_name]], "върнатата клетка е без знак");
+  m.submitted_at = new Date(Date.now() + 60000).toISOString();
+  eq(await marks(), [], "ново подаване — знаците започват отначало");
 });

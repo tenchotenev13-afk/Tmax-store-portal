@@ -1754,6 +1754,43 @@
     return out;
   };
 
+  /* ── Корекция в работния на подаден / одобрен месец, без връщане (решение на Тенчо 23.12.2026, сесия
+     grafik-korekcia-bez-vrashtane) ── Буквата може да се смени, ако ОФИЦИАЛНИЯТ остава същият. Едно правило за браузъра и за
+     grafik-api (supabase/functions/grafik-api/grafik-engine.js е копие на този файл — tools/grafik-engine-copy.js).
+     Официалният е снимката + поправките на ТРЗ. Месецът се смята два пъти — с буквите преди и след — с правилата, по които е
+     подаден (E.filedOpts, E.oldDaySetup). Денят е сменен само ако сметнатото след е различно И от сметнатото преди, И от
+     снимката: месец, подаден по стари правила или преди смяна в „Смени и букви“, не изглежда променен заради новия двигател.
+     Ден с поправка на ТРЗ — кодът е на ТРЗ, буквата под него не го мести. Часовете следват кодовете; нормата (target) се мести и
+     без код (отсъствие под поправка) — затова се сверява отделно (day: 0).
+     o: { setup, ym, staff, before, after ({id: {letters, locked}}), snapshot, fixes } → [{staff_id, day, from, to}]; [] = същият. */
+  E.filedOpts = function (snapshot) {
+    var s = snapshot || {}, rows = s.rows || [], snap = {}, has = function (k) { return rows.some(function (r) { return !!r && r[k] === true; }); };
+    rows.forEach(function (r) { if (r) snap[r.staff_id] = r.codes || []; });
+    return { noHoursFill: s.hours_fill !== true, oldTrz: !has('trz_rules'), oldDays: !has('trz_days'), snap: snap };
+  };
+  E.workFixDiff = function (o) {
+    var opts = E.filedOpts(o.snapshot), out = [], fixed = {};
+    var setup = E.regimeShifts((o.snapshot || {}).rows) ? o.setup : E.oldDaySetup(o.setup);
+    (o.fixes || []).forEach(function (f) { fixed[f.staff_id + '|' + f.day] = true; });
+    var calc = function (src) {
+      var by = {};
+      E.computeMonth(setup, o.ym, (o.staff || []).map(function (s) {
+        var r = (src || {})[s.id] || {};
+        return { staff: s, letters: r.letters || [], locked: r.locked || {} };
+      }), null, opts).rows.forEach(function (x) { by[x.staff.id] = x; });
+      return by;
+    };
+    var A = calc(o.before), B = calc(o.after);
+    Object.keys(B).forEach(function (id) {
+      var a = A[id], b = B[id], s = opts.snap[id] || a.codes;
+      b.codes.forEach(function (c, i) {
+        if (c !== a.codes[i] && c !== (s[i] || '') && !fixed[id + '|' + (i + 1)]) out.push({ staff_id: id, day: i + 1, from: s[i] || '', to: c });
+      });
+      if (a.target !== b.target) out.push({ staff_id: id, day: 0, from: a.target, to: b.target });
+    });
+    return out;
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = E;
   else root.GrafikEngine = E;
 })(this);

@@ -17,6 +17,7 @@
 //      останалите → чете своя обект.
 import { verifySession } from "../_shared/session.ts";
 import { signPinToken, verifyPinToken } from "./pin-token.ts";
+import GrafikEngine from "./grafik-engine.js";
 import { egnClean, egnDecrypt, egnEncrypt, egnKey, egnMask, egnValid } from "./egn.ts";
 // Поправки на ТРЗ (18.12.2026): допустимите кодове — копие текст в текст на grFixCodes от grafik.js.
 import { grFixCodes } from "./fix-rule.js";
@@ -227,6 +228,8 @@ export interface Repo {
   egnGet(staffIds: string[]): Promise<{ staff_id: string; enc: string }[]>;
   egnPut(staffId: string, enc: string, by: string): Promise<void>;
   egnDel(staffId: string): Promise<void>;
+  // 23.12.2026: корекциите в работния след подаването (grafik_work_fix) — от since насам, по реда на записа.
+  workFixLog(store: string, ym: string, since: string): Promise<{ at: string; user_email: string | null; details: unknown }[]>;
   auditList(q: { since: string; email: string | null; store: string | null; limit: number }): Promise<GAuditRow[]>;
   // Етап Б (27.11.2026): ПИН за графика (grafik_pin, без права за anon). Хешът не излиза от repo
   // освен в pinReserve — за сравнението в handler-а.
@@ -883,10 +886,51 @@ export function sameHoursAsPlanned(actual: string, plannedLetter: string, ph: nu
 function addDay(start: string, day: number): string {
   const d = new Date(start + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + day - 1); return d.toISOString().slice(0, 10);
 }
+// ── Корекция в работния след подаването, без връщане (решение на Тенчо 23.12.2026, сесия grafik-korekcia-bez-vrashtane) ──
+// Правилото е на двигателя (E.workFixDiff — копие, виж там): минава само ако официалният (снимката + поправките на ТРЗ) остава
+// същият. Снимката и статусът не се пипат; без писмо и push; следата е в одита — оттам е и знакът в мрежата.
+export type WorkRows = Record<string, { letters: string[]; locked: Record<string, string> }>;
+export type WorkCell = { staff_id: string; day: number; was: string; now: string };
+type WorkDiff = { staff_id: string; day: number; from: string | number; to: string | number }[];
+export const workFixDiff = (GrafikEngine as unknown as { workFixDiff: (o: { setup: unknown; ym: string; staff: Staff[]; before: WorkRows; after: WorkRows; snapshot: unknown; fixes: FixRow[] }) => WorkDiff }).workFixDiff;
+export const WORK_FIX_TXT = "Тази промяна сменя официалния график — запиши я в ✎ Промени или върни графика.";
+export const WORK_FIX_CHANGE_TXT = "За този ден вече има промяна — смени я в ✎ Промени.";
+export const WORK_FIX_MARK_TXT = "За този ден човекът вече е отбелязан в ✅ Днес — запиши разликата в ✎ Промени.";
+const WORK_FIX_GONE = "Графикът вече не е подаден — обнови страницата.";
+export function workCells(before: WorkRows, after: WorkRows): WorkCell[] {
+  const out: WorkCell[] = [];
+  Object.keys(after).forEach((id) => {
+    const a = (before[id] || { letters: [] }).letters, b = after[id].letters;
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if ((a[i] || "") !== (b[i] || "")) out.push({ staff_id: id, day: i + 1, was: a[i] || "", now: b[i] || "" });
+  });
+  return out;
+}
+const workRows = (rows: { staff_id: string; letters?: string[]; locked?: Record<string, string> }[]): WorkRows => {
+  const o: WorkRows = {};
+  rows.forEach((r) => { o[r.staff_id] = { letters: (r.letters || []).slice(), locked: r.locked || {} }; });
+  return o;
+};
+// Знакът в мрежата: последната корекция на клетката след подаването; was — буквата при подаването. Върната на нея → без знак.
+async function workFixList(repo: Repo, month: MonthRow, rows: RowRec[]) {
+  if (!isFiled(month) || !month.submitted_at) return [];
+  const log = await repo.workFixLog(month.store_name, String(month.month).slice(0, 7), month.submitted_at);
+  if (!log.length) return [];
+  const by: Record<string, { staff_id: string; day: number; was: string; at: string; email: string }> = {}, cur = workRows(rows);
+  log.forEach((e) => {
+    const cells = isObj(e.details) && Array.isArray(e.details.cells) ? e.details.cells as WorkCell[] : [];
+    cells.forEach((c) => {
+      const k = c.staff_id + "|" + c.day;
+      by[k] = { staff_id: c.staff_id, day: c.day, was: by[k] ? by[k].was : c.was, at: e.at, email: String(e.user_email || "").toLowerCase() };
+    });
+  });
+  const list = Object.values(by).filter((c) => ((cur[c.staff_id] || { letters: [] }).letters[c.day - 1] || "") !== c.was);
+  const who = list.length ? await repo.userNames(Array.from(new Set(list.map((c) => c.email).filter(Boolean)))) : {};
+  return list.map(({ email, ...c }) => ({ ...c, by_name: who[email] || email || null }));
+}
 // „↩ Върни в чернова“ (решение на Тенчо 20.11.2026): последното подаване не се губи — снимката
 // остава в чернова с reopened (кой и кога е върнал, кой и кога беше подал) и letters (буквите
-// и заключените кодове към момента на връщането — тогава редовете са точно подадените, защото
-// save_rows отказва при подаден месец) и staff (персоналът на обекта към този момент — договор,
+// и заключените кодове към момента на връщането — подадените плюс корекциите в работния след подаването
+// (grafik_work_fix, 23.12.2026), които не местят официалния) и staff (персоналът на обекта към този момент — договор,
 // дати, сектор; иначе мрежата на ТРЗ би се смятала по персонала, сменен в черновата). ТРЗ продължават да виждат тази версия и промените ѝ
 // („върнат за корекция от … на …“), отметките „Отразено в ТРЗ“ остават. Новото подаване я заменя.
 export type Reopened = { at: string; by: string; by_name: string; submitted_at: string | null; submitted_by: string | null; submitted_by_name: string | null; comment?: string; was?: string };
@@ -2079,7 +2123,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const official = await officialOf(repo, acc, store, m, staff, view ? view.month_row : month, nowS);
       // Поправките на ТРЗ (18.12.2026) — на всички, които виждат подадения месец (управителят и регионалният — само
       // маркировката, т.6); черновата — без (там снимката не се показва). Имената — за подсказката „кой“.
-      const fixes = month && (view || isFiled(month)) ? await repo.listFixes([month.id]) : [];
+      const [fixes, workFixes] = await Promise.all([
+        month && (view || isFiled(month)) ? repo.listFixes([month.id]) : Promise.resolve([] as FixRow[]),
+        month && isFiled(month) ? workFixList(repo, month, rows) : Promise.resolve([]),
+      ]);
       const gFix = official ? (official.guests as { fixes?: FixRow[] }[]).flatMap((g) => g.fixes || []) : [];
       const fixEmails = Array.from(new Set(fixes.concat(gFix).flatMap((f) => [f.created_by, f.updated_by]).filter((e): e is string => typeof e === "string" && !!e).map((e) => e.toLowerCase())));
       const fixNames = fixEmails.length ? await repo.userNames(fixEmails) : {};
@@ -2087,6 +2134,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         ...(official ? { official } : {}),
         fixes, fix_names: fixNames,
         can_fix: canFixMonth(acc, month),
+        // 23.12.2026: корекция в работния след подаването — същите права като за черновата (save_rows с work_fix).
+        can_work_fix: canEdit(acc, store) && isFiled(month), work_fixes: workFixes,
         store, month: m.start, days: m.days, can_edit: canEdit(acc, store) && (!month || month.status === "draft"),
         state: monthState(acc, month),                               // 23.12.2026 — срещу month_stamp
         can_reopen: acc.canReopen && canEdit(acc, store) && canReturn(acc, store, month),
@@ -2346,7 +2395,11 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const m = needMonth(b.month);
       if (!Array.isArray(b.rows) || !b.rows.length || b.rows.length > 120) throw new HttpError(400, "bad_request", "rows: от 1 до 120 реда.");
       let month = await repo.getMonth(store, m.start);
-      if (month && month.status !== "draft") throw new HttpError(409, "submitted", "Графикът е подаден — промени само след връщане в чернова.");
+      // 23.12.2026: work_fix — изрично, от мрежата на подаден месец. Без него — отказ, както досега: стар таб, отворен като
+      // чернова, не бива да пише в подадения; и обратно — върнат междувременно месец не приема корекция.
+      const wf = b.work_fix === true;
+      if (wf && !isFiled(month)) throw new HttpError(409, "not_filed", WORK_FIX_GONE);
+      if (!wf && month && month.status !== "draft") throw new HttpError(409, "submitted", "Графикът е подаден — промени само след връщане в чернова.");
       const ids = b.rows.map((r) => (isObj(r) ? r.staff_id : null));
       ids.forEach((id) => uuid(id, "staff_id"));
       if (new Set(ids).size !== ids.length) throw new HttpError(400, "bad_request", "Служител е повече от веднъж в заявката.");
@@ -2388,7 +2441,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         throw new HttpError(400, "bad_cells", "Непознати стойности в графика.", { errors });
       }
       if (!month) month = await repo.ensureMonth(store, m.start);
-      if (month.status !== "draft") throw new HttpError(409, "submitted", "Графикът е подаден — промени само след връщане в чернова.");
+      if (!wf && month.status !== "draft") throw new HttpError(409, "submitted", "Графикът е подаден — промени само след връщане в чернова.");
       // 23.12.2026: ред, сменен от друг след зареждането → 409, нищо не се записва. Непосредствено преди записа;
       // между сверката и записа остават няколко десетки ms (без заключване в базата).
       const sent = b.rows as Record<string, unknown>[];
@@ -2414,13 +2467,46 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const rest = restCells.map((r) => ({ staff_id: r.staff_id, cells: r.days.filter((d) => (was[r.staff_id] || [])[d - 1] !== r.letters[d - 1]).map((d) => d + ": " + r.letters[d - 1]) })).filter((r) => r.cells.length);
         if (rest.length) throw new HttpError(400, "rest_absence", REST_ABS_TXT, { errors: rest });
       }
+      if (wf) {
+        const cur = await repo.listRows(month.id), before = workRows(cur), after = { ...before };
+        const put = (b.rows as Record<string, unknown>[]).concat(derived).map((r) => ({ staff_id: r.staff_id as string, letters: r.letters as string[], locked: (r.locked as Record<string, string>) || {} }));
+        if (put.some((r) => rowKey([], r.locked) !== rowKey([], (before[r.staff_id] || { locked: {} }).locked))) {
+          throw new HttpError(409, "work_fix_locked", "След подаването 🔒 не се сменя — само буквите.");
+        }
+        Object.assign(after, workRows(put));
+        const cells = workCells(before, after);
+        if (cells.length) {
+          // Денят с „Промяна“ пази буквата по план (planned_letter) — в „Промени за подпис“ тя би останала старата.
+          const chg = await repo.listChanges(month.id);
+          if (cells.some((c) => chg.some((x) => x.staff_id === c.staff_id && x.day === c.day))) throw new HttpError(409, "work_fix_change", WORK_FIX_CHANGE_TXT);
+          // Отбелязаният в „✅ Днес“ ден (и листът за подпис) е по буквата, която е била тогава — не се сменя под него.
+          const days = Array.from(new Set(cells.map((c) => c.day)));
+          const marked = await Promise.all(days.map(async (d) => {
+            const dl = await repo.getDaily(store, m.start.slice(0, 8) + String(d).padStart(2, "0"));
+            const mk = dl ? await repo.listMarks(dl.id) : [];
+            return cells.some((c) => c.day === d && mk.some((x) => x.staff_id === c.staff_id));
+          }));
+          if (marked.some(Boolean)) throw new HttpError(409, "work_fix_marked", WORK_FIX_MARK_TXT);
+          const [raw, all, fixes] = await Promise.all([repo.setupRaw(store), repo.listStaff(store), repo.listFixes([month.id])]);
+          const diff = workFixDiff({ setup: resolveSetup(raw, m.start, m.end, seasonPin(month)), ym: m.start.slice(0, 7), staff: all, before, after, snapshot: month.snapshot, fixes });
+          if (diff.length) throw new HttpError(409, "official_changed", WORK_FIX_TXT, { cells: diff });
+          // Непосредствено преди записа: върнат / подаден наново, докато се смята → отказ.
+          const again = await repo.getMonth(store, m.start);
+          if (!again || !isFiled(again) || again.submitted_at !== month.submitted_at) throw new HttpError(409, "not_filed", WORK_FIX_GONE);
+          // Одитът е преди записа и НЕ се преглъща: корекция без следа „кой, беше → става“ няма.
+          const det = { month: m.start, status: month.status, cells };
+          await repo.gAudit(gEntry(acc, "grafik_work_fix", store, m.start.slice(0, 7), true, det, null));
+          await repo.audit({ event: "grafik_work_fix", user_email: acc.email, user_role: acc.role, store_name: store, details: det }).catch(() => {});
+        }
+      }
       const nowIso = new Date().toISOString();
       await repo.upsertRows((b.rows as Record<string, unknown>[]).concat(derived).map((r) => ({
         month_id: month!.id, staff_id: r.staff_id as string, letters: r.letters as string[],
         locked: (r.locked as Record<string, string>) || {},
         updated_at: nowIso, updated_by: acc.email,
       })));
-      return { month_id: month.id, saved: b.rows.length, derived: derived.map((r) => ({ staff_id: r.staff_id, letters: r.letters })), updated_at: nowIso };
+      return { month_id: month.id, saved: b.rows.length, derived: derived.map((r) => ({ staff_id: r.staff_id, letters: r.letters })), updated_at: nowIso,
+        ...(wf ? { work_fixes: await workFixList(repo, month, await repo.listRows(month.id)).catch(() => []) } : {}) };
     }
 
     case "submit": {
