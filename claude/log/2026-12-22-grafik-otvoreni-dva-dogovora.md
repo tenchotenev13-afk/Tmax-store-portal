@@ -8,3 +8,4 @@
 - Без схема — без миграция, rollback и ред за Живко; без деплой на `grafik-api`.
 - Тестове: `tests/grafik-pisane-pri-zarezhdane.test.js` (67), `tests/grafik-dva-dogovora-signal.test.js` (53); мутанти 37 от 41 убити, оцелелите 4 — в хедърите.
 - Отворени: `22-12-grafik-zarezhdane-signal-live` (Тенчо), `22-12-grafik-signal-razliki` и `22-12-grafik-greshen-mesec-zip-odobri` (намерени извън задачата).
+- Push `754677f2` (23.12, 07:37): Pages — `grafik.js` и `grafik-engine.js` са еднакви с комита, с новите маркери; CI по SHA — успешен; `portal_version` = 2026-12-23T05:58:31Z. На живо не е проверено — `22-12-grafik-zarezhdane-signal-live`.
