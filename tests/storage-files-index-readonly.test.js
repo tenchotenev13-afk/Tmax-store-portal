@@ -4,10 +4,16 @@
      1. активният SQL (без коментари) има точно един revoke върху
         public.storage_files_index — от anon И authenticated, с ТОЧНО шестте
         права insert, update, delete, truncate, references, trigger;
-     2. SELECT не се отнема никъде (огледалото на Живко чете изгледа с anon);
+     2. SELECT не се отнема в този файл, а за anon / authenticated се отнема
+        САМО в storage-files-index-no-anon-schema.sql;
      3. не се сменя собственикът и не се слага security_invoker (би спрял
         огледалото — anon няма права върху storage.objects);
      4. rollback-ът (коментиран) връща същите шест права на същите две роли.
+
+   Променено на 24.12.2026 (Д4а-1): проверка 2 беше „SELECT не се отнема
+   никъде“, защото огледалото четеше изгледа с anon. От 27.11.2026 то чете с
+   mirror_reader, затова SELECT за anon / authenticated се отнема с отделен
+   файл — него го пази tests/storage-files-index-no-anon.test.js.
 
    ГРАНИЦИ: не вижда правата в базата — проверката там е has_table_privilege
    след миграцията (описана във файла).
@@ -62,9 +68,17 @@ ok(same(r.roles, ROLES), 'ролите са anon и authenticated (' + r.roles.j
 ok(same(r.privs, SIX), 'правата са точно шестте (' + r.privs.join(', ') + ')');
 ok(act.length === 1, 'няма друг активен оператор (' + act.length + ')');
 
-section('2. SELECT не се отнема');
+section('2. SELECT — не тук, а само в no-anon файла');
 ok(!act.some(s => /^revoke\b/.test(s) && /\b(select|all)\b/.test(s.split(' on ')[0])),
-  'никой revoke не съдържа select / all');
+  'никой revoke в readonly файла не съдържа select / all');
+const MIG = path.join(ROOT, 'supabase', 'migrations');
+const sqlFiles = fs.readdirSync(ROOT).filter(f => /\.sql$/.test(f)).map(f => path.join(ROOT, f))
+  .concat(fs.readdirSync(MIG).filter(f => /\.sql$/.test(f)).map(f => path.join(MIG, f)));
+const takesSelect = sqlFiles.filter(f => stmts(fs.readFileSync(f, 'utf8').replace(/--.*$/gm, ''))
+  .some(s => /\brevoke\b[^;]*\b(select|all)\b[^;]*\bon\b[^;]*\bstorage_files_index\b[^;]*\bfrom\b[^;]*\b(anon|authenticated|public)\b/.test(s)))
+  .map(f => path.relative(ROOT, f));
+ok(same(takesSelect, ['storage-files-index-no-anon-schema.sql']),
+  'SELECT за anon / authenticated се отнема само в no-anon файла (' + takesSelect.join(', ') + ')');
 
 section('3. собственик и security_invoker не се пипат');
 ok(!/owner\s+to/i.test(active), 'без owner to');

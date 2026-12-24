@@ -703,6 +703,7 @@ const TESTS = [
   'reference-sectors.test.js',
   'ref-karti-kachvane.test.js',
   'storage-files-index-readonly.test.js',
+  'storage-files-index-no-anon.test.js',
   'mirror-reader-key.test.js',
   'mirror-reader-audit-log.test.js',
   'mirror-reader-all.test.js',

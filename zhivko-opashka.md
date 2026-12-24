@@ -21,6 +21,9 @@
 - 24.12 · нова таблица patna_viewers — email text NOT NULL (ключ), created_at timestamptz NOT NULL default now()
 - 24.12 · нова таблица patna_import_raw — id bigint, source text NOT NULL, sheet text NOT NULL, row_no integer NOT NULL, cells jsonb NOT NULL, imported_at timestamptz NOT NULL default now()
 
+(САМО ЗА СВЕДЕНИЕ — без промяна в колони и типове; storage-files-index-no-anon-schema.sql, миграция audit_d4a1_storage_index_no_anon, версия 20261224133912, приложена 24.12.2026; сесия d4a1-storage-index)
+- 24.12 · storage_files_index — чете се само с ключа mirror_reader (както от 27.11); с публичния ключ отказва. Колони и типове — без промяна
+
 (САМО ЗА СВЕДЕНИЕ — без нова колона, таблица или статус; сесия grafik-smeni-po-rezhim, grafik-smeni-po-rezhim-data.sql. Миграция 20261223100441, приложена на 23.12)
 - 23.12 · grafik_letter_map — само данни: „ЗД“ в Зима 1 → код Д5/З, 10,5 ч. (беше Д4/З); „ЗД“ лято — 11 ч.; два нови реда „ЗД/1“ за Зима 2 (Д4/З, 10 ч.) и лято (Д4/Л, 11 ч.); app_settings, ключ grafik_hours_codes — число „10“ → Д4/З само за Зима 2
 
