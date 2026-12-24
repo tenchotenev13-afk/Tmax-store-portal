@@ -206,7 +206,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   (24.12, миграция `audit_d4a1_storage_index_no_anon`, 20261224133912; проверено в базата и през REST).
 - MAINTAIN — махнат от anon (09.12). Етап 2 (кой чете с публичния ключ) — нерешен;
   при преминаване към `authenticated` `app_settings` иска нова политика.
-- **Отворени:** 06-11-catalog-unit-garbage, 09-12-spravochnici-s1-live, 11-11-history-pin-decision, 15-11-onesignal-rest-key-rotate, 16-12-d2-backup-next, 27-11-regression-anon-reads, 27-11-rls-ostanali-15, 27-11-stores-pass-drop, 28-11-notify-admin-accounting-live, 28-11-warranty-cards-delete, 22-12-povikvasht-stapka-2, 22-12-povikvasht-stapka-3, 22-12-povikvasht-ostanali-5; Code: 09-12-spravochnici-faza0-reshenia, 11-12-product-catalog-bavni, 14-12-catalog-import-timeouts, 16-12-audit-o7-nightly-backup, 28-11-product-catalog-500, 24-12-d4a1-ogledalo-sverka; чат: 24-11-reklamacii-sektori.
+- **Отворени:** 06-11-catalog-unit-garbage, 09-12-spravochnici-s1-live, 11-11-history-pin-decision, 15-11-onesignal-rest-key-rotate, 16-12-d2-backup-next, 27-11-regression-anon-reads, 27-11-rls-ostanali-15, 27-11-stores-pass-drop, 28-11-notify-admin-accounting-live, 28-11-warranty-cards-delete, 22-12-povikvasht-stapka-2, 22-12-povikvasht-stapka-3, 22-12-povikvasht-ostanali-5; Code: 09-12-spravochnici-faza0-reshenia, 11-12-product-catalog-bavni, 14-12-catalog-import-timeouts, 16-12-audit-o7-nightly-backup, 28-11-product-catalog-500; чат: 24-11-reklamacii-sektori.
 
 ### Работен график (арх. 2043–2241)
 - Две одобрения: регионален (работен) → ТРЗ (официален); admin — поотделно (16.12).
