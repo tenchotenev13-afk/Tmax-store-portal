@@ -18,6 +18,8 @@ const STATE_COLS = "id,store_name,status,submitted_at,submitted_by_name,regional
 const EXTRA_COLS = "id,email,store_name,created_at,created_by";   // grafik_notify_extra (23.12.2026)
 const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";   // grafik_store_regime (22.12.2026)
 
+const FIX_PAGE = 1000;   // редове на страница в listFixes
+
 // deno-lint-ignore no-explicit-any
 type R = { data: any; error: { message: string; code?: string } | null };
 // Нарушено ограничение (CHECK, FK, unique, NOT NULL) → 400 с текста от базата;
@@ -69,7 +71,15 @@ export function makeRepo(client?: any): Repo {
     // Поправки на ТРЗ в официалния (18.12.2026, миграция grafik_official_fixes). Без таблицата — [] (деплой преди миграцията).
     async listFixes(monthIds) {
       if (!monthIds.length) return [];
-      return await inChunks(monthIds, async (p) => okOrMissing<FixRow[]>(await db.from("grafik_official_fixes").select("*").in("month_id", p).order("day"), []));
+      // На страници (24.12.2026): масовите поправки могат да минат 1000 реда — PostgREST реже там без грешка.
+      return await inChunks(monthIds, async (p) => {
+        const out: FixRow[] = [];
+        for (let from = 0; ; from += FIX_PAGE) {
+          const got = okOrMissing<FixRow[]>(await db.from("grafik_official_fixes").select("*").in("month_id", p).order("day").order("id").range(from, from + FIX_PAGE - 1), []);
+          for (const x of got) out.push(x);
+          if (got.length < FIX_PAGE) return out;
+        }
+      });
     },
     async insertFix(fields) {
       return ok<FixRow>(await db.from("grafik_official_fixes").insert(fields).select("*").single());
@@ -80,6 +90,10 @@ export function makeRepo(client?: any): Repo {
     async deleteFix(id) {
       const rows = ok<unknown[]>(await db.from("grafik_official_fixes").delete().eq("id", id).select("id"));
       return rows.length > 0;
+    },
+    async upsertFixes(rows) {
+      if (!rows.length) return [];
+      return ok<FixRow[]>(await db.from("grafik_official_fixes").upsert(rows, { onConflict: "month_id,staff_id,day" }).select("*"));
     },
     async deleteFixes(ids) {
       if (!ids.length) return 0;

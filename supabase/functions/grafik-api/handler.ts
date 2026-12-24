@@ -146,6 +146,8 @@ export interface Repo {
   deleteFix(id: string): Promise<boolean>;
   // 23.12.2026: остарелите наведнъж (една заявка — или всички, или нито една); връща колко са изтрити.
   deleteFixes(ids: string[]): Promise<number>;
+  // 24.12.2026: много клетки с ЕДНА заявка (upsert по month_id, staff_id, day) — базата записва всички или нито една.
+  upsertFixes(rows: Record<string, unknown>[]): Promise<FixRow[]>;
   // Пакет 2А: денят на обекта, отметките му и записът (функцията grafik_daily_save — една транзакция).
   getDaily(store: string, day: string): Promise<DailyRow | null>;
   listMarks(dailyId: string): Promise<MarkRow[]>;
@@ -1072,6 +1074,98 @@ async function fixMonth(repo: Repo, acc: Access, b: Record<string, unknown>) {
   const month = await repo.getMonth(store, m.start);
   if (!canFixMonth(acc, month)) throw new HttpError(409, "fix_status", "Поправка — само след одобрението на регионалния (и след това на ТРЗ). Черновата и подаденият не се поправят.");
   return { store, m, month: month! };
+}
+// ── Масови поправки на ТРЗ (решение на Тенчо 24.12.2026) — всичко или нищо ─────────────────────
+export const FIX_BULK_MAX = 500;
+export const FIX_BULK_EVENT = "grafik_official_fixes_bulk";
+type BulkBad = { staff_id: unknown; day: unknown; code: unknown; reason: string; message: string };
+const fixKey = (f: { staff_id: string; day: number }) => f.staff_id + "|" + f.day;
+// Записът е паднал по средата (или одитът след него): клетките — както са били преди действието. Връща се само нашето
+// (записаното в at): поправка, която колега е направил междувременно, остава негова (при триене, at = null — връща се всичко липсващо). false → връщането също е паднало.
+async function undoFixes(repo: Repo, monthId: string, keys: string[], before: FixRow[], at: string | null): Promise<boolean> {
+  try {
+    const now: Record<string, FixRow> = {}, was: Record<string, FixRow> = {};
+    (await repo.listFixes([monthId])).forEach((f) => { now[fixKey(f)] = f; });
+    before.forEach((f) => { was[fixKey(f)] = f; });
+    const ours = (f: FixRow | undefined) => !!f && at !== null && Date.parse(String(f.updated_at || "")) === Date.parse(at);
+    const back = keys.filter((k) => was[k] && (at === null ? !now[k] : ours(now[k]))).map((k) => was[k]);
+    const gone = keys.filter((k) => !was[k] && ours(now[k])).map((k) => now[k].id);
+    if (back.length) await repo.upsertFixes(back as unknown as Record<string, unknown>[]);
+    if (gone.length) await repo.deleteFixes(gone);
+    return true;
+  } catch (e) { console.error("grafik-api fixes_bulk undo:", e); return false; }
+}
+async function bulkFail(repo: Repo, e: unknown, monthId: string, keys: string[], before: FixRow[], at: string | null): Promise<never> {
+  console.error("grafik-api fixes_bulk:", e);
+  if (await undoFixes(repo, monthId, keys, before, at)) throw new HttpError(500, "fixes_bulk_failed", "Действието не мина — нито една клетка не е променена. Опитай пак.");
+  throw new HttpError(500, "fixes_bulk_partial", "Действието не мина и връщането също — част от клетките може да са променени. Презареди месеца и ги провери.");
+}
+async function fixesBulkSet(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  const { store, m, month } = await fixMonth(repo, acc, b);
+  if (!Array.isArray(b.items) || !b.items.length) throw new HttpError(400, "bad_request", "Избери поне една клетка.");
+  if (b.items.length > FIX_BULK_MAX) throw new HttpError(400, "too_many", "Най-много " + FIX_BULK_MAX + " клетки наведнъж — избрани са " + b.items.length + ".");
+  if (typeof b.reason !== "string" || !b.reason.trim()) throw new HttpError(400, "reason", "Причината е задължителна.");
+  const reason = b.reason.trim();
+  if (reason.length > 300) throw new HttpError(400, "reason", "Причината е до 300 знака.");
+  const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end, seasonPin(month));
+  const snap: Record<string, Record<string, unknown>> = {}, cur: Record<string, FixRow> = {}, allowedOf: Record<string, string[]> = {}, seen: Record<string, 1> = {};
+  (snapRows(month) || []).forEach((r) => { const id = String(r.staff_id); if (!snap[id]) snap[id] = r; });
+  (await repo.listFixes([month.id])).forEach((f) => { cur[fixKey(f)] = f; });
+  // 1) ВСИЧКИ клетки — със същите проверки като fix_set; нищо не се пише, докато не минат всичките.
+  const bad: BulkBad[] = [], todo: { staff_id: string; day: number; code: string; prev_code: string; was: { code: string; reason: string } | null }[] = [];
+  let skipped = 0;
+  for (const raw of b.items as unknown[]) {
+    const it = (isObj(raw) ? raw : {}) as Record<string, unknown>, day = it.day as number;
+    const no = (why: string, message: string) => { bad.push({ staff_id: it.staff_id ?? null, day: it.day ?? null, code: it.code ?? null, reason: why, message }); };
+    const sr = typeof it.staff_id === "string" && Object.prototype.hasOwnProperty.call(snap, it.staff_id) ? snap[it.staff_id] : null;
+    if (!sr) { no("not_in_schedule", "Служителят не е в подадения график."); continue; }
+    const sid = it.staff_id as string, name = String(sr.short_name || sr.full_name || "служител");
+    if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > m.days) { no("bad_day", name + ": денят не е в месеца."); continue; }
+    const cellName = name + ", " + String(day).padStart(2, "0") + "." + m.start.slice(5, 7), k = sid + "|" + day;
+    if (seen[k]) { no("duplicate", cellName + ": клетката е два пъти в списъка."); continue; }
+    seen[k] = 1;
+    if (typeof it.code !== "string" || it.code.length > 12) { no("bad_code", cellName + ": кодът е текст (празно — почивка)."); continue; }
+    const date = addDay(m.start, day), hpd = +(sr.hours_per_day as number) || 8, ak = hpd + "|" + day;
+    const allowed = allowedOf[ak] || (allowedOf[ak] = grFixCodes(setup, hpd, new Date(date + "T00:00:00Z").getUTCDay() === 0, date) as string[]);
+    if (allowed.indexOf(it.code) < 0) { no("bad_code", cellName + ": „" + it.code + "“ не е код за договора (" + hpd + " ч.) и деня."); continue; }
+    const prev = Array.isArray(sr.codes) ? String((sr.codes as unknown[])[day - 1] || "") : "", c = cur[k];
+    if (!c && it.code === prev) { skipped++; continue; }              // вече е така — брои се, не е грешка
+    todo.push({ staff_id: sid, day, code: it.code, prev_code: prev, was: c ? { code: c.code, reason: c.reason } : null });
+  }
+  if (bad.length) {
+    throw new HttpError(400, "bad_cells", "Нищо не е записано — " + (bad.length === 1 ? "1 клетка пречи" : bad.length + " клетки пречат") + ": " +
+      bad.slice(0, 5).map((x) => x.message.replace(/\.$/, "")).join("; ") + (bad.length > 5 ? " и още " + (bad.length - 5) : "") + ".", { bad });
+  }
+  if (!todo.length) return { rows: [], saved: 0, skipped };
+  // 2) Записът — една заявка; после одитът. Падне ли нещо — всичко обратно.
+  const at = new Date().toISOString(), keys = todo.map(fixKey), before = keys.filter((k) => cur[k]).map((k) => cur[k]);
+  try {
+    const rows = await repo.upsertFixes(todo.map((t) => {
+      const c = cur[fixKey(t)];
+      return { month_id: month.id, staff_id: t.staff_id, day: t.day, code: t.code, prev_code: t.prev_code, reason,
+        created_at: c && c.created_at ? c.created_at : at, created_by: c ? c.created_by ?? null : acc.email, updated_at: at, updated_by: acc.email };
+    }));
+    if (rows.length !== todo.length) throw new Error("записани " + rows.length + " от " + todo.length);
+    await repo.gAudit(gEntry(acc, FIX_BULK_EVENT, store, m.start.slice(0, 7), true, { op: "set", month: m.start, status: month.status, reason, count: todo.length, skipped, cells: todo }, null));
+    return { rows, saved: rows.length, skipped };
+  } catch (e) { return await bulkFail(repo, e, month.id, keys, before, at); }
+}
+async function fixesBulkDelete(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  const { store, m, month } = await fixMonth(repo, acc, b);
+  if (!Array.isArray(b.ids) || !b.ids.length) throw new HttpError(400, "bad_request", "Избери поне една поправена клетка.");
+  if (b.ids.length > FIX_BULK_MAX) throw new HttpError(400, "too_many", "Най-много " + FIX_BULK_MAX + " клетки наведнъж — избрани са " + b.ids.length + ".");
+  const ids = Array.from(new Set((b.ids as unknown[]).map((x) => uuid(x, "id"))));
+  const all = await repo.listFixes([month.id]), list = all.filter((f) => ids.indexOf(f.id) >= 0);
+  if (list.length !== ids.length) {
+    const bad = ids.filter((id) => !list.some((f) => f.id === id));
+    throw new HttpError(400, "not_found", "Нищо не е върнато — " + bad.length + (bad.length === 1 ? " поправка вече я няма" : " поправки вече ги няма") + " в този месец. Презареди.", { bad });
+  }
+  try {
+    const n = await repo.deleteFixes(ids);                          // по-малко от поисканото — колега я е махнал току-що; няма я, както е искано
+    await repo.gAudit(gEntry(acc, FIX_BULK_EVENT, store, m.start.slice(0, 7), true, { op: "delete", month: m.start, status: month.status, reason: null, count: list.length,
+      cells: list.map((f) => ({ id: f.id, staff_id: f.staff_id, day: f.day, code: null, prev_code: f.prev_code ?? null, was: { code: f.code, reason: f.reason } })) }, null));
+    return { deleted: n };
+  } catch (e) { return await bulkFail(repo, e, month.id, list.map(fixKey), list, null); }
 }
 // Всички проверки на един ред „Промени“ → „по график“ (буква и официален код).
 async function checkChange(repo: Repo, store: string, m: { start: string; end: string; days: number }, month: MonthRow, staffId: unknown, day: unknown, actual: unknown, reason: unknown, tripStore?: unknown) {
@@ -3041,6 +3135,10 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       await audit(repo, acc, "grafik_official_fix_delete", store, { month: m.start, id, staff_id: cur.staff_id, day: cur.day, code: cur.code, calc_code: cur.prev_code ?? null, reason: cur.reason, status: month.status });
       return { deleted: true };
     }
+
+    // Масово (решение на Тенчо 24.12.2026) — до 500 клетки, всичко или нищо; едно събитие в grafik_audit.
+    case "fixes_bulk_set": return await fixesBulkSet(repo, acc, b);
+    case "fixes_bulk_delete": return await fixesBulkDelete(repo, acc, b);
 
     // ── „✅ Днес“ — дневна присъствена (пакет 2А) ─────────────────────────────
     case "daily_get": {

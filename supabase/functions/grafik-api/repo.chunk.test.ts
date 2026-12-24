@@ -72,6 +72,17 @@ Deno.test("egnGet с 600 души (импортът от ТРЗ, месечни�
   eq(await makeRepo(db0).egnGet([]), [], "празен списък"); eq(db0.calls.length, 0, "празен — без заявка");
 });
 
+// 24.12.2026 (масови поправки): над 1000 поправки в месец — listFixes чете всички страници, без повторение.
+Deno.test("listFixes: 1000, 1001 и 2300 реда — всички, на страници по 1000", async () => {
+  for (const [n, pages] of [[0, 1], [1000, 2], [1001, 2], [2300, 3]]) {
+    const all = Array.from({ length: n }, (_, i) => ({ id: id(i + 1), month_id: "m", day: 1 + i % 30 })); let calls = 0;
+    const q: Row = {}; for (const k of ["select", "in", "order"]) q[k] = () => q;
+    q.range = (a: number, b: number) => { calls++; return Promise.resolve({ data: all.slice(a, Math.min(b + 1, a + 1000)), error: null }); };
+    const got = await makeRepo({ from: () => q }).listFixes(["m"]);
+    eq([got.length, new Set(got.map((x) => x.id)).size, calls], [n, n, pages], String(n));
+  }
+});
+
 Deno.test("getStaff / monthLetters / monthChanges / rowStats / changeStats / userNames / pinStates — на части при 600", async () => {
   const staff = ids.map((s) => ({ id: s, store_name: "Кърджали", short_name: "Х" }));
   const rows = ids.map((s, i) => ({ month_id: s, staff_id: id(9000 + i), letters: ["1"], updated_at: "2026-12-0" + (1 + (i % 9)), updated_by: "u" + i + "@temax.bg" }));

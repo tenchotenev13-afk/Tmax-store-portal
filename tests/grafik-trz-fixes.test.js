@@ -1,7 +1,7 @@
 /* Работен график — поправки на ТРЗ в официалния график (решение на Тенчо 18.12.2026, вариант 1 + 3;
    сесия grafik-trz-korekcii). Проверява екрана:
    — правилото за допустимите кодове е ТЕКСТ В ТЕКСТ същото в grafik.js и в grafik-api/fix-rule.js;
-   — ТРЗ (и admin) при „одобрен от регионалния“ / „одобрен“: клик по клетка в 👁 Официален график → модал
+   — ТРЗ (и admin) при „одобрен от регионалния“ / „одобрен“: двоен клик по клетка в 👁 Официален график → модал
      (кодовете за договора и деня, причина задължителна) → fix_set → клетката маркирана, подсказка
      „стар → нов, причина, кой, кога“, сборовете от кодовете; норма извън → предупреждение, записът остава;
      „↩ Върни изчисленото“ → fix_delete;
@@ -107,6 +107,7 @@ async function file(h, status) {
 }
 async function ready(user, status, opt) { const h = env(user, opt); await load(h); await file(h, status); return h; }
 const cell = (h, sid, day) => { const tr = h.doc.getElementById('gr-row-' + sid); return tr ? tr.querySelectorAll('td.gr-c')[day - 1] : null; };
+const dbl = (h, el) => h.w.eval('(function(event){' + el.getAttribute('ondblclick') + '})').call(el, { type: 'dblclick', target: el });
 const offOf = (h, sid) => { const tr = h.doc.getElementById('gr-row-' + sid); const td = tr && tr.querySelector('td.gr-off'); return td ? parseFloat(td.textContent.replace(',', '.')) : NaN; };
 const snapCode = (h, sid, day) => h.S.snapshot.rows.filter(r => r.staff_id === sid)[0].codes[day - 1] || '';
 /* Код, различен от сегашния и непразен, от допустимите за 8 ч. в делник (2.11). */
@@ -146,12 +147,14 @@ function fnBlock(src, name) {
     void P;
   }
 
-  section('2. ТРЗ, „одобрен от регионалния“: клик по клетка → модал → причина задължителна → fix_set → маркировка');
+  section('2. ТРЗ, „одобрен от регионалния“: двоен клик по клетка → модал → причина задължителна → fix_set → маркировка');
   {
     const h = await ready(TRZ, 'approved_regional');
     const c = cell(h, 'st-1', 2), was = snapCode(h, 'st-1', 2), off0 = offOf(h, 'st-1');
-    ok('клетката е в официалния изглед с onclick към grFixOpen', !!c && /grFixOpen\('st-1',1\)/.test(c.getAttribute('onclick')), c && c.getAttribute('onclick'));
+    ok('клик — избор, двоен клик — модалът (24.12.2026)', !!c && /^grFixClick\(/.test(c.getAttribute('onclick')) && /^grFixDbl\('st-1',1,event\)/.test(c.getAttribute('ondblclick')), c && c.getAttribute('onclick') + ' / ' + c.getAttribute('ondblclick'));
     realClick(h.w, c, 'клетка 2-ри');
+    ok('един клик не отваря модала', !h.doc.getElementById('gr-fix-modal'));
+    dbl(h, cell(h, 'st-1', 2));
     const mo = h.doc.getElementById('gr-fix-modal');
     ok('модалът се отвори', !!mo);
     ok('…казва кода по графика', /По графика: .*/.test(h.doc.getElementById('gr-fix-calc').textContent) && h.doc.getElementById('gr-fix-calc').textContent.indexOf(was) >= 0);
@@ -184,7 +187,7 @@ function fnBlock(src, name) {
     ok('извън нормата → предупреждение, не забрана', h.calls.toast.some(t2 => /^⚠ ИВАН: .* — извън нормата\. Поправката е записана\./.test(t2)), h.calls.toast.slice(-1)[0]);
 
     section('3. Махане: „↩ Върни изчисленото“ → fix_delete → обратно');
-    realClick(h.w, cell(h, 'st-1', 2), 'клетка 2-ри пак');
+    dbl(h, cell(h, 'st-1', 2));
     ok('модалът — с „↩ Върни изчисленото“ и причината', !!h.doc.getElementById('gr-fix-del') && h.doc.getElementById('gr-fix-reason').value === 'работи 10 ч. по заповед');
     realClick(h.w, h.doc.getElementById('gr-fix-del'), '↩'); await ticks(8);
     const d = h.S.calls.filter(x => x.action === 'fix_delete')[0];
@@ -263,17 +266,17 @@ function fnBlock(src, name) {
     const c = cell(h, 'st-1', 2);
     ok('управителят: маркировка + подсказка', c.classList.contains('gr-fixed') && /коригирано от ТРЗ: .* → почивка · не е идвал · Ваня ТРЗ/.test(c.getAttribute('title')), c.getAttribute('title'));
     ok('…клик — избор на клетка, не поправка', /^grSelect\(/.test(c.getAttribute('onclick')));
-    ok('…и подсказката не кани на поправка', c.getAttribute('title').indexOf('клик — поправка') < 0);
+    ok('…и подсказката не кани на поправка', c.getAttribute('title').indexOf('поправка от ТРЗ') < 0);
     ok('…в работния изглед — без маркировка', (h.w.grToggleOfficial(), !cell(h, 'st-1', 2).classList.contains('gr-fixed')));
     for (const st of ['submitted', 'draft']) {
       const t = env(TRZ); await load(t); await file(t, st);
       const tc = cell(t, 'st-1', 2);
-      ok('ТРЗ при „' + st + '“: клик — без модал', !!tc ? !/grFixOpen/.test(tc.getAttribute('onclick')) : st === 'draft');
+      ok('ТРЗ при „' + st + '“: клик — без модал', !!tc ? !/grFix/.test(tc.getAttribute('onclick') + tc.getAttribute('ondblclick')) : st === 'draft');
       t.w.grFixOpen('st-1', 1);
       ok('ТРЗ при „' + st + '“: grFixOpen не отваря нищо', !t.doc.getElementById('gr-fix-modal'));
     }
     const a = await ready(ADM, 'approved_regional');
-    ok('admin при „одобрен от регионалния“ — клик отваря поправка', /grFixOpen/.test(cell(a, 'st-1', 2).getAttribute('onclick')));
+    ok('admin при „одобрен от регионалния“ — двоен клик отваря поправка', /grFixDbl/.test(cell(a, 'st-1', 2).getAttribute('ondblclick')));
   }
 
   section('7. Подадено наново (т.9): подсказката казва разликата и „денят вече не е работен“');

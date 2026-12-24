@@ -265,6 +265,7 @@ function grPinLock(){
   grAtt = null; grAttEdit = {};
   /* Отговорът на текущия запис / зареждане вече няма да дойде (grApi) — без това след отключване не се записва нищо. */
   grSavePromise = null; grLoading = 0; grLeaving = false; grEdit = '';
+  grFixBusy = false; grFixBulk = null; grFixNote = null; closeModal('gr-fixb-modal');   // 24.12.2026: и масовата поправка
   if(grSaveTimer){ clearTimeout(grSaveTimer); grSaveTimer = null; }
   grMeAt = 0;
   if(grMe){ grMe.unlocked = false; grMe.stores = []; if(grMe.pin && grMe.pin.state === 'none') grMe.pin.state = 'set'; }
@@ -1940,6 +1941,7 @@ function grGridPageHtml(){
   /* Подсказката е НАД мрежата: кутията на мрежата залепва под лентата и трябва да е последна в
      модула — иначе редът под нея я избутва нагоре при скрол докрай (index.html, .gr-grid-wrap). */
   h += '<div id="gr-hint" style="font-size:12px;color:#64748b;margin:6px 2px;">' + grLegendHtml() + grBroLegendHtml() + grHowtoHtml() + '</div>';
+  h += grFixBarHtml() + '<div id="gr-fixnote-box">' + grFixNoteHtml() + '</div>';   // 24.12.2026: масовите поправки на ТРЗ — само в официалния
   h += grGridHtml();
   return h;
 }
@@ -2031,13 +2033,15 @@ function grHowtoToggle(el){ try { localStorage.setItem('gr-howto', el.open ? '1'
 function grHowtoHtml(){
   return '<details id="gr-howto"' + (grHowtoOpen() ? ' open' : '') + ' ontoggle="grHowtoToggle(this)"><summary style="cursor:pointer;color:#2563eb;">ⓘ Как се работи</summary>' +
     '<ul style="margin:4px 0 0 18px;">' +
+    (grOfficialOn() && grFixCan() ? '<li>Клик — избор на клетка; Shift+клик или Shift+стрелки — правоъгълник; Ctrl+клик — още една; името — целият ред, денят — цялата колона; Ctrl+A — целият месец; Esc — без избор.</li>' +
+      '<li>Двоен клик или Enter — поправка на една клетка; Delete — почивка за избраните, с причина; другите действия са в лентата над таблицата. Ctrl+C копира буквите от работния.</li></ul></details>' :
     '<li>Пиши буквата в клетката (' + escVal(grAllowedLetters().join(', ')) + '); число (4, 6, 8, 10, 10,5 …) = толкова часа; в официалния то става кодът със същите часове (🔢 под легендата), а ако за деня няма такъв — обикновената смяна по договора. Буква без смяна за договора — също обикновената смяна.</li>' +
     '<li>Стрелки / Tab / Enter — движение; Shift+клик или Shift+стрелки — избор на няколко клетки.</li>' +
     '<li>Ctrl+C / Ctrl+V — копиране (и от / към Excel); Delete изтрива избраното.</li>' +
     (!grCellEdit() ? '' : '<li>Клик върху името — целият ред; върху числото на деня — цялата колона (с Shift — до него); Ctrl+A — целият месец. Ctrl+Z — назад, Ctrl+Y — напред.</li>') +
     '<li>▾, двоен клик или Alt+↓ — списък с буквите; квадратчето долу вдясно — дръпни надясно, повтаря избраното.</li>' +
     '<li>Ctrl+L заключва кода (🔒). <span style="background:#fde68a;padding:0 4px;">жълто</span> = кодът е сменен автоматично до нормата.</li>' +
-    '<li>Червена колона в сектор = в този ден в сектора няма човек на смяна.</li></ul></details>';
+    '<li>Червена колона в сектор = в този ден в сектора няма човек на смяна.</li></ul></details>');
 }
 /* Етап А1 (24.11.2026) — сбита мрежа и „⤢ Събери на екрана“. Измерено в браузър на 1920×1080 преди
    промяната: ред 34px (глобалното td{padding:8px 10px} от index.html бие height:24px), таблица 2544px
@@ -2085,8 +2089,8 @@ function grDayHead(i, gaps){
   var M = grCalc.month, w = M.dow[i], hol = M.holiday[i], gp = gaps && gaps[i] && gaps[i].length ? gaps[i] : null;
   var bro = grBroOn(M.dates[i]);
   var bg = hol ? '#fecaca' : bro ? GR_BRO_HEAD : (w >= 6 ? '#e2e8f0' : '');
-  var pick = grCellEdit();
-  return '<th class="gr-dh"' + (pick ? ' onclick="grSelectCol(' + i + ',event)"' : '') + (bro ? ' data-bro="1"' : '') + ' title="' + escAttrVal(M.dates[i] + (hol ? ' · ' + hol : '') + (bro ? ' · старт на брошура ' + bro : '') + (gp ? ' · без човек: ' + gp.join(', ') : '')) + '" style="padding:1px 2px;min-width:26px;' + (pick ? 'cursor:pointer;' : '') + (bg ? 'background:' + bg + ';' : '') + '">' +
+  var fix = grOfficialOn() && grFixCan(), pick = fix || grCellEdit();
+  return '<th class="gr-dh"' + (pick ? ' onclick="' + (fix ? 'grFixCol(' : 'grSelectCol(') + i + ',event)"' : '') + (bro ? ' data-bro="1"' : '') + ' title="' + escAttrVal(M.dates[i] + (hol ? ' · ' + hol : '') + (bro ? ' · старт на брошура ' + bro : '') + (gp ? ' · без човек: ' + gp.join(', ') : '')) + '" style="padding:1px 2px;min-width:26px;' + (pick ? 'cursor:pointer;' : '') + (bg ? 'background:' + bg + ';' : '') + '">' +
     (i + 1) + '<br><span style="font-weight:400;font-size:10px;">' + GR_DOW[w] + '</span>' + (gp ? '<span class="gr-dh-gap" style="color:#dc2626;font-size:10px;">●</span>' : '') + '</th>';
 }
 /* Секторите без човек на смяна по дни (без „Без сектор“ — той не е сектор). */
@@ -2162,7 +2166,7 @@ function grRowHtml(ci, r, ctx){
   if(conf) nameTip = '⚠ НЕЗАПИСАНО: ' + grConfTxt(s.id) + ' · ' + nameTip;
   var hrsTag = x2 ? ' <span class="gr-pair-tag" style="color:#7c3aed;">(' + escVal(grHrsTxt(+s.hours_per_day) + '+' + grHrsTxt(+x2.staff.hours_per_day)) + ' ч.)</span>' :
     (+s.hours_per_day && +s.hours_per_day !== 8 ? ' <span style="color:#64748b;">(' + escVal(String(+s.hours_per_day)) + ' ч.)</span>' : '');
-  out += '<tr id="gr-row-' + escAttrVal(s.id) + '"><td class="gr-stk gr-stk0" style="' + grStkW(0) + '" title="Номерът в печата и в Excel за ТРЗ">' + (ci + 1) + '</td><td class="gr-name gr-stk gr-stk1' + (leaving ? ' gr-leaving' : '') + (conf ? ' gr-conf' : '') + '"' + (edit ? ' onclick="grSelectRow(' + r + ',event)"' : '') + ' style="' + (edit ? 'cursor:pointer;' : '') + 'text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + grStkW(1) + (leaving ? 'background:' + GR_GRID_FILL.leaving + ';' : '') + (fol ? 'color:#64748b;' : '') + (conf ? 'background:#fee2e2;color:#991b1b;box-shadow:inset 0 0 0 2px #dc2626;' : '') + '" title="' + escAttrVal(nameTip) + '">' +
+  out += '<tr id="gr-row-' + escAttrVal(s.id) + '"><td class="gr-stk gr-stk0" style="' + grStkW(0) + '" title="Номерът в печата и в Excel за ТРЗ">' + (ci + 1) + '</td><td class="gr-name gr-stk gr-stk1' + (leaving ? ' gr-leaving' : '') + (conf ? ' gr-conf' : '') + '"' + (edit || ctx.fixCan ? ' onclick="' + (ctx.fixCan ? 'grFixRow(' : 'grSelectRow(') + r + ',event)"' : '') + ' style="' + (edit || ctx.fixCan ? 'cursor:pointer;' : '') + 'text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + grStkW(1) + (leaving ? 'background:' + GR_GRID_FILL.leaving + ';' : '') + (fol ? 'color:#64748b;' : '') + (conf ? 'background:#fee2e2;color:#991b1b;box-shadow:inset 0 0 0 2px #dc2626;' : '') + '" title="' + escAttrVal(nameTip) + '">' +
     (conf ? '⚠ ' : '') + (fol ? '↳ ' : '') + escVal(s.short_name || s.full_name) + hrsTag + '</td><td class="gr-stk gr-stk2 gr-stk-last" style="font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' + grStkW(2) + '" title="' + escAttrVal(s.sector_id ? grSector(s) : '') + '">' + escVal(s.sector_id ? grSector(s) : '') + '</td>';
   for(var d = 0; d < M.days; d++){
     var L = row.letters[d] || '', code = off ? x.codes[d] || '' : grWorkCode(x, d), lk = row.locked && row.locked[d + 1];
@@ -2190,9 +2194,10 @@ function grRowHtml(ci, r, ctx){
     var bg = devAbs ? GR_CH_ABS_FILL : dev ? GR_CH_FILL : fx ? GR_FIX_FILL : ch && (off || !ch.added) ? '#fde68a' : sunLd[d + 1] || leaveBad[d + 1] ? GR_GRID_FILL.bad : L === 'О' && !planAbs ? GR_GRID_FILL.o : L === 'Б' && !planAbs ? GR_GRID_FILL.b :
       mat ? GR_GRID_FILL.maternity : outside ? GR_GRID_FILL.outside : (hol ? '#fee2e2' : (w >= 6 ? '#f1f5f9' : ''));
     var title = M.dates[d] + (code ? ' · ' + (off ? grOffCode(code) : code) : '') + (dev ? (devAbs ? ' · по план: ' : ' · промяна: ') + (dev.planned_letter || 'почивка') + ' → ' + (off ? grOffCode(dev.actual) : dev.actual) + ' (' + dev.reason + ')' + (dev.period_id ? ' · период' : '') : '') + (offAbs ? ' · отсъствие ' + offAbs.actual + ' (' + offAbs.reason + ') — само в работния: в официалния денят е почивка' : '') + (planAbs ? ' · ' + planAbs + ' — само в работния: в официалния денят е почивка' : '') + (offHrs ? ' · реално ' + offHrs.actual + ' ч. (' + offHrs.reason + ') — само в работния: в официалния денят е по плана' : '') + (devHrs ? ' · реалните часове — само в работния' : '') + (rmd ? (off ? ' · ' + GR_REMOVED_OFF : ' · ' + GR_REMOVED_WORK) + ' (' + ch.from + ')' : ch && ch.added ? (off ? ' · ' + GR_ADDED_OFF : ' · в официалния: ' + ch.to + ' — ' + GR_ADDED_OFF) : ch ? ' · автоматично: ' + ch.from + ' → ' + ch.to : '') + (lk ? ' · заключен' : '') + (mat ? ' · майчинство ' + grMatPeriod(s) : '') + (warnDays[d + 1] ? ' · ⚠ ' + warnDays[d + 1].join('; ') : '') + (intDays[d + 1] ? ' · ' + intDays[d + 1].join('; ') : '') +
-      (fx ? ' · ✏️ ' + grFixTip(fx, grFixSnapCode(s.id, d + 1)) : '') + (ctx.fixCan ? ' · клик — поправка от ТРЗ' : '');
-    var sel = (grSel.r === r && grSel.d === d);
-    var inR = rg.multi && r >= rg.r0 && r <= rg.r1 && d >= rg.d0 && d <= rg.d1;
+      (fx ? ' · ✏️ ' + grFixTip(fx, grFixSnapCode(s.id, d + 1)) : '') + (ctx.fixCan ? ' · двоен клик — поправка от ТРЗ' : '');
+    var picked = ctx.fixCan && !!ctx.fixSel[s.id + '|' + (d + 1)];   // 24.12.2026: изборът за масова поправка
+    var sel = (grSel.r === r && grSel.d === d) && (!ctx.fixCan || picked);
+    var inR = picked || rg.multi && r >= rg.r0 && r <= rg.r1 && d >= rg.d0 && d <= rg.d1;
     var corner = edit && r === rg.r1 && d === rg.d1, btnDrop = edit && sel && !grEdit;
     var gap = gapOf(d);
     var wfx = ctx.wf[s.id + '|' + (d + 1)];
@@ -2202,7 +2207,7 @@ function grRowHtml(ci, r, ctx){
     if(bro){ title += ' · старт на брошура ' + bro; if(!bg || bg === '#f1f5f9') bg = GR_BRO_FILL; }
     /* Официалният изглед — кодът; число без код за деня остава с числото (грешка), за да се види. */
     var shown = sel && grEdit ? grEdit : devAbs ? (off ? grOffCode(grChAbsLetter(dev.actual)) : grChAbsLetter(dev.actual)) : devHrs ? dev.actual : offAbs ? (GrafikEngine.isAbsCode(ctx.P, code) ? grOffCode(code) : '') : fx ? grOffCode(fx.code || '') : mat ? (L || (off ? grOffCode(code) : code)) : off ? (rmd ? '' : code || (GrafikEngine.isHours(L) && !(x.pairOut || [])[d] ? L : '')) : L;
-    out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + (fx ? ' gr-fixed' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="' + (ctx.fixCan ? 'grFixOpen(\'' + escAttrVal(s.id) + '\',' + d + ')' : 'grSelect(' + r + ',' + d + ',event)') + '" ondblclick="grDropOpen(' + r + ',' + d + ')" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
+    out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + (fx ? ' gr-fixed' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="' + (ctx.fixCan ? 'grFixClick(' : 'grSelect(') + r + ',' + d + ',event)" ondblclick="' + (ctx.fixCan ? 'grFixDbl(\'' + escAttrVal(s.id) + '\',' + d + ',event)' : 'grDropOpen(' + r + ',' + d + ')') + '" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
       (gap ? 'border-left:2px solid #dc2626;border-right:2px solid #dc2626;' : '') +
       (bg ? 'background:' + bg + ';' : '') + (sel ? 'outline:2px solid #2563eb;outline-offset:-2px;' : '') + (inR ? 'box-shadow:inset 0 0 0 1000px rgba(37,99,235,.15);' : '') +
       (sel || corner ? 'position:relative;' : '') + (devAbs ? 'font-weight:700;color:#4c1d95;' : '') + (warnDays[d + 1] ? 'color:#dc2626;font-weight:700;' : intDays[d + 1] && !off ? 'color:#b45309;font-weight:700;' : '') + (off ? 'font-size:10px;white-space:nowrap;' : '') + '">' +
@@ -2244,7 +2249,7 @@ function grRowHtml(ci, r, ctx){
 function grRowCtx(){
   return { M: grCalc.month, chMap: grChMap(), rg: grRange(), edit: grCellEdit(), official: grOfficialOn(), trz: grDayRulesOn(), P: GrafikEngine.prepare(grData.setup || {}),
     wf: grOfficialOn() ? {} : grWfMap(),                       // 23.12.2026: корекциите след подаването — само в работния
-    fix: grFixMapOf(grFixesOwn()), fixCan: grOfficialOn() && grFixCan(),   // 18.12.2026: поправките на ТРЗ
+    fix: grFixMapOf(grFixesOwn()), fixCan: grOfficialOn() && grFixCan(), fixSel: grFixSelMap(),   // 18.12.2026: поправките на ТРЗ; 24.12.2026: изборът
     grp: grGroupMode() === 'sector' && !grOfficialOn(), gaps: grDayGaps() };   // 18.12.2026: официалният — без групи (и без червените колони А5)
 }
 /* Долният блок на мрежата (08.11.2026, вместо картите „Покритие“ и „Дневни сборове“): в същите
@@ -2680,6 +2685,8 @@ function grDragEnd(){
 }
 /* т.5: изборът — правоъгълникът между котвата и избраната клетка. */
 function grRange(){
+  var fb = grFixOn() ? grFixBox() : null;                  // 24.12.2026: официалният — изборът за поправки (Ctrl+C)
+  if(fb) return fb;
   var a = grAnc || grSel;
   return { r0: Math.min(a.r, grSel.r), r1: Math.max(a.r, grSel.r), d0: Math.min(a.d, grSel.d), d1: Math.max(a.d, grSel.d), multi: !!grAnc && (a.r !== grSel.r || a.d !== grSel.d) };
 }
@@ -2887,6 +2894,7 @@ function grClearRange(){
 function grKey(e){
   if(!grData || grView !== 'grid' || !grCalc || !grVisible.length || grLocked()) return;
   if(e.target && e.target.id === 'gr-drop-sel') return;    // клавишите на списъка
+  if(grFixOn()) return grFixKey(e);                        // 24.12.2026: официалният за ТРЗ / admin — изборът за поправки
   var k = e.key, edit = grCellEdit();
   if((e.ctrlKey || e.metaKey) && (k === 'l' || k === 'L' || k === 'л' || k === 'Л')){ e.preventDefault(); grToggleLock(); return; }
   if(e.altKey && k === 'ArrowDown'){ e.preventDefault(); grDropOpen(grSel.r, grSel.d); return; }
@@ -5168,11 +5176,12 @@ function grFixOpen(sid, d){
     '<button class="btn btn-green" id="gr-fix-save" onclick="grFixSave(\'' + escAttrVal(sid) + '\',' + day + ')">💾 Запиши</button></div></div></div>');
 }
 /* След записа — месецът наново; извън нормата → предупреждение (т.8), записът остава. */
-function grFixNormWarn(sid){
+function grFixNormTxt(sid){
   var x = grCalcById(sid);
   if(!x || GrafikEngine.rowNormOk(x)) return '';
-  return '⚠ ' + (x.staff.short_name || x.staff.full_name || '') + ': ' + grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч. — извън нормата. Поправката е записана.';
+  return (x.staff.short_name || x.staff.full_name || '') + ': ' + grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч.';
 }
+function grFixNormWarn(sid){ var t = grFixNormTxt(sid); return t ? '⚠ ' + t + ' — извън нормата. Поправката е записана.' : ''; }
 function grFixSave(sid, day){
   var sel = document.getElementById('gr-fix-code'), ta = document.getElementById('gr-fix-reason');
   var code = sel ? String(sel.value || '') : '', reason = ta ? String(ta.value || '').trim() : '';
@@ -5189,6 +5198,231 @@ function grFixDel(id){
     if(!res.ok){ toast('Не е махната: ' + grErrText(res), '#dc2626'); return; }
     closeModal('gr-fix-modal');
     return grLoadMonth().then(function(){ var w = f ? grFixNormWarn(f.staff_id) : ''; toast(w || '↩ Върнато изчисленото.', w ? '#b45309' : undefined); });
+  });
+}
+/* ─── Масови поправки на ТРЗ (решение на Тенчо 24.12.2026) ─────────────────────────────────────
+   Официалният, само ТРЗ и admin: клик избира (Shift — правоъгълник, Ctrl — добавя / маха, името — ред, денят — колона),
+   двоен клик / Enter — модалът за една клетка. Лентата над таблицата и Delete работят върху целия избор, с една причина;
+   записът е една заявка „всичко или нищо“ (fixes_bulk_set / fixes_bulk_delete). Изборът е по служител и ден, само за
+   отворения обект и месец (key). На телефона мрежа няма — няма и избор. */
+var GR_FIX_BULK_MAX = 500;
+var grFixSel = { key: '', cells: {}, anc: null }, grFixBulk = null, grFixBusy = false, grFixNote = null;
+function grFixOn(){ return grOfficialOn() && grFixCan() && !!grCalc && !grLocked(); }
+function grFixSelMap(){ return grFixSel.key === grStore + '|' + grMonth ? grFixSel.cells : {}; }
+function grFixSelList(){
+  var m = grFixSelMap(), out = [];
+  grVisible.forEach(function(s, r){ for(var d = 0; d < grCalc.month.days; d++) if(m[s.id + '|' + (d + 1)]) out.push({ staff_id: s.id, day: d + 1, r: r, d: d }); });
+  return out;
+}
+/* Изборът като правоъгълник (за Ctrl+C); пръснати клетки или една — null. */
+function grFixBox(){
+  var l = grFixSelList(), b = null;
+  if(l.length < 2) return null;
+  l.forEach(function(c){ b = b ? { r0: Math.min(b.r0, c.r), r1: Math.max(b.r1, c.r), d0: Math.min(b.d0, c.d), d1: Math.max(b.d1, c.d), multi: true } : { r0: c.r, r1: c.r, d0: c.d, d1: c.d, multi: true }; });
+  return (b.r1 - b.r0 + 1) * (b.d1 - b.d0 + 1) === l.length ? b : null;
+}
+function grFixRect(r0, d0, r1, d1){
+  var m = {};
+  for(var r = Math.min(r0, r1); r <= Math.max(r0, r1); r++) for(var d = Math.min(d0, d1); d <= Math.max(d0, d1); d++) if(grVisible[r]) m[grVisible[r].id + '|' + (d + 1)] = 1;
+  return m;
+}
+/* Новият избор: anc — котвата за Shift, at — активната клетка. Прерисуват се само засегнатите редове и лентата. */
+function grFixSelSet(cells, anc, at){
+  var was = grFixSelMap(), hit = {}, k;
+  for(k in was) hit[k.split('|')[0]] = 1;
+  for(k in cells) hit[k.split('|')[0]] = 1;
+  if(grVisible[grSel.r]) hit[grVisible[grSel.r].id] = 1;
+  grFixSel = { key: grStore + '|' + grMonth, cells: cells, anc: anc && grVisible[anc.r] ? { s: grVisible[anc.r].id, d: anc.d } : null };
+  if(at) grSel = { r: at.r, d: at.d };
+  grAnc = null; grDrop = false; grEdit = '';
+  if(grVisible[grSel.r]) hit[grVisible[grSel.r].id] = 1;
+  var ctx = grRowCtx();
+  grVisible.forEach(function(s, r){ var tr = hit[s.id] ? document.getElementById('gr-row-' + s.id) : null; if(tr) tr.outerHTML = grRowHtml(grOrder[r], r, ctx); });
+  grPainted = { r0: grSel.r, r1: grSel.r };
+  var bar = document.getElementById('gr-fixbar');
+  if(bar) bar.outerHTML = grFixBarHtml();
+  grFocusGrid();
+}
+/* Блокът (клетка, ред или колона) според клавишите: Ctrl — добавя го, а ако вече е целият избран — маха го. */
+function grFixPick(block, anc, at, ev){
+  if(!(ev && (ev.ctrlKey || ev.metaKey))) return grFixSelSet(block, anc, at);
+  var was = grFixSelMap(), m = {}, k, all = true;
+  for(k in was) m[k] = 1;
+  for(k in block) if(!m[k]) all = false;
+  for(k in block){ if(all) delete m[k]; else m[k] = 1; }
+  grFixSelSet(m, anc, at);
+}
+/* Котвата е по служител — редовете могат да се разместят при обновяване. */
+function grFixAnc(ev){
+  var a = ev && ev.shiftKey && grFixSel.key === grStore + '|' + grMonth ? grFixSel.anc : null, out = null;
+  if(a) grVisible.forEach(function(s, r){ if(s.id === a.s) out = { r: r, d: a.d }; });
+  return out;
+}
+function grFixClick(r, d, ev){
+  if(!grFixOn() || !grVisible[r]) return;
+  var a = grFixAnc(ev), one = Object.keys(grFixSelMap());
+  if(a) return grFixSelSet(grFixRect(a.r, a.d, r, d), a, { r: r, d: d });
+  // Втори клик в същата клетка — без рендер: двойният клик пада върху елемента от втория (както в grSelect).
+  if(!(ev && (ev.ctrlKey || ev.metaKey)) && one.length === 1 && one[0] === grVisible[r].id + '|' + (d + 1) && grSel.r === r && grSel.d === d){ grFocusGrid(); return; }
+  grFixPick(grFixRect(r, d, r, d), { r: r, d: d }, { r: r, d: d }, ev);
+}
+function grFixDbl(sid, d, ev){ if(!(ev && (ev.ctrlKey || ev.metaKey || ev.shiftKey)) && !grLocked()) grFixOpen(sid, d); }
+function grFixRow(r, ev){
+  if(!grFixOn() || !grVisible[r]) return;
+  var a = grFixAnc(ev), n = grCalc.month.days - 1;
+  if(a) return grFixSelSet(grFixRect(a.r, 0, r, n), a, { r: r, d: 0 });
+  grFixPick(grFixRect(r, 0, r, n), { r: r, d: 0 }, { r: r, d: 0 }, ev);
+}
+function grFixCol(d, ev){
+  if(!grFixOn() || !grVisible.length) return;
+  var a = grFixAnc(ev), n = grVisible.length - 1;
+  if(a) return grFixSelSet(grFixRect(0, a.d, n, d), a, { r: 0, d: d });
+  grFixPick(grFixRect(0, d, n, d), { r: 0, d: d }, { r: 0, d: d }, ev);
+}
+function grFixKey(e){
+  var k = e.key;
+  if((e.ctrlKey || e.metaKey) && !e.altKey && grCtrlKey(e) === 'a'){ e.preventDefault(); grFixSelSet(grFixRect(0, 0, grVisible.length - 1, grCalc.month.days - 1), { r: 0, d: 0 }, { r: 0, d: 0 }); return; }
+  if(e.ctrlKey || e.metaKey || e.altKey) return;
+  var nav = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0], Tab: [0, e.shiftKey ? -1 : 1] }[k];
+  if(nav){
+    e.preventDefault();
+    var was = { r: grSel.r, d: grSel.d }, a = k === 'Tab' ? null : grFixAnc(e);
+    if(a) grMoveClamp(nav[0], nav[1]); else grMove(nav[0], nav[1]);
+    var at = grSel; grSel = was;                              // старият ред се прерисува в grFixSelSet
+    grFixSelSet(a ? grFixRect(a.r, a.d, at.r, at.d) : grFixRect(at.r, at.d, at.r, at.d), a || at, at);
+    grEnsureVisible(); return;
+  }
+  if(k === 'Escape'){ grFixSelSet({}, null, null); return; }
+  if(k === 'Delete' || k === 'Backspace'){ e.preventDefault(); grFixBulkOpen('rest'); return; }
+  if(k === 'Enter'){
+    e.preventDefault();
+    var l = grFixSelList();
+    if(l.length === 1) grFixOpen(l[0].staff_id, l[0].d);
+    else if(l.length) toast('Избрани са ' + grFixN(l.length) + ' — ползвай бутоните над таблицата. Enter е за една клетка.', '#b45309');
+  }
+}
+function grFixN(n){ return n + (n === 1 ? ' клетка' : ' клетки'); }
+/* Лентата — винаги в официалния за ТРЗ и admin; без избор (или преди одобрението на регионалния) — неактивна, не скрита. */
+function grFixBarHtml(){
+  if(!grOfficialOn() || !grMe || !(grMe.kind === 'trz' || grMe.can_admin)) return '';
+  var can = grFixCan(), n = can ? grFixSelList().length : 0;
+  var why = !can ? 'Поправките са възможни след одобрението на регионалния.' : !n ? 'Първо избери клетки: клик, Shift+клик (правоъгълник), Ctrl+клик (още една), името — целия ред, денят — колоната.' : '';
+  var btn = function(id, call, txt, tip){
+    return '<span title="' + escAttrVal(why || tip) + '"><button class="btn-sm" id="' + id + '" onclick="' + call + '"' + (why ? ' disabled style="opacity:.5;cursor:not-allowed;"' : '') + '>' + txt + '</button></span>';
+  };
+  return '<div class="card" id="gr-fixbar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 10px;border-left:4px solid #0f766e;">' +
+    btn('gr-fixb-rest', "grFixBulkOpen('rest')", '🛌 Направи почивка', 'Избраните клетки стават почивка, с една причина (Delete)') +
+    btn('gr-fixb-code', "grFixBulkOpen('code')", '✏️ Смени кода', 'Един код за всички избрани клетки, с една причина') +
+    btn('gr-fixb-back', 'grFixBulkBack()', '↩ Върни изчисленото', 'Маха поправките в избраните клетки') +
+    '<b id="gr-fixb-n">' + (n ? 'Избрани: ' + grFixN(n) : can ? 'Няма избрани клетки' : '') + '</b>' +
+    '<span style="font-size:12px;color:#64748b;">' + (can ? 'Клик — избор · Shift / Ctrl+клик — още · двоен клик или Enter — една клетка · Delete — почивка · Esc — без избор' : escVal(why)) + '</span></div>';
+}
+/* Хората извън нормата след масово действие: стоят над таблицата до ✕ или до следващото масово действие (toast-ът се
+   скрива след 2,5 сек). Само за обекта и месеца, за които са. */
+function grFixNoteHtml(){
+  if(!grFixNote || grFixNote.key !== grStore + '|' + grMonth || !grFixOn()) return '';
+  return '<div class="card" id="gr-fixnote" role="status" style="display:flex;gap:8px;align-items:flex-start;padding:6px 10px;border-left:4px solid #b45309;background:#fffbeb;color:#92400e;">' +
+    '<span style="flex:1;">' + escVal(grFixNote.txt) + '</span><button class="btn-sm" id="gr-fixnote-x" title="Затвори" aria-label="Затвори" onclick="grFixNoteSet(\'\')">✕</button></div>';
+}
+function grFixNoteSet(txt){
+  grFixNote = txt ? { key: grStore + '|' + grMonth, txt: txt } : null;
+  var box = document.getElementById('gr-fixnote-box');
+  if(box) box.innerHTML = grFixNoteHtml();
+}
+/* Кодовете, позволени за ВСИЧКИ клетки (без почивката — тя е с отделен бутон). block — клетките с различен списък от
+   най-честия: те пречат, когато общ код няма. */
+function grFixCommon(cells){
+  var M = grCalc.month, S = grData.setup || {}, memo = {}, groups = {}, common = null, big = null, kinds = {};
+  (S.codes || []).forEach(function(c){ kinds[c.code] = c.kind || 'work'; });
+  cells.forEach(function(c){
+    var x = grCalcById(c.staff_id), hpd = (x && +x.staff.hours_per_day) || 8, k = hpd + '|' + c.d;
+    var l = memo[k] || (memo[k] = grFixCodes(S, hpd, M.dow[c.d] === 7, M.dates[c.d]).filter(function(y){ return !!y; })), g = l.join('|');
+    (groups[g] = groups[g] || []).push(c);
+    common = common ? common.filter(function(y){ return l.indexOf(y) >= 0; }) : l.slice();
+  });
+  for(var g in groups) if(big === null || groups[g].length > groups[big].length) big = g;
+  return { codes: common || [], work: (common || []).some(function(c){ return kinds[c] === 'work'; }),
+    block: cells.filter(function(c){ return groups[big].indexOf(c) < 0; }) };
+}
+/* „ИВАН — 02, 03; МАРИЯ — 02“: до 8 души. */
+function grFixCellsTxt(cells){
+  var by = {}, ids = [];
+  cells.forEach(function(c){ if(!by[c.staff_id]){ by[c.staff_id] = []; ids.push(c.staff_id); } by[c.staff_id].push(grPad(c.day)); });
+  return ids.slice(0, 8).map(function(id){ var s = grStaffById(id) || {}; return (s.short_name || s.full_name || 'служител') + ' — ' + by[id].join(', '); }).join('; ') + (ids.length > 8 ? ' и още ' + (ids.length - 8) + ' души' : '');
+}
+function grFixBulkModal(title, body, actions, dirty){
+  var old = document.getElementById('gr-fixb-modal');
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-fixb-modal"' + (dirty ? ' data-portal-dirty="1"' : '') + '><div class="modal"><h3>' + title + '</h3>' + body +
+    '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-fixb-modal\');grFocusGrid()">' + (actions ? 'Откажи' : 'Затвори') + '</button>' + actions + '</div></div></div>');
+}
+function grFixBulkOpen(kind){
+  if(!grFixOn() || grFixBusy) return;
+  var cells = grFixSelList();
+  if(!cells.length){ toast('Първо избери клетки.', '#b45309'); return; }
+  if(cells.length > GR_FIX_BULK_MAX){ toast('Най-много ' + GR_FIX_BULK_MAX + ' клетки наведнъж — избрани са ' + cells.length + '.', '#dc2626'); return; }
+  var title = kind === 'code' ? '✏️ Смени кода' : '🛌 Направи почивка', p = function(id, t){ return '<p id="' + id + '" style="font-size:13px;margin:4px 0;">' + escVal(t) + '</p>'; };
+  var out = cells.filter(function(c){ return grFixSnapCode(c.staff_id, c.day) === null; });
+  if(out.length) return grFixBulkModal(title, p('gr-fixb-none', 'Тези служители не са в подадения график — махни ги от избора: ' + grFixCellsTxt(out) + '.'), '');
+  var cm = kind === 'code' ? grFixCommon(cells) : null;
+  if(cm && !cm.codes.length) return grFixBulkModal(title, p('gr-fixb-none', 'Няма код, позволен за всички избрани клетки (друг договор или вид ден). Пречат: ' + grFixCellsTxt(cm.block) + '.'), '');
+  grFixBulk = { kind: kind, store: grStore, month: grMonth, cells: cells };
+  grFixBulkModal(title, '<p style="font-size:13px;margin:4px 0;"><b id="gr-fixb-cnt">' + grFixN(cells.length) + '</b> · ' + escVal(grFixCellsTxt(cells)) + '. Работният график не се променя.</p>' +
+    (cm ? '<label style="display:block;font-size:13px;">Код * <span style="color:#64748b;font-size:11px;">(само позволените за всички избрани)</span><br><select id="gr-fixb-sel" style="width:100%;"><option value="">— избери —</option>' +
+      cm.codes.map(function(c){ return '<option value="' + escAttrVal(c) + '">' + escVal(c === GrafikEngine.MATERNITY ? 'М — майчинство' : c) + '</option>'; }).join('') + '</select></label>' +
+      (cm.work ? '' : p('gr-fixb-note', 'Общи са само отсъствията и командировката. За работен код пречат: ' + grFixCellsTxt(cm.block) + '.')) : '') +
+    '<label style="display:block;font-size:13px;margin-top:6px;">Причина за всички *<br><textarea id="gr-fixb-reason" rows="3" maxlength="300" style="width:100%;"></textarea></label>' +
+    '<p id="gr-fixb-err" style="font-size:13px;color:#dc2626;margin:4px 0;"></p>',
+    '<button class="btn btn-green" id="gr-fixb-save" onclick="grFixBulkSave()">💾 Запиши</button>', true);
+  var f = document.getElementById(cm ? 'gr-fixb-sel' : 'gr-fixb-reason');
+  if(f) f.focus();
+}
+function grFixBulkSave(){
+  var b = grFixBulk, sel = document.getElementById('gr-fixb-sel'), ta = document.getElementById('gr-fixb-reason'), reason = ta ? String(ta.value || '').trim() : '';
+  if(!b || grFixBusy) return;
+  if(b.kind === 'code' && !(sel && sel.value)){ toast('Избери код.', '#dc2626'); return; }
+  if(!reason){ toast('Напиши причина за поправката.', '#dc2626'); return; }
+  var code = b.kind === 'code' ? sel.value : '';
+  return grFixBulkSend('fixes_bulk_set', { store: b.store, month: b.month, reason: reason, items: b.cells.map(function(c){ return { staff_id: c.staff_id, day: c.day, code: code }; }) }, b, function(d){
+    var sk = +d.skipped || 0, n = +d.saved || 0;
+    return n ? '✏️ ' + grFixN(n) + (n === 1 ? ' поправена' : ' поправени') + (sk ? ', ' + sk + (sk === 1 ? ' прескочена' : ' прескочени') + ' (вече така)' : '') : 'Нищо за поправяне — ' + grFixN(sk) + ' вече ' + (sk === 1 ? 'е' : 'са') + ' така';
+  });
+}
+function grFixBulkBack(){
+  if(!grFixOn() || grFixBusy) return;
+  var fm = grFixMapOf(grFixesOwn()), all = grFixSelList(), cells = all.filter(function(c){ return !!fm[c.staff_id + '|' + c.day]; }), sk = all.length - cells.length;
+  if(!all.length){ toast('Първо избери клетки.', '#b45309'); return; }
+  if(!cells.length){ toast('В избраните клетки няма поправки.', '#b45309'); return; }
+  if(cells.length > GR_FIX_BULK_MAX){ toast('Най-много ' + GR_FIX_BULK_MAX + ' поправки наведнъж — избрани са ' + cells.length + '.', '#dc2626'); return; }
+  return grFixBulkSend('fixes_bulk_delete', { store: grStore, month: grMonth, ids: cells.map(function(c){ return fm[c.staff_id + '|' + c.day].id; }) }, { store: grStore, month: grMonth, cells: cells }, function(d){
+    var n = +d.deleted || 0;
+    return '↩ ' + grFixN(n) + (n === 1 ? ' върната' : ' върнати') + (sk ? ', ' + sk + (sk === 1 ? ' прескочена' : ' прескочени') + ' (без поправка)' : '');
+  });
+}
+/* Отказ или паднал запис → червено и модалът остава; освен при 400 (нищо не е пипано) месецът се чете наново, за да се види истината. */
+function grFixBulkSend(action, body, b, okTxt){
+  var btn = document.getElementById('gr-fixb-save'), here = function(){ return grStore === b.store && grMonth === b.month && grView === 'grid'; };
+  grFixBusy = true;
+  if(btn) btn.disabled = true;
+  return grApi(action, body).then(function(res){
+    grFixBusy = false;
+    if(btn) btn.disabled = false;
+    if(!res.ok){
+      var t = grErrText(res), er = document.getElementById('gr-fixb-err');
+      if(er) er.textContent = t;
+      toast((action === 'fixes_bulk_set' ? 'Не е записано: ' : 'Не са върнати: ') + t, '#dc2626');
+      return res.status === 400 || !here() ? undefined : grLoadMonth();
+    }
+    closeModal('gr-fixb-modal');
+    grFixNoteSet('');
+    var msg = okTxt(res.data);
+    if(!here()){ toast(msg + '.'); return; }
+    return grLoadMonth().then(function(){
+      var seen = {}, bad = [];
+      b.cells.forEach(function(c){ if(seen[c.staff_id]) return; seen[c.staff_id] = 1; var w = here() ? grFixNormTxt(c.staff_id) : ''; if(w) bad.push(w); });
+      if(bad.length) grFixNoteSet('⚠ Извън нормата след масовата поправка: ' + bad.slice(0, 5).join('; ') + (bad.length > 5 ? ' и още ' + (bad.length - 5) : ''));
+      toast(msg + '.', bad.length ? '#b45309' : undefined);
+    });
   });
 }
 /* Персоналът се пише от тези, които пишат графика (manager, регионален, admin). */
@@ -6369,6 +6603,7 @@ var GR_AUDIT_LABEL = {
   grafik_change_trz: '🧾 отразено в ТРЗ', grafik_change_trz_undo: '🧾 махна „отразено в ТРЗ“',
   grafik_work_fix: '✎ корекция в работния след подаване',
   grafik_official_fix_create: '✏️ поправка от ТРЗ', grafik_official_fix_update: '✏️ промени поправка от ТРЗ', grafik_official_fix_delete: '↩ махна поправка от ТРЗ',
+  grafik_official_fixes_bulk: '✏️ масова поправка от ТРЗ',
   grafik_official_fixes_auto_removed: '🧹 при подаване — махнати остарели поправки на ТРЗ',
   grafik_staff_create: '👥 нов служител', grafik_staff_update: '👥 смени служител', grafik_staff_move: '👥 премести служител', grafik_staff_under_norm: '👥 разрешено под нормата',
   grafik_sector_create: '🗂 нов сектор', grafik_sector_update: '🗂 смени сектор', grafik_sector_store_update: '🗂 скри / покажи сектор',
@@ -6399,6 +6634,7 @@ function grAdmAuditLoad(){
         '<td>' + escVal(GR_AUDIT_LABEL[e.event] || e.event) + (e.success === false ? ' — отказ' : '') +
           (e.details && (e.event === 'grafik_regime_set' || e.event === 'grafik_regime_clear') && Array.isArray(e.details.stores) ? ' <span class="gr-aud-rg" style="color:#1d4ed8;">· ' +
             escVal((e.details.regime ? e.details.regime + ' — ' : '') + e.details.stores.join(', ') + (e.details.basis ? ' (' + e.details.basis + ')' : '')) + '</span>' : '') +   // 22.12.2026
+          (e.details && e.event === 'grafik_official_fixes_bulk' ? ' <span class="gr-aud-fb" style="color:#0f766e;">· ' + escVal((e.details.op === 'delete' ? 'върнато изчисленото' : 'поправени') + ' — ' + grFixN(+e.details.count || 0) + (e.details.reason ? ' (' + e.details.reason + ')' : '')) + '</span>' : '') +   // 24.12.2026
           (e.details && e.details.off_season === true ? ' <span class="gr-aud-os" style="color:#b45309;">· ⚠ извън сезона: ' + escVal(e.details.off_season_reason || '') + '</span>' : '') +   // т.4, 02.12.2026
           '</td><td>' + escVal(e.store_name || '') + '</td><td>' + escVal(e.month || '') + '</td></tr>';
     });

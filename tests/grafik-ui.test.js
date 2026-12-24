@@ -1041,7 +1041,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const tm = mod(t);
     ok('ТРЗ: отваря подадения график — заключен (без „Подай“, „Ритъмът“, „Заключи“)', t.w.grView === 'grid' && /Подаден/.test(t.doc.getElementById('gr-status').textContent) &&
       !btn(tm, 'Подай') && !btn(tm, 'Ритъмът') && !btn(tm, 'Заключи'));
-    ok('ТРЗ: „📥 Excel за ТРЗ“ и „🖨 Печат“ — да; „↩ Върни“ и „👥 Персонал“ — не', !!btn(tm, 'Excel за ТРЗ') && !!btn(tm, 'Печат') && !btn(tm, 'Върни') && !btn(tm, 'Персонал'));
+    ok('ТРЗ: „📥 Excel за ТРЗ“ и „🖨 Печат“ — да; „↩ Върни“ и „👥 Персонал“ — не', !!btn(tm, 'Excel за ТРЗ') && !!btn(tm, 'Печат') && !btn(tm, 'Върни с коментар') && !btn(tm, 'Персонал'));
     ok('ТРЗ: в лентата — само обектите с подаден график (Кърджали, без избор)', !t.doc.getElementById('gr-store') && /Кърджали/.test(t.doc.getElementById('gr-toolbar').textContent));
     const before = t.S.calls.filter(c => c.action === 'save_rows').length;
     t.w.grSelect(0, 4); typeIn(t, 'В'); key(t, 'Enter'); key(t, 'Delete');

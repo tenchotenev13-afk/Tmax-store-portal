@@ -113,6 +113,13 @@ class MemRepo implements Repo {
   async insertFix(f: Record<string, unknown>) { const x = { id: nid(), prev_code: null, ...f } as FixRow; this.fixes.push(x); return { ...x }; }
   async updateFix(id: string, f: Record<string, unknown>) { const x = this.fixes.filter((y) => y.id === id)[0]; if (!x) return null; Object.assign(x, f); return { ...x }; }
   async deleteFix(id: string) { const n = this.fixes.length; this.fixes = this.fixes.filter((f) => f.id !== id); return this.fixes.length < n; }
+  async upsertFixes(rows: Record<string, unknown>[]) {
+    return rows.map((f) => {
+      const x = this.fixes.filter((y) => y.month_id === f.month_id && y.staff_id === f.staff_id && y.day === f.day)[0];
+      if (x) Object.assign(x, f); else this.fixes.push({ id: nid(), ...f } as FixRow);
+      return { ...(x || this.fixes[this.fixes.length - 1]) };
+    });
+  }
   async deleteFixes(ids: string[]) { const n = this.fixes.length; this.fixes = this.fixes.filter((f) => ids.indexOf(f.id) < 0); return n - this.fixes.length; }
   // ── Пакет 2А: „✅ Днес“ — dailySave повтаря функцията grafik_daily_save (една транзакция).
   dailies: (DailyRow & { marks: MarkRow[] })[] = []; dailyCalls: DailySave[] = [];
@@ -4501,6 +4508,142 @@ Deno.test("fix_set / fix_delete: промяна, махане, одит", async 
     ["grafik_official_fix_create", "grafik_official_fix_update", "grafik_official_fix_update", "grafik_official_fix_delete"], "одит: добавяне, промяна, махане");
   const last = r.audits.filter((x) => /official_fix_update/.test(x.event))[0] as unknown as { details: Record<string, unknown> };
   eq([last.details.code, last.details.calc_code, (last.details.was as Record<string, unknown>).code], ["", "Д1/З", "Д5/З"], "одитът — нов, изчислен и предишният код");
+});
+
+// ── Масови поправки (решение на Тенчо 24.12.2026, сесия grafik-trz-masovi-popravki) ─────────────
+// Мутации, които тези тестове събарят: запис преди проверката на всички клетки; без prev_code от снимката;
+// без връщане при паднал запис / одит; одит с непълен списък; лимит 501; проверката на статуса.
+type Cell = { staff_id: string; day: number; code: string };
+const bulk = (r: MemRepo, who: User, items: unknown, reason: unknown = "обща причина", more: Record<string, unknown> = {}) =>
+  call(r, who, { action: "fixes_bulk_set", store: "Кърджали", month: "2026-11", items, reason, ...more });
+const bulkDel = (r: MemRepo, who: User, ids: unknown) => call(r, who, { action: "fixes_bulk_delete", store: "Кърджали", month: "2026-11", ids });
+const bulkEv = (r: MemRepo) => r.gaudits.filter((e) => e.event === "grafik_official_fixes_bulk");
+const codesOf = (r: MemRepo, i: number) => (r.months[0].snapshot as { rows: { codes: string[] }[] }).rows[i].codes;
+const rest20 = (ids: string[]): Cell[] => Array.from({ length: 10 }, (_, i) => i + 2).flatMap((day) => [0, 1].map((i) => ({ staff_id: ids[i], day, code: "" })));
+const setSnap = (r: MemRepo, i: number, by: Record<number, string>) => Object.keys(by).forEach((d) => { codesOf(r, i)[+d - 1] = by[+d]; });
+const workAll = (r: MemRepo) => { for (let d = 2; d <= 11; d++) { setSnap(r, 0, { [d]: "Д1/З" }); setSnap(r, 1, { [d]: "Д5/1" }); } };
+
+Deno.test("fixes_bulk_set: 20 клетки — почивка с една причина; prev_code от снимката; едно събитие с точния списък, само в grafik_audit", async () => {
+  const { r, ids } = await fixReady(); workAll(r);
+  const old = (await fx(r, U.admin, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "първо" })).body.row;
+  r.fixes[0].prev_code = "СТАР";                                    // подадено наново: prev_code трябва да стане от сегашната снимка
+  const items = rest20(ids), a = await bulk(r, U.trz, items, "  обща причина ");
+  eq([a.status, a.body.saved, a.body.skipped, a.body.rows.length, r.fixes.length], [200, 20, 0, 20, 20], "всички");
+  eq(r.fixes.every((f) => f.code === "" && f.reason === "обща причина" && f.updated_by === "trz@temax.bg" && f.month_id === r.months[0].id), true, "код, причина, кой");
+  eq(r.fixes.map((f) => f.prev_code).sort().join(), Array(10).fill("Д1/З").concat(Array(10).fill("Д5/1")).join(), "prev_code — от снимката");
+  const f0 = r.fixes.filter((f) => f.id === old.id)[0];
+  eq([f0.day, f0.code, f0.created_by], [2, "", U.admin.email], "заварената — същият ред, създателят ѝ остава");
+  eq([bulkEv(r).length, bulkEv(r)[0].store_name, bulkEv(r)[0].month, bulkEv(r)[0].user_email], [1, "Кърджали", "2026-11", "trz@temax.bg"], "едно събитие");
+  eq(bulkEv(r)[0].details, { op: "set", month: "2026-11-01", status: "approved_regional", reason: "обща причина", count: 20, skipped: 0,
+    cells: items.map((c, i) => ({ ...c, prev_code: i % 2 ? "Д5/1" : "Д1/З", was: i === 0 ? { code: "Д5/З", reason: "първо" } : null })) }, "точният списък");
+  eq(r.audits.filter((x) => /fixes_bulk/.test(x.event)).length, 0, "не и в audit_log");
+  eq(codesOf(r, 0)[1], "Д1/З", "снимката не е пипана");
+});
+
+Deno.test("fixes_bulk_set: една грешна клетка → 400 със списъка, нищо не е записано", async () => {
+  const { r, ids } = await fixReady(); workAll(r);
+  const good = rest20(ids), stranger = nid();
+  const cases: [string, unknown, string][] = [
+    ["кодът на 8 ч. върху 4-часов договор", { staff_id: ids[1], day: 12, code: "Д1/З" }, "bad_code"],
+    ["неделен код в делник", { staff_id: ids[0], day: 12, code: "Д6/2" }, "bad_code"],
+    ["код не-текст", { staff_id: ids[0], day: 12, code: null }, "bad_code"],
+    ["31 ноември", { staff_id: ids[0], day: 31, code: "" }, "bad_day"],
+    ["ден като текст", { staff_id: ids[0], day: "3", code: "" }, "bad_day"],
+    ["човек извън снимката", { staff_id: stranger, day: 12, code: "" }, "not_in_schedule"],
+    ["клетка два пъти", good[0], "duplicate"],
+    ["не е обект", null, "not_in_schedule"],
+  ];
+  for (const [what, c, why] of cases) {
+    const a = await bulk(r, U.trz, good.concat([c as Cell]));         // грешната е ПОСЛЕДНА — запис преди проверката би оставил 20
+    eq([a.status, a.body.reason, a.body.bad.length, a.body.bad[0].reason], [400, "bad_cells", 1, why], what);
+    eq([r.fixes.length, bulkEv(r).length], [0, 0], what + ": нищо");
+  }
+  const two = await bulk(r, U.trz, [{ staff_id: ids[0], day: 12, code: "Д99" }, good[0], { staff_id: ids[1], day: 13, code: "Д98" }]);
+  eq(two.body.bad.map((x: Cell) => [x.staff_id, x.day, x.code]), [[ids[0], 12, "Д99"], [ids[1], 13, "Д98"]], "всички грешни, не само първата");
+  assert(/^Нищо не е записано — 2 клетки пречат: .*12\.11.*13\.11/.test(two.body.message), two.body.message);
+  for (const x of ["", "   ", undefined, null, "x".repeat(301)]) eq((await call(r, U.trz, { action: "fixes_bulk_set", store: "Кърджали", month: "2026-11", items: good, reason: x })).body.reason, "reason", "причина: " + String(x).slice(0, 5));
+  eq((await bulk(r, U.trz, [])).status, 400, "празен списък");
+  eq((await bulk(r, U.trz, "x")).status, 400, "не е списък");
+  eq(r.fixes.length, 0, "накрая — нищо");
+});
+
+Deno.test("fixes_bulk_set: клетка, която вече е така, се прескача и се брои; само такива → без запис и одит", async () => {
+  const { r, ids } = await fixReady(); workAll(r); setSnap(r, 0, { 7: "" });
+  await fx(r, U.trz, { staff_id: ids[0], day: 3, code: "Д5/З", reason: "смяна" });
+  const at = (d: number, code: string) => ({ staff_id: ids[0], day: d, code });
+  const a = await bulk(r, U.trz, [at(2, ""), at(7, ""), at(4, "Д1/З"), at(3, "Д1/З")]);
+  eq([a.status, a.body.saved, a.body.skipped], [200, 2, 2], "7-и (почивка) и 4-ти (същият код) — прескочени; 3-ти има поправка — пише се");
+  eq(r.fixes.map((f) => [f.day, f.code]).sort(), [[2, ""], [3, "Д1/З"]], "записаните");
+  eq([(bulkEv(r)[0].details as { skipped: number }).skipped, (bulkEv(r)[0].details as { cells: Cell[] }).cells.map((c) => c.day)], [2, [2, 3]], "одитът");
+  const b = await bulk(r, U.trz, [at(7, "")]);
+  eq([b.status, b.body.saved, b.body.skipped, bulkEv(r).length], [200, 0, 1, 1], "нищо за запис");
+});
+
+Deno.test("fixes_bulk: кой и кога; 500 — да, 501 — не", async () => {
+  for (const st of ["submitted", "draft"] as const) {
+    const { r, ids } = await fixReady(st);
+    eq((await bulk(r, U.trz, rest20(ids))).body.reason, "fix_status", st + ": запис — не");
+    eq((await bulkDel(r, U.admin, [nid()])).body.reason, "fix_status", st + ": връщане — не");
+  }
+  const { r, ids } = await fixReady("approved"); workAll(r);
+  for (const u of [U.mgrK, U.regSh]) {
+    eq((await bulk(r, u, rest20(ids))).status, 403, u.email + ": запис — не");
+    eq((await bulkDel(r, u, [nid()])).status, 403, u.email + ": връщане — не");
+  }
+  const snapR = (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows;
+  const many = Array.from({ length: 17 }, () => { const id = nid(); snapR.push({ staff_id: id, short_name: "Х", hours_per_day: 8, codes: Array(30).fill("Д1/З") }); return id; });
+  const cells = many.flatMap((id) => Array.from({ length: 30 }, (_, i) => ({ staff_id: id, day: i + 1, code: "" })));
+  const no = await bulk(r, U.trz, cells.slice(0, 501));
+  eq([no.status, no.body.reason, r.fixes.length], [400, "too_many", 0], "501 — отказ");
+  eq([(await bulk(r, U.trz, cells.slice(0, 500))).body.saved, r.fixes.length], [500, 500], "500 — да");
+  eq((await bulkDel(r, U.trz, Array.from({ length: 501 }, () => nid()))).body.reason, "too_many", "501 за връщане — отказ");
+});
+
+Deno.test("fixes_bulk_set: паднал запис по средата / паднал одит → всичко обратно и грешка; колега междувременно — неговото остава", async () => {
+  for (const what of ["upsert", "audit"] as const) {
+    const { r, ids } = await fixReady(); workAll(r);
+    await fx(r, U.admin, { staff_id: ids[0], day: 2, code: "Д5/З", reason: "първо" });
+    Object.assign(r.fixes[0], { created_at: "2026-11-20T08:00:00+00:00", updated_at: "2026-11-20T08:00:00+00:00" });   // както ги връща базата
+    const before = JSON.stringify(r.fixes), up = r.upsertFixes.bind(r), ga = r.gAudit.bind(r);
+    let first = true;
+    if (what === "upsert") r.upsertFixes = async (rows) => { if (!first) return await up(rows); first = false; await up(rows.slice(0, 7)); throw new Error("базата"); };
+    else r.gAudit = async (e: GAuditEntry) => { if (e.event === "grafik_official_fixes_bulk") throw new Error("базата"); return await ga(e); };
+    const a = await bulk(r, U.trz, rest20(ids));
+    eq([a.status, a.body.ok, a.body.reason], [500, false, "fixes_bulk_failed"], what + ": грешка");
+    eq([JSON.stringify(r.fixes), bulkEv(r).length], [before, 0], what + ": както преди действието");
+  }
+  const { r, ids } = await fixReady(); workAll(r);
+  const up = r.upsertFixes.bind(r); let n = 0;
+  r.upsertFixes = async (rows) => { if (n++) return await up(rows); await up(rows); const c = r.fixes.filter((f) => f.day === 5 && f.staff_id === ids[0])[0]; Object.assign(c, { code: "О", updated_at: "2030-01-01T00:00:00Z" }); throw new Error("x"); };
+  await bulk(r, U.trz, rest20(ids));
+  eq(r.fixes.map((f) => [f.day, f.code]), [[5, "О"]], "поправката на колегата не се пипа");
+  const p = await fixReady(); workAll(p.r);
+  p.r.upsertFixes = async () => { throw new Error("x"); }; let k = 0; const lf = p.r.listFixes.bind(p.r);
+  p.r.listFixes = async (x) => { if (k++) throw new Error("y"); return await lf(x); };
+  eq((await bulk(p.r, U.trz, rest20(p.ids))).body.reason, "fixes_bulk_partial", "и връщането падне → казва го");
+});
+
+Deno.test("fixes_bulk_delete: маха само посочените, одит; непозната → нищо; паднало триене / одит → върнати същите редове", async () => {
+  const { r, ids } = await fixReady(); workAll(r);
+  await bulk(r, U.trz, rest20(ids)); r.gaudits = [];
+  const pick = r.fixes.slice(0, 5).map((f) => ({ ...f })), list = pick.map((f) => f.id), before = JSON.stringify(r.fixes.map((f) => f.id).sort());
+  const bad = await bulkDel(r, U.trz, list.concat([nid()]));
+  eq([bad.status, bad.body.reason, bad.body.bad.length, r.fixes.length], [400, "not_found", 1, 20], "непозната — нищо");
+  eq((await bulkDel(r, U.trz, [])).status, 400, "празен"); eq((await bulkDel(r, U.trz, ["x"])).status, 400, "лошо id");
+  const del = r.deleteFixes.bind(r), ga = r.gAudit.bind(r);
+  let first = true;
+  r.deleteFixes = async (x) => { if (!first) return await del(x); first = false; await del(x.slice(0, 2)); throw new Error("базата"); };
+  eq((await bulkDel(r, U.trz, list)).body.reason, "fixes_bulk_failed", "паднало триене");
+  eq([JSON.stringify(r.fixes.map((f) => f.id).sort()), bulkEv(r).length], [before, 0], "върнати със същите id");
+  r.deleteFixes = del; r.gAudit = async () => { throw new Error("базата"); };
+  eq((await bulkDel(r, U.trz, list)).body.reason, "fixes_bulk_failed", "паднал одит");
+  eq(JSON.stringify(r.fixes.map((f) => f.id).sort()), before, "пак върнати");
+  r.gAudit = ga;
+  const a = await bulkDel(r, U.trz, list.concat([list[0]]));
+  eq([a.status, a.body.deleted, r.fixes.length, r.fixes.some((f) => list.indexOf(f.id) >= 0)], [200, 5, 15, false], "петте; повторено id — веднъж");
+  const d = bulkEv(r)[0].details as { op: string; count: number; cells: { id: string; staff_id: string; day: number; code: null; prev_code: string; was: unknown }[] };
+  eq([bulkEv(r).length, d.op, d.count], [1, "delete", 5], "едно събитие");
+  eq(d.cells.slice().sort((x, y) => list.indexOf(x.id) - list.indexOf(y.id)), pick.map((f) => ({ id: f.id, staff_id: f.staff_id, day: f.day, code: null, prev_code: f.prev_code, was: { code: "", reason: "обща причина" } })), "точният списък");
 });
 
 Deno.test("load_month: поправките за всички, can_fix само за ТРЗ / admin; върнат — остават, без поправка (решение Д)", async () => {
