@@ -7,3 +7,4 @@
 - Миграция няма — без rollback и без ред за Живко.
 - Тестове: `handler.test.ts` — 6 нови, `repo.chunk.test.ts` — 1, `tests/grafik-trz-masovi-popravki.test.js` — нов; 23 мутанта, всички падат. Избор, Delete, двоен клик и лентата — пробвани и в истински браузър с измислени данни.
 - Проверката на живо — `24-12-grafik-trz-masovi-popravki-live`.
+- Деплой: grafik-api v63 от `eb16b2d4`, 11:35 UTC, `ezbr_sha256` `b6cf3f5095a5f32f0427b55ae7709bc976b23d0ee0e7841439240b851455269f`; преди него живата v62 = main 10/10, след него обратно четене 10/10.
