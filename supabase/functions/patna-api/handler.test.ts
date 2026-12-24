@@ -2,9 +2,9 @@
 //
 // Пропуск, права (собственик / patna_viewers / admin; accounting без запис — не),
 // save_day (затваря предишния ден, подаден месец, км назад), edit / delete /
-// submit / reopen, дупки между записите, сборове, бележката.
+// submit / reopen, fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
 // Базата е в паметта (fakeRepo); saveDay в нея повтаря само ЗАПИСА на rpc
-// patna_save_day — самият SQL не се проверява тук.
+// patna_save_day; fillGap — записа на patna_fill_gap. Самият SQL не се проверява тук.
 import { type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 
@@ -36,7 +36,7 @@ function world(seed: Seed = {}) {
   const st = {
     entries: (seed.entries || []).map((e, i): Entry => ({ id: i + 1, vehicle_id: 1, user_email: "own@t.bg", end_km: null, route: null, note: null, ...e })),
     months: (seed.months || []).map(([vehicle_id, month]): Month => ({ vehicle_id, month, submitted_at: "x", submitted_by: "own@t.bg" })),
-    saves: 0, writes: 0,
+    saves: 0, writes: 0, fills: 0,
   };
   const byDay = (a: Entry, b: Entry) => a.day < b.day ? -1 : 1;
   const P = <T>(v: T) => Promise.resolve(structuredClone(v));
@@ -49,6 +49,7 @@ function world(seed: Seed = {}) {
     vehicle: (id) => P(vehicles.find((v) => v.id === id) || null),
     entries: (id, from, to) => P(st.entries.filter((e) => (id === null || e.vehicle_id === id) && e.day >= from && e.day < to).sort(byDay)),
     lastBefore: (id, day) => P(last(id, day)),
+    firstAfter: (id, day) => P(st.entries.filter((e) => e.vehicle_id === id && e.day > day).sort(byDay)[0] || null),
     entry: (id) => P(st.entries.find((e) => e.id === id) || null),
     months: (m) => P(st.months.filter((x) => x.month === m)),
     isSubmitted: (id, m) => P(st.months.some((x) => x.vehicle_id === id && x.month === m)),
@@ -61,6 +62,13 @@ function world(seed: Seed = {}) {
       const entry: Entry = { id: ++seq, end_km: null, note: null, ...d };
       st.entries.push(entry);
       return P({ entry, closed_day });
+    },
+    fillGap: (d) => {
+      st.fills++;
+      if (st.entries.some((e) => e.vehicle_id === d.vehicle_id && e.day === d.day)) return P({ blocked: "exists" });
+      const entry: Entry = { id: ++seq, note: null, ...d };
+      st.entries.push(entry);
+      return P({ entry });
     },
     updateEntry: (id, patch) => { st.writes++; const e = st.entries.find((x) => x.id === id); return P(e ? Object.assign(e, patch) : null); },
     deleteEntry: (id) => { st.writes++; const n = st.entries.length; st.entries = st.entries.filter((e) => e.id !== id); return P(st.entries.length < n); },
@@ -106,10 +114,10 @@ Deno.test("неактивен акаунт → 403; ролята в пропус
   refused(await call(world(), "other", { action: "report", month: "2026-12", role: "admin" }), 403, "forbidden", "роля от тялото/пропуска");
 });
 
-Deno.test("my: само моите активни коли + последният км", async () => {
+Deno.test("my: само моите коли, неактивната — с active:false; последният км", async () => {
   const w = world({ entries: [{ day: "2026-12-01", start_km: 100, end_km: 150 }, { day: "2026-12-02", start_km: 150 }] });
   const r = await call(w, "own", { action: "my" });
-  eq(r.d.vehicles.map((v: Vehicle & { last_km: number; last_day: string }) => [v.id, v.last_km, v.last_day]), [[1, 150, "2026-12-02"]], "коли");
+  eq(r.d.vehicles.map((v: Vehicle & { last_km: number; last_day: string }) => [v.id, v.active, v.last_km, v.last_day]), [[1, true, 150, "2026-12-02"], [3, false, null, null]], "коли");
   eq((await call(w, "other", { action: "my" })).d.vehicles[0].last_km, null, "кола без записи");
 });
 
@@ -161,7 +169,7 @@ Deno.test("дупки: точният брой км и дни; през гран
 Deno.test("save_day: затваря предишния ден с новия начален км", async () => {
   const w = world({ entries: [{ day: "2026-12-01", start_km: 100 }] });
   const r = await call(w, "own", { action: "save_day", vehicle_id: 1, day: "2026-12-02", start_km: 140, route: "  София – Враца " });
-  eq([r.status, r.d.closed_day, r.d.entry.route, r.d.entry.user_email], [200, "2026-12-01", "София – Враца", "own@t.bg"], "отговор");
+  eq([r.status, r.d.closed_day, r.d.closed_km, r.d.entry.route, r.d.entry.user_email], [200, "2026-12-01", 40, "София – Враца", "own@t.bg"], "отговор");
   eq(w.st.entries.map((e) => [e.day, e.start_km, e.end_km]), [["2026-12-01", 100, 140], ["2026-12-02", 140, null]], "редове");
   refused(await call(w, "own", { action: "save_day", vehicle_id: 1, day: "2026-12-02", start_km: 150 }), 409, "exists", "същият ден втори път");
 });
@@ -171,6 +179,16 @@ Deno.test("save_day: по-малък км от последния → отказ
   refused(await call(w, "own", { action: "save_day", vehicle_id: 1, day: "2026-12-02", start_km: 149 }), 400, "km_too_low", "149 < 150");
   eq(w.st.saves, 0, "без запис");
   eq((await call(w, "own", { action: "save_day", vehicle_id: 1, day: "2026-12-02", start_km: 150 })).status, 200, "150");
+});
+
+Deno.test("save_day: минал ден с км над следващия запис → „Застъпва“, без запис; равен и по-малък — минават", async () => {
+  const mk = () => world({ entries: [{ day: "2026-12-20", start_km: 100, end_km: 150 }, { day: "2026-12-22", start_km: 160 }, { vehicle_id: 2, day: "2026-12-23", start_km: 5 }] });
+  const day = { action: "save_day", vehicle_id: 1, day: "2026-12-21" };
+  const w = mk(), r = await call(w, "own", { ...day, start_km: 161 });
+  refused(r, 409, "overlap", "161 > 160");
+  eq([r.d.error, w.st.saves, w.st.entries.length], ["Застъпва 22.12", 0, 3], "текст, без запис");
+  for (const start_km of [160, 155]) eq((await call(mk(), "own", { ...day, start_km })).status, 200, String(start_km));
+  eq((await call(w, "own", { ...day, day: "2026-12-24", start_km: 900 })).status, 200, "без следващ запис; друга кола не се гледа");
 });
 
 Deno.test("save_day: подаден месец → отказ; отворен ден в подаден предишен месец → ясен отказ, но „смяна на кола“ не пречи", async () => {
@@ -234,6 +252,60 @@ Deno.test("reopen_month: само admin — и собственикът не м�
   refused(await call(w, "viewer", b), 403, "forbidden", "viewer");
   eq([(await call(w, "admin", b)).status, w.st.months.length], [200, 0], "admin");
   refused(await call(w, "admin", b), 409, "not_submitted", "не е подаден");
+});
+
+const GAP: E[] = [{ day: "2026-11-28", start_km: 50, end_km: 100 }, { day: "2026-12-04", start_km: 162, end_km: 170 }];
+const fill = (x: Record<string, unknown> = {}) => ({ action: "fill_gap", vehicle_id: 1, day: "2026-12-02", start_km: 100, end_km: 162, route: " Хасково ", ...x });
+
+Deno.test("fill_gap: точните км → един нов ред, съседите не се пипат, дупката изчезва", async () => {
+  const w = world({ entries: GAP });
+  const list = { action: "list", vehicle_id: 1, month: "2026-12" };
+  const g = (await call(w, "own", list)).d.warnings;
+  eq(g.map((x: Record<string, unknown>) => [x.from_day, x.to_day, x.start_km, x.end_km]), [["2026-11-28", "2026-12-04", 100, 162]], "дупката носи км за бутона");
+  const r = await call(w, "own", fill());
+  eq([r.status, r.d.entry.start_km, r.d.entry.end_km, r.d.entry.route, r.d.entry.user_email], [200, 100, 162, "Хасково", "own@t.bg"], "отговор");
+  eq(w.st.entries.map((e) => [e.day, e.start_km, e.end_km]), [["2026-11-28", 50, 100], ["2026-12-04", 162, 170], ["2026-12-02", 100, 162]], "редове");
+  eq((await call(w, "own", list)).d.warnings.length, 0, "без дупка");
+  refused(await call(w, "own", fill()), 409, "exists", "втори път"); eq(w.st.entries.length, 3, "един запис");
+});
+
+Deno.test("fill_gap: грешни км, ден извън дупката, бъдещ ден, чужда кола, подаден месец → отказ без запис", async () => {
+  const w = world({ entries: GAP });
+  for (const x of [{ start_km: 101 }, { start_km: 99 }, { end_km: 161 }, { end_km: 163 }]) {
+    const r = await call(w, "own", fill(x));
+    refused(r, 400, "gap_km", JSON.stringify(x));
+    if (!r.d.error.includes("от 100 до 162")) throw new Error("не казва верните км: " + r.d.error);
+  }
+  for (const day of ["2026-11-27", "2026-11-28", "2026-12-04", "2026-12-05"]) {
+    refused(await call(w, "own", fill({ day })), 409, "no_gap", day);
+  }
+  refused(await call(w, "own", fill({ start_km: 162, end_km: 100 })), 400, "bad_request", "край под началото");
+  refused(await call(w, "own", fill({ day: "2026-12-25" })), 400, "bad_request", "бъдещ ден");
+  refused(await call(w, "own", fill({ end_km: undefined })), 400, "bad_request", "без краен км");
+  for (const who of ["other", "viewer", "admin"]) refused(await call(w, who, fill()), 403, "forbidden", who);
+  w.st.months = [{ vehicle_id: 1, month: "2026-12-01", submitted_at: "x", submitted_by: "x" }];
+  refused(await call(w, "own", fill()), 409, "month_submitted", "подаден месец");
+  eq([w.st.fills, w.st.entries.length], [0, 2], "нещо е записано");
+  const open = world({ entries: [{ day: "2026-11-28", start_km: 100, note: "смяна на кола" }, GAP[1]] });
+  refused(await call(open, "own", fill()), 409, "no_gap", "предишният е без краен км");
+  w.st.months = [];
+  w.repo.fillGap = () => Promise.resolve({ blocked: "gap_km", start_km: 100, end_km: 162 });
+  refused(await call(w, "own", fill()), 400, "gap_km", "отказ под заключване");
+  w.repo.fillGap = () => Promise.resolve({ blocked: "submitted" });
+  refused(await call(w, "own", fill()), 409, "month_submitted", "отказ под заключване — месец");
+});
+
+Deno.test("edit_day: застъпване със съседите → отказ с деня; равно и дупка → минават; друга кола не се гледа", async () => {
+  const w = world({ entries: [{ day: "2026-12-01", start_km: 100, end_km: 150 }, { day: "2026-12-03", start_km: 150, end_km: 180 },
+    { day: "2026-12-05", start_km: 180 }, { vehicle_id: 2, day: "2026-12-02", start_km: 9000, end_km: 9001 }, { vehicle_id: 2, day: "2026-12-04", start_km: 5, end_km: 6 }] });
+  const edit = (x: Record<string, unknown>) => call(w, "own", { action: "edit_day", id: 2, ...x });
+  const a = await edit({ start_km: 149 }), b = await edit({ end_km: 181 }), c = await edit({ start_km: 181, end_km: null });
+  refused(a, 409, "overlap", "начало"); refused(b, 409, "overlap", "край"); refused(c, 409, "overlap", "отворен ред над следващия");
+  eq([a.d.error, b.d.error, c.d.error, w.st.writes], ["Застъпва 01.12", "Застъпва 05.12", "Застъпва 05.12", 0], "текст, без запис");
+  eq([(await edit({ start_km: 155, end_km: 170 })).status, (await edit({ start_km: 150, end_km: 180 })).status], [200, 200], "дупка / равно");
+  // заварено застъпване не спира бележка и маршрут
+  w.st.entries[0].end_km = 160;
+  eq((await edit({ start_km: 150, end_km: 180, route: "Троян", note: "б" })).status, 200, "без промяна на км");
 });
 
 Deno.test("непознато действие → 400; грешка от базата → 500 с текст, не мълчание; месец през годината", async () => {

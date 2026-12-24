@@ -2,7 +2,7 @@
 // Repo на patna-api върху supabase-js със service ключа. Отделно от index.ts,
 // за да се тества handler.ts без мрежа.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
-import type { Entry, Month, Repo, SaveResult, User, Vehicle } from "./handler.ts";
+import type { Entry, FillResult, Month, Repo, SaveResult, User, Vehicle } from "./handler.ts";
 
 const VEHICLE = "id,plate,make,user_email,active";
 const ENTRY = "id,vehicle_id,user_email,day,start_km,end_km,route,note,created_at,updated_at";
@@ -48,6 +48,10 @@ export function makeRepo(): Repo {
       if (day !== null) q = q.lt("day", day);
       return ok<Entry | null>(await q.order("day", { ascending: false }).limit(1).maybeSingle());
     },
+    async firstAfter(vehicleId, day) {
+      return ok<Entry | null>(await db.from("patna_entries").select(ENTRY).eq("vehicle_id", vehicleId)
+        .gt("day", day).order("day").limit(1).maybeSingle());
+    },
     async entry(id) {
       return ok<Entry | null>(await db.from("patna_entries").select(ENTRY).eq("id", id).maybeSingle());
     },
@@ -60,6 +64,11 @@ export function makeRepo(): Repo {
     async saveDay(d) {
       return ok<SaveResult>(await db.rpc("patna_save_day", {
         p_vehicle_id: d.vehicle_id, p_day: d.day, p_start_km: d.start_km, p_route: d.route, p_user_email: d.user_email,
+      }));
+    },
+    async fillGap(d) {
+      return ok<FillResult>(await db.rpc("patna_fill_gap", {
+        p_vehicle_id: d.vehicle_id, p_day: d.day, p_start_km: d.start_km, p_end_km: d.end_km, p_route: d.route, p_user_email: d.user_email,
       }));
     },
     async updateEntry(id, patch) {

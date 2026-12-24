@@ -1,4 +1,5 @@
-/* „ПЪТНА КНИЖКА“, ЕТАП 1 — схема, права, огледало, данни (24.12.2026, patna-etap1).
+/* „ПЪТНА КНИЖКА“, ЕТАПИ 1 и 2а — схема, права, огледало, данни (24.12.2026,
+   patna-etap1, patna-etap2a).
 
    1. patna-schema.sql: петте таблици — RLS, revoke all за anon/authenticated,
       без grant и без политика за тях; mirror_reader — само SELECT.
@@ -8,6 +9,8 @@
       същи номера; номерата са на латиница (без заместителя).
    4. patna_import_raw и другите patna_* не се викат от портала; patna-api не
       чете patna_import_raw; „смяна на кола“ е еднаква в SQL и handler.ts.
+   6. patna_fill_gap (етап 2а): заключва колата, отказите са преди записа, сверява
+      и двата съседни км, съседите не се променят; EXECUTE — само service_role.
    5. Огледалото: петте таблици в mirror-tables.txt и в zhivko-opashka.md.
 
    ГРАНИЦИ: чете файловете, не базата. Правилата на patna-api са в
@@ -68,8 +71,9 @@ ok('rollback-ът на данните — същите осем', plates.every(p
   (seedDown.split('plate in')[1].match(/'[^']+'/g) || []).length === 8);
 
 section('4. Кой стига до данните');
-const front = fs.readdirSync(ROOT).filter(f => /\.(js|html)$/.test(f)).filter(f => /patna_(vehicles|entries|months|viewers|import_raw|save_day)/.test(read(f)));
-ok('порталът не вика patna_* пряко', front.length === 0, front.join(', '));
+const front = fs.readdirSync(ROOT).concat(fs.readdirSync(path.join(ROOT, 'patna')).map(f => 'patna/' + f)).filter(f => /\.(js|html)$/.test(f))
+  .filter(f => /patna_(vehicles|entries|months|viewers|import_raw|save_day|fill_gap)/.test(read(f)));
+ok('порталът и страницата patna/ не викат patna_* пряко', front.length === 0, front.join(', '));
 const code = f => read('supabase/functions/patna-api/' + f).split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
 ok('patna-api не чете patna_import_raw', !/patna_import_raw/.test(code('handler.ts') + code('repo.ts')));
 const note = (/SWAP_NOTE = "([^"]+)"/.exec(code('handler.ts')) || [])[1];
@@ -82,5 +86,20 @@ T.forEach(t => {
   ok(t + ' — в mirror-tables.txt', mirror.includes(t));
   ok(t + ' — в zhivko-opashka.md', queue.includes('нова таблица ' + t + ' —'));
 });
+
+section('6. patna_fill_gap');
+const GSQL = active('patna-fill-gap-schema.sql');
+const gAt = s => GSQL.indexOf(s);
+const gIns = gAt('insert into public.patna_entries');
+ok('само нова функция — без таблици и колони', !/create table|alter table|drop /.test(GSQL) && (GSQL.match(/create function/g) || []).length === 1);
+ok('колата — for update, преди всичко', gAt('for update') > 0 && gAt('for update') < gAt('patna_months'));
+["'vehicle'", "'owner'", "'submitted'", "'exists'", "'no_gap'", "'gap_km'"].forEach(b =>
+  ok('отказ ' + b + ' — преди записа', gAt("'blocked', " + b) > 0 && GSQL.lastIndexOf("'blocked', " + b) < gIns));
+ok('сверява и двата км със съседите', GSQL.includes('p_start_km <> prev.end_km or p_end_km <> nxt.start_km'));
+ok('един insert, без update и delete', (GSQL.match(/insert into/g) || []).length === 1 && !/update public|delete from/.test(GSQL));
+ok('не е security definer; EXECUTE — само service_role', !/security definer/.test(GSQL) &&
+  /revoke all on function public\.patna_fill_gap\([^)]*\) from public, anon, authenticated;/.test(GSQL) &&
+  JSON.stringify((GSQL.match(/^grant .* to (\w+);$/gm) || []).map(l => l.split(' to ')[1])) === '["service_role;"]');
+ok('down маха функцията', active('patna-fill-gap-schema-down.sql').includes('drop function if exists public.patna_fill_gap(bigint, date, integer, integer, text, text);'));
 
 report();

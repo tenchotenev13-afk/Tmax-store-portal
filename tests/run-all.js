@@ -741,7 +741,8 @@ const TESTS = [
   'razliki-zatvori-5-data.test.js',
   'razliki-mo1v.test.js',
   'razliki-mo1v-reship.test.js',
-  'patna-schema.test.js'
+  'patna-schema.test.js',
+  'patna-page.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

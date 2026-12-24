@@ -1,5 +1,5 @@
 // supabase/functions/patna-api/handler.ts
-// „Пътна книжка“, етап 1 (24.12.2026, сесия patna-etap1) — единственият път до
+// „Пътна книжка“, етапи 1 и 2а (24.12.2026, patna-etap1 / patna-etap2a) — единственият път до
 // patna_vehicles / patna_entries / patna_months / patna_viewers. anon и
 // authenticated нямат права върху тях (patna-schema.sql).
 //
@@ -12,9 +12,10 @@
 // собственикът, имейл от patna_viewers или admin. Ролята accounting НЕ дава
 // достъп — регионалните са с нея. Отваря подаден месец само admin.
 //
-// Действия: my · list {vehicle_id, month} · save_day {vehicle_id, day,
-// start_km, route} · edit_day {id, start_km, end_km, route, note} (само
-// подадените полета) · delete_day {id} · submit_month / reopen_month
+// Действия: my (всички мои коли; неактивните — с active:false) · list {vehicle_id, month} · save_day {vehicle_id, day,
+// start_km, route} (застъпване със следващия запис → отказ) · edit_day {id, start_km, end_km, route, note} (само
+// подадените полета; застъпване със съседен ден → отказ, дупка — не) ·
+// fill_gap {vehicle_id, day, start_km, end_km, route} · delete_day {id} · submit_month / reopen_month
 // {vehicle_id, month} · report {month}. month — "ГГГГ-ММ".
 // Грешките — { ok:false, reason, error }. patna_import_raw не се чете оттук.
 import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
@@ -30,6 +31,8 @@ export type Entry = {
 export type Month = { vehicle_id: number; month: string; submitted_at: string; submitted_by: string };
 export type EntryPatch = Partial<Pick<Entry, "start_km" | "end_km" | "route" | "note">>;
 export type SaveDay = { vehicle_id: number; day: string; start_km: number; route: string | null; user_email: string };
+export type FillGap = SaveDay & { end_km: number };
+export type FillResult = { blocked: string; start_km?: number; end_km?: number } | { entry: Entry };
 export type SaveResult =
   | { blocked: string; last_km?: number; last_day?: string }
   | { entry: Entry; closed_day: string | null };
@@ -40,10 +43,12 @@ export interface Repo {
   vehicle(id: number): Promise<Vehicle | null>;
   entries(vehicleId: number | null, from: string, to: string): Promise<Entry[]>;   // [from, to), по ден
   lastBefore(vehicleId: number, day: string | null): Promise<Entry | null>;        // null = последният изобщо
+  firstAfter(vehicleId: number, day: string): Promise<Entry | null>;
   entry(id: number): Promise<Entry | null>;
   months(month: string): Promise<Month[]>;
   isSubmitted(vehicleId: number, month: string): Promise<boolean>;
   saveDay(d: SaveDay): Promise<SaveResult>;                     // rpc patna_save_day — една транзакция
+  fillGap(d: FillGap): Promise<FillResult>;                     // rpc patna_fill_gap — една транзакция
   updateEntry(id: number, patch: EntryPatch): Promise<Entry | null>;
   deleteEntry(id: number): Promise<boolean>;
   submitMonth(vehicleId: number, month: string, by: string): Promise<Month | null>;  // null = вече е подаден
@@ -113,7 +118,7 @@ export function gaps(entries: Entry[], prev: Entry | null): Row[] {
   for (const e of entries) {
     if (p && p.end_km !== null && p.end_km < e.start_km) {
       const km = e.start_km - p.end_km;
-      out.push({ km, from_day: p.day, to_day: e.day,
+      out.push({ km, from_day: p.day, to_day: e.day, start_km: p.end_km, end_km: e.start_km,
         text: km + " км без записан курс между " + ddmm(p.day) + " и " + ddmm(e.day) });
     }
     p = e;
@@ -173,11 +178,34 @@ function saveBlocked(r: { blocked: string; last_km?: number; last_day?: string }
   return new HttpError(500, "internal", "Записът е отказан от базата (" + r.blocked + ").");
 }
 
+// Отказите на rpc patna_fill_gap.
+function fillBlocked(r: { blocked: string; start_km?: number; end_km?: number }, d: FillGap): HttpError {
+  switch (r.blocked) {
+    case "no_gap": return new HttpError(409, "no_gap", "Денят " + ddmm(d.day) + " не е между два записа с попълнени километри.");
+    case "gap_km": return new HttpError(400, "gap_km",
+      "Километрите не съвпадат със съседните записи — трябва да са от " + r.start_km + " до " + r.end_km + ".");
+  }
+  return saveBlocked(r, d);
+}
+const overlap = (day: string) => new HttpError(409, "overlap", "Застъпва " + ddmm(day));
+// Застъпване със съседните записи при редакция. Гледа се само променената
+// страна: ред, заварен със застъпване, пак приема бележка и маршрут.
+async function needNoOverlap(repo: Repo, e: Entry, n: Entry): Promise<void> {
+  if (n.start_km !== e.start_km) {
+    const prev = await repo.lastBefore(e.vehicle_id, e.day);
+    if (prev && n.start_km < lastKm(prev)) throw overlap(prev.day);
+  }
+  if (lastKm(n) !== lastKm(e)) {
+    const next = await repo.firstAfter(e.vehicle_id, e.day);
+    if (next && lastKm(n) > next.start_km) throw overlap(next.day);
+  }
+}
+
 // ── Действия ──────────────────────────────────────────────────────────────
 export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Promise<Row> {
   switch (b.action) {
     case "my": {
-      const cars = (await repo.vehicles(u.email)).filter((v) => v.active);
+      const cars = await repo.vehicles(u.email);
       const last = await Promise.all(cars.map((v) => repo.lastBefore(v.id, null)));
       return { vehicles: cars.map((v, i) => {
         const e = last[i];
@@ -218,9 +246,31 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
           throw saveBlocked({ blocked: "prev_submitted", last_day: prev.day }, d);
         }
       }
+      const next = await repo.firstAfter(v.id, day);
+      if (next && d.start_km > next.start_km) throw overlap(next.day);
       const r = await repo.saveDay(d);
       if ("blocked" in r) throw saveBlocked(r, d);
-      return { entry: r.entry, closed_day: r.closed_day };
+      // Изминатите км на затворения ден: краят му е началният км на новия.
+      const closed = prev && r.closed_day === prev.day ? d.start_km - prev.start_km : null;
+      return { entry: r.entry, closed_day: r.closed_day, closed_km: closed };
+    }
+
+    case "fill_gap": {
+      const v = await needOwn(repo, u, b.vehicle_id);
+      const day = needDay(b.day);
+      if (day > sofiaToday(nowMs)) throw bad("Не може да се въвежда бъдещ ден.");
+      const d: FillGap = { vehicle_id: v.id, day, start_km: needKm(b.start_km, "Началният км"),
+        end_km: needKm(b.end_km, "Крайният км"), route: optText(b.route, "Маршрут"), user_email: u.email };
+      if (d.end_km < d.start_km) throw bad("Крайният км (" + d.end_km + ") е по-малък от началния (" + d.start_km + ").");
+      await needOpenMonth(repo, v.id, day);
+      const [prev, next] = await Promise.all([repo.lastBefore(v.id, day), repo.firstAfter(v.id, day)]);
+      if (!prev || prev.end_km === null || !next) throw fillBlocked({ blocked: "no_gap" }, d);
+      if (d.start_km !== prev.end_km || d.end_km !== next.start_km) {
+        throw fillBlocked({ blocked: "gap_km", start_km: prev.end_km, end_km: next.start_km }, d);
+      }
+      const r = await repo.fillGap(d);
+      if ("blocked" in r) throw fillBlocked(r, d);
+      return { entry: r.entry };
     }
 
     case "edit_day": {
@@ -235,6 +285,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       if (n.end_km !== null && n.end_km < n.start_km) {
         throw bad("Крайният км (" + n.end_km + ") е по-малък от началния (" + n.start_km + ").");
       }
+      await needNoOverlap(repo, e, n);
       const r = await repo.updateEntry(e.id, patch);
       if (!r) throw new HttpError(404, "not_found", "Няма такъв запис.");
       return { entry: r };
