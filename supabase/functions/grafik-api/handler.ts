@@ -1406,7 +1406,8 @@ export function periodPlan(o: {
 // всеки ден на месеца до днес, извън прозореца на обекта — с основание (корекция). Бъдещ ден — никой.
 // Същият прозорец важи за обекта и в „✎ Промени“ (решение 2) — иначе заключването е само на вид.
 // Отклонението от графика е ред в grafik_changes (source 'daily'); „неуточнено“ — само отметка.
-export const STORE_BACK_DAYS = 2;
+// 24.12.2026 (решение на Тенчо): 7 дни, дотогава 2 — същото число е GR_STORE_BACK_DAYS в grafik.js.
+export const STORE_BACK_DAYS = 7;
 export function sofiaToday(nowS: number): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Sofia", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(nowS * 1000));
 }
@@ -3589,11 +3590,15 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const setup = resolveSetup(raw, m.start, m.end, filed ? seasonPin(snapRow) : null);
         if (filed) {
           const snap = snapRow && isObj(snapRow.snapshot) ? snapRow.snapshot as Record<string, unknown> : {};
-          const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null, planned_letter: c.planned_letter }));   // 22.12.2026: + planned_letter (реалните часове във „Вътрешни“)
+          const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null, planned_letter: c.planned_letter }));   // 22.12.2026: + planned_letter („Вътрешни реално“)
           // Поправките на ТРЗ (18.12.2026) — отчетът по хора брои като Excel за ТРЗ.
           const fixes = (await repo.listFixes([mo!.id])).map((f) => ({ staff_id: f.staff_id, day: f.day, code: f.code }));
+          // 24.12.2026: двойките (човек с 2 договора) — „Вътрешни реално“ дели деня между двата реда (GrafikEngine.realWorkDeltas).
+          const all = await repo.listStaff(n);
+          const pairs = all.filter((x) => isPaired(x) && pairPart(x) === 1).flatMap((a) => all.filter((x) => x.id !== a.id && x.pair_id === a.pair_id && isPaired(x))
+            .map((s) => ({ first: a.id, second: s.id, from: s.hired_on || "", to: s.left_on || "" })));
           return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
-            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null }, changes, fixes };
+            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs };
         }
         const [staff, rows] = await Promise.all([repo.listStaff(n), mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[])]);
         return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,

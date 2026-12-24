@@ -325,16 +325,16 @@ const pickRadio = (h, val) => { const r = h.doc.querySelector('#gr-att-modal inp
     ok('„Днес“: друга смяна 4 ч. вместо П — сигналът −4', typeof before === 'number' && after === before - 4, before + ' → ' + after);
   }
 
-  section('11. „📤 Отчет по хора“: „Вътрешни (ч.)“ — с реалните часове, както „Часове“ в мрежата');
+  section('11. „📤 Отчет по хора“: „Вътрешни реално (ч.)“ — с реалните часове, както „Часове“ в мрежата');
   {
     const g = env({ hc: HC }); await load(g); await view(g, 'grid');
-    const W = g.w, col = W.GR_PEOPLE_HEAD.indexOf('Вътрешни (ч.)');
+    const W = g.w, col = W.GR_PEOPLE_HEAD.indexOf('Вътрешни реално (ч.)');
     const snap = W.grData.month_row.snapshot.rows.map(r => Object.assign({}, r, { int_hours: 168, int_target: 168, norm: 168 }));
     const pm = ch => W.grPeopleModel({ month: '2026-11-01', egn: {}, stores: [{ store: 'Кърджали', company: 'Д', status: 'submitted', filed: true, setup: W.grData.setup, snapshot: { rows: snap }, changes: ch }] }, '2026-11');
     const iv = m => m.rows.filter(r => /Иван/.test(r.join('|')))[0][col];
     ok('без промени — 168 (от снимката)', iv(pm([])) === 168, iv(pm([])));
     ok('с 10,5 вместо П и 4 вместо П — 166,5', iv(pm([HRS, LESS])) === 166.5, iv(pm([HRS, LESS])));
-    ok('буква (Б) — не мести „Вътрешни“ (по снимката, както досега)', iv(pm([Object.assign({}, HRS, { actual: 'Б' })])) === 168);
+    ok('буква (Б) — вади плана (24.12.2026): 160', iv(pm([Object.assign({}, HRS, { actual: 'Б' })])) === 160);
     ok('Мария (без промяна) — 168', pm([HRS, LESS]).rows.filter(r => /Мария/.test(r.join('|')))[0][col] === 168);
   }
 

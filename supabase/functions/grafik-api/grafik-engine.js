@@ -1580,7 +1580,7 @@ var module = { exports: {} };
     return out;
   };
   /* С колко реалните часове местят вътрешните часове на деня (решение на Тенчо 22.12.2026: сигналът „до нормата“ в
-     „Днес“ / „Промени“ и „Вътрешни (ч.)“ в отчета по хора — както „Часове“ / „До нормата“ в мрежата): N − вътрешните
+     „Днес“ / „Промени“ — както „Часове“ / „До нормата“ в мрежата; отчетът по хора — E.realWorkDeltas): N − вътрешните
      часове на планираната буква (planned_letter на промяната; празно — 0). Не е реални часове → 0. */
   E.realHoursDelta = function (P, M, c, hpd) {
     if (!E.isRealHoursChange(c) || !(c.day >= 1)) return 0;
@@ -1596,6 +1596,65 @@ var module = { exports: {} };
       s += E.realHoursDelta(P, M, c, hpd);
     });
     return Math.round(s * 2) / 2;
+  };
+  /* „Вътрешни реално (ч.)“ в отчета по хора (решение на Тенчо 24.12.2026; по него се плаща): с колко реално отработеното
+     се различава от вътрешните часове по план, по staff_id. Само дните с ред в „Промени“ / „Днес“:
+     реално (отсъствие / „почивка“ — 0; буква — вътрешните ѝ часове; число — числото; „К“ — командировката) − план
+     (planned_letter, както в computeRow). Ден без ред — по плана (0 разлика).
+     Платеният отпуск се брои (решение на Тенчо 24.12.2026 — както „Общо заработени часове“ в стария Excel на обектите):
+     „О“ — договорът (8 ч. → 8), „О4“ — 4 ч., еднакво по план и от „Днес“ / „Промени“; Б, НО, С, Д, А, Майч — 0.
+     pairs: [{first, second, from, to}] — човек с 2 договора: денят се дели между двата реда както в мрежата
+     (E.rowDayInternal) — числото е за човека, сборът на двата реда е числото. Ден извън втория договор — целият на първия.
+     oPlan — снимката е с hours_fill (22.12.2026; и черновата): плановата „О“ вече носи договора; в по-старите е 0 ч. (целта
+     е намалена) → тук се добавя по договора за всеки ден „О“ от rows[].codes (снимката БЕЗ поправките на ТРЗ) без ред. */
+  E.realWorkDeltas = function (setup, ym, rows, changes, pairs, oPlan) {
+    var out = {}, P = E.prepare(setup || {}), M = E.monthInfo(ym, (setup || {}).extra_days), hpd = {}, by = {}, paired = {};
+    (rows || []).forEach(function (r) { hpd[r.staff_id] = +r.hours_per_day || 8; });
+    (changes || []).forEach(function (c) { if (c.day >= 1 && c.day <= M.days) by[c.staff_id + '|' + c.day] = c; });
+    var isAbs = function (a) { return Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, a); };
+    var pl = function (c) { return c && typeof c.planned_letter === 'string' ? c.planned_letter : ''; };
+    var plan = function (s, mate, L, w, L1) {
+      return E.rowDayInternal(P, s, mate, L, '', w, L1) + (oPlan && L === 'О' && L1 !== 'О4' ? s.hours_per_day : 0);
+    };
+    var real = function (s, mate, a, w, L1) {
+      if (a === 'О') return L1 === 'О4' ? 0 : s.hours_per_day;       // „О“ на втория от „О4“ на първия — вече при първия (4 ч.)
+      return !a || isAbs(a) ? 0 : E.rowDayInternal(P, s, mate, a, '', w, L1);
+    };
+    var add = function (id, n) { out[id] = (out[id] || 0) + n; }, done = {}, firstOf = {};
+    (pairs || []).forEach(function (p) {
+      if (!hpd[p.first] || !hpd[p.second]) return;                   // само единият е в снимката — като обикновен ред
+      paired[p.first] = paired[p.second] = true; firstOf[p.second] = p.first;
+      var a = { hours_per_day: hpd[p.first], pair_id: 'p', pair_part: 1 }, b = { hours_per_day: hpd[p.second], pair_id: 'p', pair_part: 2 };
+      for (var d = 1; d <= M.days; d++) {
+        var c1 = by[p.first + '|' + d], c2 = by[p.second + '|' + d], w = M.dow[d - 1], iso = M.dates[d - 1];
+        if (!c1 && !c2) continue;
+        var on2 = !(p.from && iso < p.from) && !(p.to && iso > p.to), L1 = pl(c1);
+        if (c1) add(p.first, real(on2 ? a : { hours_per_day: a.hours_per_day }, b, c1.actual, w, '') - plan(a, b, L1, w, ''));
+        if (!on2) continue;
+        // Вторият без свой ред следва първия (числото и смяна със същото „В“ не се записват на него).
+        var L2 = c2 ? pl(c2) : E.pairLetter(L1, P), work1 = !!c1 && !!c1.actual && !isAbs(c1.actual);
+        if (c2 || work1) done[p.second + '|' + d] = true;
+        if (c2 || work1) add(p.second, real(b, a, c2 ? c2.actual : E.pairLetter(c1.actual, P), w, work1 ? c1.actual : '') - plan(b, a, L2, w, L1));
+      }
+    });
+    (changes || []).forEach(function (c) {
+      if (paired[c.staff_id] || by[c.staff_id + '|' + c.day] !== c) return;
+      var s = { hours_per_day: hpd[c.staff_id] || 8 }, w = M.dow[c.day - 1];
+      add(c.staff_id, real(s, null, c.actual, w, '') - plan(s, null, pl(c), w, ''));
+    });
+    if (!oPlan) {
+      var codesOf = {};
+      (rows || []).forEach(function (r) { codesOf[r.staff_id] = r.codes || []; });
+      (rows || []).forEach(function (r) {
+        var f = firstOf[r.staff_id];
+        codesOf[r.staff_id].forEach(function (c, i) {
+          var k = r.staff_id + '|' + (i + 1);
+          if (c === 'О' && i < M.days && !by[k] && !done[k] && !(f && codesOf[f][i] !== 'О')) add(r.staff_id, hpd[r.staff_id]);
+        });
+      });
+    }
+    Object.keys(out).forEach(function (k) { out[k] = Math.round(out[k] * 100) / 100; });
+    return out;
   };
   // Полетата на работния изглед (вътрешните часове и целта) — само те идват от сметката с реалните часове.
   E.WORK_FIELDS = ['internal', 'intHours', 'intTarget', 'intDiff', 'intFill', 'under_norm_int', 'noDays'];
@@ -1706,7 +1765,7 @@ var module = { exports: {} };
        da       — дни Д / А в месеца (бележката към сигнала).
      pairs (по избор, 22.12.2026, решение на Тенчо): [{first, second, from, to}] — човек с 2 договора: diff на двата реда е
        СБОРЪТ, както „До нормата“ в мрежата; from / to — назначението на втория. Без pairs — по договор. Отчетът по хора
-       не минава оттук (E.realHoursSum — по договор, без промяна).
+       не минава оттук (E.realWorkDeltas — по договор).
      Само предупреждение — нищо не спира записа. */
   /* С колко реалните часове местят деня на ЧОВЕКА: N − планът на двата договора заедно (не N − 4 на първия). О / Б / НО в
      делник: присъствената е намалила нормата с договора — връща се. Ден извън втория — само делът на първия (като мрежата). */

@@ -282,7 +282,7 @@ const count = (c, d, code) => c.rows.filter(x => x.codes[d - 1] === code).length
     const lg = h.w.grLegendHtml();
     ok('легендата показва ЗД = Д5/З 08:00–19:30 · 10,5 ч.', /data-l="ЗД" data-k="З1"[^>]*><b>Д5\/З<\/b> 08:00–19:30 · 10,5 ч\.</.test(lg));
     const st = { store: 'Кърджали', company: 'Т', status: 'draft', filed: false, setup: setup('З1'), staff: w.grData.staff, rows: w.grData.rows };
-    const pm = w.grPeopleModel({ stores: [st] }, YM), col = w.GR_PEOPLE_HEAD.indexOf('Вътрешни (ч.)'), hrs = w.GR_PEOPLE_HEAD.indexOf('Отработени (ч.)');
+    const pm = w.grPeopleModel({ stores: [st] }, YM), col = w.GR_PEOPLE_HEAD.indexOf('Вътрешни по план (ч.)'), hrs = w.GR_PEOPLE_HEAD.indexOf('Отработени (ч.)');
     ok('отчетът по хора: часовете са като на екрана', pm.rows.every((r, i) => +r[col] === 140.5 && +r[hrs] === w.grCalc.rows[i].official), pm.rows.map(r => [r[col], r[hrs]]));
   }
 

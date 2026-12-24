@@ -377,7 +377,7 @@ class MemRepo implements Repo {
 // По подразбиране заявката носи и валиден ключ за ПИН-а (етап Б) за същото влизане — за да
 // тестват старите проверки правата, не ПИН-а. pin: false — без ключ; pin: "низ" — точно този.
 const iatOf = (tok: string) => JSON.parse(atob(tok.split(".")[0].replace(/-/g, "+").replace(/_/g, "/"))).iat as number;
-// Пакет 2А: обектът пипа „Промени“ само днес и 2 дни назад. Старите тестове на „Промени“ проверяват други
+// Пакет 2А: обектът пипа „Промени“ само днес и 7 дни назад (24.12.2026; дотогава 2). Старите тестове на „Промени“ проверяват други
 // правила — за тях часовникът е денят на промяната (12:00 в София), освен ако тестът не даде now сам.
 export function dayClock(ym: string, day: number): number { return Math.floor(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7) - 1, day, 10) / 1000); }
 function autoNow(repo: MemRepo, body: Record<string, unknown>): number | undefined {
@@ -387,7 +387,7 @@ function autoNow(repo: MemRepo, body: Record<string, unknown>): number | undefin
     return dayClock(body.month, Math.max(body.day, cur ? cur.day : 0));
   }
   if (body.action === "changes_delete") { const c = repo.changes.filter((x) => x.id === body.id)[0]; return c ? dayClock(body.month, c.day) : undefined; }
-  // 17.12.2026: периодът — „днес“ е първият ден на периода (прозорецът на обекта е от днес − 2).
+  // 17.12.2026: периодът — „днес“ е първият ден на периода (прозорецът на обекта е от днес − 7).
   if (body.action === "changes_period_save" && typeof body.from === "string" && body.from.slice(0, 7) === body.month) return dayClock(body.month, +body.from.slice(8, 10));
   if (body.action === "changes_period_delete") { const c = repo.changes.filter((x) => x.period_id === body.period_id).sort((a, b) => a.day - b.day)[0]; return c ? dayClock(body.month, c.day) : undefined; }
   return undefined;
@@ -878,6 +878,7 @@ Deno.test("report_people 09.12: admin и ТРЗ — всички обекти; �
   const k = by(a.body, "Кърджали"), sh = by(a.body, "Шумен");
   eq([k.status, k.filed, Array.isArray((k.snapshot as { rows: unknown[] }).rows), (k.changes as unknown[]).length], ["submitted", true, true, 1], "Кърджали: подаден, снимката, 1 промяна");
   eq((k.changes as { actual: string; day: number }[])[0].actual, "Б", "промяната е вътре");
+  eq([(k.snapshot as { hours_fill: unknown }).hours_fill, k.pairs], [false, []], "24.12: белегът за плановата „О“ и двойките (тук няма)");
   eq("staff" in k, false, "подаденият — без персонала (от снимката)");
   eq([sh.status, sh.filed, Array.isArray(sh.staff), Array.isArray(sh.rows)], ["draft", false, true, true], "Шумен: чернова — буквите и персоналът");
   assert((sh.rows as { letters: string[] }[]).length > 0, "черновата има редове с букви");
@@ -899,6 +900,18 @@ Deno.test("report_people 09.12: admin и ТРЗ — всички обекти; �
   const t2 = by((await call(r, U.trz, { action: "report_people", month: "2026-11" })).body, "Кърджали");
   const a2 = by((await call(r, U.admin, { action: "report_people", month: "2026-11" })).body, "Кърджали");
   eq([t2.filed, t2.status, a2.filed, a2.status], [true, "submitted", false, "draft"], "върнат: ТРЗ — последното подаване; admin — черновата");
+});
+
+Deno.test("report_people 24.12: двата договора и белегът за плановата „О“ — за „Вътрешни реално“", async () => {
+  const r = new MemRepo();
+  const ids = await submittedK(r);
+  const pid = nid();
+  Object.assign(r.staff.filter((x) => x.id === ids[0])[0], { pair_id: pid, pair_part: 2, hired_on: "2026-11-02" });
+  Object.assign(r.staff.filter((x) => x.id === ids[1])[0], { pair_id: pid, pair_part: 1 });
+  (r.months[0].snapshot as Record<string, unknown>).hours_fill = true;
+  const b = (await call(r, U.trz, { action: "report_people", month: "2026-11" })).body;
+  const k = b.stores.filter((x: { store: string }) => x.store === "Кърджали")[0];
+  eq([k.pairs, k.snapshot.hours_fill], [[{ first: ids[1], second: ids[0], from: "2026-11-02", to: "" }], true], "първи / втори, назначението на втория; hours_fill от снимката");
 });
 
 // ── Т.5 (09.12.2026): ЕГН. Всички имена и ЕГН — измислени (ЕГН с вярна контролна цифра).
@@ -2819,11 +2832,11 @@ const regK = (r: MemRepo): User => {
   r.users.push(u); r.access.push({ id: nid(), list: "edit", email: u.email, note: null }); return u;
 };
 
-Deno.test("2А чисти: днес по София, прозорец 2 дни назад, отметки, основание", () => {
+Deno.test("2А чисти: днес по София, прозорец 7 дни назад, отметки, основание", () => {
   eq(sofiaToday(Date.UTC(2026, 10, 26, 22, 30) / 1000), "2026-11-27", "26.11 22:30 UTC = 27.11 по София");
   eq(sofiaToday(Date.UTC(2026, 10, 26, 21, 30) / 1000), "2026-11-26", "26.11 21:30 UTC = 23:30 София");
-  eq([STORE_BACK_DAYS, shiftDate("2026-12-01", -2), shiftDate("2026-11-30", 1)], [2, "2026-11-29", "2026-12-01"], "отместване през месеца");
-  eq(["2026-11-27", "2026-11-25", "2026-11-24", "2026-11-28"].map((d) => inStoreWindow(d, "2026-11-27")), [true, true, false, false], "днес, точно 2 назад — да; 3 назад и утре — не");
+  eq([STORE_BACK_DAYS, shiftDate("2026-12-01", -2), shiftDate("2026-11-30", 1)], [7, "2026-11-29", "2026-12-01"], "отместване през месеца");
+  eq(["2026-11-27", "2026-11-20", "2026-11-19", "2026-11-28"].map((d) => inStoreWindow(d, "2026-11-27")), [true, true, false, false], "днес, точно 7 назад — да; 8 назад и утре — не");
   eq(markError({ state: "present" }, "П"), null, "дошъл на смяна");
   eq(markError({ state: "present" }, ""), "не е на смяна по график", "дошъл без смяна — с „Дошъл, без да е на смяна“");
   eq(markError({ state: "off" }, "П"), "на смяна е по график", "„не е на смяна“ за човек на смяна");
@@ -2859,9 +2872,9 @@ Deno.test("2А daily_get: хората от снимката, смяната, н
   eq((await dget(r, U.mgrK, { date: "2026-11-03" })).body.people.length, 1, "напуснал преди датата — не");
   const d0 = await dget(r, U.mgrK);
   eq(d0.body.date, "2026-11-03", "без дата — днес");
-  const late = await dget(r, U.mgrK, { date: "2026-11-01" }, dayClock("2026-11", 4));
-  eq([late.body.can_mark, late.body.late, late.body.min_date], [false, true, "2026-11-02"], "3 дни назад — обектът не; изборът от 02.11");
-  const ad = await dget(r, U.admin, { date: "2026-11-01" }, dayClock("2026-11", 4));
+  const late = await dget(r, U.mgrK, { date: "2026-11-01" }, dayClock("2026-11", 9));
+  eq([late.body.can_mark, late.body.late, late.body.min_date], [false, true, "2026-11-02"], "8 дни назад — обектът не; изборът от 02.11");
+  const ad = await dget(r, U.admin, { date: "2026-11-01" }, dayClock("2026-11", 9));
   eq([ad.body.can_mark, ad.body.needs_reason, ad.body.min_date], [true, true, "2026-11-01"], "admin — може, с основание");
   const fut = await dget(r, U.admin, { date: "2026-11-05" });
   eq(fut.body.can_mark, false, "бъдещ ден — никой");
@@ -2943,19 +2956,19 @@ Deno.test("2А daily_save: непълно / грешно отбелязване 
   eq([r.dailies.length, r.changes.length, r.dailyCalls.length], [0, 0, 0], "нищо не е записано");
 });
 
-Deno.test("2А прозорец: обектът — днес и 2 назад („късно“); 3 назад и бъдещ — не; офисът — с основание", async () => {
+Deno.test("2А прозорец: обектът — днес и 7 назад („късно“); 8 назад и бъдещ — не; офисът — с основание", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   const all = [{ staff_id: ids[0], state: "present" }, { staff_id: ids[1], state: "off" }];
-  const late = await dsave(r, U.mgrK, "2026-11-03", all, {}, dayClock("2026-11", 5));
-  eq([late.status, r.dailies[0].late], [200, true], "2 дни назад — може, „късно“");
-  const old = await dsave(r, U.mgrK, "2026-11-03", all, {}, dayClock("2026-11", 6));
-  eq([old.status, old.body.reason], [409, "daily_locked"], "3 дни назад — заключено за обекта");
-  assert(/днес и 2 дни назад \(04\.11–06\.11\)/.test(old.body.message), "съобщението с датите: " + old.body.message);
+  const late = await dsave(r, U.mgrK, "2026-11-03", all, {}, dayClock("2026-11", 10));
+  eq([late.status, r.dailies[0].late], [200, true], "7 дни назад — може, „късно“");
+  const old = await dsave(r, U.mgrK, "2026-11-03", all, {}, dayClock("2026-11", 11));
+  eq([old.status, old.body.reason], [409, "daily_locked"], "8 дни назад — заключено за обекта");
+  assert(/днес и 7 дни назад \(04\.11–11\.11\)/.test(old.body.message), "съобщението с датите: " + old.body.message);
   eq((await dsave(r, U.mgrK, "2026-11-04", all, {}, D3)).body.reason, "future", "бъдещ ден");
   eq((await dsave(r, U.admin, "2026-11-04", all, {}, D3)).body.reason, "future", "бъдещ — и admin не");
-  // В 00:30 София на 06.11 „днес“ вече е 06.11 — 03.11 е заключен.
-  eq((await dsave(r, U.mgrK, "2026-11-03", all, {}, Math.floor(Date.UTC(2026, 10, 5, 22, 30) / 1000))).body.reason, "daily_locked", "денят е по София, не по UTC");
+  // В 00:30 София на 11.11 „днес“ вече е 11.11 — 03.11 е заключен.
+  eq((await dsave(r, U.mgrK, "2026-11-03", all, {}, Math.floor(Date.UTC(2026, 10, 10, 22, 30) / 1000))).body.reason, "daily_locked", "денят е по София, не по UTC");
   const reg = regK(r);
   eq((await dsave(r, reg, "2026-11-03", all, {}, dayClock("2026-11", 20))).body.reason, "correct_reason", "регионален извън прозореца — без основание не");
   const c = await dsave(r, reg, "2026-11-03", [{ staff_id: ids[0], state: "absent", actual: "Б" }, { staff_id: ids[1], state: "off" }], { correct_reason: "болничен донесен на 20.11" }, dayClock("2026-11", 20));
@@ -3017,7 +3030,7 @@ Deno.test("т.5 (03.12) daily_get: списък „неуточнени“ за 
   const un = g.unknown as { date: string; staff_id: string; name: string }[];
   eq(un.map((x) => [x.date, x.staff_id]), [["2026-11-03", ids[0]]], "денят е извън прозореца — пак в списъка");
   eq(typeof un[0].name === "string" && un[0].name.length > 0, true, "с име");
-  eq((await dget(r, U.mgrK, { date: "2026-11-03" }, D12)).body.min_date, "2026-11-10", "прозорецът за обекта не се мени");
+  eq((await dget(r, U.mgrK, { date: "2026-11-03" }, D12)).body.min_date, "2026-11-05", "прозорецът за обекта не се мени");
   const tz = await call(r, U.trz, { action: "daily_get", store: "Кърджали", month: "2026-11", date: "2026-11-12" }, { now: D12 });
   eq([tz.status, (tz.body.unknown as unknown[]).length], [200, 0], "ТРЗ (не пише в обекта) — без списъка");
   eq((await call(r, U.mgrK, { action: "daily_resolve", store: "Кърджали", month: "2026-11", date: "2026-11-03", staff_id: ids[0], actual: "Б" }, { now: D12 })).status, 200, "уточнено");
@@ -3033,21 +3046,21 @@ Deno.test("т.5 unknownList: човек с 2 договора — веднъж; 
     .map((x) => x.date + " " + x.staff_id), ["2026-11-02 b", "2026-11-05 c", "2026-11-05 a"], "вторият — само без първия в деня");
 });
 
-Deno.test("2А „✎ Промени“ (решение 2 + 18.12 вариант А): обектът — днес и 2 назад, отсъствие — и по-старо; основанието — и по-късно; офисът — без промяна", async () => {
+Deno.test("2А „✎ Промени“ (решение 2 + 18.12 вариант А): обектът — днес и 7 назад, отсъствие — и по-старо; основанието — и по-късно; офисът — без промяна", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   const at = (d: number) => ({ now: dayClock("2026-11", d) });
   const save = (who: User, f: Record<string, unknown>, d: number) => call(r, who, { action: "changes_save", store: "Кърджали", month: "2026-11", ...f }, at(d));
-  eq((await save(U.mgrK, { staff_id: ids[0], day: 3, actual: "Б", reason: "x" }, 5)).status, 200, "2 дни назад — да");
+  eq((await save(U.mgrK, { staff_id: ids[0], day: 3, actual: "Б", reason: "x" }, 10)).status, 200, "7 дни назад — да");
   const id = r.changes[0].id;
-  eq((await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "почивка", reason: "x" }, 5)).body.reason, "window", "3 дни назад — „почивка“ (не е отсъствие): не");
-  // Решение на Тенчо 28.11: бъдещ ден — ДА (планиран отпуск); заключени са само дните преди днес − 2.
+  eq((await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "почивка", reason: "x" }, 10)).body.reason, "window", "8 дни назад — „почивка“ (не е отсъствие): не");
+  // Решение на Тенчо 28.11: бъдещ ден — ДА (планиран отпуск); заключени са само дните преди днес − 7.
   const fut = await save(U.mgrK, { staff_id: ids[0], day: 9, actual: "О", reason: "молба за отпуск № 4" }, 5);
   eq([fut.status, fut.body.row && fut.body.row.source], [200, "manual"], "бъдещ ден (планиран отпуск) — да");
   const fid = fut.body.row.id;
   eq((await save(U.mgrK, { id: fid, staff_id: ids[0], day: 10, actual: "О", reason: "молба № 4 — преместена" }, 5)).status, 200, "бъдещ — преместване в друг бъдещ ден: да");
   eq((await call(r, U.mgrK, { action: "changes_delete", store: "Кърджали", month: "2026-11", id: fid }, at(5))).status, 200, "бъдещ — триене: да");
-  const msg = (await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "почивка", reason: "x" }, 5)).body.message;
+  const msg = (await save(U.mgrK, { staff_id: ids[0], day: 2, actual: "почивка", reason: "x" }, 10)).body.message;
   assert(/от 03\.11 нататък/.test(msg) && /бъдещите дни/.test(msg) && /Отсъствие \(Б, О, Н, Д, А, С, Майч\) — и за по-стари дни/.test(msg), "съобщението казва откъде нататък и за отсъствията: " + msg);
   eq((await dsave(r, U.mgrK, "2026-11-09", [{ staff_id: ids[0], state: "absent", actual: "О" }, { staff_id: ids[1], state: "off" }], {}, dayClock("2026-11", 5))).body.reason, "future", "„✅ Днес“ — бъдещ ден пак не");
   eq((await save(U.mgrK, { id, staff_id: ids[0], day: 3, actual: "Б", reason: "болничен лист № 9" }, 20)).status, 200, "по-късно — само основанието: да");
@@ -4347,8 +4360,8 @@ Deno.test("период: отразените в ТРЗ не се пипат —
 Deno.test("период (18.12, вариант А): задна дата — 3 дни назад, първи ден, минал месец; ТРЗ не се пипа; бъдещите — да", async () => {
   const r = new MemRepo();
   const ids = await periodSub(r);
-  const back = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ № 1" }, dayClock("2026-11", 6));
-  eq([back.status, days(r, ids[0])], [200, [2, 3, 4, 5, 6]], "днес 06.11: 02–03.11 са преди днес − 2 — пак да: " + JSON.stringify(back.body));
+  const back = await per(r, U.mgrK, { staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-06", reason: "БЛ № 1" }, dayClock("2026-11", 12));
+  eq([back.status, days(r, ids[0])], [200, [2, 3, 4, 5, 6]], "днес 12.11: 02–04.11 са преди днес − 7 — пак да: " + JSON.stringify(back.body));
   const pid = back.body.period_id as string;
   const sh = await per(r, U.mgrK, { period_id: pid, staff_id: ids[0], actual: "Б", from: "2026-11-02", to: "2026-11-04", reason: "БЛ № 1" }, dayClock("2026-11", 20));
   eq([sh.status, days(r, ids[0])], [200, [2, 3, 4]], "днес 20.11: съкращаване на стар период — да");
@@ -4369,7 +4382,7 @@ Deno.test("период (18.12, вариант А): задна дата — 3 д
   eq(one.status, 200, "единично отсъствие в минал месец — да");
   eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 27, actual: "почивка", reason: "размяна" }, { now: dec })).body.reason, "window", "„почивка“ в минал месец — не (прозорецът остава)");
   eq((await call(r, U.mgrK, { action: "changes_save", store: "Кърджали", month: "2026-11", staff_id: ids[1], day: 4, actual: "ЗД", reason: "смяна" }, { now: dayClock("2026-11", 20) })).body.reason, "window", "смяна 16 дни назад — не");
-  eq((await dsave(r, U.mgrK, "2026-11-30", [], {}, dec)).body.reason, "daily_locked", "„✅ Днес“ — прозорецът остава (минал месец — не)");
+  eq((await dsave(r, U.mgrK, "2026-11-27", [], {}, dec)).body.reason, "daily_locked", "„✅ Днес“ — прозорецът остава (минал месец — не)");
   const fut = await per(r, U.mgrK, { staff_id: ids[0], actual: "О", from: "2026-11-16", to: "2026-11-20", reason: "отпуск" }, dayClock("2026-11", 6));
   eq(fut.status, 200, "бъдещ отпуск — както досега");
 });

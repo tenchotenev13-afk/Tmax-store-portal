@@ -255,8 +255,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     W2.grMonth = ym(nxt.getFullYear(), nxt.getMonth());
     ok('следващият месец — отворен за обекта', W2.grChInWin(15) === true);
     W2.grMonth = ym(now.getFullYear(), now.getMonth());
-    if (now.getDate() > 3) ok('3 дни назад — не; 2 дни назад — да', W2.grChInWin(now.getDate() - 3) === false && W2.grChInWin(now.getDate() - 2) === true);
-    else ok('3 дни назад — (пропуснато в началото на месеца)', true);
+    if (now.getDate() > 8) ok('8 дни назад — не; 7 дни назад — да', W2.grChInWin(now.getDate() - 8) === false && W2.grChInWin(now.getDate() - 7) === true);
+    else ok('8 дни назад — (пропуснато в началото на месеца)', true);
     const old = new Date(now.getFullYear(), now.getMonth() - 2, 1);
     W2.grMonth = ym(old.getFullYear(), old.getMonth());
     ok('отпреди два месеца — не за обекта', W2.grChInWin(10) === false);

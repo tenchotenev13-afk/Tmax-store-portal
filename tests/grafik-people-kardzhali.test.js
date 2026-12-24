@@ -1,4 +1,4 @@
-/* „📤 Месечен отчет по хора“ — „Вътрешни (ч.)“ = вътрешните часове на мрежата (x.intHours), „Вътрешна цел (ч.)“ =
+/* „📤 Месечен отчет по хора“ — „Вътрешни по план (ч.)“ = вътрешните часове на мрежата (x.intHours), „Вътрешна цел (ч.)“ =
    x.intTarget (решение на Тенчо 09.12.2026). Реални редове: Кърджали, 12.2026 (чернова, ЛД|З1 = 11 ч. в „Смени“) —
    tests/fixtures/grafik-kardzhali-2026-12.json, обезличени (k1…k34), буквите сверени с базата по MD5.
    От 09.12.2026 (сесия grafik-chasove): „Часове“ и „До нормата“ са ЕДНО число — сумата по буквите (ЛД 11 · ЗД 10,
@@ -86,16 +86,16 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-kardzhali-2026-12
   delete w.grOfficialOn;
   ok('„👁 Официален график“: „До нормата“ на Тенчо — по законовата, с цвят (зелено/червено, не сиво)', !!cells.k1off && /22, 163, 74|#16a34a|220, 38, 38|#dc2626/.test(cells.k1off.c), JSON.stringify(cells.k1off));
 
-  section('2. Отчетът (чернова): „Вътрешни (ч.)“ = intHours на мрежата за ВСИЧКИ 34; „Вътрешна цел (ч.)“ = intTarget');
+  section('2. Отчетът (чернова): „Вътрешни по план (ч.)“ = intHours на мрежата за ВСИЧКИ 34; „Вътрешна цел (ч.)“ = intTarget');
   const DATA = { month: '2026-12-01', egn: {}, stores: [{ store: 'Кърджали', company: 'Дружество К', status: 'draft', filed: false, setup: F.setup, staff, rows }] };
   let m = null;
   await guard('grPeopleModel', () => { m = w.grPeopleModel(JSON.parse(JSON.stringify(DATA)), '2026-12'); });
-  const HD = w.GR_PEOPLE_HEAD, iN = HD.indexOf('Три имена'), iI = HD.indexOf('Вътрешни (ч.)'), iT = HD.indexOf('Вътрешна цел (ч.)');
-  ok('колоните: „Вътрешна цел (ч.)“ веднага след „Вътрешни (ч.)“', iI > 0 && iT === iI + 1, HD.join('|'));
+  const HD = w.GR_PEOPLE_HEAD, iN = HD.indexOf('Три имена'), iI = HD.indexOf('Вътрешни по план (ч.)'), iT = HD.indexOf('Вътрешна цел (ч.)');
+  ok('колоните: „по план“, „реално“, „Вътрешна цел (ч.)“', iI > 0 && iT === iI + 2 && HD[iI + 1] === 'Вътрешни реално (ч.)', HD.join('|'));
   const byId = {}; (m ? m.rows : []).forEach(r => { byId['k' + String(r[iN]).replace('Служител ', '')] = r; });
   const badI = Object.keys(grid).filter(k => !byId[k] || byId[k][iI] !== grid[k].intHours);
   const badT = Object.keys(grid).filter(k => !byId[k] || byId[k][iT] !== grid[k].intTarget);
-  ok('34 от 34: „Вътрешни (ч.)“ = intHours от мрежата', !!m && m.rows.length === 34 && badI.length === 0,
+  ok('34 от 34: „Вътрешни по план (ч.)“ = intHours от мрежата', !!m && m.rows.length === 34 && badI.length === 0,
     badI.map(k => k + ': ' + (byId[k] && byId[k][iI]) + ' ≠ ' + grid[k].intHours).join('; '));
   ok('34 от 34: „Вътрешна цел (ч.)“ = intTarget от мрежата', !!m && badT.length === 0, badT.map(k => k + ': ' + (byId[k] && byId[k][iT]) + ' ≠ ' + grid[k].intTarget).join('; '));
   ok('отчетът — четиримата: k1 163, k10 191, k32 197, k28 213 (= „Часове“ в мрежата)',
