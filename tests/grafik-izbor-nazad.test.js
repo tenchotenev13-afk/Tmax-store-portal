@@ -177,7 +177,7 @@ const modalOpen = h => { const m = h.doc.getElementById('gr-clear-modal'); retur
 
   section('4. Поставяне, писане, ритъм, заключване, квадратчето — по една стъпка');
   {
-    const h = await load({ prev: [{ staff_id: 'st-1', letters: new Array(31).fill('П') }] }), before = all(h);
+    const h = await load({ prev: [{ staff_id: 'st-1', letters: new Array(30).fill('П').concat('') }] }), before = all(h);
     click(h, cell(h, 0, 0));
     paste(h, 'В\tВ\tВ\nП\tП\tП');
     const a1 = all(h);

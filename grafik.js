@@ -1914,7 +1914,7 @@ function grGridPageHtml(){
     '<span id="gr-save" style="color:#64748b;font-size:12px;">' + escVal(grSaveText()) + '</span><span style="flex:1"></span>';
   if(grCellEdit()){
     if(grFiled()) h += '<span id="gr-wf-hint" style="font-size:12px;color:#1d4ed8;" title="' + escAttrVal('Записва се без връщане и без ново одобрение. Сменя ли се официалният — „✎ Промени“ или „↩ Върни с коментар“.') + '">✎ Буква се сменя и сега, ако официалният остава същият</span>';
-    else h += '<button class="btn-sm" onclick="grCopyRhythm()" title="Попълва празните клетки по дните от седмицата на предходния месец">📋 Ритъмът от предходния месец</button>';
+    else h += '<button class="btn-sm" onclick="grCopyRhythm()" title="Попълва празните клетки: продължава цикъла на всеки (2 на 2, 3 на 2…) от края на предходния месец; без ясен цикъл — по дните от седмицата">📋 Ритъмът от предходния месец</button>';
     h += '<span id="gr-sel-bar" style="display:inline-flex;flex-wrap:wrap;gap:4px;">' +
       '<button class="btn-sm" onclick="grBtnCopy()" title="Копира избраните клетки (Ctrl+C)">Копирай</button>' +
       '<button class="btn-sm" onclick="grBtnPaste()" title="Поставя от избраната клетка надясно и надолу (Ctrl+V)">Постави</button>' +
@@ -3124,31 +3124,90 @@ function grToggleLock(){
   grTouched[grSel.r] = 1;
   grRecalc(); grUpdate(); grSaveSoon();
 }
-/* Ритъмът: за всеки ден — същият ден от седмицата 4 (или 5) седмици назад в
-   предходния месец. Само работните букви и „свободните часове“, само в
-   ПРАЗНИ клетки; отсъствията (О, Б, НО) не се пренасят. */
+/* Ритъмът (решение на Тенчо 24.12.2026): цикълът на човека (2 на 2, 3 на 2…) продължава от края на предходния месец;
+   няма ли ясен цикъл, или е седмичен (5 на 2) — същият ден от седмицата 4 (или 5) седмици назад. Само работните букви
+   и „свободните часове“, само в ПРАЗНИ клетки; отсъствията (О, Б, НО) не се пренасят; майчинство и дни извън назначението
+   се пропускат; 7 поредни работни дни не се правят никога (броят се и последните от предходния месец). */
+var GR_RHYTHM_TAIL = 14;
+function grRhythmWork(v){ return !!v && (grIsWork(v) || v === 'О4' || GrafikEngine.isHours(v)); }
+/* Цикълът по последните 14 дни → { a, b (работни / почивни), pos (позицията на последния ден), letters (по позиция) } или null.
+   Празна клетка между смените е почивка; отсъствие, майчинство или ден извън назначението в тези 14 дни → null (не се гадае).
+   „Ясен“: всички поредици са с една и съща дължина, най-много една се различава, и то с 1 ден. Първата и последната
+   може да са отрязани. Точно съвпадение в реалните графици почти няма (виж лога от 24.12.2026). */
+function grRhythmCycle(s, src, pm){
+  var from = pm.days - GR_RHYTHM_TAIL, runs = [], d, i, a, b, best = null, tie = false;
+  for(d = from; d < pm.days; d++){
+    var v = src[d] || '', w = grRhythmWork(v), iso = pm.dates[d];
+    if((v && !w) || GrafikEngine.inMaternity(s, iso) || grRhythmOut(s, iso)) return null;
+    if(runs.length && runs[runs.length - 1].w === w) runs[runs.length - 1].n++; else runs.push({ w: w, from: d, n: 1 });
+  }
+  for(a = 1; a <= 6; a++) for(b = 1; b <= 4; b++){
+    var off = 0, far = false, okW = false, okR = false;
+    for(i = 0; i < runs.length; i++){
+      var len = runs[i].w ? a : b, diff = runs[i].n - len, edge = i === 0 || i === runs.length - 1;
+      if(edge && diff < 0) diff = 0;                       // отрязана от границата на 14-те дни / на месеца
+      if(diff) off++;
+      if(Math.abs(diff) > 1) far = true;
+      if(!edge && !diff){ if(runs[i].w) okW = true; else okR = true; }
+    }
+    if(far || off > 1 || !okW || !okR) continue;
+    if(!best || off < best.off){ best = { a: a, b: b, off: off }; tie = false; }
+    else if(off === best.off) tie = true;
+  }
+  if(!best || tie || best.a + best.b === 7) return null;   // неясен или седмичен
+  var last = runs[runs.length - 1], letters = [], hours = [], same = [], any = '';
+  best.pos = last.w ? Math.min(last.n, best.a) - 1 : best.a + Math.min(last.n, best.b) - 1;
+  /* Буквата — от същата позиция в последния цикъл, в който там има буква. Число / О4 остава, ако е постоянно на позицията;
+     еднократното (къс 24. / 31.12, неделя) не се размножава — взима се последната буква на човека. */
+  runs.forEach(function(r, k){
+    if(!r.w) return;
+    for(var j = 0; j < r.n; j++){
+      var p = k === 0 ? best.a - r.n + j : j, L = src[r.from + j];
+      if(p < 0 || p >= best.a || grLetterSeasonMsg(L)) continue;
+      if(grIsWork(L)) letters[p] = any = L;
+      else { same[p] = hours[p] === L ? (same[p] || 1) + 1 : 1; hours[p] = L; }
+    }
+  });
+  best.letters = [];
+  for(i = 0; i < best.a; i++) best.letters.push(letters[i] || (same[i] > 1 ? hours[i] : '') || any || hours[i] || '');
+  return best;
+}
+function grRhythmOut(s, iso){ return !!((s.hired_on && iso < s.hired_on) || (s.left_on && iso > s.left_on)); }
+/* Ще станат ли 7 поредни работни дни, ако d е работен: назад — и през предходния месец, напред — вече попълнените. */
+function grRhythmSeventh(src, pm, L, d, days){
+  var n = 1, i;
+  for(i = d - 1; i >= -pm.days && grRhythmWork(i >= 0 ? L[i] : src[pm.days + i]); i--) n++;
+  for(i = d + 1; i < days && grRhythmWork(L[i]); i++) n++;
+  return n >= 7;
+}
 function grCopyRhythm(){
   if(!grCellEdit() || !grCalc || grFiled()) return;
   var prev = {};
   (grData.prev_rows || []).forEach(function(r){ prev[r.staff_id] = r.letters || []; });
-  var M = grCalc.month, pm = GrafikEngine.monthInfo(grShiftMonth(grMonth, -1), []), n = 0;
+  var M = grCalc.month, pm = GrafikEngine.monthInfo(grShiftMonth(grMonth, -1), []), n = 0, cyc = 0, wk = 0, rest = 0;
   grVisible.forEach(function(s, r){
     var src = prev[s.id];
     if(!src) return;
+    var c = grRhythmCycle(s, src, pm), was = n;
     for(var d = 0; d < M.days; d++){
-      var cur = (grRows[s.id] && grRows[s.id].letters[d]) || '';
-      if(cur || GrafikEngine.inMaternity(s, M.dates[d])) continue;
-      var back = d + 1 - 28;                      // ден в предходния месец (отрицателен → от края му)
-      while(back > 0) back -= 7;
-      var pd = pm.days + back;                    // 1..pm.days
-      var v = src[pd - 1] || '';
-      if(v && grLetterSeasonMsg(v)) continue;   // т.3: ЗД/1 от Зима 1 не се пренася в Зима 2 / лято
-      if(v && (grIsWork(v) || v === 'О4' || GrafikEngine.isHours(v)) && grSetCell(r, d, v)) n++;
+      var L = (grRows[s.id] && grRows[s.id].letters) || [], v;
+      if(L[d] || GrafikEngine.inMaternity(s, M.dates[d]) || grRhythmOut(s, M.dates[d])) continue;
+      if(c) v = c.letters[(c.pos + 1 + d) % (c.a + c.b)] || '';
+      else {
+        var back = d + 1 - 28;                    // ден в предходния месец (отрицателен → от края му)
+        while(back > 0) back -= 7;
+        v = src[pm.days + back - 1] || '';        // 1..pm.days
+      }
+      if(!grRhythmWork(v) || grLetterSeasonMsg(v)) continue;   // т.3: ЗД/1 от Зима 1 не се пренася в Зима 2 / лято
+      if(grRhythmSeventh(src, pm, L, d, M.days)){ rest++; continue; }
+      if(grSetCell(r, d, v)) n++;
     }
+    if(n > was){ if(c) cyc++; else wk++; }
   });
   if(!n){ toast('Няма какво да се пренесе (празен предходен месец или клетките вече са попълнени).'); return; }
   grRecalc(); grRender(); grSaveSoon();
-  toast('Пренесени ' + n + ' клетки от ' + GR_MONTHS[+grShiftMonth(grMonth, -1).slice(5, 7) - 1] + '.');
+  toast('Пренесени ' + n + ' клетки от ' + GR_MONTHS[+grShiftMonth(grMonth, -1).slice(5, 7) - 1] + ': продължен цикъл — ' + cyc + ' души, по ден от седмицата — ' + wk + '.' +
+    (rest ? ' Оставени за почивка (седми пореден работен ден): ' + rest + '.' : ''));
 }
 
 /* ─── Автозапис ────────────────────────────────────────── */
