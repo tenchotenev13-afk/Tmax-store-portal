@@ -265,7 +265,7 @@ function grPinLock(){
   grAtt = null; grAttEdit = {};
   /* Отговорът на текущия запис / зареждане вече няма да дойде (grApi) — без това след отключване не се записва нищо. */
   grSavePromise = null; grLoading = 0; grLeaving = false; grEdit = '';
-  grFixBusy = false; grFixBulk = null; grFixNote = null; closeModal('gr-fixb-modal');   // 24.12.2026: и масовата поправка
+  grFixBusy = false; grFixBulk = null; grFixNote = null; closeModal('gr-fixb-modal'); grEvenClose();   // 24.12.2026: и масовата поправка, и „💡 Изравни“
   if(grSaveTimer){ clearTimeout(grSaveTimer); grSaveTimer = null; }
   grMeAt = 0;
   if(grMe){ grMe.unlocked = false; grMe.stores = []; if(grMe.pin && grMe.pin.state === 'none') grMe.pin.state = 'set'; }
@@ -1469,8 +1469,8 @@ function grLoadLeave(seq){
 }
 
 /* ─── Изчисляване ──────────────────────────────────────── */
-function grRecalc(){
-  if(!grData){ grCalc = null; grVisible = []; return; }
+/* Сметката на месеца от grRows, без екрана — за grRecalc и за пробата на „💡 Изравни“ (grEvenTrial). */
+function grCompute(){
   var staff = (grData.staff || []).slice().sort(function(a, b){
     return (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name).localeCompare(String(b.short_name), 'bg') ||
       (a.pair_id && a.pair_id === b.pair_id ? (+a.pair_part || 0) - (+b.pair_part || 0) : 0);   // 18.12.2026: двата договора — първият, после вторият (и в снимката)
@@ -1479,14 +1479,19 @@ function grRecalc(){
     var r = grRows[s.id] || { letters: [], locked: {} };
     return { staff: s, letters: r.letters, locked: r.locked };
   });
-  grCalc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn(), oldTrz: !grTrzRulesOn(), oldDays: !grDayRulesOn(), snap: grSnapCodes(grData.status, grData.month_row) });
+  var calc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn(), oldTrz: !grTrzRulesOn(), oldDays: !grDayRulesOn(), snap: grSnapCodes(grData.status, grData.month_row) });
   /* 22.12.2026 (реални часове, решение на Тенчо): промяна с число в „Промени“ / „Днес“ — само работните полета („Часове“,
      „До нормата“ в работния изглед); официалните (кодовете, Офиц., Цел, Excel за ТРЗ) остават по плана. */
-  GrafikEngine.applyRealHours(grData.setup || {}, grMonth, input, grPrev, grCalc, grChanges);
+  GrafikEngine.applyRealHours(grData.setup || {}, grMonth, input, grPrev, calc, grChanges);
   /* 11.12.2026: целият месец в майчинство — най-отдолу (редът на изчислението и снимката при „Подай“); майчинство само за
      част от месеца — на мястото си. От 18.12.2026 официалните изходи (👁, Excel за ТРЗ, печатът, присъствената) НЕ
      следват този ред — те са азбучни (grAlphaSort); той важи за „✎ Буквите“. */
-  grCalc.rows = GrafikEngine.maternityLast(grCalc.rows, function(x){ return GrafikEngine.maternityWhole(grCalc.month, x.staff); });
+  calc.rows = GrafikEngine.maternityLast(calc.rows, function(x){ return GrafikEngine.maternityWhole(calc.month, x.staff); });
+  return calc;
+}
+function grRecalc(){
+  if(!grData){ grCalc = null; grVisible = []; return; }
+  grCalc = grCompute();
   /* Етап В: отпуските по фирмената политика — отделно от x.warnings, за да не пипа снимката при
      „Подай“, присъствената и Excel. Само предупреждение, не спира „Подай“. */
   var pol = grLeave.policy || GrafikEngine.leavePolicy(null);
@@ -2241,7 +2246,7 @@ function grRowHtml(ci, r, ctx){
   var inC = grIntExempt(x) ? '' : y.internal < y.intTarget ? GR_GRID_FILL.under : y.internal > y.intTarget + 3 ? GR_GRID_FILL.over : '';
   out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(y.internal) + ' ч. · цел ' + grHrsTxt(y.intTarget) + ' ч. (делниците × договора; О — по договора, Б и НО — 0 ч.)' + noTxt + (x2 ? ' · сборът на двата договора: ' + grPairIntTxt(x) + ' · ' + grPairIntTxt(y.second) : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + y.internal + (x.noDays ? '<span class="gr-no" title="Неплатен отпуск (НО) — дни; 0 ч., целта не пада" style="display:block;font-size:9px;color:#64748b;font-weight:400;">НО ' + x.noDays + '</span>' : '') + '</td>') + (off ? '<td class="gr-off">' + os.hours + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
     '<td class="gr-diff' + (tol ? ' gr-tol' : '') + (und ? ' gr-unorm' : '') + '" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (und ? grUnormTxt(grUnormRow(y) ? y : y2) + ' · ' : '') + (tol ? GrafikEngine.TOL_TXT + ' · ' : '') + (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
-    (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" style="cursor:help;">💡</span>' : ''; })() +
+    (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" role="button" onclick="event.stopPropagation();grEvenOpen(\'' + escAttrVal(x.staff.id) + '\')" style="cursor:pointer;">💡</span>' : ''; })() +
     // ТРЗ (без 👥 Персонал) слага / маха „разрешено под нормата“ от реда — при ред под нормата или с изключение (16.12.2026).
     (grMe && grMe.kind === 'trz' && !er && !fol && grOfficialOn() && (x.diff < 0 || x.staff.under_norm_ok === true) ? ' ' + grUnormBtn(x.staff.id) : '') + '</td></tr>';
   return out;
@@ -2424,6 +2429,163 @@ function grHintAction(h, w){
   var cnt = GR_COUNT_WORD[h.count] || h.count;
   if(h.kind === 'add') return 'добави ' + cnt + ' ' + h.letter + rng + ', напр. на ' + days;
   return 'махни ' + cnt + ' ' + h.from + ', напр. на ' + days;
+}
+/* ─── „💡 Изравни“ (решение на Тенчо 23.12.2026) ──────────
+   Клик върху 💡 → панел до реда: предложението на normHint по дни, часовете след него и предупрежденията ПРЕДИ прилагане.
+   Проба = grCompute върху копие на буквите. „Приложи“ е неактивен, ако предложението създава причина, която спира „Подай“
+   (grSubmitIssueList), или 7 поредни работни дни — те сами не спират „Подай“, но порталът не ги предлага („📋 Ритъмът“).
+   „Работят заедно“ — хората с ЕДНАКВИ букви във всички дни на месеца; без таблица, смята се от мрежата. */
+var grEven = null;                                         // { id, own, sig, off: {staff_id: 1 — отметнат от човека} }
+var GR_EVEN_FILED = 'в подаден месец — корекция без връщане или ✎ Промени';
+function grEvenKey(id){ var L = ((grRows[id] || {}).letters || []).map(function(v){ return v || ''; }); while(L.length && !L[L.length - 1]) L.pop(); return L.join('|'); }
+function grEvenMates(id){
+  var key = grEvenKey(id);
+  if(!key) return [];                                      // празните редове не са група
+  return grCalc.rows.filter(function(x){ return x.staff.id !== id && !grPairFollower(x) && grPairPart(x.staff) !== 2 && grEvenKey(x.staff.id) === key; })
+    .map(function(x){ return x.staff.id; });
+}
+/* Часовете, които редът показва: в работния — вътрешните (при 2 договора — сборът), в официалния — законовите. */
+function grEvenHours(x){
+  var x2 = grPairSecond(x);
+  if(!grOfficialOn()){ var y = grPairSum(x); return { h: y.intHours, t: y.intTarget }; }
+  return { h: x.official + (x2 ? x2.official : 0), t: x.target + (x2 ? x2.target : 0) };
+}
+/* Състоянието на човека по текущите grRows / grCalc. */
+function grEvenState(id){
+  var x = grCalcById(id), x2 = grPairSecond(x), ids = [id].concat(x2 ? [x2.staff.id] : []);
+  return { hrs: grEvenHours(x), warn: x.warnings.concat(x2 ? x2.warnings : []), stop: grSubmitIssueList().filter(function(i){ return ids.indexOf(i.id) >= 0; }) };
+}
+/* Буквите на ids с предложението → състоянието на всеки; grRows / grCalc се връщат винаги. */
+function grEvenTrial(ids, edits){
+  var rows0 = grRows, calc0 = grCalc, out = {};
+  grRows = Object.assign({}, rows0);
+  ids.forEach(function(id){
+    var r = rows0[id] || {}, L = (r.letters || []).slice();
+    while(L.length < calc0.month.days) L.push('');
+    edits.forEach(function(e){ L[e.day - 1] = e.to; });
+    grRows[id] = Object.assign({}, r, { letters: L, locked: r.locked || {} });
+  });
+  try { grCalc = grCompute(); ids.forEach(function(id){ out[id] = grEvenState(id); out[id].seven = grEvenSeven(id, edits); out[id].bar = grEvenBar(id, edits); }); }
+  finally { grRows = rows0; grCalc = calc0; }
+  return out;
+}
+/* Каквото сметката не показва: 🔒 в тези дни (официалният остава със заключения код) и ред, сменен от колега (не се записва). */
+function grEvenBar(id, edits){
+  var lk = (grRows[id] || {}).locked || {}, days = edits.filter(function(e){ return !!lk[String(e.day)]; }).map(function(e){ return grChDayLabel(e.day); });
+  return (days.length ? ['заключен код (🔒) на ' + days.join(', ')] : []).concat(grConf[id] ? ['редът е сменен от колега — първо „Обнови“'] : []);
+}
+function grEvenSeven(id, edits){
+  var pm = GrafikEngine.monthInfo(grShiftMonth(grMonth, -1), []), L = grRows[id].letters;
+  var src = ((grData.prev_rows || []).filter(function(r){ return r.staff_id === id; })[0] || {}).letters || [];
+  return edits.filter(function(e){ return grRhythmWork(e.to) && grRhythmSeventh(src, pm, L, e.day - 1, grCalc.month.days); }).map(function(e){ return e.day; });
+}
+/* Преди / след → какво спира и какво само предупреждава. */
+function grEvenJudge(was, now){
+  var had = function(list, f){ var m = {}; list.forEach(function(x){ m[f(x)] = 1; }); return function(x){ return !m[f(x)]; }; };
+  var key = function(i){ return i.id + '|' + i.k; }, newStop = had(was.stop, key), cut = function(i){ return i.txt.slice(i.txt.indexOf(': ') + 2); };
+  var stop = now.bar.concat(now.stop.filter(newStop).map(cut)), wk = function(w){ return w.type + '|' + w.day + '|' + w.text; };   // с деня — „смяна след напускане“ е еднакъв текст
+  if(now.seven.length) stop.push('стават 7 или повече поредни работни дни (' + now.seven.map(grChDayLabel).join(', ') + ')');
+  var seen = {}, warn = now.warn.filter(had(was.warn, wk)).filter(function(w){
+    if(w.type === 'maternity' || (w.type === 'no_weekly_rest' && now.seven.length) || seen[wk(w)]) return false;   // вече са сред спиращите
+    return (seen[wk(w)] = 1);
+  }).map(function(w){ return grPad(w.day) + '.' + grPad(grCalc.month.month) + ' — ' + w.text; });
+  now.stop.filter(function(i){ return !newStop(i); }).forEach(function(i){ warn.push('и след промяната спира „Подай“: ' + cut(i)); });
+  return { stop: stop, warn: warn, from: was.hrs, to: now.hrs };
+}
+/* Всичко за панела: { text } — без предложение, или { edits, me, mates: [{id, on, …}] }. */
+function grEvenPlan(){
+  var x = grCalcById(grEven.id), h = x && grNormHint(x), L = (grRows[grEven.id] || {}).letters || [];
+  if(!h) return { text: 'Редът вече е на нормата.' };
+  if(grFiled()) return { text: grHintText(h), why: GR_EVEN_FILED };
+  if(!grCanEdit()) return { text: grHintText(h), why: 'графикът е само за преглед' };
+  if(!h.days || !h.days.length) return { text: grHintText(h), why: 'няма точно предложение — смени буквите ръчно' };
+  /* Почти празен ред: двигателят „изравнява“ с махане на всичко (0 от 0) — това не е предложение. */
+  if(h.kind === 'remove' && L.filter(function(v){ return !!v; }).length <= h.days.length) return { text: 'В реда има само ' + grDaysWord(h.days.length) + ' — попълни още дни.', why: 'няма точно предложение' };
+  var edits = h.days.slice().sort(function(a, b){ return a - b; }).map(function(d){ return { day: d, from: L[d - 1] || '', to: h.kind === 'add' ? h.letter : '' }; });
+  var mates = grEvenMates(grEven.id), all = [grEven.id].concat(mates), was = {}, first = grEvenTrial(all, edits), res = {};
+  all.forEach(function(id){ was[id] = grEvenState(id); res[id] = grEvenJudge(was[id], first[id]); });
+  var on = mates.filter(function(id){ return !grEven.off[id] && !res[id].stop.length; });
+  /* Смените и неделята се делят върху целия обект → пробата пак, само с избраните. */
+  if(on.length < mates.length){
+    var second = grEvenTrial([grEven.id].concat(on), edits);
+    [grEven.id].concat(on).forEach(function(id){ res[id] = grEvenJudge(was[id], second[id]); });
+  }
+  return { edits: edits, add: h.kind === 'add', me: res[grEven.id], mates: mates.map(function(id){ return Object.assign({ id: id, on: on.indexOf(id) >= 0 }, res[id]); }),
+    blocked: [grEven.id].concat(on).some(function(id){ return res[id].stop.length > 0; }) };
+}
+function grEvenSig(){ return JSON.stringify([grStore, grMonth, grData && grData.status, grOfficialOn(), Object.keys(grConf).sort(), Object.keys(grRows).sort().map(function(id){ return [id, grRowKey(grRows[id])]; })]); }
+function grEvenOpen(id){
+  if(!grData || !grCalc || grLocked()) return;
+  if(grEdit){ if(!grCommitEdit()) return; grUpdate(); }   // недописаната буква влиза в сметката
+  if(!grCalcById(id)) return;
+  grEven = { id: id, sig: grEvenSig(), off: {} };
+  grEvenDraw();
+}
+function grEvenClose(){
+  var el = document.getElementById('gr-even');
+  if(el) el.parentNode.removeChild(el);
+  grEven = null;
+  grFocusGrid();
+}
+function grEvenToggle(id){
+  if(!grEven) return;
+  if(grEven.off[id]) delete grEven.off[id]; else grEven.off[id] = 1;
+  grEvenDraw();
+  var box = document.querySelector('.gr-even-mate[data-id="' + id + '"] input');
+  if(box) box.focus();                                     // клавиатурата остава на отметката, не на „Откажи“
+}
+function grEvenHoursHtml(r, add){
+  var d = Math.round((r.to.h - r.from.h) * 100) / 100, up = d ? d > 0 : add;
+  return '<span class="gr-even-sum" style="font-weight:700;color:' + (up ? '#166534' : '#b91c1c') + ';">' + (up ? '➕ добавя ' : '➖ маха ') + grHrsTxt(Math.abs(d)) + ' ч.</span> → <b>' + grHrsTxt(r.to.h) + ' от ' + grHrsTxt(r.to.t) + '</b>';
+}
+function grEvenNotes(r){
+  return r.stop.map(function(t){ return '<div class="gr-even-stop" style="color:#991b1b;background:#fee2e2;border-radius:6px;padding:3px 8px;margin-top:4px;">🚫 ' + escVal(t) + '</div>'; }).join('') +
+    r.warn.map(function(t){ return '<div class="gr-even-warn" style="color:#92400e;background:#fef3c7;border-radius:6px;padding:3px 8px;margin-top:4px;">⚠ ' + escVal(t) + '</div>'; }).join('');
+}
+function grEvenDraw(){
+  var p = grEvenPlan(), s = grStaffById(grEven.id) || {}, old = document.getElementById('gr-even');
+  var h = '<h3 style="margin:0 0 8px;font-size:15px;">💡 Изравни — ' + escVal(s.full_name || s.short_name || '') + '</h3>';
+  if(!p.edits){
+    h += '<div id="gr-even-text">' + escVal(p.text) + '</div>' + (p.why ? '<div id="gr-even-why" style="color:#92400e;margin-top:6px;">' + escVal(p.why) + '</div>' : '');
+  } else {
+    h += '<div id="gr-even-days">' + p.edits.map(function(e){ return '<div class="gr-even-day">' + escVal(grChDayLabel(e.day)) + ': ' + escVal(e.from || 'празно') + ' → <b>' + escVal(e.to || 'празно') + '</b></div>'; }).join('') + '</div>' +
+      '<div id="gr-even-me" style="margin-top:6px;">' + grEvenHoursHtml(p.me, p.add) + grEvenNotes(p.me) + '</div>';
+    if(p.mates.length) h += '<div id="gr-even-mates" style="margin-top:10px;border-top:1px solid #e2e8f0;padding-top:8px;"><b>Еднакъв график имат и:</b>' + p.mates.map(function(m){
+      var ms = grStaffById(m.id) || {}, no = m.stop.length > 0 && !m.on;
+      return '<div class="gr-even-mate" data-id="' + escAttrVal(m.id) + '" style="margin-top:6px;"><label style="cursor:' + (no ? 'not-allowed' : 'pointer') + ';"><input type="checkbox" style="width:auto;"' + (m.on ? ' checked' : '') + (no ? ' disabled' : '') +
+        ' onchange="grEvenToggle(\'' + escAttrVal(m.id) + '\')"> ' + escVal(ms.full_name || ms.short_name || '') + '</label> · ' + grEvenHoursHtml(m, p.add) + grEvenNotes(m) + '</div>';
+    }).join('') + '</div>';
+    if(p.blocked) h += '<div id="gr-even-blocked" style="color:#991b1b;margin-top:8px;">„Приложи“ е спряно заради отбелязаното с 🚫 — избери дните ръчно.</div>';
+  }
+  h += '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;"><button class="btn" id="gr-even-no" onclick="grEvenClose()">' + (p.edits ? 'Откажи' : 'Затвори') + '</button>' +
+    (p.edits ? '<button class="btn btn-green" id="gr-even-yes" onclick="grEvenApply()"' + (p.blocked ? ' disabled style="opacity:.5;cursor:not-allowed;"' : '') + '>Приложи</button>' : '') + '</div>';
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-even" style="background:rgba(0,0,0,.12);" onclick="if(event.target===this)grEvenClose()" onkeydown="if(event.key===\'Escape\')grEvenClose()">' +
+    '<div id="gr-even-box" role="dialog" aria-label="Изравни" tabindex="-1" style="outline:none;position:fixed;width:400px;max-width:94vw;max-height:80vh;overflow:auto;background:#fff;border-radius:10px;padding:14px 16px;font-size:13px;box-shadow:0 8px 28px rgba(0,0,0,.3);">' + h + '</div></div>');
+  /* До реда: под 💡, а няма ли място — над него; винаги в екрана. */
+  var box = document.getElementById('gr-even-box'), at = document.querySelector('#gr-row-' + grEven.id + ' .gr-hint'), b = box.getBoundingClientRect();
+  var a = at ? at.getBoundingClientRect() : { left: 40, right: 40, top: 80, bottom: 80 };
+  var top = a.bottom + 6 + b.height <= window.innerHeight ? a.bottom + 6 : a.top - 6 - b.height;
+  box.style.top = Math.max(8, Math.min(top, window.innerHeight - b.height - 8)) + 'px';
+  box.style.left = Math.max(8, Math.min(a.right - b.width, window.innerWidth - b.width - 8)) + 'px';
+  document.getElementById('gr-even-no').focus();           // клавишите да не отиват в мрежата зад панела
+}
+function grEvenApply(){
+  if(!grEven) return;
+  if(grLocked() || grEven.sig !== grEvenSig()){ grEvenClose(); toast('Графикът се смени междувременно — отвори 💡 пак.', '#dc2626'); return; }
+  var p = grEvenPlan();
+  if(!p.edits || p.blocked) return;
+  var ids = [grEven.id].concat(p.mates.filter(function(m){ return m.on; }).map(function(m){ return m.id; })), n = 0;
+  grEvenClose();
+  var open = grUndoReveal(ids.map(function(id){ return { id: id }; }));   // човек в сгънат сектор — секторът се разгъва
+  grVisible.forEach(function(s, r){
+    if(ids.indexOf(s.id) >= 0) p.edits.forEach(function(e){ if(grSetCell(r, e.day - 1, e.to)) n++; });
+  });
+  if(!n){ if(open) grRender(); return; }
+  grRecalc();
+  if(open) grRender(); else grUpdate();
+  if(grSaveSoon() === false) return;
+  toast('Изравнено: ' + n + (n === 1 ? ' клетка' : ' клетки') + (ids.length > 1 ? ' при ' + ids.length + ' души' : '') + '. ' + (grOfficialOn() ? 'Връщане — „✎ Буквите“, после „↶ Назад“.' : 'Връщане — „↶ Назад“ (Ctrl+Z).'));
 }
 /* Предупрежденията — таблица по категории с прости думи (етап А3, 23.11.2026; решение на Тенчо:
    „Неделя / празник“ — в „Почивки и празници“; каквото спира „Подай“ — с 🚫 във всяка категория).
@@ -3535,19 +3697,22 @@ function grSubmitRun(data, moved){
    с толкова часа (от 10.12.2026; дотогава всяко число; от 16.12.2026 — само при договор без букви) и служител без ред / с празен ред; от 05.11.2026 и ЛД в неделя. Същото проверява
    и grafik-api (submit → 409 off_norm със същия списък) — браузърът е само първата преграда. */
 var GR_SUBMIT_HINT = 'Сложи кодове за дните или О/Б/Н; ако човекът не работи този месец — сложи му „Назначен на“ / „Напуснал на“ в 👥 Персонал.';
-function grSubmitIssues(){
+function grSubmitIssues(){ return grSubmitIssueList().map(function(i){ return i.txt; }); }
+/* id — редът, k — видът (с деня / посоката): „💡 Изравни“ сравнява преди и след предложението. */
+function grSubmitIssueList(){
   var M = grCalc.month, out = [];
   grCalc.rows.forEach(function(x){
     var fol = grPairFollower(x);
     var name = (x.staff.full_name || x.staff.short_name || '') + (grPairPart(x.staff) && x.staff.contract_title ? ' (' + x.staff.contract_title + ')' : ''), er = fol ? '' : grEmptyRow(x);
-    if(er) out.push(name + ': ' + er);
-    else if(!GrafikEngine.rowNormOk(x)) out.push(name + ': ' + grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч.');   // правило 3: до 3 ч. под — минава
+    var add = function(k, txt){ out.push({ id: x.staff.id, k: k, txt: name + ': ' + txt }); };
+    if(er) add('empty', er);
+    else if(!GrafikEngine.rowNormOk(x)) add(x.diff > 0 ? 'over' : 'under', grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч.');   // правило 3: до 3 ч. под — минава
     var L = fol ? [] : (grRows[x.staff.id] || {}).letters || [];
     for(var d = 0; d < M.days; d++){
       // 11.12.2026: по кода ПРЕДИ изравняването / махането (x.before) — махнатият по правило 2 ден не е „число без код“.
-      if(GrafikEngine.isHours(L[d] || '')){ if(!x.before[d] && !x.pairOut[d]) out.push(name + ': ' + GrafikEngine.hoursMsg(L[d], M.dates[d])); }   // число без НИКАКЪВ код (16.12.2026: и без обикновената смяна — договор без букви); като grafik-api submitIssues
-      else if(L[d] === 'ЛД' && M.dow[d] === 7) out.push(name + ': ЛД в неделя на ' + grPad(d + 1) + '.' + grPad(M.month) + ' — ползвай ЗД');
-      if(L[d] && GrafikEngine.inMaternity(x.staff, M.dates[d])) out.push(name + ': ' + grPad(d + 1) + '.' + grPad(M.month) + ' е в майчинство — махни „' + L[d] + '“');   // т.3: като grafik-api
+      if(GrafikEngine.isHours(L[d] || '')){ if(!x.before[d] && !x.pairOut[d]) add('hours' + d, GrafikEngine.hoursMsg(L[d], M.dates[d])); }   // число без НИКАКЪВ код (16.12.2026: и без обикновената смяна — договор без букви); като grafik-api submitIssues
+      else if(L[d] === 'ЛД' && M.dow[d] === 7) add('ld' + d, 'ЛД в неделя на ' + grPad(d + 1) + '.' + grPad(M.month) + ' — ползвай ЗД');
+      if(L[d] && GrafikEngine.inMaternity(x.staff, M.dates[d])) add('mat' + d, grPad(d + 1) + '.' + grPad(M.month) + ' е в майчинство — махни „' + L[d] + '“');   // т.3: като grafik-api
     }
     // т.5: „само П, О, Б, НО“ (pair_letter) отпада от 17.12.2026 — и в grafik-api
   });
