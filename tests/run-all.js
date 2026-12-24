@@ -678,6 +678,7 @@ const TESTS = [
   'grafik-izbor-nazad.test.js',
   'grafik-ritam-granica.test.js',
   'grafik-izravni.test.js',
+  'grafik-podskazka-dni.test.js',
   'grafik-broshuri.test.js',
   'grafik-oficialen-azbuka.test.js',
   'grafik-pechat-raboten.test.js',

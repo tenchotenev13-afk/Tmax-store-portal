@@ -1092,7 +1092,11 @@ var module = { exports: {} };
      смяната на буквата не мести нищо (проверено 11.11.2026 върху настройката за ноември). Проверката е самият computeRow — същите граници на
      изравняването (moves) и същите правила. Нищо не се записва; връща предложението или null.
      Ден: за „добави“ — първите празни дни в назначението (делник преди събота и неделя, без
-     празници); за „махни“ — последните дни с тази буква (незаключени). */
+     празници); за „махни“ — последните дни с тази буква (незаключени).
+     24.12.2026 (решение на Тенчо): „добави“ не прави 7 поредни работни дни — такъв ден се прескача (tail — буквите от края
+     на предходния месец, последната = последният му ден; без него се броят само дните на месеца). Не стигат ли дните заради
+     това → { kind: 'part', count, letter, fit } — колко може да се добавят; без days, защото не е предложение за прилагане.
+     „махни“ не маха всички смени на ред с цел > 0 (празният ред е с разлика 0, но не е изравнен). */
   E.HINT_LETTERS = ['П', 'ЛД', 'ЗД', 'В', 'М'];
   E.HINT_ABSENT = ['Б', 'О', 'НО', 'О4'];                          // 22.12.2026: отсъствие за 💡 (+ майчинството)
   E.letterRange = function (P, letter, w, hpd, date) {
@@ -1103,7 +1107,7 @@ var module = { exports: {} };
     if (hpd >= 8) moves(P, code, w, date).forEach(function (m) { lo = Math.min(lo, h + m[0]); hi = Math.max(hi, h + m[0]); });
     return [lo, hi];
   };
-  E.normHint = function (P, M, staff, letters, locked, mate, mode) {
+  E.normHint = function (P, M, staff, letters, locked, mate, mode, tail) {
     var ik = mode === 'internal' ? 'intDiff' : 'diff';               // т.3 В: в работния изглед — вътрешната цел
     // т.3 (09.12.2026): вътрешната цел е МИНИМУМ — на или над нея е наред; законовата — точно (всички часове, вкл. на празник, 10.12.2026)
     // правило 3 (15.12.2026): законовата — точно или до 3 ч. под нея (E.normOk) → без 💡
@@ -1116,6 +1120,7 @@ var module = { exports: {} };
     var pair = E.pairPart(staff) === 1 && mate ? mate : null;      // т.5: и вторият договор трябва да стигне нормата
     var both = function (arr) { return okD(E.computeRow(P, M, staff, arr, locked, pair)) && (!pair || okD(E.computeRow(P, M, pair, E.pairLetters(arr, P), {}, staff, arr))); };
     if (both(base)) return null;
+    var tgt = E.computeRow(P, M, staff, base, locked, pair)[ik === 'intDiff' ? 'intTarget' : 'target'];
     locked = E.withMaternity(M, staff, locked);                     // т.3: дните на майчинство не са свободни
     var lo = staff && staff.hired_on && staff.hired_on > M.start ? staff.hired_on : M.start;
     var hi = staff && staff.left_on && staff.left_on < M.end ? staff.left_on : M.end;
@@ -1144,15 +1149,60 @@ var module = { exports: {} };
       }
       return both(arr);
     };
+    /* Работен ден — както в „Ритъмът“ (и О4, и „свободните часове“) + празен ден със заключен код за смяна. */
+    var works = function (L) { return E.isWork(P, L) || L === 'О4' || E.isHours(L); };
+    var busy = base.map(function (L, j) { var k = !L && P.codes[locked[j + 1]]; return works(L) || !!(k && k.kind !== 'absence'); });
+    var run0 = 0;                                                   // работните дни в края на предходния месец
+    for (i = (tail || []).length - 1; i >= 0 && works(tail[i]); i--) run0++;
+    var seventh = function (on, d) {                                // d е работен → става ли поредица от 7 и повече
+      var c = 1, q;
+      for (q = d - 1; q >= 0 && on[q]; q--) c++;
+      if (q < 0) c += run0;
+      for (q = d + 1; q < M.days && on[q]; q++) c++;
+      return c >= 7;
+    };
+    /* Най-много колко от дните cand може да се добавят към on без 7 поредни. Състояние: дължината на поредицата (до 7) и има ли
+       в нея добавен ден — готовите 7 поредни на човека не са грешка на подсказката, само не се удължават. */
+    var most = function (on, cand) {
+      var may = {}, st = {};
+      cand.forEach(function (d) { may[d] = 1; });
+      st[Math.min(run0, 7) + '|0'] = 0;
+      for (var j = 0; j < M.days; j++) {
+        var nx = {}, put = function (k, v) { if (!(nx[k] >= v)) nx[k] = v; };
+        Object.keys(st).forEach(function (k) {
+          var len = Math.min(+k.split('|')[0] + 1, 7), had = k.split('|')[1] === '1', v = st[k];
+          if (on[j]) { if (!(had && len >= 7)) put(len + '|' + (had ? 1 : 0), v); return; }
+          put('0|0', v);
+          if (may[j] && len < 7) put(len + '|1', v + 1);
+        });
+        st = nx;
+      }
+      return Object.keys(st).reduce(function (m, k) { return Math.max(m, st[k]); }, 0);
+    };
+    /* Първите n подходящи дни по реда на cand: пропуска се ден, който прави 7 поредни или не оставя място за останалите. */
+    var pick = function (cand, n) {
+      if (most(busy, cand) < n) return null;
+      var on = busy.slice(), out = [];
+      for (var j = 0; j < cand.length && out.length < n; j++) {
+        if (seventh(on, cand[j])) continue;
+        on[cand[j]] = true;
+        if (most(on, cand.slice(j + 1)) >= n - out.length - 1) out.push(cand[j]); else on[cand[j]] = false;
+      }
+      return out;
+    };
+    var fits = function (X) { return free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd, M.dates[d]) && !(X === 'ЛД' && M.dow[d] === 7); }); };
     var HL = P.hint || E.HINT_LETTERS;                               // т.4: in_hint от екрана
     if (E.pairPart(staff)) HL = HL.filter(function (Y) { return !!E.PAIR_SPLIT[Y]; });   // т.5: двойка — 💡 предлага само П (нарочно и след 17.12.2026: П е обикновената смяна по договорите)
     var present = HL.filter(function (Y) { return base.indexOf(Y) >= 0; }), b, Y, ds;
     for (var n = 1; n <= 4; n++) {
       // добави n еднакви
       for (var a = 0; a < HL.length; a++) {
-        var X = HL[a], ok = free.filter(function (d) { return !!E.translate(P, X, M.dow[d], hpd, M.dates[d]) && !(X === 'ЛД' && M.dow[d] === 7); });
+        var X = HL[a], ok = fits(X), last = '';
         for (var s = 0; s + n <= ok.length && s < 8; s++) {
-          var days = ok.slice(s, s + n);
+          var days = pick(ok.slice(s), n);
+          if (!days) break;                                        // от по-късно начало няма да са повече
+          if (days.join() === last) continue;                      // началният ден е прескочен — същите дни
+          last = days.join();
           if (solves(days.map(function (d) { return { i: d, to: X }; }))) return { kind: 'add', count: n, letter: X, days: days.map(function (d) { return d + 1; }),
             // работният изглед (09.12.2026): часовете на буквата (без изравняване); законовият — обхватът на изравняването
             range: ik === 'intDiff' ? [E.internalHours(P, X, hpd, M.dow[days[0]]), E.internalHours(P, X, hpd, M.dow[days[0]])] : E.letterRange(P, X, M.dow[days[0]], hpd, M.dates[days[0]]) };
@@ -1161,8 +1211,19 @@ var module = { exports: {} };
       // махни n еднакви (последните)
       for (b = 0; b < present.length; b++) {
         Y = present[b]; ds = lastOf(Y).slice(0, n);
-        if (ds.length === n && solves(ds.map(function (d) { return { i: d, to: '' }; }))) return { kind: 'remove', count: n, from: Y, days: ds.map(function (d) { return d + 1; }) };
+        if (ds.length === n && !(tgt > 0 && busy.filter(Boolean).length <= n) && solves(ds.map(function (d) { return { i: d, to: '' }; }))) return { kind: 'remove', count: n, from: Y, days: ds.map(function (d) { return d + 1; }) };
       }
+    }
+    /* Няма пълно предложение: и с всички възможни дни часовете не стигат → причината са 7-те поредни. */
+    var X0 = HL[0], cand = X0 ? fits(X0) : [], top = most(busy, cand);
+    if (X0 && top < cand.length) {
+      var fit = pick(cand, top), all = base.slice();
+      fit.forEach(function (d) { all[d] = X0; });
+      var short = function (r) { return !okD(r) && r[ik] < 0; };
+      var r1 = E.computeRow(P, M, staff, all, locked, pair), r2 = pair ? E.computeRow(P, M, pair, E.pairLetters(all, P), {}, staff, all) : null;
+      // двойка в работния — по сбора на двата договора, както го приема екранът (grPairSum)
+      if (r2 && ik === 'intDiff' ? (short(r1) || short(r2)) && r1.intDiff + r2.intDiff < 0 : short(r1) || (r2 && short(r2)))
+        return { kind: 'part', count: top, letter: X0, fit: fit.map(function (d) { return d + 1; }).sort(function (p, q) { return p - q; }) };
     }
     return null;
   };

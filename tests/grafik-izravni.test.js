@@ -106,12 +106,17 @@ const js = a => JSON.stringify(a), full = js(L({ П: WD })), bez = js(L({ П: BE
       sed56: { cur: L({ ЛД: [5, 6, 7, 8, 9], П: [13, 14, 15, 18, 19, 20, 21, 22, 25, 26, 27, 28, 29] }) },
     });
     await h.hint('sedem');
+    ok('24.12: първият свободен делник (04.01) би дал 7 поредни → предлага 12.01, „Приложи“ е активен', h.days() === '12.01 Вт: празно → П' && !h.q('.gr-even-stop') && !h.q('#gr-even-yes').disabled, h.t('#gr-even'));
+    h.w.grEvenClose();
+    const nh = h.w.GrafikEngine.normHint;                        // пазачът на панела остава — подменена подсказка с 04.01
+    h.w.GrafikEngine.normHint = () => ({ kind: 'add', count: 1, letter: 'П', days: [4], range: [8, 8] }); h.w.grHintCache = {};
+    await h.hint('sedem');
     ok('предлага 04.01', /^04\.01/.test(h.days()), h.days());
     ok('7 поредни → 🚫 с деня', /7 или повече поредни работни дни \(04\.01/.test(h.t('.gr-even-stop')), h.t('#gr-even-me'));
     ok('„Приложи“ неактивен, с обяснение', h.q('#gr-even-yes').disabled && !!h.q('#gr-even-blocked'));
     h.w.grEvenApply();
     ok('и извиканото направо не пише', !h.w.grDirty.sedem);
-    h.w.grEvenClose();
+    h.w.grEvenClose(); h.w.GrafikEngine.normHint = nh; h.w.grHintCache = {};
     await h.hint('sed56');
     ok('над 56 ч. → жълто, „Приложи“ остава', /над 56 ч\./.test(h.t('.gr-even-warn')) && !h.q('.gr-even-stop') && !h.q('#gr-even-yes').disabled, h.t('#gr-even-me'));
     h.w.grEvenClose();
@@ -158,7 +163,7 @@ const js = a => JSON.stringify(a), full = js(L({ П: WD })), bez = js(L({ П: BE
     await h.hint('malko');
     ok('няма предложение → защо, без „Приложи“', !!h.q('#gr-even') && !h.q('#gr-even-yes') && h.t('#gr-even-text') === h.w.grHintText(h.w.grNormHint(h.w.grCalcById('malko'))) && h.t('#gr-even-text').length > 10, h.t('#gr-even'));
     h.w.grEvenClose(); await h.hint('tri');
-    ok('3 смени в реда → „попълни още дни“, а не „махни“ всичко', !h.q('#gr-even-yes') && !h.q('.gr-even-day') && /само 3 дни — попълни още дни/.test(h.t('#gr-even-text')), h.t('#gr-even'));
+    ok('3 смени в реда → „попълни още дни“, а не „махни“ всичко', !h.q('#gr-even-yes') && !h.q('.gr-even-day') && /попълни още дни/.test(h.t('#gr-even-text')), h.t('#gr-even'));
     ok('празните не са група', h.w.grEvenMates('pr1').length === 0);
   }
 

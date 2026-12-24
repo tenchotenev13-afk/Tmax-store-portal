@@ -2378,6 +2378,13 @@ function grDaily(){
 /* Подсказка как да се стигне нормата (11.11.2026): само при разлика, само предложение — не се
    записва. Кешира се по буквите и заключените на човека (сметката пробва десетки варианта). */
 var grHintCache = {};
+/* Последните 6 дни от предходния месец — за 7-те поредни в подсказката (24.12.2026); няма ли го — празни. */
+function grPrevTail(id){
+  var n = GrafikEngine.monthInfo(grShiftMonth(grMonth, -1), []).days, out = [];
+  var src = ((grData.prev_rows || []).filter(function(r){ return r.staff_id === id; })[0] || {}).letters || [];
+  for(var i = 6; i >= 1; i--) out.push(src[n - i] || '');
+  return out;
+}
 function grNormHint(x, legal){   // legal — винаги законовата (предупрежденията, които спират „Подай“)
   if(grPairFollower(x)) x = grCalcById(grPairMate(x.staff).id);   // т.5: 💡 на втория договор е тази на първия
   var x2 = grPairSecond(x), m2 = x2 ? x2.staff : null;
@@ -2388,13 +2395,13 @@ function grNormHint(x, legal){   // legal — винаги законовата 
   var xs = mode ? grPairSum(x) : null;                                  // 22.12.2026: работният изглед — по сбора, както редът
   if(!x || (xs ? okOf(xs) : okOf(x) && !(x2 && !okOf(x2)))) return null;   // празният ред е с разлика 0 в двигателя
   var r = grRows[x.staff.id] || { letters: [], locked: {} };
-  var key = grMonth + '|' + x.staff.id + '|' + mode, sig = JSON.stringify([r.letters, r.locked, x.staff.hours_per_day, x.staff.hired_on, x.staff.left_on, x.staff.maternity_from, x.staff.maternity_to,
+  var key = grMonth + '|' + x.staff.id + '|' + mode, sig = JSON.stringify([r.letters, r.locked, x.staff.hours_per_day, x.staff.hired_on, x.staff.left_on, x.staff.maternity_from, x.staff.maternity_to, grPrevTail(x.staff.id),
     m2 ? [m2.id, m2.hours_per_day, m2.hired_on, m2.left_on, m2.maternity_from, m2.maternity_to] : null, xs && x2 ? [x.intHours, xs.intHours, xs.intTarget] : null]);
   var c = grHintCache[key];
   if(c && c.sig === sig) return c.hint;
   var setup = grData.setup || {}, E = GrafikEngine;
   var P = E.prepare(setup), M = E.monthInfo(grMonth, setup.extra_days);
-  var h0 = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2, mode);
+  var h0 = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2, mode, grPrevTail(x.staff.id));
   if(!h0 && xs && x2 && okOf(x) && okOf(x2)){ grHintCache[key] = { sig: sig, hint: null }; return null; }   // под сбора само от закръгляне (79,75 + 79,75) — без „попълни още дни“
   var h = h0 || { kind: 'many', diff: xs ? dOf(xs) : !okOf(x) ? dOf(x) : dOf(x2) };
   h.why = dOf(x) ? E.normExplain(P, M, x.staff, r.letters || [], r.locked || {}, mode, m2) : null;   // дни срещу нормата, празници (01.12.2026)
@@ -2417,6 +2424,11 @@ function grHintText(h){
 function grHintAction(h, w){
   var days = h.days ? h.days.slice().sort(function(p, q){ return p - q; }).map(grChDayLabel).join(', ').replace(/, ([^,]*)$/, ' и $1') : '';
   var rng = h.range ? ' (' + (h.range[0] === h.range[1] ? grHrsTxt(h.range[0]) : grHrsTxt(h.range[0]) + '–' + grHrsTxt(h.range[1])) + ' ч.)' : '';
+  if(h.kind === 'part'){                                    // 24.12.2026: дните не стигат заради 7-те поредни
+    var ft = h.fit.map(grChDayLabel).join(', ').replace(/, ([^,]*)$/, ' и $1');
+    return (h.count ? 'без 7 поредни работни дни може да се добавят най-много ' + grDaysWord(h.count) + (h.count <= 4 ? ' (напр. ' + h.letter + ' на ' + ft + ')' : '') + '; останалото — ' : 'не може да се добави ден без 7 поредни работни дни — ') +
+      'смени буквите / разместѝ почивките';
+  }
   /* „добави“ с дни — само ако подсказката добавя точно липсващите дни; иначе гъвкавите букви
      покриват част и „Има 16 … → добави 1 ден“ би звучало като противоречие. */
   if(w && (w.dir === 'remove' || (w.dir === 'add' && h.kind === 'add' && h.count === w.need))){
@@ -2501,8 +2513,6 @@ function grEvenPlan(){
   if(grFiled()) return { text: grHintText(h), why: GR_EVEN_FILED };
   if(!grCanEdit()) return { text: grHintText(h), why: 'графикът е само за преглед' };
   if(!h.days || !h.days.length) return { text: grHintText(h), why: 'няма точно предложение — смени буквите ръчно' };
-  /* Почти празен ред: двигателят „изравнява“ с махане на всичко (0 от 0) — това не е предложение. */
-  if(h.kind === 'remove' && L.filter(function(v){ return !!v; }).length <= h.days.length) return { text: 'В реда има само ' + grDaysWord(h.days.length) + ' — попълни още дни.', why: 'няма точно предложение' };
   var edits = h.days.slice().sort(function(a, b){ return a - b; }).map(function(d){ return { day: d, from: L[d - 1] || '', to: h.kind === 'add' ? h.letter : '' }; });
   var mates = grEvenMates(grEven.id), all = [grEven.id].concat(mates), was = {}, first = grEvenTrial(all, edits), res = {};
   all.forEach(function(id){ was[id] = grEvenState(id); res[id] = grEvenJudge(was[id], first[id]); });
