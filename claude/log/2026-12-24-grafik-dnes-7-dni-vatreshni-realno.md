@@ -9,3 +9,4 @@
 - Затворени по проверка на живо от чата: ritam-granica, izravni, korekcia, trz-pravila-norma; по решение — `24-12-grafik-planov-otpusk-realno`; допълнени: trz-masovi-popravki, izvestia-odobren.
 - За Теодор и счетоводството: в обектите, подадени преди 22.12 (Козлодуй, Кърджали 12.2026), „Вътрешни реално“ може да е над „по план“ заради отпуската — там плановата „О“ е 0 ч. в „по план“ и 8 ч. в „реално“.
 - `grafik-api` v64 — деплой от `cf89db9b` през CLI (18:50 UTC, преди push-а): живата v63 = main 10/10; обратно четене 10/10; `ezbr_sha256` `eb7846cf9b94533af42976891bc02c8908fa886f8dcafc477c9cca84a201d647`; без пропуск → 401.
+- Push: `cf89db9b` + `e851d511` (24.12, 18:54 UTC). Pages сверен 18:55 UTC — `grafik.js` и `grafik-engine.js` = `e851d511`, и без `?cb=`; Actions „test“ и Pages — успешни; `portal_version` `2026-12-24T19:14:48Z` (`push e851d511`). Проверката на живо — `24-12-grafik-dnes-7-dni-live`.
