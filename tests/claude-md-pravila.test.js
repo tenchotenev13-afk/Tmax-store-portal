@@ -524,6 +524,23 @@ var errs = problems(arhiv, claude, PREFORMULIRANI);
 check('всяко старо правило е в CLAUDE.md (дословно или преформулирано)', errs.length === 0, '\n   ' + errs.join('\n   '));
 check('CLAUDE.md сочи към архива', norm(claude).indexOf('История и подробности: ' + '\x60claude/arhiv/\x60' + ' — търси с grep по модул, не чети целия файл') >= 0);
 
+// --- правила след 22.12.2026 (няма ги в архива) ---
+// Масово триене (имейл на Живко, 24.12.2026): точката е в „Схемни промени“, а разделът — в опашката.
+var MASOVO = ['50+ реда, или 10+ и 30%+ от таблицата',
+  '\x60transfer_cargo\x60, \x60loading_list_items\x60, \x60goods_transit\x60 — 100; \x60audit_log\x60 — 1',
+  '„Предупреждение за масово триене“ в \x60zhivko-opashka.md\x60',
+  'триенето ЧАКА „изпратих“ от Тенчо',
+  '„масово триене: няма“ или „масово триене: ред в опашката“'];
+function masovoLipsva(c) {
+  var i = c.indexOf('\n## Схемни промени'), j = c.indexOf('\n## ', i + 1);
+  var sec = i < 0 ? '' : norm(c.slice(i, j < 0 ? undefined : j));
+  return MASOVO.filter(function (t) { return sec.indexOf(t) < 0; });
+}
+var lipsva = masovoLipsva(claude);
+check('„Схемни промени“: точката за масово триене', lipsva.length === 0, lipsva.join(' | '));
+check('zhivko-opashka.md: раздел „Предупреждение за масово триене“',
+  read('zhivko-opashka.md').indexOf('\n## Предупреждение за масово триене\n') >= 0);
+
 // --- мутации: всяка трябва да събори проверката ---
 function mutant(name, a, c, p) {
   check('мутация „' + name + '“ се хваща', problems(a, c, p).length > 0);
@@ -539,6 +556,8 @@ mutant('без т.14', arhiv, bez('14. ', '15. '), PREFORMULIRANI);
 mutant('обърнато правило', arhiv, claude.replace('Никога ' + '\x60git add -A\x60', 'Може ' + '\x60git add -A\x60'), PREFORMULIRANI);
 mutant('махната двойка', arhiv, claude, PREFORMULIRANI.slice(1));
 mutant('ново правило само в архива', arhiv + '\nНикога не прави това.\n', claude, PREFORMULIRANI);
+check('мутация „без точката за масово триене“ се хваща',
+  masovoLipsva(bez('- **Масово триене:**', '- Сесията не пише')).length === MASOVO.length);
 
 console.log('\n' + ok + ' успешни, ' + fail + ' неуспешни');
 process.exitCode = fail ? 1 : 0;
