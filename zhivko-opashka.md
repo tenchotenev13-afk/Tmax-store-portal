@@ -14,6 +14,13 @@
 
 ## Чака изпращане
 
+(patna-schema.sql — „Пътна книжка“, етап 1; сесия patna-etap1. миграция patna, версия 20261224131431, приложена 24.12.2026 — таблиците са в базата, празни; четене с mirror_reader)
+- 24.12 · нова таблица patna_vehicles — id bigint, plate text NOT NULL, make text, user_email text, active boolean NOT NULL default true, created_at timestamptz NOT NULL default now()
+- 24.12 · нова таблица patna_entries — id bigint, vehicle_id bigint NOT NULL, user_email text NOT NULL, day date NOT NULL, start_km integer NOT NULL, end_km integer, route text, note text, created_at timestamptz NOT NULL default now(), updated_at timestamptz NOT NULL default now()
+- 24.12 · нова таблица patna_months — vehicle_id bigint NOT NULL, month date NOT NULL, submitted_at timestamptz NOT NULL, submitted_by text NOT NULL (ключ vehicle_id + month, без id)
+- 24.12 · нова таблица patna_viewers — email text NOT NULL (ключ), created_at timestamptz NOT NULL default now()
+- 24.12 · нова таблица patna_import_raw — id bigint, source text NOT NULL, sheet text NOT NULL, row_no integer NOT NULL, cells jsonb NOT NULL, imported_at timestamptz NOT NULL default now()
+
 (САМО ЗА СВЕДЕНИЕ — без нова колона, таблица или статус; сесия grafik-smeni-po-rezhim, grafik-smeni-po-rezhim-data.sql. Миграция 20261223100441, приложена на 23.12)
 - 23.12 · grafik_letter_map — само данни: „ЗД“ в Зима 1 → код Д5/З, 10,5 ч. (беше Д4/З); „ЗД“ лято — 11 ч.; два нови реда „ЗД/1“ за Зима 2 (Д4/З, 10 ч.) и лято (Д4/Л, 11 ч.); app_settings, ключ grafik_hours_codes — число „10“ → Д4/З само за Зима 2
 

@@ -1,0 +1,86 @@
+/* „ПЪТНА КНИЖКА“, ЕТАП 1 — схема, права, огледало, данни (24.12.2026, patna-etap1).
+
+   1. patna-schema.sql: петте таблици — RLS, revoke all за anon/authenticated,
+      без grant и без политика за тях; mirror_reader — само SELECT.
+   2. patna_save_day: заключва колата, всички откази са преди първия запис,
+      EXECUTE — само за service_role.
+   3. rollback-ът маха всичко създадено; данните и техният rollback — едни и
+      същи номера; номерата са на латиница (без заместителя).
+   4. patna_import_raw и другите patna_* не се викат от портала; patna-api не
+      чете patna_import_raw; „смяна на кола“ е еднаква в SQL и handler.ts.
+   5. Огледалото: петте таблици в mirror-tables.txt и в zhivko-opashka.md.
+
+   ГРАНИЦИ: чете файловете, не базата. Правилата на patna-api са в
+   supabase/functions/patna-api/handler.test.ts (deno test, извън npm test).
+
+   МУТАЦИИ (24.12.2026, чистият код — зелен): виж claude/log/2026-12-24-patna-etap1.md.
+
+   Пускане:  node tests/patna-schema.test.js . */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { ok, section, report } = require('../.claude/skills/tmax-jsdom-test/harness');
+
+const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '..'));
+const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
+const active = f => read(f).split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
+const T = ['patna_vehicles', 'patna_entries', 'patna_months', 'patna_viewers', 'patna_import_raw'];
+const SQL = active('patna-schema.sql');
+const DDL = SQL.replace(/create function[\s\S]*?\$\$;/, '');
+const DOWN = active('patna-schema-down.sql');
+
+section('1. Таблици и права');
+const created = (SQL.match(/create table public\.(\w+)/g) || []).map(s => s.split('.')[1]);
+ok('точно петте таблици', JSON.stringify(created) === JSON.stringify(T), created.join(', '));
+const list = '(' + T.map(t => 'public\\.' + t).join(', ') + ')';
+ok('revoke all на петте от anon, authenticated', new RegExp('revoke all on ' + list + ' from anon, authenticated;').test(DDL));
+T.forEach(t => {
+  ok(t + ': RLS включен', DDL.includes('alter table public.' + t + ' enable row level security;'));
+  ok(t + ': политика само за mirror_reader', DDL.includes('create policy mirror_reader_select on public.' + t + ' for select to mirror_reader using (true);'));
+});
+ok('точно пет политики', (SQL.match(/create policy/g) || []).length === 5);
+const grants = SQL.match(/^grant .*$/gm) || [];
+ok('само два grant-а: select → mirror_reader, execute → service_role', grants.length === 2 &&
+  /^grant select on .* to mirror_reader;$/.test(grants[0]) && /^grant execute on function .* to service_role;$/.test(grants[1]), grants.join(' | '));
+ok('RLS не се изключва никъде', !/disable row level security/.test(SQL));
+ok('км: start_km > 0; end_km празен или ≥ start_km; една кола — един запис на ден',
+  /check \(start_km > 0\)/.test(DDL) && /check \(end_km is null or end_km >= start_km\)/.test(DDL) && /unique \(vehicle_id, day\)/.test(DDL));
+
+section('2. patna_save_day');
+const FN = (/create function public\.patna_save_day[\s\S]*?\$\$;/.exec(SQL) || [''])[0];
+const at = s => FN.indexOf(s);
+ok('колата — for update, преди всичко', at('for update') > 0 && at('for update') < at('patna_months'));
+const firstWrite = Math.min(at('update public.patna_entries'), at('insert into public.patna_entries'));
+["'vehicle'", "'owner'", "'submitted'", "'exists'", "'km'", "'prev_submitted'"].forEach(b =>
+  ok('отказ ' + b + ' — преди първия запис', at("'blocked', " + b) > 0 && at("'blocked', " + b) < firstWrite));
+ok('EXECUTE е отнет от public, anon, authenticated', /revoke all on function public\.patna_save_day\([^)]*\) from public, anon, authenticated;/.test(SQL));
+ok('не е security definer', !/security definer/.test(FN));
+
+section('3. Rollback и данни');
+T.forEach(t => ok('down маха ' + t, DOWN.includes('drop table if exists public.' + t + ';')));
+ok('down маха функцията', /drop function if exists public\.patna_save_day\(bigint, date, integer, text, text\);/.test(DOWN));
+const seed = active('patna-seed-data.sql'), seedDown = active('patna-seed-data-down.sql');
+const plates = (seed.match(/^ {2}\('[^']+',/gm) || []).map(s => s.split("'")[1]);
+ok('осем коли', plates.length === 8, plates.join(', '));
+const cyr = plates.filter(p => !/^[A-Z0-9]+$/.test(p));
+ok('номерата са на латиница (освен заместителя)', cyr.length === 1 && cyr[0] === 'ВРЕМЕННА-2026-08', cyr.join(', '));
+ok('rollback-ът на данните — същите осем', plates.every(p => seedDown.includes("'" + p + "'")) &&
+  (seedDown.split('plate in')[1].match(/'[^']+'/g) || []).length === 8);
+
+section('4. Кой стига до данните');
+const front = fs.readdirSync(ROOT).filter(f => /\.(js|html)$/.test(f)).filter(f => /patna_(vehicles|entries|months|viewers|import_raw|save_day)/.test(read(f)));
+ok('порталът не вика patna_* пряко', front.length === 0, front.join(', '));
+const code = f => read('supabase/functions/patna-api/' + f).split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
+ok('patna-api не чете patna_import_raw', !/patna_import_raw/.test(code('handler.ts') + code('repo.ts')));
+const note = (/SWAP_NOTE = "([^"]+)"/.exec(code('handler.ts')) || [])[1];
+ok('„смяна на кола“ — същият низ в SQL и handler.ts', !!note && FN.includes("<> '" + note + "'"), note);
+
+section('5. Огледало');
+const mirror = read('tools/mirror-key/mirror-tables.txt').split('\n');
+const queue = read('zhivko-opashka.md');
+T.forEach(t => {
+  ok(t + ' — в mirror-tables.txt', mirror.includes(t));
+  ok(t + ' — в zhivko-opashka.md', queue.includes('нова таблица ' + t + ' —'));
+});
+
+report();
