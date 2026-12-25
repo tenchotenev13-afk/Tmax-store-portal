@@ -34,9 +34,11 @@
 (grafik-dokumenti-schema.sql — документи (болничен, отпуск) към отсъствия в графика; миграция grafik_dokumenti, версия 20261225135230, приложена 25.12.2026 — таблицата е в базата, празна; сесия grafik-dokumenti-1. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото, без anon и без mirror_reader; ключ id)
 - 25.12 · нова таблица grafik_documents — id uuid NOT NULL default gen_random_uuid(), store_name text NOT NULL, month date NOT NULL, staff_id uuid NOT NULL, date_from date NOT NULL, date_to date NOT NULL, doc_type text NOT NULL ('bolnichen' / 'otpusk' / 'drugo'), file_path text NOT NULL, file_name text, file_size integer, mime text, uploaded_by text, uploaded_at timestamptz default now()
 
-## Изпратено 24.12.2026
+## Потвърдено 25.12.2026
 
 Имейл от Тенчо до Живко, 24.12.2026, 22:38.
+
+Живко, имейл 25.12: patna_vehicles (8), patna_entries (81), patna_viewers (2), patna_import_raw (110) са в огледалото и се пълнят, patna_months — празна; колоните от 16 и 18.12 са били при него отпреди; between_stores и trz — без промяна; storage_files_index се чете нормално след 24.12; таблиците на графика не се теглят. ВАЖНО: преди триене или повторно внасяне в patna_import_raw — да се каже на Живко предварително (110 реда, праг 50 → блокиране).
 
 (patna-schema.sql — „Пътна книжка“, етап 1; сесия patna-etap1. миграция patna, версия 20261224131431, приложена 24.12.2026 — таблиците са в базата, празни; четене с mirror_reader)
 - 24.12 · нова таблица patna_vehicles — id bigint, plate text NOT NULL, make text, user_email text, active boolean NOT NULL default true, created_at timestamptz NOT NULL default now()
