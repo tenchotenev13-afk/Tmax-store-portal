@@ -31,6 +31,9 @@
 (patna-vehicles-home-city-schema.sql — „Пътна книжка“, начален град; сесия patna-vid. миграция patna_vehicles_home_city, версия 20261225133018, приложена 25.12.2026; четене с mirror_reader)
 - 25.12 · patna_vehicles.home_city — text, NULL, без default
 
+(grafik-dokumenti-schema.sql — документи (болничен, отпуск) към отсъствия в графика; миграция grafik_dokumenti, версия 20261225135230, приложена 25.12.2026 — таблицата е в базата, празна; сесия grafik-dokumenti-1. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото, без anon и без mirror_reader; ключ id)
+- 25.12 · нова таблица grafik_documents — id uuid NOT NULL default gen_random_uuid(), store_name text NOT NULL, month date NOT NULL, staff_id uuid NOT NULL, date_from date NOT NULL, date_to date NOT NULL, doc_type text NOT NULL ('bolnichen' / 'otpusk' / 'drugo'), file_path text NOT NULL, file_name text, file_size integer, mime text, uploaded_by text, uploaded_at timestamptz default now()
+
 ## Изпратено 24.12.2026
 
 Имейл от Тенчо до Живко, 24.12.2026, 22:38.

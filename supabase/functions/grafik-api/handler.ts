@@ -257,7 +257,22 @@ export interface Repo {
   pinDelete(userId: string): Promise<boolean>;
   hashPin(pin: string): Promise<string>;
   checkPin(pin: string, hash: string): Promise<boolean>;
+  // Документи към отсъствия (25.12.2026, grafik_documents + частният bucket grafik-docs).
+  storeId(name: string): Promise<string | null>;
+  listDocs(store: string, month: string): Promise<DocRow[]>;
+  getDoc(id: string): Promise<DocRow | null>;
+  insertDoc(fields: Record<string, unknown>): Promise<DocRow>;
+  deleteDoc(id: string): Promise<boolean>;
+  // null — хранилището отказа (подписите) / файла го няма (docInfo: размерът и видът са от хранилището).
+  docSignUpload(path: string): Promise<string | null>;
+  docSignUrl(path: string, seconds: number): Promise<string | null>;
+  docInfo(path: string): Promise<{ size: number; mime: string } | null>;
+  docRemove(path: string): Promise<void>;
 }
+export type DocRow = {
+  id: string; store_name: string; month: string; staff_id: string; date_from: string; date_to: string; doc_type: string;
+  file_path: string; file_name: string | null; file_size: number | null; mime: string | null; uploaded_by: string | null; uploaded_at: string;
+};
 export type GAuditEntry = {
   event: string; user_email: string; user_role: string; grafik_kind: string; store_name: string | null;
   month: string | null; success: boolean; details: unknown; dedup_key: string | null;
@@ -974,6 +989,64 @@ export function canApproveRegionalMonth(acc: Access, store: string, month: Month
 export function canApproveMonth(acc: Access, month: MonthRow | null | undefined): boolean {
   return !!month && month.status === "approved_regional" && canApprove(acc);
 }
+// ── Документи към отсъствия (25.12.2026, сесия grafik-dokumenti-1) — медицински данни ──────────────────
+// Четат: обектът (manager, своя), регионалният на обекта (същата проверка като одобрението), ТРЗ, admin.
+// Качват и трият: само обектът (своя) и admin. „view“ и другите роли в обекта (viewer) — нищо.
+// Admin, който е и регионален (kind „regional“, canAdmin false — т.8 от 27.11), за документите остава admin навсякъде: регионалността
+// само добавя достъп (решение на Тенчо 25.12.2026). Останалите му права в графика — без промяна.
+export const canDocAdmin = (acc: Access) => acc.canAdmin || (acc.kind === "regional" && acc.role === "admin");
+export function canDocWrite(acc: Access, store: string): boolean {
+  return canDocAdmin(acc) || (acc.kind === "manager" && canEdit(acc, store));
+}
+export function canDocRead(acc: Access, store: string): boolean {
+  return acc.kind === "trz" || canApproveRegional(acc, store) || canDocWrite(acc, store);
+}
+export const DOC_URL_SECONDS = 300;
+export const DOC_MAX_BYTES = 15 * 1024 * 1024;
+export const DOC_MIMES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "application/pdf": "pdf" };
+export const DOC_TYPES = ["bolnichen", "otpusk", "drugo"];
+const DOC_TOO_BIG = "Файлът е над 15 MB — намали го (по-ниска резолюция) и опитай пак.";
+const DOC_BAD_TYPE = "Качи JPG, PNG или PDF.";
+// Пътят, който прави doc_upload_url — doc_register приема САМО него. Обектът е със stores.id: хранилището не приема кирилица.
+const DOC_PATH = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/(\d{4}-\d{2})\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|pdf)$/;
+function docFileName(v: unknown): string {
+  // deno-lint-ignore no-control-regex
+  const t = typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").trim() : "";
+  if (!t) throw new HttpError(400, "bad_request", "Липсва име на файла.");
+  return t.slice(0, 200);
+}
+// Общото за doc_upload_url и doc_register: обектът, правото, месецът, човекът и периодът.
+async function docTarget(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  const store = await needStore(repo, acc, b.store, "read");
+  if (!canDocWrite(acc, store)) throw new HttpError(403, "forbidden_store", "Документи качват само обектът и admin.");
+  const m = needMonth(b.month);
+  const from = needDate(b.date_from, m), to = needDate(b.date_to, m);
+  if (from > to) throw new HttpError(400, "bad_request", "Периодът е обърнат — „от“ е след „до“.");
+  const type = String(b.doc_type || "");
+  if (DOC_TYPES.indexOf(type) < 0) throw new HttpError(400, "bad_request", "Невалиден вид документ.");
+  const sid = uuid(b.staff_id, "staff_id");
+  const st = (await repo.getStaff([sid]))[0];
+  if (!st || st.store_name !== store) throw new HttpError(400, "bad_staff", "Човекът не е в персонала на този обект.");
+  const fileName = docFileName(b.file_name);
+  const storeId = await repo.storeId(store);
+  if (!storeId) throw new HttpError(400, "bad_request", "Няма такъв обект.");
+  return { store, storeId: storeId.toLowerCase(), m, ym: m.start.slice(0, 7), from, to, type, sid, fileName };
+}
+// Документът по id и правото върху НЕГОВИЯ обект (не върху обект от тялото). Отказът се пише в одита.
+async function docById(repo: Repo, acc: Access, b: Record<string, unknown>, can: (a: Access, s: string) => boolean, event: string): Promise<DocRow> {
+  const d = await repo.getDoc(uuid(b.document_id, "document_id"));
+  if (!d) throw new HttpError(404, "not_found", "Документът не е намерен — обнови списъка.");
+  if (!can(acc, d.store_name)) {
+    await repo.gAudit(gEntry(acc, event, d.store_name, d.month.slice(0, 7), false, { document_id: d.id, reason: "forbidden_store" }, null)).catch(() => {});
+    throw new HttpError(403, "forbidden_store", "Нямате достъп до този документ.");
+  }
+  return d;
+}
+// Одитът — САМО в grafik_audit (audit_log се чете с публичния ключ). Без името на файла.
+const docEntry = (acc: Access, event: string, d: DocRow) => gEntry(acc, event, d.store_name, d.month.slice(0, 7), true,
+  { document_id: d.id, staff_id: d.staff_id, doc_type: d.doc_type, date_from: d.date_from, date_to: d.date_to }, null);
+const docView = ({ file_path: _p, ...d }: DocRow) => d;             // пътят в хранилището не излиза към браузъра
+
 // Поправка на ТРЗ в официалния (решение на Тенчо 18.12.2026): ТРЗ и admin; при „одобрен от регионалния“ и „одобрен“.
 // Чернова (вкл. върнат) и „подаден“ — не (решение Д). Регионалният и обектът — не.
 export function canFixMonth(acc: Access, month: MonthRow | null | undefined): boolean {
@@ -2020,6 +2093,7 @@ export const READ_EVENTS: Record<string, string> = {
   load_month: "grafik_view_month", overview: "grafik_view_overview", staff_list: "grafik_view_staff", changes_list: "grafik_view_changes",
   daily_get: "grafik_view_daily", daily_range: "grafik_view_daily_range",
   egn_list: "grafik_view_egn",
+  doc_list: "grafik_view_docs",
 };
 // Печат и файлове — браузърът казва какво е направил (log), сървърът пише кой и за кой обект.
 export const LOG_WHAT: Record<string, string> = {
@@ -4106,6 +4180,66 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         await audit(repo, acc, "grafik_notify_extra_remove", st.length === 1 ? st[0] : null, { email, stores: st });
       }
       return { deleted: gone.length };
+    }
+
+    // ── Документи към отсъствия (25.12.2026): качване по подписан адрес, както в kasa-api.
+    case "doc_upload_url": {
+      const t = await docTarget(repo, acc, b);
+      if (typeof b.size !== "number" || !Number.isInteger(b.size) || b.size < 1) throw new HttpError(400, "bad_request", "Невалиден размер на файла.");
+      if (b.size > DOC_MAX_BYTES) throw new HttpError(400, "too_big", DOC_TOO_BIG);
+      const ext = typeof b.mime === "string" && Object.prototype.hasOwnProperty.call(DOC_MIMES, b.mime) ? DOC_MIMES[b.mime] : "";
+      if (!ext) throw new HttpError(400, "bad_type", DOC_BAD_TYPE);
+      const path = t.storeId + "/" + t.ym + "/" + crypto.randomUUID() + "." + ext;
+      const url = await repo.docSignUpload(path);
+      if (!url) throw new HttpError(500, "upload_url", "Хранилището не даде адрес за качване — опитай пак.");
+      return { path, upload_url: url };
+    }
+
+    // Обектът и месецът на пътя трябва да са тези от тялото; размерът и видът — от хранилището. Повторно → 409.
+    case "doc_register": {
+      const p = typeof b.path === "string" ? DOC_PATH.exec(b.path) : null;
+      if (!p) throw new HttpError(400, "bad_path", "Невалиден път на файла.");
+      const t = await docTarget(repo, acc, b);
+      if (p[1] !== t.storeId || p[2] !== t.ym) throw new HttpError(400, "bad_path", "Файлът е качен за друг обект или месец.");
+      const info = await repo.docInfo(p[0]);
+      if (!info) throw new HttpError(404, "no_file", "Файлът не е качен в хранилището — качи го пак.");
+      if (!(info.size > 0) || info.size > DOC_MAX_BYTES) throw new HttpError(400, "too_big", DOC_TOO_BIG);
+      if (DOC_MIMES[info.mime] !== p[3]) throw new HttpError(400, "bad_type", DOC_BAD_TYPE);
+      let d: DocRow;
+      try {
+        d = await repo.insertDoc({ store_name: t.store, month: t.m.start, staff_id: t.sid, date_from: t.from, date_to: t.to, doc_type: t.type,
+          file_path: p[0], file_name: t.fileName, file_size: info.size, mime: info.mime, uploaded_by: acc.name || acc.email });
+      } catch (e) {
+        if (e instanceof HttpError && e.reason === "db_constraint" && /file_path/.test(e.message)) throw new HttpError(409, "already_registered", "Този файл вече е записан.");
+        throw e;
+      }
+      await repo.gAudit(docEntry(acc, "grafik_doc_upload", d)).catch((e) => console.error("grafik_doc_upload audit:", e));
+      return { document: docView(d) };
+    }
+
+    case "doc_list": {
+      const store = await needStore(repo, acc, b.store, "read");
+      if (!canDocRead(acc, store)) throw new HttpError(403, "forbidden_store", "Нямате достъп до документите на този обект.");
+      const m = needMonth(b.month);
+      return { store, month: m.start, can_upload: canDocWrite(acc, store), documents: (await repo.listDocs(store, m.start)).map(docView) };
+    }
+
+    // Одитът е условие за линка: не се ли запише кой отваря — линк няма.
+    case "doc_url": {
+      const d = await docById(repo, acc, b, canDocRead, "grafik_doc_open");
+      const url = await repo.docSignUrl(d.file_path, DOC_URL_SECONDS);
+      if (!url) throw new HttpError(404, "no_file", "Файлът не е намерен в хранилището.");
+      await repo.gAudit(docEntry(acc, "grafik_doc_open", d));
+      return { url, expires_in: DOC_URL_SECONDS };
+    }
+
+    // Първо файлът, после редът: паднал ред се трие пак, а файл без ред би останал невидим.
+    case "doc_delete": {
+      const d = await docById(repo, acc, b, canDocWrite, "grafik_doc_delete");
+      await repo.docRemove(d.file_path);
+      if (!(await repo.deleteDoc(d.id))) throw new HttpError(404, "not_found", "Документът вече е изтрит — обнови списъка.");
+      await repo.gAudit(docEntry(acc, "grafik_doc_delete", d)).catch((e) => console.error("grafik_doc_delete audit:", e));
+      return { deleted: 1 };
     }
   }
   throw new HttpError(400, "bad_request", "Непознато действие.");

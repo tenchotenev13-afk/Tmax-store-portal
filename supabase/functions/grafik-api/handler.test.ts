@@ -9,7 +9,7 @@ import {
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairMirrorOf, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type NotifyExtra, type ChangeRow,
-  type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave,
+  type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, DOC_MAX_BYTES,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
 } from "./handler.ts";
@@ -372,6 +372,22 @@ class MemRepo implements Repo {
   async pinDelete(u: string) { const had = !!this.pins[u]; delete this.pins[u]; return had; }
   async hashPin(pin: string) { return "h:" + pin; }
   async checkPin(pin: string, hash: string) { return hash === "h:" + pin; }
+  // ── Документи към отсъствия: files — bucket-ът (път → размер и вид).
+  docs: DocRow[] = [];
+  files: Record<string, { size: number; mime: string }> = {};
+  signed: [string, number][] = [];
+  async storeId(name: string) { const i = this.stores.indexOf(name); return i < 0 ? null : "5a000000-0000-4000-8000-00000000000" + i; }
+  async listDocs(store: string, month: string) { return this.docs.filter((d) => d.store_name === store && d.month === month); }
+  async getDoc(id: string) { return this.docs.filter((d) => d.id === id)[0] || null; }
+  async insertDoc(f: Record<string, unknown>) {
+    if (this.docs.some((d) => d.file_path === f.file_path)) throw new HttpError(400, "db_constraint", 'duplicate key value violates unique constraint "grafik_documents_file_path_key"');
+    const d = { id: nid(), uploaded_at: new Date().toISOString(), ...f } as DocRow; this.docs.push(d); return d;
+  }
+  async deleteDoc(id: string) { const n = this.docs.length; this.docs = this.docs.filter((d) => d.id !== id); return this.docs.length < n; }
+  async docSignUpload(path: string) { return "https://x/upload/" + path; }
+  async docSignUrl(path: string, s: number) { if (!this.files[path]) return null; this.signed.push([path, s]); return "https://x/sign/" + path; }
+  async docInfo(path: string) { return this.files[path] || null; }
+  async docRemove(path: string) { delete this.files[path]; }
 }
 
 // По подразбиране заявката носи и валиден ключ за ПИН-а (етап Б) за същото влизане — за да
@@ -5427,4 +5443,84 @@ Deno.test("остарели поправки: повторното „Подай
   const b = await mk(); delete b.sn.fixes_rule; eq(await again(b), [409, 1], "подаден преди правилото — поправката важи (само подсказката)");
   const c = await mk(); c.r.months[0].status = "approved"; eq(await again(c), [409, 1], "одобрен от ТРЗ");
   const d = await mk(); d.r.fixes[0].updated_at = new Date(Date.now() + 60000).toISOString(); eq(await again(d), [409, 1], "ТРЗ е пипнал поправката след подаването");
+});
+
+// ── Документи към отсъствия (25.12.2026, сесия grafik-dokumenti-1) ─────────────────────────────────────
+const JPG = { size: 1000, mime: "image/jpeg" };
+const docBody = (r: MemRepo, o: Record<string, unknown> = {}) => ({ store: "Кърджали", month: "2026-11", staff_id: kStaff(r)[0], date_from: "2026-11-02", date_to: "2026-11-05",
+  doc_type: "bolnichen", file_name: "болничен.jpg", ...JPG, ...o });
+async function docPut(r: MemRepo, who: User, o: Record<string, unknown> = {}) {
+  const u = await call(r, who, { action: "doc_upload_url", ...docBody(r, o) });
+  if (u.status !== 200) return u;
+  r.files[u.body.path] = { ...JPG };
+  return await call(r, who, { action: "doc_register", ...docBody(r, o), path: u.body.path });
+}
+const docAudit = (r: MemRepo, ev: string) => r.gaudits.filter((e) => e.event === ev);
+
+Deno.test("документи: качва само обектът (своя) и admin; пътят е от сървъра", async () => {
+  const r = new MemRepo();
+  const u = await call(r, U.mgrK, { action: "doc_upload_url", ...docBody(r) });
+  eq(u.status, 200, "управителят");
+  assert(/^5a0{6}-0000-4000-8000-0{12}\/2026-11\/[0-9a-f-]{36}\.jpg$/.test(u.body.path), "пътят: " + u.body.path);
+  eq((await docPut(r, U.mgrK)).status, 200, "записан"); eq((await docPut(r, U.admin)).status, 200, "admin");
+  r.access.push({ id: nid(), list: "view", email: "drug@temax.bg", note: null });
+  for (const [n, w] of [["ТРЗ", U.trz], ["регионален чужд", U.regSh], ["склад в обекта", U.sklK], ["view", U.outside]] as [string, User][]) eq((await docPut(r, w)).status, 403, n);
+  const sh = { store: "Шумен", staff_id: kStaff(r, "Шумен")[0] || nid() };
+  eq([(await docPut(r, U.regSh, sh)).status, (await docPut(r, U.mgrK, sh)).status], [403, 403], "регионалният в своя обект и управител в чужд");
+  eq(r.docs.length, 2, "само двата реда");
+  eq([r.docs[0].uploaded_by, r.docs[0].month, r.docs[0].file_size], ["Управител Кърджали", "2026-11-01", 1000], "редът");
+  eq([docAudit(r, "grafik_doc_upload").length, r.audits.some((e) => /doc/.test(e.event))], [2, false], "одит — само в grafik_audit");
+});
+
+Deno.test("документи: размер, вид, период, човек, файл в хранилището, повторно записване", async () => {
+  const r = new MemRepo(), up = async (o: Record<string, unknown>) => { const x = await call(r, U.mgrK, { action: "doc_upload_url", ...docBody(r, o) }); return x.status === 200 ? 200 : x.body.reason; };
+  eq([await up({ size: DOC_MAX_BYTES }), await up({ size: DOC_MAX_BYTES + 1 }), await up({ mime: "image/heic" }), await up({ mime: "constructor" })], [200, "too_big", "bad_type", "bad_type"], "15 MB и видът");
+  eq([await up({ date_to: "2026-12-01" }), await up({ date_from: "2026-11-06" }), await up({ doc_type: "x" }), await up({ staff_id: nid() })], ["bad_request", "bad_request", "bad_request", "bad_staff"], "период / вид / човек");
+  const p = (await call(r, U.mgrK, { action: "doc_upload_url", ...docBody(r) })).body.path;
+  const reg = async (o: Record<string, unknown> = {}) => { const x = await call(r, U.mgrK, { action: "doc_register", ...docBody(r), path: p, ...o }); return x.status === 200 ? 200 : x.body.reason; };
+  eq(await reg(), "no_file", "няма файл — няма ред");
+  r.files[p] = { size: 10, mime: "application/pdf" }; eq(await reg(), "bad_type", "видът е от хранилището");
+  r.files[p] = { ...JPG };
+  eq([await reg({ path: p.replace("2026-11", "2026-12") }), await reg({ path: p.replace(/^5a/, "5b") }), await reg({ path: "../" + p })], ["bad_path", "bad_path", "bad_path"], "чужд път");
+  eq([await reg(), await reg(), r.docs.length], [200, "already_registered", 1], "веднъж");
+});
+
+Deno.test("документи: кой вижда, кой отваря, кой трие; всяко отваряне е в одита", async () => {
+  const r = new MemRepo();
+  const reg = { ...U.regSh, id: nid(), email: "r.k@temax.bg", assigned_stores: ["Кърджали"] }; r.users.push(reg);
+  r.access.push({ id: nid(), list: "edit", email: reg.email, note: null }, { id: nid(), list: "view", email: "drug@temax.bg", note: null });
+  await docPut(r, U.mgrK);
+  const id = r.docs[0].id, file = r.docs[0].file_path;
+  const list = (w: User) => call(r, w, { action: "doc_list", store: "Кърджали", month: "2026-11" }), open = (w: User) => call(r, w, { action: "doc_url", document_id: id }), del = (w: User) => call(r, w, { action: "doc_delete", document_id: id });
+  for (const [n, w, up] of [["обект", U.mgrK, true], ["регионален", reg, false], ["ТРЗ", U.trz, false], ["admin", U.admin, true]] as [string, User, boolean][]) {
+    const l = await list(w), o = await open(w);
+    eq([l.status, l.body.documents.length, l.body.can_upload, "file_path" in l.body.documents[0], o.status, o.body.expires_in], [200, 1, up, false, 200, 300], n);
+  }
+  eq(docAudit(r, "grafik_doc_open").filter((e) => e.success).map((e) => [e.user_email, (e.details as { document_id: string }).document_id]), [U.mgrK, reg, U.trz, U.admin].map((w) => [w.email, id]), "четири отваряния, без съкращаване");
+  eq(r.signed.every((x) => x[1] === 300), true, "300 сек.");
+  for (const [n, w] of [["регионален чужд", U.regSh], ["склад", U.sklK], ["view", U.outside]] as [string, User][]) {
+    const before = r.signed.length;
+    eq([(await list(w)).status, (await open(w)).status, r.signed.length - before], [403, 403, 0], n);
+  }
+  eq(docAudit(r, "grafik_doc_open").filter((e) => !e.success).length, 3, "отказите — също в одита");
+  for (const w of [reg, U.trz, U.regSh]) eq((await del(w)).status, 403, "не трие: " + w.email);
+  eq([r.docs.length, !!r.files[file]], [1, true], "нищо не е изтрито");
+  // Одитът пада → линк няма.
+  const ga = r.gAudit.bind(r); r.gAudit = async () => { throw new Error("базата"); };
+  const o = await open(U.mgrK); eq([o.status, "url" in o.body], [500, false], "без одит — без линк"); r.gAudit = ga;
+  eq([(await del(U.mgrK)).status, r.docs.length, !!r.files[file], (await open(U.mgrK)).status], [200, 0, false, 404], "обектът трие файла и реда");
+  eq(docAudit(r, "grafik_doc_delete").filter((e) => e.success).length, 1, "одит на триенето");
+});
+
+Deno.test("документи: admin, който е и регионален, е admin навсякъде — в своя и в чужд обект", async () => {
+  const r = new MemRepo();                                          // admReg: admin, регионален само на Шумен
+  r.staff.push({ id: nid(), store_name: "Шумен", short_name: "Ш", full_name: "Ш" });
+  for (const store of ["Шумен", "Кърджали"]) {
+    const o = { store, staff_id: kStaff(r, store).slice(-1)[0] };
+    eq((await docPut(r, U.admReg, o)).status, 200, store + ": качва");
+    const l = await call(r, U.admReg, { action: "doc_list", store, month: "2026-11" }), id = r.docs[0].id;
+    eq([l.status, l.body.can_upload, l.body.documents.length], [200, true, 1], store + ": вижда");
+    eq((await call(r, U.admReg, { action: "doc_url", document_id: id })).status, 200, store + ": отваря");
+    eq([(await call(r, U.admReg, { action: "doc_delete", document_id: id })).status, r.docs.length], [200, 0], store + ": трие");
+  }
 });

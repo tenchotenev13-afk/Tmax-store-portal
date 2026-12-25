@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -17,6 +17,10 @@ const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitte
 const STATE_COLS = "id,store_name,status,submitted_at,submitted_by_name,regional_approved_at,regional_approved_by_name,approved_at,approved_by_name,returned_at,returned_by_name";
 const EXTRA_COLS = "id,email,store_name,created_at,created_by";   // grafik_notify_extra (23.12.2026)
 const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";   // grafik_store_regime (22.12.2026)
+
+// Документи към отсъствия (25.12.2026, миграция grafik_dokumenti) — частен bucket, без storage политики.
+const DOC_BUCKET = "grafik-docs";
+const DOC_COLS = "id,store_name,month,staff_id,date_from,date_to,doc_type,file_path,file_name,file_size,mime,uploaded_by,uploaded_at";
 
 const FIX_PAGE = 1000;   // редове на страница в listFixes
 
@@ -499,5 +503,45 @@ export function makeRepo(client?: any): Repo {
     // bcrypt — същата библиотека като set-history-pin / auth-set-password; цена 10 (~100 ms).
     async hashPin(pin) { return hashSync(pin, genSaltSync(10)); },
     async checkPin(pin, hash) { try { return !!hash && compareSync(pin, hash); } catch { return false; } },
+    // ── Документи към отсъствия (grafik_documents, bucket grafik-docs).
+    async storeId(name) {
+      const r = ok<{ id: string } | null>(await db.from("stores").select("id").eq("name", name).maybeSingle());
+      return r ? r.id : null;
+    },
+    async listDocs(store, month) {
+      return ok<DocRow[]>(await db.from("grafik_documents").select(DOC_COLS).eq("store_name", store).eq("month", month).order("date_from").order("uploaded_at"));
+    },
+    async getDoc(id) {
+      return ok<DocRow | null>(await db.from("grafik_documents").select(DOC_COLS).eq("id", id).maybeSingle());
+    },
+    async insertDoc(fields) {
+      return ok<DocRow>(await db.from("grafik_documents").insert(fields).select(DOC_COLS).single());
+    },
+    async deleteDoc(id) {
+      return ok<unknown[]>(await db.from("grafik_documents").delete().eq("id", id).select("id")).length > 0;
+    },
+    async docSignUpload(path) {
+      const r = await db.storage.from(DOC_BUCKET).createSignedUploadUrl(path);
+      if (r.error || !r.data) { console.error("docSignUpload:", r.error && r.error.message); return null; }
+      return r.data.signedUrl;
+    },
+    async docSignUrl(path, seconds) {
+      const r = await db.storage.from(DOC_BUCKET).createSignedUrl(path, seconds);
+      if (r.error || !r.data) { console.error("docSignUrl:", r.error && r.error.message); return null; }
+      return r.data.signedUrl;
+    },
+    async docInfo(path) {
+      // list по папката + търсене по името (както kasa-api objectInfo); съвпадение САМО по точното име.
+      const i = path.lastIndexOf("/"), name = path.slice(i + 1);
+      const r = await db.storage.from(DOC_BUCKET).list(path.slice(0, i), { search: name, limit: 10 });
+      if (r.error) throw new Error(r.error.message);
+      // deno-lint-ignore no-explicit-any
+      const o = (r.data || []).find((x: any) => x && x.name === name);
+      return o && o.metadata ? { size: Number(o.metadata.size), mime: String(o.metadata.mimetype || "") } : null;
+    },
+    async docRemove(path) {
+      const r = await db.storage.from(DOC_BUCKET).remove([path]);
+      if (r.error) throw new Error(r.error.message);
+    },
   };
 }
