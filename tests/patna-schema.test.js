@@ -11,6 +11,8 @@
       чете patna_import_raw; „смяна на кола“ е еднаква в SQL и handler.ts.
    6. patna_fill_gap (етап 2а): заключва колата, отказите са преди записа, сверява
       и двата съседни км, съседите не се променят; EXECUTE — само service_role.
+   7. patna_vehicles.home_city (patna-vid, 25.12.2026): само тази колона, NULL, без default;
+      данните и rollback-ът им — една и съща кола; ред в опашката.
    5. Огледалото: петте таблици в mirror-tables.txt и в zhivko-opashka.md.
 
    ГРАНИЦИ: чете файловете, не базата. Правилата на patna-api са в
@@ -101,5 +103,16 @@ ok('не е security definer; EXECUTE — само service_role', !/security def
   /revoke all on function public\.patna_fill_gap\([^)]*\) from public, anon, authenticated;/.test(GSQL) &&
   JSON.stringify((GSQL.match(/^grant .* to (\w+);$/gm) || []).map(l => l.split(' to ')[1])) === '["service_role;"]');
 ok('down маха функцията', active('patna-fill-gap-schema-down.sql').includes('drop function if exists public.patna_fill_gap(bigint, date, integer, integer, text, text);'));
+
+section('7. patna_vehicles.home_city');
+const one = f => active(f).replace(/\s+/g, ' ').trim();
+ok('точно една нова колона: text null, без default', one('patna-vehicles-home-city-schema.sql') === 'alter table public.patna_vehicles add column home_city text null;');
+ok('down маха само нея', one('patna-vehicles-home-city-schema-down.sql') === 'alter table public.patna_vehicles drop column if exists home_city;');
+const hd = one('patna-vehicles-home-city-data.sql'), hu = one('patna-vehicles-home-city-data-down.sql');
+ok('данните: CB6257CP → Димитровград, само ако е празно', hd.startsWith("update public.patna_vehicles set home_city = 'Димитровград' where plate = 'CB6257CP' and home_city is null"));
+ok('rollback-ът — същата кола, само нашата стойност', hu.startsWith("update public.patna_vehicles set home_city = null where plate = 'CB6257CP' and home_city = 'Димитровград'"));
+ok('ред в zhivko-opashka.md', queue.includes('patna_vehicles.home_city — text, NULL, без default'));
+ok('огледалото: SELECT е върху цялата таблица, не по колони', /^grant select on [^()]*public\.patna_vehicles[^()]* to mirror_reader;$/m.test(SQL));
+ok('patna-api чете колоната', /const VEHICLE = "[^"]*\bhome_city\b/.test(code('repo.ts')));
 
 report();

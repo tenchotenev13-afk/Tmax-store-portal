@@ -79,7 +79,7 @@ async function shell(head, api) {
   const S = JSON.parse(read('manifest.json')).scope;
   ok('обхватът е извън обхвата на портала', S === '/Tmax-store-portal/' && !M.scope.startsWith(S) && !S.startsWith(M.scope), S);
   ok('име, кратко име, standalone, цветове', M.name === 'Пътна книжка — ТеМАХ' && M.short_name === 'Пътна книжка' && M.display === 'standalone' &&
-    M.theme_color === '#991b1b' && M.background_color === '#991b1b');
+    M.theme_color === '#121014' && M.background_color === '#121014');
   ok('две икони, any maskable, като в patna/', M.icons.length === 2 && M.icons.every(i => i.purpose === 'any maskable') && JSON.stringify(M.icons) === JSON.stringify(P.icons));
   M.icons.map(i => i.src).concat('apple-touch-icon.png').forEach(f => ok(f + ': има я и е същата като в patna/',
     fs.existsSync(file('patna-shell/' + f)) && fs.readFileSync(file('patna-shell/' + f)).equals(fs.readFileSync(file('patna/' + f)))));

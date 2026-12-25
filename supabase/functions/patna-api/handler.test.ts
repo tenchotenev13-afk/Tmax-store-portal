@@ -3,11 +3,12 @@
 // Пропуск, права (собственик / patna_viewers / admin; accounting без запис — не),
 // save_day (затваря предишния ден, подаден месец, км назад), edit / delete /
 // submit / reopen, ocr_km (Gemini е фалшив fetch — истинският не се вика), fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
+// set_home_city (собственик, дължина), top_destinations (ред, лимит, 90 дни, друг формат), повторите на ocr_km.
 // Базата е в паметта (fakeRepo); saveDay в нея повтаря само ЗАПИСА на rpc
 // patna_save_day; fillGap — записа на patna_fill_gap. Самият SQL не се проверява тук.
-import { type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
+import { destination, type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
-import { OCR_URL, parseKm } from "./ocr.ts";
+import { OCR_BACKUP, OCR_MODEL, ocrUrl, parseKm, readOdometer } from "./ocr.ts";
 
 Deno.env.set("PORTAL_SESSION_SECRET", "test-secret-" + "p".repeat(48));
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "service-" + "k".repeat(40));
@@ -30,9 +31,9 @@ type Seed = { entries?: E[]; months?: [number, string][] };
 function world(seed: Seed = {}) {
   let seq = 100;
   const vehicles: Vehicle[] = [
-    { id: 1, plate: "CB0001AA", make: "Тест", user_email: "own@t.bg", active: true },
-    { id: 2, plate: "CB0002AA", make: null, user_email: "other@t.bg", active: true },
-    { id: 3, plate: "ВРЕМЕННА", make: null, user_email: "own@t.bg", active: false },
+    { id: 1, plate: "CB0001AA", make: "Тест", user_email: "own@t.bg", active: true, home_city: "Хасково" },
+    { id: 2, plate: "CB0002AA", make: null, user_email: "other@t.bg", active: true, home_city: null },
+    { id: 3, plate: "ВРЕМЕННА", make: null, user_email: "own@t.bg", active: false, home_city: null },
   ];
   const st = {
     entries: (seed.entries || []).map((e, i): Entry => ({ id: i + 1, vehicle_id: 1, user_email: "own@t.bg", end_km: null, route: null, note: null, ...e })),
@@ -71,6 +72,7 @@ function world(seed: Seed = {}) {
       st.entries.push(entry);
       return P({ entry });
     },
+    setHomeCity: (id, city) => { st.writes++; const v = vehicles.find((x) => x.id === id); if (v) v.home_city = city; return P(!!v); },
     updateEntry: (id, patch) => { st.writes++; const e = st.entries.find((x) => x.id === id); return P(e ? Object.assign(e, patch) : null); },
     deleteEntry: (id) => { st.writes++; const n = st.entries.length; st.entries = st.entries.filter((e) => e.id !== id); return P(st.entries.length < n); },
     submitMonth: (vehicle_id, month, submitted_by) => {
@@ -120,6 +122,33 @@ Deno.test("my: само моите коли, неактивната — с activ
   const r = await call(w, "own", { action: "my" });
   eq(r.d.vehicles.map((v: Vehicle & { last_km: number; last_day: string }) => [v.id, v.active, v.last_km, v.last_day]), [[1, true, 150, "2026-12-02"], [3, false, null, null]], "коли");
   eq((await call(w, "other", { action: "my" })).d.vehicles[0].last_km, null, "кола без записи");
+});
+
+Deno.test("set_home_city: собственикът записва, my го връща; чужда кола и лоша дължина → отказ без запис", async () => {
+  const w = world(), set = (city: unknown, who = "own") => call(w, who, { action: "set_home_city", vehicle_id: 1, city });
+  eq((await call(w, "own", { action: "my" })).d.vehicles.map((v: Vehicle) => v.home_city), ["Хасково", null], "преди");
+  for (const who of ["other", "viewer", "admin"]) refused(await set("Троян", who), 403, "forbidden", who);
+  for (const city of ["", "   ", "x".repeat(81), undefined, null, 5, ["Троян"]]) refused(await set(city), 400, "bad_request", String(city).slice(0, 10));
+  refused(await call(w, "own", { action: "set_home_city", vehicle_id: 99, city: "Троян" }), 404, "not_found", "няма кола");
+  eq(w.st.writes, 0, "без запис");
+  eq((await set("  Стара   Загора ")).d, { ok: true, vehicle_id: 1, home_city: "Стара Загора" }, "отговор");
+  eq((await call(w, "own", { action: "my" })).d.vehicles[0].home_city, "Стара Загора", "след");
+  eq([(await set("x")).status, (await set("x".repeat(80))).status], [200, 200], "1 и 80 знака");
+});
+
+Deno.test("top_destinations: по брой, до 4, само 90 дни и само „А - Б - А“; по кола", async () => {
+  const r = (day: string, route: string | null, vehicle_id = 1): E => ({ day, start_km: 1, end_km: 1, route, vehicle_id });
+  const w = world({ entries: [
+    r("2026-09-25", "А - Старо - А"), r("2026-09-24", "А - Троян - А"),     // 90 дни назад — влиза; 91 — не
+    r("2026-12-01", "А - Едно - А"), r("2026-12-02", "А – Кърджали – А"), r("2026-12-03", "А - Кърджали -А"), r("2026-12-04", "А - кърджали - а"),
+    r("2026-12-05", "А - Раднево - А"), r("2026-12-06", "А - Раднево - А"), r("2026-12-07", "А - Пето - А"), r("2026-12-24", "А - Днес - А"),
+    r("2026-12-08", "А - Троян"), r("2026-12-09", "А - Троян - Б"), r("2026-12-10", "А - Троян - Б - А"), r("2026-12-11", "Троян"), r("2026-12-12", null),
+    r("2026-12-01", "А - Чужда - А", 2), r("2026-12-02", "А - Чужда - А", 2)] });
+  const top = async () => (await call(w, "own", { action: "my" })).d.vehicles.map((v: { top_destinations: string[] }) => v.top_destinations);
+  eq(await top(), [["кърджали", "Раднево", "Днес", "Пето"], []], "ред и лимит");
+  w.st.entries = w.st.entries.filter((e) => e.day < "2026-10-01" || e.vehicle_id !== 1);
+  eq(await top(), [["Старо"], []], "границата от 90 дни");
+  eq(["А - Нови-пазар - А", "А-Б-А", "А -  - А", ""].map(destination), ["Нови-пазар", null, null, null], "разделителят");
 });
 
 Deno.test("чужда кола → отказ за всяко действие, без запис", async () => {
@@ -321,18 +350,22 @@ Deno.test("непознато действие → 400; грешка от баз
 const KEY = "AIza-taen-klyuch";
 const IMG = "/9j/" + "A".repeat(40);
 const OCR = { action: "ocr_km", vehicle_id: 1, image: IMG };
-// Фалшив Gemini: reply — текст, статус или хвърлена грешка. Връща и заявките, и записаното в лога.
-async function gemini(reply: string | number | Error, fn: (sent: { url: string; init: RequestInit }[], log: string[]) => Promise<void>, key: string | null = KEY, finishReason = "STOP") {
-  const real = globalThis.fetch, err = console.error, sent: { url: string; init: RequestInit }[] = [], log: string[] = [];
+type Reply = string | number | Error | "hang";
+// Фалшив Gemini: reply — текст, статус, хвърлена грешка или "hang" (чака, докато го прекъснат);
+// масив — по един отговор на заявка, последният се повтаря. Връща и заявките, и записаното в лога.
+async function gemini(replies: Reply | Reply[], fn: (sent: { url: string; init: RequestInit }[], log: string[]) => Promise<void>, key: string | null = KEY, finishReason = "STOP") {
+  const real = globalThis.fetch, err = console.error, out = console.log, sent: { url: string; init: RequestInit }[] = [], log: string[] = [];
   if (key) Deno.env.set("GEMINI_API_KEY", key); else Deno.env.delete("GEMINI_API_KEY");
-  console.error = (...a: unknown[]) => { log.push(a.map((x) => x instanceof Error ? x.stack || x.message : String(x)).join(" ")); };
+  console.error = console.log = (...a: unknown[]) => { log.push(a.map((x) => x instanceof Error ? x.stack || x.message : String(x)).join(" ")); };
   globalThis.fetch = ((url: string, init: RequestInit) => {
+    const reply = Array.isArray(replies) ? replies[Math.min(sent.length, replies.length - 1)] : replies;
     sent.push({ url: String(url), init });
+    if (reply === "hang") return new Promise((_, rej) => init.signal!.addEventListener("abort", () => rej(init.signal!.reason)));
     if (reply instanceof Error) return Promise.reject(reply);
     if (typeof reply === "number") return Promise.resolve(new Response("bad key " + KEY, { status: reply }));
     return Promise.resolve(Response.json({ candidates: [{ finishReason, content: { parts: [{ text: "мисъл 999999", thought: true }, { text: reply }] } }] }));
   }) as typeof fetch;
-  try { await fn(sent, log); } finally { globalThis.fetch = real; console.error = err; Deno.env.delete("GEMINI_API_KEY"); }
+  try { await fn(sent, log); } finally { globalThis.fetch = real; console.error = err; console.log = out; Deno.env.delete("GEMINI_API_KEY"); }
 }
 const kmWorld = () => world({ entries: [{ day: "2026-12-01", start_km: 9000, end_km: 10000 }] });
 
@@ -364,10 +397,11 @@ Deno.test("ocr_km: голяма, празна или чужда по вид сн
 
 Deno.test("ocr_km: заявката към Gemini; успех; нищо не се записва; ключът не е в отговора", () => gemini(" 10 100 km\n", async (sent, log) => {
   const w = kmWorld(), r = await call(w, "own", OCR);
-  eq(r.d, { ok: true, km: 10100, last_km: 10000, warning: null }, "отговор");
-  eq([w.st.saves, w.st.writes, w.st.fills, log.length], [0, 0, 0, 0], "записи и лог");
+  eq(r.d, { ok: true, km: 10100, last_km: 10000, warning: null, model: OCR_MODEL }, "отговор");
+  eq([w.st.saves, w.st.writes, w.st.fills], [0, 0, 0], "записи");
+  eq(log, ["patna-api ocr: gemini-3.8-flash, опит 1: разчетено"], "лог");
   const b = JSON.parse(String(sent[0].init.body));
-  eq([sent.length, sent[0].url, sent[0].url.includes(KEY), new Headers(sent[0].init.headers).get("x-goog-api-key")], [1, OCR_URL, false, KEY], "адрес и ключ");
+  eq([sent.length, sent[0].url, sent[0].url.includes(KEY), new Headers(sent[0].init.headers).get("x-goog-api-key")], [1, ocrUrl(OCR_MODEL), false, KEY], "адрес и ключ");
   eq(b.contents[0].parts, [{ inlineData: { mimeType: "image/jpeg", data: IMG } }, { text: "This is a car odometer. Reply ONLY with the total km reading as digits." }], "снимка и подсказка");
   eq(b.generationConfig.temperature, 0, "температура");
 }));
@@ -377,17 +411,74 @@ Deno.test("ocr_km: warning — точно на границите", async () => 
   for (const [t, want] of [["9999", LOW], ["10000", null], ["12000", null], ["12001", HIGH]] as [string, string | null][]) {
     await gemini(t, async () => { eq((await call(kmWorld(), "own", OCR)).d.warning, want, t); });
   }
-  await gemini("5", async () => { eq((await call(world(), "own", OCR)).d, { ok: true, km: 5, last_km: null, warning: null }, "кола без записи"); });
+  await gemini("5", async () => { eq((await call(world(), "own", OCR)).d, { ok: true, km: 5, last_km: null, warning: null, model: OCR_MODEL }, "кола без записи"); });
 });
 
-Deno.test("ocr_km: без цифри, отказ или прекъсване → „Не успях…“; ключът не е в отговора и в лога", async () => {
-  for (const reply of ["I cannot read this image", "", "0", "99999999", 400, 429, new TypeError("failed " + KEY)]) {
+Deno.test("ocr_km: без цифри, отказ (400 / 403) или прекъсване → „Не успях…“ веднага, без повтор; ключът не е в отговора и в лога", async () => {
+  for (const reply of ["I cannot read this image", "", "0", "99999999", 400, 403, new TypeError("failed " + KEY)]) {
     await gemini(reply, async (sent, log) => {
       const r = await call(kmWorld(), "own", OCR);
       refused(r, 502, "ocr_failed", String(reply)); eq(r.d.error, "Не успях да разчета — въведи на ръка", "текст");
       eq([sent.length, JSON.stringify(r.d).includes(KEY), log.join().includes(KEY)], [1, false, false], "ключът е изтекъл: " + reply);
     });
   }
+});
+
+// Моделите по ред на заявките.
+const models = (sent: { url: string }[]) => sent.map((s) => [OCR_MODEL, OCR_BACKUP].find((m) => s.url === ocrUrl(m)) || s.url);
+const clean = (r: { d: unknown }, log: string[]) => eq([JSON.stringify(r.d).includes(KEY), log.join().includes(KEY), log.join().includes(IMG)], [false, false, false], "ключ или снимка в отговора / лога");
+
+Deno.test("ocr_km: 503 → повтор след ~1 сек със същия модел → успех", async () => {
+  for (const code of [503, 429, 500, 504]) {
+    await gemini([code, "10100"], async (sent, log) => {
+      const t0 = Date.now(), r = await call(kmWorld(), "own", OCR);
+      eq(r.d, { ok: true, km: 10100, last_km: 10000, warning: null, model: OCR_MODEL }, "отговор " + code);
+      eq([models(sent), Date.now() - t0 >= 900], [[OCR_MODEL, OCR_MODEL], true], "заявки и изчакване " + code);
+      eq(log, ["patna-api ocr: gemini-3.8-flash, опит 1: Gemini HTTP " + code, "patna-api ocr: gemini-3.8-flash, опит 2: разчетено"], "лог " + code);
+      clean(r, log);
+    });
+  }
+});
+
+Deno.test("ocr_km: 503, 503 → резервният модел → успех; model и логът казват кой", () => gemini([503, 503, "10100"], async (sent, log) => {
+  const r = await call(kmWorld(), "own", OCR);
+  eq(r.d, { ok: true, km: 10100, last_km: 10000, warning: null, model: OCR_BACKUP }, "отговор");
+  eq(models(sent), [OCR_MODEL, OCR_MODEL, OCR_BACKUP], "заявки");
+  eq(log[2], "patna-api ocr: gemini-3.5-flash-lite, опит 3: разчетено", "лог");
+  clean(r, log);
+}));
+
+Deno.test("ocr_km: три пъти 503 → „временно недостъпно“, точно 3 заявки", () => gemini(503, async (sent, log) => {
+  const r = await call(kmWorld(), "own", OCR);
+  refused(r, 503, "ocr_unavailable", "недостъпно");
+  eq(r.d.error, "Разпознаването е временно недостъпно — опитай пак след минута или въведи на ръка", "текст");
+  eq([models(sent), log.length], [[OCR_MODEL, OCR_MODEL, OCR_BACKUP], 3], "заявки");
+  clean(r, log);
+}));
+
+Deno.test("ocr_km: 503, после 403 или отговор без число → спира, без резервния", async () => {
+  for (const second of [403, "няма"]) {
+    await gemini([503, second], async (sent) => {
+      refused(await call(kmWorld(), "own", OCR), 502, "ocr_failed", String(second));
+      eq(sent.length, 2, "заявки " + second);
+    });
+  }
+});
+
+Deno.test("readOdometer: основният виси → прекъсва се и остава време за резервния; виси ли и той → busy в общия лимит", async () => {
+  const T = { total: 600, backup: 400, wait: 10, retryMin: 60 };
+  await gemini(["hang", "10100"], async (sent) => {
+    const t0 = Date.now();
+    eq([await readOdometer(IMG, KEY, T), models(sent)], [{ km: 10100, model: OCR_BACKUP }, [OCR_MODEL, OCR_BACKUP]], "без повтор — няма време");
+    const ms = Date.now() - t0;
+    eq(ms < 500, true, "за резервния не е останало време: " + ms);
+  });
+  await gemini("hang", async (sent) => {
+    const t0 = Date.now();
+    eq([await readOdometer(IMG, KEY, T), sent.length], ["busy", 2], "висят и двата");
+    const ms = Date.now() - t0;
+    eq(ms >= 500 && ms < 1500, true, "общо време " + ms);
+  });
 });
 
 Deno.test("ocr_km: отрязан отговор (MAX_TOKENS) → „Не успях…“, не половин число", () => gemini("1010", async () => {

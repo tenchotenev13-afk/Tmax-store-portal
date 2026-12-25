@@ -12,12 +12,13 @@
 // собственикът, имейл от patna_viewers или admin. Ролята accounting НЕ дава
 // достъп — регионалните са с нея. Отваря подаден месец само admin.
 //
-// Действия: my (всички мои коли; неактивните — с active:false) · list {vehicle_id, month} · save_day {vehicle_id, day,
+// Действия: my (всички мои коли; неактивните — с active:false; home_city и top_destinations —
+// до 4 най-чести „Б“ от „А - Б - А“ за 90 дни) · set_home_city {vehicle_id, city} (1–80 знака) · list {vehicle_id, month} · save_day {vehicle_id, day,
 // start_km, route} (застъпване със следващия запис → отказ) · edit_day {id, start_km, end_km, route, note} (само
 // подадените полета; застъпване със съседен ден → отказ, дупка — не) ·
 // fill_gap {vehicle_id, day, start_km, end_km, route} · delete_day {id} · submit_month / reopen_month
 // {vehicle_id, month} · report {month} · ocr_km {vehicle_id, image} (само активна моя кола; чете
-// километража от снимка през Gemini — ocr.ts; нищо не записва, без дневен лимит). month — "ГГГГ-ММ".
+// километража от снимка през Gemini — ocr.ts, с повтор и резервен модел; нищо не записва, без дневен лимит). month — "ГГГГ-ММ".
 // Грешките — { ok:false, reason, error }. patna_import_raw не се чете оттук.
 import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
 import { readOdometer } from "./ocr.ts";
@@ -25,7 +26,7 @@ import { readOdometer } from "./ocr.ts";
 // ── Типове ────────────────────────────────────────────────────────────────
 export type Row = Record<string, unknown>;
 export type User = { id: string; email: string; role: string; active: boolean | null };
-export type Vehicle = { id: number; plate: string; make: string | null; user_email: string | null; active: boolean };
+export type Vehicle = { id: number; plate: string; make: string | null; user_email: string | null; active: boolean; home_city: string | null };
 export type Entry = {
   id: number; vehicle_id: number; user_email: string; day: string;
   start_km: number; end_km: number | null; route: string | null; note: string | null;
@@ -51,6 +52,7 @@ export interface Repo {
   isSubmitted(vehicleId: number, month: string): Promise<boolean>;
   saveDay(d: SaveDay): Promise<SaveResult>;                     // rpc patna_save_day — една транзакция
   fillGap(d: FillGap): Promise<FillResult>;                     // rpc patna_fill_gap — една транзакция
+  setHomeCity(vehicleId: number, city: string): Promise<boolean>;
   updateEntry(id: number, patch: EntryPatch): Promise<Entry | null>;
   deleteEntry(id: number): Promise<boolean>;
   submitMonth(vehicleId: number, month: string, by: string): Promise<Month | null>;  // null = вече е подаден
@@ -67,6 +69,9 @@ export const MAX_KM = 9_999_999;
 export const MAX_TEXT = 500;
 export const MAX_IMAGE = 1.5 * 1024 * 1024;      // знака base64
 export const KM_JUMP = 2000;
+export const MAX_CITY = 80;
+export const TOP_DAYS = 90;
+export const TOP_LIMIT = 4;
 
 const bad = (m: string) => new HttpError(400, "bad_request", m);
 const forbidden = (m: string) => new HttpError(403, "forbidden", m);
@@ -145,6 +150,27 @@ function monthView(v: Vehicle, entries: Entry[], prev: Entry | null, m: Month | 
   };
 }
 
+// „А - Б - А“ → „Б“; всеки друг вид → null. Тирето е разделител само с интервал
+// поне от едната страна (в старите записи има „Трявна -Димитровград“).
+export function destination(route: string | null): string | null {
+  const p = (route || "").trim().split(/\s+[-–—]\s*|\s*[-–—]\s+/).map((x) => x.trim());
+  return p.length === 3 && p[1] && p[0] && p[0].toLowerCase() === p[2].toLowerCase() ? p[1] : null;
+}
+// По брой; при равен брой — по-скоро карането е първо. Главни / малки букви не
+// правят отделен град; изписването е от последния запис.
+export function topDestinations(entries: Entry[]): string[] {
+  const by = new Map<string, { name: string; n: number; day: string }>();
+  for (const e of entries) {
+    const name = destination(e.route);
+    if (!name) continue;
+    const k = name.toLowerCase(), x = by.get(k);
+    if (!x) by.set(k, { name, n: 1, day: e.day });
+    else { x.n++; if (e.day >= x.day) { x.day = e.day; x.name = name; } }
+  }
+  return [...by.values()].sort((a, b) => b.n - a.n || (a.day < b.day ? 1 : -1)).slice(0, TOP_LIMIT).map((x) => x.name);
+}
+const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00Z") + n * 864e5).toISOString().slice(0, 10);
+
 // ── Права ─────────────────────────────────────────────────────────────────
 const NO_VIEW = "Нямате достъп до тази пътна книжка.";
 const NOT_OWNER = "Само човекът, на когото е колата, може да променя книжката ѝ.";
@@ -217,11 +243,22 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
   switch (b.action) {
     case "my": {
       const cars = await repo.vehicles(u.email);
-      const last = await Promise.all(cars.map((v) => repo.lastBefore(v.id, null)));
+      const today = sofiaToday(nowMs);
+      const [last, recent] = await Promise.all([
+        Promise.all(cars.map((v) => repo.lastBefore(v.id, null))),
+        Promise.all(cars.map((v) => repo.entries(v.id, addDays(today, -TOP_DAYS), addDays(today, 1))))]);
       return { vehicles: cars.map((v, i) => {
         const e = last[i];
-        return { ...v, last_km: e ? lastKm(e) : null, last_day: e ? e.day : null };
+        return { ...v, last_km: e ? lastKm(e) : null, last_day: e ? e.day : null, top_destinations: topDestinations(recent[i]) };
       }) };
+    }
+
+    case "set_home_city": {
+      const v = await needOwn(repo, u, b.vehicle_id);
+      const city = typeof b.city === "string" ? b.city.trim().replace(/\s+/g, " ") : "";
+      if (!city || city.length > MAX_CITY) throw bad("Начален град — от 1 до " + MAX_CITY + " знака.");
+      if (!(await repo.setHomeCity(v.id, city))) throw new HttpError(404, "not_found", "Няма такава кола.");
+      return { vehicle_id: v.id, home_city: city };
     }
 
     case "list": {
@@ -272,14 +309,16 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const image = needImage(b.image);
       const key = Deno.env.get("GEMINI_API_KEY");
       if (!key) throw new HttpError(503, "ocr_not_configured", "Разпознаването не е настроено");
-      const km = await readOdometer(image, key);
-      if (km === null || km > MAX_KM) throw new HttpError(502, "ocr_failed", "Не успях да разчета — въведи на ръка");
+      const read = await readOdometer(image, key);
+      if (read === "busy") throw new HttpError(503, "ocr_unavailable", "Разпознаването е временно недостъпно — опитай пак след минута или въведи на ръка");
+      if (read === null || read.km > MAX_KM) throw new HttpError(502, "ocr_failed", "Не успях да разчета — въведи на ръка");
+      const { km, model } = read;
       const last = await repo.lastBefore(v.id, null);
       const last_km = last ? lastKm(last) : null;
       const warning = last_km === null ? null
         : km < last_km ? "По-малко от последния записан км"
         : km > last_km + KM_JUMP ? "Много над последния км — провери" : null;
-      return { km, last_km, warning };
+      return { km, last_km, warning, model };
     }
 
     case "fill_gap": {

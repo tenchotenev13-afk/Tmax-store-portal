@@ -28,6 +28,9 @@
 
 ## Чака изпращане
 
+(patna-vehicles-home-city-schema.sql — „Пътна книжка“, начален град; сесия patna-vid. миграция patna_vehicles_home_city, версия 20261225133018, приложена 25.12.2026; четене с mirror_reader)
+- 25.12 · patna_vehicles.home_city — text, NULL, без default
+
 ## Изпратено 24.12.2026
 
 Имейл от Тенчо до Живко, 24.12.2026, 22:38.

@@ -171,8 +171,10 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Неактивна кола: в „Месец“ само за четене, в „Днес“ я няма (24.12).
 - Дупка в подаден по-късен месец: admin отваря месеца с `reopen_month` (24.12).
 - Старата книжка на Тенчо е внесена до 21.12; резерва до нощното копие е Google таблицата (24.12).
-- Снимка на километража (`ocr_km`, Gemini): само попълва полето, записва човекът; снимката не се пази; без дневен лимит засега (24.12).
-- **Отворени:** Тенчо: 24-12-patna-neaktivna-kola-zapis, 24-12-patna-ocr-limit, 24-12-patna-snimka-telefon, 24-12-patna-zapisi-sled-21-12, 25-12-patna-obvivka-puskane; Code: 24-12-patna-dupka-podaden-mesec, 24-12-patna-etapi-2-4, 24-12-patna-noshtno-kopie, 25-12-patna-obvivka-obnoviavane; чат: 24-12-patna-etap1-puskane, 24-12-patna-etap2a-puskane; Живко: 24-12-patna-ogledalo.
+- Снимка на километража (`ocr_km`, Gemini): само попълва полето, записва човекът; снимката не се пази; без дневен лимит засега (24.12). При временна грешка на Google — втори опит, после `gemini-3.5-flash-lite`; общо до 20 сек (25.12).
+- Видът е тъмно „стъкло“ по мокъпа на Тенчо; разметката на екраните е в `patna.js`; лентата за състоянието е #121014 (25.12).
+- Начален град — на колата (`patna_vehicles.home_city`), миграция 20261225133018, сменя го собственикът от „Днес“; избрана дестинация с празен маршрут не се записва; бутоните с дестинации — до 4 най-чести за 90 дни (25.12).
+- **Отворени:** Тенчо: 24-12-patna-neaktivna-kola-zapis, 24-12-patna-ocr-limit, 24-12-patna-snimka-telefon, 24-12-patna-zapisi-sled-21-12, 25-12-patna-obvivka-puskane; Code: 24-12-patna-dupka-podaden-mesec, 24-12-patna-etapi-2-4, 24-12-patna-noshtno-kopie, 25-12-patna-obvivka-obnoviavane; чат: 24-12-patna-etap1-puskane, 24-12-patna-etap2a-puskane, 25-12-patna-vid-puskane; Живко: 24-12-patna-ogledalo.
 
 ### Минуси и график ревизии (арх. 1652–1690)
 - 3+ реда 955 за 30 дни → задължително становище; писмо пн 08:00, само артикули с

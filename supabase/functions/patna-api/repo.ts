@@ -4,7 +4,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { Entry, FillResult, Month, Repo, SaveResult, User, Vehicle } from "./handler.ts";
 
-const VEHICLE = "id,plate,make,user_email,active";
+const VEHICLE = "id,plate,make,user_email,active,home_city";
 const ENTRY = "id,vehicle_id,user_email,day,start_km,end_km,route,note,created_at,updated_at";
 const MONTH = "vehicle_id,month,submitted_at,submitted_by";
 const PAGE = 1000;   // PostgREST реже на 1000 реда без грешка
@@ -70,6 +70,9 @@ export function makeRepo(): Repo {
       return ok<FillResult>(await db.rpc("patna_fill_gap", {
         p_vehicle_id: d.vehicle_id, p_day: d.day, p_start_km: d.start_km, p_end_km: d.end_km, p_route: d.route, p_user_email: d.user_email,
       }));
+    },
+    async setHomeCity(vehicleId, city) {
+      return ok<unknown[]>(await db.from("patna_vehicles").update({ home_city: city }).eq("id", vehicleId).select("id")).length > 0;
     },
     async updateEntry(id, patch) {
       return ok<Entry | null>(await db.from("patna_entries")
