@@ -13,8 +13,10 @@
       подаден месец — без бутони за промяна.
    6. Снимка на километража: числото влиза в полето, нищо не се записва само.
       Image и canvas са фалшиви — истинска снимка тук не се чете.
-   7. Новият вид: стъкло и резервите му, „X км от последния“, бутоните с честите
-      дестинации, началният град, долната лента.
+   7. Новият вид: стъкло и резервите му, контрастът, „X км от последния“, бутоните с
+      честите дестинации, началният град, долната лента.
+   8. „Справка“: кой я вижда, месецът, плочките, картите, само четене.
+   9. Excel (истинският SheetJS от node_modules, без писане на файл) и печат.
 
    ГРАНИЦИ: правилата на сървъра са в supabase/functions/patna-api/
    handler.test.ts (deno, извън npm test). Видът и инсталирането като отделна
@@ -37,6 +39,11 @@
    бутоните и маршрута, началния град, лентата, ОБЩО, деня от седмицата, „‹“, резервата на
    стъклото, 90-те дни, реда, дължината на града, единствената кола, празния маршрут, числото от снимката, резервния модел, ключа в лога.
 
+   „Справка“ и фонът „графит“ (patna-spravka, 25.12.2026): 28 (23 тук, 5 в deno), всички падат, оцелели
+   няма. Четирите от заданието: „Справка“ без can_view_all; report без проверка на правото (deno); лист без
+   ред ОБЩО; неактивна кола без записи (deno). „Файл след изход“ първо оцеля — тестът подаваше
+   събитието на стария скрипт; поправен е.
+
    Пускане:  node tests/patna-page.test.js . */
 'use strict';
 const fs = require('fs');
@@ -57,6 +64,13 @@ const MONTH = () => ({ ok: true, submitted: false, submitted_at: null, total_km:
     { id: 12, day: '2026-12-03', start_km: 175, end_km: 200, km_driven: 25, route: null, note: 'бел"ежка' },
     { id: 13, day: '2026-12-04', start_km: 200, end_km: null, km_driven: null, route: null, note: null }] });
 
+/* „Справка“: 1 — неподадена, с дупки; 2 — подадена, без марка и шофьор; 3 — активна без записи. total_km от сървъра е нарочно грешен. */
+const REPORT = month => ({ ok: true, month, vehicles: [
+  Object.assign(MONTH(), { vehicle: { id: 1, plate: 'CB0001AA', make: 'Тест', active: true }, driver_name: 'Иван <b>И</b>' }),
+  { vehicle: { id: 2, plate: 'CB/02', make: null, active: false }, driver_name: null, submitted: true, submitted_at: '2026-12-31T22:30:00Z', total_km: 5, warnings: [],
+    rows: [{ id: 21, day: '2026-12-01', start_km: 10, end_km: 110, km_driven: 100, route: 'А - Б - А', note: null }] },
+  { vehicle: { id: 3, plate: 'cb/02', make: 'Празна', active: true }, driver_name: 'Петър', submitted: false, submitted_at: null, total_km: 7, warnings: [], rows: [] }] });
+
 const tick = () => new Promise(r => setTimeout(r, 0));
 const settle = async () => { for (let i = 0; i < 12; i++) await tick(); };
 
@@ -71,6 +85,8 @@ async function page(opt = {}) {
       w.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(w.__now); } static now() { return w.__now; } };
       w.__now = NOW;
       w.scrollTo = () => {};
+      w.__prints = 0; w.print = () => { w.__prints++; };
+      if (opt.now) w.__now = opt.now;
       w.confirm = () => { throw new Error('confirm() не се ползва'); };
       w.fetch = (url, o) => {
         const b = JSON.parse(o.body), fn = url.split('/').pop();
@@ -86,7 +102,8 @@ async function page(opt = {}) {
         return Promise.resolve(r).then(x => {
           if (x === 'net') throw new TypeError('Failed to fetch');
           if (x) return res(x.status || 200, x.d || x);
-          if (b.action === 'my') return res(200, { ok: true, vehicles: opt.cars || [CAR] });
+          if (b.action === 'my') return res(200, { ok: true, vehicles: opt.cars || [CAR], can_view_all: opt.all });
+          if (b.action === 'report') return res(200, REPORT(b.month));
           if (b.action === 'list') return res(200, MONTH());
           if (b.action === 'set_home_city') return res(200, { ok: true, vehicle_id: b.vehicle_id, home_city: b.city });
           return res(200, { ok: true });
@@ -144,11 +161,11 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
   ok('manifest: име, кратко име, start_url и scope в папката, standalone', M.name === 'Пътна книжка — ТеМАХ' && M.short_name === 'Пътна книжка' &&
     M.id === '/Tmax-store-portal/patna/' && M.start_url === './' && M.scope === './' && M.display === 'standalone');
   const png = f => { const b = fs.readFileSync(path.join(ROOT, 'patna', f)); return b.toString('latin1', 1, 4) === 'PNG' ? b.readUInt32BE(16) + 'x' + b.readUInt32BE(20) : 'не е PNG'; };
-  ok('manifest: двете нови икони, any maskable; тъмен фон като страницата', M.icons.map(i => i.src).join() === 'icon-v2-192.png,icon-v2-512.png' &&
-    M.icons.every(i => i.purpose === 'any maskable') && M.theme_color === '#121014' && M.background_color === '#121014');
+  ok('manifest: двете нови икони, any maskable; фон „графит“ като страницата', M.icons.map(i => i.src).join() === 'icon-v2-192.png,icon-v2-512.png' &&
+    M.icons.every(i => i.purpose === 'any maskable') && M.theme_color === '#3a3d42' && M.background_color === '#3a3d42');
   M.icons.forEach(i => ok(i.src + ': съществува, с обявения размер, различна от портала', png(i.src) === i.sizes &&
     !fs.readFileSync(path.join(ROOT, 'patna', i.src)).equals(fs.readFileSync(path.join(ROOT, 'icon-' + parseInt(i.sizes, 10) + '.png')))));
-  ok('theme-color е като манифеста', /<meta name="theme-color" content="#121014">/.test(HTML));
+  ok('theme-color е като манифеста', /<meta name="theme-color" content="#3a3d42">/.test(HTML));
   const href = r => (new RegExp('<link rel="' + r + '"[^>]*href="([^"]+)"').exec(HTML) || [])[1];
   ok('index.html: favicon и apple-touch-icon сочат новите файлове', href('icon') === 'icon-v2-192.png' && href('apple-touch-icon') === 'apple-touch-icon.png' && png('apple-touch-icon.png') === '180x180');
   ok('старите икони ги няма', !fs.existsSync(path.join(ROOT, 'patna/icon-192.png')) && !fs.existsSync(path.join(ROOT, 'patna/icon-512.png')));
@@ -435,9 +452,29 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
   const css = CSS.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s+/g, ' ');
   const glass = /([^{}]*)\{background:var\(--glass\);-webkit-backdrop-filter:var\(--blur\);backdrop-filter:var\(--blur\);border:\.5px solid var\(--edge\);box-shadow:var\(--shine\);\}/.exec(css);
   ok('стъклото: карти, прозорци, плочки, дупки, кръглите бутони', glass && ['.pk-card', '.pk-box', '.pk-tile', '.pk-gap', '.pk-rnd', '.pk-top button'].every(c => glass[1].split(',').map(x => x.trim()).includes(c)));
-  ok('стойностите от мокъпа', css.includes('--bg:#121014') && css.includes('--glass:rgba(255,255,255,.07);--blur:blur(20px);--edge:rgba(255,255,255,.14);--shine:inset 0 1px 0 rgba(255,255,255,.22)') &&
-    css.includes('--main:#dc2626') && /::before\{[^}]*width:360px;height:240px;[^}]*background:#991b1b;opacity:\.75;filter:blur\(50px\)/.test(css) && css.includes('.pk-card{border-radius:22px;'));
-  ok('без backdrop-filter → по-плътна карта', /@supports not \(\(backdrop-filter:blur\(1px\)\) or \(-webkit-backdrop-filter:blur\(1px\)\)\)\{ ?:root\{--glass:rgba\(255,255,255,\.10\);/.test(css));
+  ok('стойностите от мокъпа', css.includes('--bg:#3a3d42') && css.includes('--soft:rgba(255,255,255,.78); --glass:rgba(255,255,255,.11);--blur:blur(20px);--edge:rgba(255,255,255,.20);--shine:inset 0 1px 0 rgba(255,255,255,.22)') &&
+    css.includes('--main:#dc2626') && css.includes('--field:rgba(0,0,0,.22);--line:rgba(255,255,255,.25);--chip:rgba(255,255,255,.14);') && /::before\{[^}]*width:360px;height:240px;[^}]*background:#b91c1c;opacity:\.55;filter:blur\(55px\)/.test(css) && css.includes('.pk-card{border-radius:22px;'));
+  ok('без backdrop-filter → плътна карта', /@supports not \(\(backdrop-filter:blur\(1px\)\) or \(-webkit-backdrop-filter:blur\(1px\)\)\)\{ ?:root\{--glass:#505257;--bar:#34373c;/.test(css));
+  /* Контраст: цветовете са от :root; най-лошият фон е стъкло върху сиянието в пълна сила. */
+  const V = {}; /:root\{([^}]*)\}/.exec(css)[1].split(';').forEach(x => { const m = /^\s*--([\w-]+):(.*)$/.exec(x); if (m) V[m[1]] = m[2].trim(); });
+  const rgba = c => c[0] === '#' ? (c.length === 4 ? [...c.slice(1)].map(x => parseInt(x + x, 16)) : [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16))).concat(1) : c.match(/[\d.]+/g).map(Number);
+  const over = (c, b) => { const x = rgba(c); return b.map((y, i) => x[i] * x[3] + y * (1 - x[3])); };
+  const lum = c => { const f = c.map(x => (x /= 255) <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)); return 0.2126 * f[0] + 0.7152 * f[1] + 0.0722 * f[2]; };
+  const bg0 = rgba(V.bg).slice(0, 3), seen = [];
+  const ratio = (t, b) => { const x = lum(over(t, b)), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const need = (name, t, b) => seen.push([name, ratio(V[t], b)]);
+  for (const [w0, b] of [['фон', bg0], ['сияние', over('rgba(185,28,28,.55)', bg0)]]) {
+    const card = over(V.glass, b), field = over(V.field, card);
+    ['text', 'soft', 'grn', 'ylw', 'red'].forEach(t => { need(w0 + '/карта/' + t, t, card); need(w0 + '/поле/' + t, t, field); });
+    need(w0 + '/хапче/text', 'text', over(V.chip, card)); need(w0 + '/дупка/ylw', 'ylw', over('rgba(252,211,77,.14)', b)); need(w0 + '/екран/soft', 'soft', b);
+  }
+  const main = rgba(V.main).slice(0, 3); need('червен бутон/text', 'text', main);
+  need('лентата над бяло/text', 'text', over(V.bar, [255, 255, 255]));
+  ['#505257', '#34373c'].forEach(c => { need(c + '/soft', 'soft', rgba(c).slice(0, 3)); need(c + '/text', 'text', rgba(c).slice(0, 3)); });
+  [['grn', '#12291c'], ['ylw', '#33270f'], ['red', '#3b1518'], ['soft', '#2a2d31']].forEach(([t, c]) => { if (!css.includes('background:' + c)) throw new Error('няма ' + c); need(c + '/' + t, t, rgba(c).slice(0, 3)); });
+  seen.sort((a, b) => a[1] - b[1]);
+  console.log('   контраст: ' + seen.map(x => x[0] + ' ' + x[1].toFixed(2)).join(' · '));
+  ok('контраст ≥ 4.5:1 за всеки текст върху фона, стъклото и сиянието', seen.length === 36 && seen[0][1] >= 4.5, seen.length + ' / ' + seen[0].join(' '));
   ok('prefers-reduced-transparency → плътна карта, без размиване', /@media\(prefers-reduced-transparency:reduce\)\{ ?:root\{--glass:#[0-9a-f]{6};--bar:#[0-9a-f]{6};--blur:none;/.test(css));
 
   p = await page({ session: true });
@@ -499,6 +536,112 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
   ok('„Месец“ сменя екрана', p.vis('pk-month') && !p.vis('pk-day') && on() === ':false,on:true');
   p.click(p.el('pk-tab-day'));
   ok('„Днес“ — обратно', p.vis('pk-day') && !p.vis('pk-month') && on() === 'on:true,:false');
+
+
+  section('8. „Справка“');
+  const tabs = () => [...p.w.document.querySelectorAll('.pk-nav button')].map(b => b.textContent).join();
+  const rb = () => p.el('pk-r-body'), cards = () => [...rb().querySelectorAll('details')];
+  p = await page({ session: true, cars: [], all: true });
+  ok('без кола, с право (Лидия) → направо „Справка“, само тя', tabs() === 'Справка' && p.vis('pk-report') && !p.el('pk-day') && !p.el('pk-month') && !p.el('pk-nocar') && !/Нямате кол/.test(p.txt('pk-main')) && p.n('report') === 1 && p.n('list') === 0);
+  ok('без заявки за запис', p.calls.every(c => c.action === 'my' || c.action === 'report'));
+  p = await page({ session: true, cars: [CAR] });
+  ok('без право (регионален) → без „Справка“ и без заявка', tabs() === 'Днес,Месец' && !p.el('pk-report') && p.n('report') === 0);
+  p = await page({ session: true, cars: [], api: { my: () => ({ ok: true, vehicles: [], can_view_all: 'true' }) } });
+  ok('само точното true отваря екрана', p.vis('pk-nocar') && !p.el('pk-report'));
+  p = await page({ session: true, all: true });
+  ok('с кола и право (Тенчо) → три бутона, започва от „Днес“', tabs() === 'Днес,Месец,Справка' && p.vis('pk-day') && !p.vis('pk-report') && p.n('report') === 0);
+  p.click(p.el('pk-tab-report')); await settle();
+  ok('„Справка“ сменя екрана; табелата на моята кола се скрива', p.vis('pk-report') && !p.vis('pk-day') && !p.vis('pk-month') && !p.vis('pk-carbox') && p.el('pk-app').className === 'wide' && p.el('pk-tab-report').getAttribute('aria-pressed') === 'true');
+  ok('24-то число → текущият месец; „›“ спира на него', p.last('report').month === '2026-12' && p.txt('pk-r-mname') === 'декември 2026' && p.el('pk-r-next').disabled);
+  const rt = [...rb().querySelectorAll('.pk-tile')].map(x => x.textContent).join('|');
+  ok('плочките: коли, общо = сборът по колите, подадени X от Y', rt === '3Коли|133Общо км|1 от 3Подадени', rt);
+  const sm = i => cards()[i].querySelector('summary').textContent;
+  ok('карта: табела, шофьор, км, дни, неподаден, дупки (км)', sm(0) === 'BGCB0001AAИван <b>И</b>33 км3 дниНеподаденДупки 67 км', sm(0));
+  ok('подадена: дата по София, без дупки; един ден; без шофьор', sm(1) === 'BGCB/02Без шофьор · неактивна100 км1 денПодаден 01.01', sm(1));
+  ok('подаденото е зелено, дупките — жълти', !!cards()[1].querySelector('.pk-tags .ok') && !cards()[0].querySelector('.pk-tags .ok') && cards()[0].querySelector('.pk-tags .gap').textContent === 'Дупки 67 км');
+  ok('активна без записи се вижда с 0 км', sm(2).includes('0 км0 дни') && /Няма записи за декември 2026/.test(cards()[2].textContent));
+  ok('докосване отваря колата', !cards()[0].open && (cards()[0].querySelector('summary').click(), cards()[0].open));
+  const rr = [...cards()[0].querySelectorAll('.pk-rr')].map(x => [...x.children].map(y => y.textContent).join('|'));
+  ok('редовете: ден, нач. → кр., изминати, маршрут · бележка, ОБЩО', rr.join(' / ') === 'Ср 02.12|162 → 170|8 км|А <b>Б</b> / Чт 03.12|175 → 200|25 км|бел"ежка / Пт 04.12|200 → —|— / ОБЩО||33 км', rr.join(' / '));
+  ok('дупките са в картата', [...cards()[0].querySelectorAll('.pk-gap')].map(x => x.textContent).join('|') === '62 км между 28.11 и 02.12|5 км между 02.12 и 03.12');
+  ok('само четене: единствените <button> са за месеца, Excel и печат; няма полета', p.btns(p.el('pk-report')).map(b => b.textContent).join() === '‹,›,Excel,Печат на всички,Печат,Печат,Печат' && !p.el('pk-report').querySelector('input,select,textarea,form'), p.btns(p.el('pk-report')).map(b => b.textContent).join());
+  p.click(p.el('pk-r-prev')); await settle();
+  ok('„‹“ → предишният месец; „Месец“ не се мести', p.last('report').month === '2026-11' && p.txt('pk-r-mname') === 'ноември 2026' && !p.el('pk-r-next').disabled && p.w.eval('patnaMonth') === '2026-12');
+  p.click(p.el('pk-tab-day'));
+  ok('обратно в „Днес“', p.vis('pk-day') && p.vis('pk-carbox') && !p.vis('pk-report') && p.el('pk-app').className === '');
+  for (const [iso, m] of [['2026-12-15T12:00:00Z', '2026-11'], ['2026-12-15T22:30:00Z', '2026-12'], ['2027-01-01T12:00:00Z', '2026-12']]) {
+    p = await page({ session: true, cars: [], all: true, now: Date.parse(iso) });
+    ok('месецът по подразбиране на ' + iso + ' → ' + m, p.last('report').month === m, p.last('report').month);
+  }
+  p = await page({ session: true, cars: [], all: true, api: { report: (b, n) => n === 1 ? { status: 403, d: { ok: false, error: 'Нямате достъп до отчета.' } } : null } });
+  ok('отказ → текстът на сървъра, без плочки', /Нямате достъп до отчета/.test(p.txt('pk-r-body')) && !rb().querySelector('.pk-tile') && !p.el('pk-r-xls'));
+  p.click(p.btns(rb(), 'Опитай пак')[0]); await settle();
+  ok('„Опитай пак“ зарежда', cards().length === 3);
+  let relR; const gateR = new Promise(r => { relR = r; });
+  p = await page({ session: true, cars: [], all: true, api: { report: b => b.month === '2026-12' ? gateR : { ok: true, vehicles: [] } } });
+  p.click(p.el('pk-r-prev')); await settle(); relR(REPORT('2026-12')); await settle();
+  ok('бавен отговор за друг месец не се рисува; без коли', /Няма коли за ноември 2026/.test(p.txt('pk-r-body')) && !cards().length);
+
+  section('9. Excel и печат');
+  const X = require('xlsx');
+  const fake = () => { const f = { out: [], utils: X.utils, writeFile(wb, name) { f.out.push([wb, name]); } }; return f; };
+  p = await page({ session: true, cars: [], all: true });
+  p.click(p.el('pk-r-xls')); p.el('pk-r-xls').disabled = false; p.click(p.el('pk-r-xls')); await settle();
+  const cdn = () => [...p.w.document.querySelectorAll('script[src]')];
+  ok('SheetJS се тегли чак при бутона, веднъж, с контролна сума', cdn().length === 1 && cdn()[0].src === 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js' && cdn()[0].crossOrigin === 'anonymous' &&
+    cdn()[0].integrity === 'sha512-' + require('crypto').createHash('sha512').update(fs.readFileSync(require.resolve('xlsx/dist/xlsx.full.min.js'))).digest('base64'));
+  cdn()[0].dispatchEvent(new p.w.Event('error')); await settle();
+  ok('не се зареди → червено, бутонът е отключен', p.el('pk-r-msg').className === 'pk-err' && p.vis('pk-r-msg') && /Excel не се зареди/.test(p.txt('pk-r-msg')) && !p.el('pk-r-xls').disabled && !cdn().length);
+  p.click(p.el('pk-r-xls')); const fx = p.w.XLSX = fake(); cdn()[0].dispatchEvent(new p.w.Event('load')); await settle();
+  ok('втори опит → един файл с името за месеца', fx.out.length === 1 && fx.out[0][1] === 'Пътни книжки 12.2026.xlsx' && p.el('pk-r-msg').className === 'pk-ok');
+  /* През истински .xlsx и обратно — както го вижда Excel. */
+  const wb = X.read(X.write(fx.out[0][0], { type: 'buffer', bookType: 'xlsx' }), { cellNF: true, cellFormula: true });
+  ok('листове: Обобщение + по един на кола, позволени и различни имена', wb.SheetNames.join('|') === 'Обобщение|CB0001AA|CB-02|cb-02 2', wb.SheetNames.join('|'));
+  const aoa = n => X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' }).map(r => r.join('|'));
+  const OPEN = 'НЕПОДАДЕН — данните може да се променят';
+  const s0 = aoa('Обобщение');
+  ok('Обобщение: колоните и редовете', s0[0] === 'Кола|Марка|Шофьор|Км|Дни|Дупки (км)|Подаден' && s0[1] === 'CB0001AA|Тест|Иван <b>И</b>|33|3|67|' + OPEN && s0[2] === 'CB/02|||100|1|0|01.01.2027' && s0[3] === 'cb/02|Празна|Петър|0|0|0|' + OPEN && s0.length === 5, s0.join(' / '));
+  ok('Обобщение: ОБЩО с формули', s0[4] === 'ОБЩО|||133|4|67|' && wb.Sheets['Обобщение'].D5.f === 'SUM(D2:D4)' && wb.Sheets['Обобщение'].F5.f === 'SUM(F2:F4)', s0[4]);
+  const s1 = aoa('CB0001AA'), c1 = wb.Sheets.CB0001AA;
+  ok('лист на кола: кола и месец, надпис, колони', s1[0].startsWith('CB0001AA · Тест · Иван <b>И</b> — декември 2026') && s1[1].startsWith(OPEN) && s1[2] === 'Дата|Начален км|Краен км|Изминати км|Маршрут|Бележка');
+  ok('редовете; отворен ден — празни клетки', s1[3] === '02.12.2026|162|170|8|А <b>Б</b>|' && s1[4] === '03.12.2026|175|200|25||бел"ежка' && s1[5] === '04.12.2026|200||||', s1.slice(3, 6).join(' / '));
+  ok('датата е число с формат, не текст', c1.A4.t === 'n' && c1.A4.z === 'dd\\.mm\\.yyyy');
+  ok('ОБЩО е последният ред, SUM точно над редовете', s1.length === 7 && s1[6] === 'ОБЩО|||33||' && c1.D7.f === 'SUM(D4:D6)', s1[6]);
+  ok('подаден месец → датата вместо надписа', aoa('CB-02')[1].startsWith('Подаден на 01.01.2027'));
+  ok('без записи → ОБЩО 0, без формула върху себе си', aoa('cb-02 2')[3].startsWith('ОБЩО|||0') && !wb.Sheets['cb-02 2'].D4.f);
+  p.w.XLSX.writeFile = () => { throw new Error('disk'); }; p.click(p.el('pk-r-xls')); await settle();
+  ok('грешка при създаването → червено', p.el('pk-r-msg').className === 'pk-err' && /Excel не се създаде/.test(p.txt('pk-r-msg')) && !p.el('pk-r-xls').disabled);
+  p.w.XLSX = undefined; p.click(p.el('pk-r-xls')); p.click(p.btns(null, 'Изход')[0]);
+  const late = p.w.XLSX = fake(); cdn().pop().dispatchEvent(new p.w.Event('load')); await settle();
+  ok('изход, докато се тегли → файл не се създава', late.out.length === 0);
+  p = await page({ session: true, cars: [], all: true });
+  p.click(p.el('pk-r-xls')); p.click(p.el('pk-r-prev')); await settle();
+  ok('друг месец, докато се тегли → бутонът остава заключен', p.el('pk-r-xls').disabled);
+  p.click(p.btns(null, 'Изход')[0]); await p.login('drug@t.bg'); p.click(p.el('pk-r-xls')); await settle();
+  ok('нов вход, докато старото се тегли → Excel пак работи', cdn().length === 2 && p.el('pk-r-xls').disabled);
+  cdn()[0].dispatchEvent(new p.w.Event('error')); await settle();
+  ok('и старото теглене не го отключва', p.el('pk-r-xls').disabled && p.el('pk-r-msg').className === 'pk-info');
+
+  p = await page({ session: true, cars: [], all: true });
+  const sheets = () => p.el('pk-print') ? [...p.el('pk-print').querySelectorAll('.pk-sheet')] : [];
+  p.click(p.btns(cards()[0], 'Печат')[0]);
+  ok('„Печат“ → само тази кола', p.w.__prints === 1 && sheets().length === 1 && p.w.document.body.className === 'pk-printing');
+  const st = sheets()[0].textContent;
+  ok('бланката: заглавие, автомобил, шофьор, надпис', sheets()[0].querySelector('h1').textContent === 'ПЪТНА КНИЖКА — декември 2026' && st.includes('Автомобил: Тест CB0001AA') && st.includes('Шофьор: Иван <b>И</b>') && st.includes(OPEN));
+  ok('колоните', [...sheets()[0].querySelectorAll('th')].map(x => x.textContent).join('|') === '№|Дата|Начален км|Краен км|Изминати км|Път на движението');
+  const pr = [...sheets()[0].querySelectorAll('tbody tr')].map(r => [...r.children].map(x => x.textContent).join('|'));
+  ok('редовете; без маршрут — бележката', pr.join(' / ') === '1|02.12.2026|162|170|8|А <b>Б</b> / 2|03.12.2026|175|200|25|бел"ежка / 3|04.12.2026|200|||', pr.join(' / '));
+  ok('ОБЩО, „Съставил“ и „Подпис“; без бутони', st.includes('ОБЩО ИЗМИНАТИ КМ: 33') && /Съставил: _+/.test(st) && /Подпис: _+/.test(st) && !sheets()[0].querySelector('button'));
+  p.click(p.el('pk-r-print'));
+  ok('„Печат на всички“ → всяка кола; подадената е без надписа', p.w.__prints === 2 && sheets().length === 3 && p.w.document.querySelectorAll('#pk-print').length === 1 && !sheets()[1].textContent.includes('НЕПОДАДЕН') && /Няма записи/.test(sheets()[2].textContent));
+  ok('CSS: само при печат, светла, всяка на нова страница', /#pk-print\{display:none;\} @media print\{/.test(css) && css.includes('.pk-printing::before,.pk-printing>*{display:none!important;}') &&
+    css.includes('.pk-printing>#pk-print{display:block!important;background:#fff;color:#000;') && css.includes('.pk-sheet+.pk-sheet{break-before:page;') && css.includes('thead{display:table-header-group;}'));
+  p.click(p.el('pk-r-prev')); await settle();
+  ok('друг месец → старата бланка я няма', !p.el('pk-print') && p.w.document.body.className === '');
+  p.click(p.el('pk-r-print')); p.click(p.btns(null, 'Изход')[0]);
+  ok('изход → и бланката, и „Справка“ ги няма', !p.el('pk-print') && !p.el('pk-report') && p.w.document.body.className === '' && p.el('pk-app').className === '');
+  await p.login('drug@t.bg');
+  ok('следващият вход пак минава през правото от сървъра', p.vis('pk-report') && p.n('my') === 2);
 
   report();
 })().catch(e => { console.error(e); process.exit(1); });

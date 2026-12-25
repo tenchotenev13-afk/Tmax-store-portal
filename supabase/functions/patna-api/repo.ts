@@ -25,6 +25,10 @@ export function makeRepo(): Repo {
     async isViewer(email) {
       return !!ok(await db.from("patna_viewers").select("email").eq("email", email.toLowerCase()).maybeSingle());
     },
+    // Имената на шофьорите — само тези две колони.
+    async names(emails) {
+      return emails.length ? ok(await db.from("users").select("email,display_name").in("email", emails).limit(PAGE)) : [];
+    },
     async vehicles(email) {
       let q = db.from("patna_vehicles").select(VEHICLE).order("id").limit(PAGE);
       if (email !== null) q = q.eq("user_email", email.toLowerCase());

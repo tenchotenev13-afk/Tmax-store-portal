@@ -12,6 +12,9 @@
    401 от patna-api → формата за вход излиза НАД екрана (нищо под нея не се
    прерисува, въведеното остава) и заявката се повтаря след входа. Влезе ли
    друг човек — всичко се нулира и нищо не се повтаря.
+
+   „Справка“ (етап 2б) — само при can_view_all от „my“; само чете. Правото се
+   проверява на сървъра (report). Excel — SheetJS от cdnjs, зареден при бутона.
    Тест: tests/patna-page.test.js. */
 var PATNA_URL='https://xiwkdiqqplgdcrkewgtv.supabase.co',PATNA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA';
 var PATNA_SKEY='patna_session',PATNA_CITIES='patna_cities',PATNA_LAST='patna_last_route';
@@ -30,6 +33,7 @@ var patnaShotKm='';   /* числото, което снимката е слож
 var patnaFrom='',patnaOtherOpen=false;   /* показаният начален град; отворено ли е полето „До“ */
 var patnaDayDefault='',patnaRouteTouched=false,patnaSaving=false,patnaOcrBusy=false;
 var patnaMonth='',patnaData=null,patnaMonthSeq=0;
+var patnaAll=false,patnaRepMonth='',patnaRep=null,patnaRepSeq=0,patnaExcelBusy=false;   /* „Справка“; patnaRep — {month,vehicles} */
 var patnaModalOk=null,patnaModalBusy=false;
 
 /* ── Помощни ─────────────────────────────────────────────────────────── */
@@ -157,6 +161,7 @@ function patnaLogout(){
 }
 function patnaReset(){
   patnaCars=[];patnaCarId=null;patnaDayCarId=null;patnaTab='day';patnaData=null;patnaMonth='';patnaMonthSeq++;
+  patnaAll=false;patnaRepMonth='';patnaRep=null;patnaRepSeq++;patnaExcelBusy=false;patnaPrintClear();patnaEl('pk-app').className='';
   patnaSaving=false;patnaOcrBusy=false;patnaShotKm='';patnaModalBusy=false;patnaCloseModal();
   patnaEl('pk-main').innerHTML='';
 }
@@ -201,10 +206,10 @@ function patnaStart(){
   patnaEl('pk-app').hidden=false;
   patnaEl('pk-main').innerHTML='<p class="pk-muted">Зареждам…</p>';
   patnaApi({action:'my'}).then(function(d){
-    patnaCars=d.vehicles||[];
+    patnaCars=d.vehicles||[];patnaAll=d.can_view_all===true;
     var act=patnaTabCars('day');
     patnaCarId=patnaDayCarId=act.length===1?act[0].id:(!act.length&&patnaCars.length===1?patnaCars[0].id:null);
-    patnaMonth=patnaSofia().slice(0,7);
+    patnaMonth=patnaSofia().slice(0,7);patnaRepMonth=patnaRepDefault();
     patnaRenderShell();
   }).catch(function(e){
     if(e.stale)return;
@@ -222,27 +227,33 @@ var PATNA_NOCAR='<div class="pk-card" id="pk-nocar">Нямате кола в П�
 /* Една кола — само табелата; повече — и падащ списък над нея. */
 function patnaRenderCarPick(){
   var list=patnaTabCars(patnaTab);
-  patnaEl('pk-carbox').hidden=!list.length;
+  patnaEl('pk-carbox').hidden=patnaTab==='report'||!list.length;
   patnaEl('pk-carpick').innerHTML=list.length<2?'':
     '<label class="pk-l" for="pk-car" style="margin-top:0;">Кола</label><select class="pk-i" id="pk-car" onchange="patnaPickCar(this.value)">'+
       '<option value="">— избери кола —</option>'+
       list.map(function(c){return '<option value="'+c.id+'"'+(c.id===patnaCarId?' selected':'')+'>'+patnaEsc(patnaCarName(c))+'</option>';}).join('')+'</select>';
   patnaRenderLast();
 }
+function patnaNavBtn(t,label,svg){
+  var on=patnaTab===t;
+  return '<button type="button" id="pk-tab-'+t+'"'+(on?' class="on"':'')+' aria-pressed="'+on+'" onclick="patnaShowTab(\''+t+'\')">'+patnaSvg(svg)+label+'</button>';
+}
 function patnaRenderShell(){
+  var rep=!patnaAll?'':'<div id="pk-report" hidden>'+patnaReportHtml()+'</div>';
+  var repBtn=!patnaAll?'':patnaNavBtn('report','Справка','<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 17v-3M12 17v-6M15 17v-2"/>');
   if(!patnaCars.length){
-    patnaEl('pk-main').innerHTML=PATNA_NOCAR;
+    /* Без кола: с право за всички — направо „Справка“, иначе — текстът. */
+    patnaEl('pk-main').innerHTML=patnaAll?rep+'<div class="pk-nav" role="group" aria-label="Екран">'+repBtn+'</div>':PATNA_NOCAR;
+    if(patnaAll)patnaShowTab('report');
     return;
   }
   patnaEl('pk-main').innerHTML=
     '<div class="pk-card" id="pk-carbox"><div id="pk-carpick"></div><div id="pk-carinfo" class="pk-carinfo"></div></div>'+
     '<div id="pk-day">'+(patnaTabCars('day').length?patnaDayHtml():PATNA_NOCAR)+'</div>'+
-    '<div id="pk-month" hidden>'+patnaMonthHtml()+'</div>'+
-    '<div class="pk-nav" role="group" aria-label="Екран">'+
-      '<button type="button" id="pk-tab-day" class="on" aria-pressed="true" onclick="patnaShowTab(\'day\')">'+
-        patnaSvg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')+'Днес</button>'+
-      '<button type="button" id="pk-tab-month" aria-pressed="false" onclick="patnaShowTab(\'month\')">'+
-        patnaSvg('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>')+'Месец</button></div>';
+    '<div id="pk-month" hidden>'+patnaMonthHtml()+'</div>'+rep+
+    '<div class="pk-nav'+(patnaAll?' three':'')+'" role="group" aria-label="Екран">'+
+      patnaNavBtn('day','Днес','<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>')+
+      patnaNavBtn('month','Месец','<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>')+repBtn+'</div>';
   patnaRenderCarPick();
   patnaInitRoute();
 }
@@ -271,7 +282,8 @@ function patnaPickCar(id){
   if(patnaTab==='month')patnaLoadMonth();else patnaRenderRoute();
 }
 function patnaShowTab(t){
-  patnaTab=t;
+  patnaTab=t;patnaPrintClear();
+  patnaEl('pk-app').className=t==='report'?'wide':'';
   /* Неактивна кола, избрана в „Месец“, не се пренася в „Днес“. */
   if(t==='day'){
     /* Една активна кола няма списък — „— избери кола —“ от „Месец“ не бива да я махне. */
@@ -279,14 +291,16 @@ function patnaShowTab(t){
     if(!patnaDayCarId&&act.length===1)patnaDayCarId=act[0].id;
     patnaCarId=patnaDayCarId;
   }
-  patnaRenderCarPick();
-  ['day','month'].forEach(function(x){
+  if(patnaEl('pk-carbox'))patnaRenderCarPick();
+  ['day','month','report'].forEach(function(x){
+    if(!patnaEl('pk-'+x))return;
     patnaEl('pk-'+x).hidden=x!==t;
     patnaEl('pk-tab-'+x).className=x===t?'on':'';
     patnaEl('pk-tab-'+x).setAttribute('aria-pressed',String(x===t));
   });
   window.scrollTo(0,0);
   if(t==='month'){patnaMsg('pk-month-msg','ok','');patnaLoadMonth();}
+  else if(t==='report')patnaLoadReport();
   else patnaRenderRoute();
 }
 /* Последният км след промяна в „Месец“ — без да се пипа формата за деня. */
@@ -501,21 +515,25 @@ function patnaSaveDay(){
 }
 
 /* ── Екран „Месец“ ───────────────────────────────────────────────────── */
+/* Заглавието с „‹ ›“ — общо за „Месец“ (pk-) и „Справка“ (pk-r-). */
+function patnaMonthNav(p,fn){
+  return '<div class="pk-mhead"><button type="button" class="pk-rnd" id="'+p+'prev" aria-label="Предишен месец" onclick="'+fn+'(-1)">‹</button>'+
+    '<h2 id="'+p+'mname" aria-live="polite"></h2>'+
+    '<button type="button" class="pk-rnd" id="'+p+'next" aria-label="Следващ месец" onclick="'+fn+'(1)">›</button></div>';
+}
 function patnaMonthHtml(){
-  return '<div class="pk-mhead"><button type="button" class="pk-rnd" id="pk-prev" aria-label="Предишен месец" onclick="patnaStepMonth(-1)">‹</button>'+
-    '<h2 id="pk-mname" aria-live="polite"></h2>'+
-    '<button type="button" class="pk-rnd" id="pk-next" aria-label="Следващ месец" onclick="patnaStepMonth(1)">›</button></div>'+
+  return patnaMonthNav('pk-','patnaStepMonth')+
     '<div id="pk-month-msg" role="status" style="margin:0 0 14px;" hidden></div><div id="pk-month-body"></div>';
 }
 function patnaAddMonth(m,n){
   var i=Number(m.slice(0,4))*12+Number(m.slice(5,7))-1+n,k=i%12+1;
   return Math.floor(i/12)+'-'+(k<10?'0':'')+k;
 }
-function patnaMonthHead(){
+function patnaMonthHead(p,m){
   var cur=patnaSofia().slice(0,7);
-  patnaEl('pk-mname').textContent=patnaMonthName(patnaMonth);
-  patnaEl('pk-next').disabled=patnaMonth>=cur;
-  patnaEl('pk-prev').disabled=patnaMonth<=patnaAddMonth(cur,-PATNA_BACK);
+  patnaEl(p+'mname').textContent=patnaMonthName(m);
+  patnaEl(p+'next').disabled=m>=cur;
+  patnaEl(p+'prev').disabled=m<=patnaAddMonth(cur,-PATNA_BACK);
 }
 function patnaStepMonth(n){
   patnaMonth=patnaAddMonth(patnaMonth,n);
@@ -523,7 +541,7 @@ function patnaStepMonth(n){
 }
 function patnaLoadMonth(){
   var body=patnaEl('pk-month-body'),seq=++patnaMonthSeq;
-  patnaMonthHead();
+  patnaMonthHead('pk-',patnaMonth);
   if(!patnaCarId){body.innerHTML='<div class="pk-card">Избери кола.</div>';return;}
   body.innerHTML='<p class="pk-muted">Зареждам…</p>';
   patnaApi({action:'list',vehicle_id:patnaCarId,month:patnaMonth}).then(function(d){
@@ -569,6 +587,168 @@ function patnaRow(id){
   var r=(patnaData&&patnaData.rows)||[];
   for(var i=0;i<r.length;i++)if(r[i].id===id)return r[i];
   return null;
+}
+
+/* ── Екран „Справка“: всички коли, само за четене ────────────────────── */
+var PATNA_OPEN='НЕПОДАДЕН — данните може да се променят';
+/* До 15-о число се гледа миналият месец — тогава се подават книжките. */
+function patnaRepDefault(){
+  var t=patnaSofia(),m=t.slice(0,7);
+  return Number(t.slice(8))<=15?patnaAddMonth(m,-1):m;
+}
+function patnaReportHtml(){
+  return patnaMonthNav('pk-r-','patnaRepStep')+
+    '<div id="pk-r-msg" role="status" style="margin:0 0 14px;" hidden></div><div id="pk-r-body"></div>';
+}
+function patnaRepStep(n){patnaRepMonth=patnaAddMonth(patnaRepMonth,n);patnaLoadReport();}
+function patnaLoadReport(){
+  var body=patnaEl('pk-r-body'),seq=++patnaRepSeq,month=patnaRepMonth;
+  patnaRep=null;patnaPrintClear();
+  patnaMonthHead('pk-r-',month);patnaMsg('pk-r-msg','ok','');
+  body.innerHTML='<p class="pk-muted">Зареждам…</p>';
+  patnaApi({action:'report',month:month}).then(function(d){
+    if(seq!==patnaRepSeq)return;
+    patnaRep={month:month,vehicles:d.vehicles||[]};
+    patnaRenderReport();
+  }).catch(function(e){
+    if(e.stale||seq!==patnaRepSeq)return;
+    body.innerHTML='<div class="pk-err" role="alert">'+patnaEsc(e.message||'Грешка — опитай пак.')+'</div>'+
+      '<button type="button" class="pk-b wide" onclick="patnaLoadReport()">Опитай пак</button>';
+  });
+}
+/* Едни и същи сборове за екрана, Excel и печата. */
+function patnaRepSum(v){
+  var s={rows:v.rows||[],warn:v.warnings||[],km:0,gap:0,sent:v.submitted?patnaSofia(new Date(v.submitted_at)):''};
+  s.rows.forEach(function(r){s.km+=r.km_driven||0;});
+  s.warn.forEach(function(w){s.gap+=w.km;});
+  return s;
+}
+function patnaRepCard(v,i){
+  var c=v.vehicle,s=patnaRepSum(v),h='';
+  s.warn.forEach(function(w){h+='<div class="pk-gap"><span>'+w.km+' км между '+patnaDM(w.from_day)+' и '+patnaDM(w.to_day)+'</span></div>';});
+  s.rows.forEach(function(r){
+    h+='<div class="pk-rr"><span class="day">'+patnaWDay(r.day)+' '+patnaDM(r.day)+'</span>'+
+      '<span class="what">'+r.start_km+' → '+(r.end_km===null?'—':r.end_km)+'</span>'+
+      '<span class="km">'+(r.km_driven===null?'—':r.km_driven+' км')+'</span>'+
+      (r.route||r.note?'<div class="txt">'+patnaEsc([r.route,r.note].filter(Boolean).join(' · '))+'</div>':'')+'</div>';
+  });
+  h+=s.rows.length?'<div class="pk-rr sum"><span class="day">ОБЩО</span><span class="what"></span><span class="km">'+s.km+' км</span></div>'
+    :'<p class="pk-muted">Няма записи за '+patnaMonthName(patnaRep.month)+'.</p>';
+  return '<details class="pk-card pk-rep" name="pk-rep"><summary><span class="pk-carid"><span class="pk-plate"><i>BG</i><b>'+patnaEsc(c.plate)+'</b></span>'+
+      '<span class="pk-make">'+patnaEsc(v.driver_name||'Без шофьор')+(c.active===false?' · неактивна':'')+'</span></span>'+
+    '<span class="pk-last"><b>'+s.km+' км</b>'+s.rows.length+(s.rows.length===1?' ден':' дни')+'</span>'+
+    '<span class="pk-tags">'+(s.sent?'<span class="ok">Подаден '+patnaDM(s.sent)+'</span>':'<span>Неподаден</span>')+
+      (s.gap?'<span class="gap">Дупки '+s.gap+' км</span>':'')+'</span></summary>'+
+    '<div class="pk-repbody">'+h+'<button type="button" class="pk-b line wide" onclick="patnaPrint('+i+')">Печат</button></div></details>';
+}
+function patnaRenderReport(){
+  var list=patnaRep.vehicles,km=0,sent=0,body=patnaEl('pk-r-body');
+  if(!list.length){body.innerHTML='<div class="pk-card">Няма коли за '+patnaMonthName(patnaRep.month)+'.</div>';return;}
+  list.forEach(function(v){var s=patnaRepSum(v);km+=s.km;if(s.sent)sent++;});
+  body.innerHTML='<div class="pk-tiles">'+patnaTile('pk-r-cars','Коли',list.length)+patnaTile('pk-r-km','Общо км',km)+
+      patnaTile('pk-r-sent','Подадени',sent+' от '+list.length)+'</div>'+
+    '<div class="pk-repacts"><button type="button" class="pk-b" id="pk-r-xls"'+(patnaExcelBusy?' disabled':'')+' onclick="patnaExcel()">Excel</button>'+
+      '<button type="button" class="pk-b" id="pk-r-print" onclick="patnaPrint(-1)">Печат на всички</button></div>'+
+    '<div class="pk-reps">'+list.map(patnaRepCard).join('')+'</div>';
+}
+
+/* ── „Справка“: Excel ────────────────────────────────────────────────── */
+function patnaXlsx(){
+  if(window.XLSX)return Promise.resolve(window.XLSX);
+  return new Promise(function(res,rej){
+    var s=document.createElement('script');
+    var bad=function(){s.parentNode.removeChild(s);rej({shown:'Excel не се зареди — провери връзката и опитай пак.'});};
+    s.src='https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+    s.integrity='sha512-r22gChDnGvBylk90+2e/ycr3RVrDi8DIOkIGNhJlKfuyQM4tIRAI062MaV8sfjQKYVGjOBaZBOA87z+IhZE9DA==';
+    s.crossOrigin='anonymous';
+    s.onerror=bad;
+    s.onload=function(){if(window.XLSX)res(window.XLSX);else bad();};
+    document.head.appendChild(s);
+  });
+}
+/* Истинска дата за Excel: дни от 30.12.1899, без часови пояс. */
+function patnaXlDay(iso){return {t:'n',v:Date.parse(iso+'T00:00:00Z')/864e5+25569,z:'dd\\.mm\\.yyyy'};}
+/* ОБЩО: формула над редовете from–to; без редове — 0. */
+function patnaXlSum(col,from,to,v){return to<from?{t:'n',v:0}:{t:'n',v:v,f:'SUM('+col+from+':'+col+to+')'};}
+/* Име на лист: до 31 знака, без \ / ? * [ ] :, без повторение. */
+function patnaXlName(plate,used){
+  var base=String(plate).replace(/[\\\/?*\[\]:]/g,'-').slice(0,27)||'Кола',n=base,i=2;
+  while(used[n.toLowerCase()])n=base+' '+(i++);
+  used[n.toLowerCase()]=1;
+  return n;
+}
+function patnaXlBook(X,rep){
+  var wb=X.utils.book_new(),used={'обобщение':1},sheets=[],km=0,days=0,gap=0;
+  var sum=[['Кола','Марка','Шофьор','Км','Дни','Дупки (км)','Подаден']];
+  var add=function(name,rows,cols){
+    var ws=X.utils.aoa_to_sheet(rows);
+    ws['!cols']=cols.map(function(w){return {wch:w};});
+    X.utils.book_append_sheet(wb,ws,name);
+  };
+  rep.vehicles.forEach(function(v){
+    var c=v.vehicle,s=patnaRepSum(v);
+    km+=s.km;days+=s.rows.length;gap+=s.gap;
+    sum.push([c.plate,c.make||'',v.driver_name||'',s.km,s.rows.length,s.gap,s.sent?patnaXlDay(s.sent):PATNA_OPEN]);
+    var a=[[[c.plate,c.make,v.driver_name].filter(Boolean).join(' · ')+' — '+patnaMonthName(rep.month)],
+      [s.sent?'Подаден на '+patnaDMY(s.sent):PATNA_OPEN],
+      ['Дата','Начален км','Краен км','Изминати км','Маршрут','Бележка']];
+    s.rows.forEach(function(r){a.push([patnaXlDay(r.day),r.start_km,r.end_km,r.km_driven,r.route||'',r.note||'']);});
+    a.push(['ОБЩО',null,null,patnaXlSum('D',4,s.rows.length+3,s.km)]);
+    sheets.push([patnaXlName(c.plate,used),a]);
+  });
+  var n=rep.vehicles.length+1;
+  sum.push(['ОБЩО',null,null,patnaXlSum('D',2,n,km),patnaXlSum('E',2,n,days),patnaXlSum('F',2,n,gap)]);
+  add('Обобщение',sum,[18,18,22,10,8,12,42]);
+  sheets.forEach(function(x){add(x[0],x[1],[12,12,12,13,44,30]);});
+  return wb;
+}
+function patnaExcel(){
+  var rep=patnaRep,epoch=patnaEpoch;
+  if(!rep||patnaExcelBusy)return;
+  var lock=function(on){patnaExcelBusy=on;var b=patnaEl('pk-r-xls');if(b)b.disabled=on;};
+  var name='Пътни книжки '+rep.month.slice(5)+'.'+rep.month.slice(0,4)+'.xlsx';
+  lock(true);patnaMsg('pk-r-msg','info','Подготвям Excel…');
+  patnaXlsx().then(function(X){
+    if(epoch!==patnaEpoch)return;
+    X.writeFile(patnaXlBook(X,rep),name);
+    patnaMsg('pk-r-msg','ok','Готово: „'+name+'“.');
+  }).catch(function(e){
+    if(epoch!==patnaEpoch)return;
+    patnaMsg('pk-r-msg','err',(e&&e.shown)||'Excel не се създаде — опитай пак.');
+  }).then(function(){if(epoch===patnaEpoch)lock(false);});
+}
+
+/* ── „Справка“: печат ────────────────────────────────────────────────────
+   Бланката е в #pk-print — вижда се само при печат. Остава до следващото
+   зареждане: на телефон print() се връща, преди прегледът да е готов. */
+function patnaPrintClear(){
+  var e=patnaEl('pk-print');
+  if(e)e.parentNode.removeChild(e);
+  document.body.className='';
+}
+function patnaSheet(v,month){
+  var c=v.vehicle,s=patnaRepSum(v);
+  return '<section class="pk-sheet"><h1>ПЪТНА КНИЖКА — '+patnaMonthName(month)+'</h1>'+
+    (s.sent?'':'<p class="open">'+PATNA_OPEN+'</p>')+
+    '<p>Автомобил: <b>'+patnaEsc([c.make,c.plate].filter(Boolean).join(' '))+'</b></p><p>Шофьор: <b>'+patnaEsc(v.driver_name||'—')+'</b></p>'+
+    '<table><thead><tr><th>№</th><th>Дата</th><th>Начален км</th><th>Краен км</th><th>Изминати км</th><th>Път на движението</th></tr></thead><tbody>'+
+    (s.rows.map(function(r,i){
+      return '<tr><td>'+(i+1)+'</td><td>'+patnaDMY(r.day)+'</td><td class="n">'+r.start_km+'</td><td class="n">'+(r.end_km===null?'':r.end_km)+'</td>'+
+        '<td class="n">'+(r.km_driven===null?'':r.km_driven)+'</td><td>'+patnaEsc(r.route||r.note)+'</td></tr>';
+    }).join('')||'<tr><td colspan="6">Няма записи.</td></tr>')+'</tbody></table>'+
+    '<p class="sum">ОБЩО ИЗМИНАТИ КМ: <b>'+s.km+'</b></p>'+
+    '<div class="sign"><span>Съставил: ____________________</span><span>Подпис: ____________________</span></div></section>';
+}
+/* i — коя кола; -1 — всички, всяка на нова страница. */
+function patnaPrint(i){
+  if(!patnaRep)return;
+  var month=patnaRep.month,list=i<0?patnaRep.vehicles:[patnaRep.vehicles[i]];
+  patnaPrintClear();
+  var e=document.createElement('div');
+  e.id='pk-print';e.innerHTML=list.map(function(v){return patnaSheet(v,month);}).join('');
+  document.body.appendChild(e);
+  document.body.className='pk-printing';
+  window.print();
 }
 
 /* ── Модал: един за редакция, изтриване, попълване и подаване ────────────

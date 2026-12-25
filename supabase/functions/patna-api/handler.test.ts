@@ -3,6 +3,7 @@
 // Пропуск, права (собственик / patna_viewers / admin; accounting без запис — не),
 // save_day (затваря предишния ден, подаден месец, км назад), edit / delete /
 // submit / reopen, ocr_km (Gemini е фалшив fetch — истинският не се вика), fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
+// can_view_all в my; report — driver_name, без неактивни без записи, с активни без записи.
 // set_home_city (собственик, дължина), top_destinations (ред, лимит, 90 дни, друг формат), повторите на ocr_km.
 // Базата е в паметта (fakeRepo); saveDay в нея повтаря само ЗАПИСА на rpc
 // patna_save_day; fillGap — записа на patna_fill_gap. Самият SQL не се проверява тук.
@@ -47,6 +48,7 @@ function world(seed: Seed = {}) {
   const repo: Repo = {
     getUser: (id) => P(USERS[id] || null),
     isViewer: (email) => P(email === "viewer@t.bg"),
+    names: (emails) => P([{ email: "own@t.bg", display_name: "Иван Собственик" }, { email: "viewer@t.bg", display_name: "Друг" }].filter((x) => emails.includes(x.email))),
     vehicles: (email) => P(vehicles.filter((v) => email === null || v.user_email === email)),
     vehicle: (id) => P(vehicles.find((v) => v.id === id) || null),
     entries: (id, from, to) => P(st.entries.filter((e) => (id === null || e.vehicle_id === id) && e.day >= from && e.day < to).sort(byDay)),
@@ -173,10 +175,28 @@ Deno.test("report: viewer и admin — да; регионален accounting б�
   for (const who of ["viewer", "admin"]) {
     const r = await call(w, who, { action: "report", month: "2026-12" });
     eq(r.d.vehicles.map((v: { vehicle: Vehicle; rows: unknown[]; total_km: number; submitted: boolean }) => [v.vehicle.id, v.rows.length, v.total_km, v.submitted]),
-      [[1, 2, 80, false], [2, 1, 5, true], [3, 0, 0, false]], who);
+      [[1, 2, 80, false], [2, 1, 5, true]], who);
   }
   refused(await call(w, "other", { action: "report", month: "2026-12" }), 403, "forbidden", "accounting без запис");
   refused(await call(w, "own", { action: "report", month: "2026-12" }), 403, "forbidden", "собственик");
+});
+
+Deno.test("my: can_view_all — viewer и admin да, и без кола; собственик и регионален accounting не", async () => {
+  const got = [];
+  for (const who of ["viewer", "admin", "own", "other"]) {
+    const { d } = await call(world(), who, { action: "my" });
+    got.push([who, d.can_view_all, d.vehicles.length]);
+  }
+  eq(got, [["viewer", true, 0], ["admin", true, 0], ["own", false, 2], ["other", false, 1]], "право");
+});
+
+Deno.test("report: driver_name; активна без записи — с 0 км; неактивна — само в месец със записи", async () => {
+  const w = world({ entries: [{ vehicle_id: 3, day: "2026-11-30", start_km: 10, end_km: 30 }, { day: "2026-11-30", start_km: 50, end_km: 90 }] });
+  const rep = async (month: string) => (await call(w, "viewer", { action: "report", month })).d.vehicles.map(
+    (v: { vehicle: Vehicle; driver_name: string | null; rows: unknown[]; total_km: number; warnings: unknown[] }) =>
+      [v.vehicle.id, v.driver_name, v.rows.length, v.total_km, v.warnings.length]);
+  eq(await rep("2026-12"), [[1, "Иван Собственик", 0, 0, 0], [2, null, 0, 0, 0]], "без записи");
+  eq(await rep("2026-11"), [[1, "Иван Собственик", 1, 40, 0], [2, null, 0, 0, 0], [3, "Иван Собственик", 1, 20, 0]], "неактивна със записи");
 });
 
 Deno.test("list: km_driven по ред, общо = сумата, отворен ден = null", async () => {

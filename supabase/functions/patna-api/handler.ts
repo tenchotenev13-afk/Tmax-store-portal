@@ -13,11 +13,12 @@
 // достъп — регионалните са с нея. Отваря подаден месец само admin.
 //
 // Действия: my (всички мои коли; неактивните — с active:false; home_city и top_destinations —
-// до 4 най-чести „Б“ от „А - Б - А“ за 90 дни) · set_home_city {vehicle_id, city} (1–80 знака) · list {vehicle_id, month} · save_day {vehicle_id, day,
+// до 4 най-чести „Б“ от „А - Б - А“ за 90 дни; can_view_all — има ли екран „Справка“) · set_home_city {vehicle_id, city} (1–80 знака) · list {vehicle_id, month} · save_day {vehicle_id, day,
 // start_km, route} (застъпване със следващия запис → отказ) · edit_day {id, start_km, end_km, route, note} (само
 // подадените полета; застъпване със съседен ден → отказ, дупка — не) ·
 // fill_gap {vehicle_id, day, start_km, end_km, route} · delete_day {id} · submit_month / reopen_month
-// {vehicle_id, month} · report {month} · ocr_km {vehicle_id, image} (само активна моя кола; чете
+// {vehicle_id, month} · report {month} (всички коли, с driver_name;
+// неактивна без записи в месеца се пропуска, активна без записи — не) · ocr_km {vehicle_id, image} (само активна моя кола; чете
 // километража от снимка през Gemini — ocr.ts, с повтор и резервен модел; нищо не записва, без дневен лимит). month — "ГГГГ-ММ".
 // Грешките — { ok:false, reason, error }. patna_import_raw не се чете оттук.
 import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
@@ -42,6 +43,7 @@ export type SaveResult =
 export interface Repo {
   getUser(id: string): Promise<User | null>;
   isViewer(email: string): Promise<boolean>;
+  names(emails: string[]): Promise<{ email: string; display_name: string | null }[]>;
   vehicles(email: string | null): Promise<Vehicle[]>;           // null = всички
   vehicle(id: number): Promise<Vehicle | null>;
   entries(vehicleId: number | null, from: string, to: string): Promise<Entry[]>;   // [from, to), по ден
@@ -244,10 +246,11 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
     case "my": {
       const cars = await repo.vehicles(u.email);
       const today = sofiaToday(nowMs);
-      const [last, recent] = await Promise.all([
+      const [last, recent, can_view_all] = await Promise.all([
         Promise.all(cars.map((v) => repo.lastBefore(v.id, null))),
-        Promise.all(cars.map((v) => repo.entries(v.id, addDays(today, -TOP_DAYS), addDays(today, 1))))]);
-      return { vehicles: cars.map((v, i) => {
+        Promise.all(cars.map((v) => repo.entries(v.id, addDays(today, -TOP_DAYS), addDays(today, 1)))),
+        canViewAll(repo, u)]);
+      return { can_view_all, vehicles: cars.map((v, i) => {
         const e = last[i];
         return { ...v, last_km: e ? lastKm(e) : null, last_day: e ? e.day : null, top_destinations: topDestinations(recent[i]) };
       }) };
@@ -273,11 +276,15 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
     case "report": {
       if (!(await canViewAll(repo, u))) throw forbidden("Нямате достъп до отчета за пътните книжки.");
       const m = needMonth(b.month);
-      const [cars, entries, months] = await Promise.all([
+      const [all, entries, months] = await Promise.all([
         repo.vehicles(null), repo.entries(null, m.first, m.next), repo.months(m.first)]);
-      const prev = await Promise.all(cars.map((v) => repo.lastBefore(v.id, m.first)));
-      return { month: b.month, vehicles: cars.map((v, i) =>
-        monthView(v, entries.filter((e) => e.vehicle_id === v.id), prev[i], months.find((x) => x.vehicle_id === v.id) || null)) };
+      const cars = all.filter((v) => v.active || entries.some((e) => e.vehicle_id === v.id));
+      const emails = [...new Set(cars.flatMap((v) => v.user_email ? [v.user_email.toLowerCase()] : []))];
+      const [prev, users] = await Promise.all([
+        Promise.all(cars.map((v) => repo.lastBefore(v.id, m.first))), repo.names(emails)]);
+      return { month: b.month, vehicles: cars.map((v, i) => ({
+        ...monthView(v, entries.filter((e) => e.vehicle_id === v.id), prev[i], months.find((x) => x.vehicle_id === v.id) || null),
+        driver_name: users.find((x) => same(v.user_email, x.email))?.display_name || null })) };
     }
 
     case "save_day": {
