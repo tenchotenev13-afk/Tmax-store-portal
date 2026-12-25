@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="bg">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#991b1b">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Пътна книжка">
+<link rel="icon" type="image/png" href="icon-v2-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Пътна книжка — ТеМАХ</title>
+</head>
+<body>
+<div id="pk-app" hidden>
+  <div class="pk-top"><h1>Пътна книжка</h1><button type="button" onclick="patnaLogout()">Изход</button></div>
+  <div class="pk-wrap" id="pk-main"></div>
+</div>
+<div id="pk-modal" class="pk-ov" hidden></div>
+<div id="pk-login" class="pk-ov" hidden>
+  <div class="pk-box">
+    <h2>Пътна книжка — ТеМАХ</h2>
+    <p id="pk-login-note" class="pk-muted" style="margin-bottom:12px;">Влез с акаунта си от портала.</p>
+    <form onsubmit="patnaLogin();return false;">
+      <label class="pk-l" for="pk-email">Имейл</label>
+      <input class="pk-i" id="pk-email" type="email" autocomplete="username" autocapitalize="none">
+      <label class="pk-l" for="pk-pass">Парола</label>
+      <input class="pk-i" id="pk-pass" type="password" autocomplete="current-password">
+      <div id="pk-login-err" class="pk-err" role="alert" hidden></div>
+      <button class="pk-b main wide" id="pk-login-btn" type="submit">Вход</button>
+    </form>
+  </div>
+</div>
+<script>
+/* Обвивка: кодът и стиловете са в портала (Tmax-store-portal/patna/), тук няма логика.
+   Версията (?v=) е ETag-ът на живия patna.js — сменя се сама при всяко публикуване
+   на портала. Няма ли отговор до 4 сек, се зарежда без нея (кешът е до 10 мин). */
+(function(){
+  var base='/Tmax-store-portal/patna/',started=false;
+  function fail(){
+    var d=document.createElement('div');d.id='pk-shell-err';d.style.cssText='padding:32px 16px;text-align:center;';
+    d.innerHTML='<p>Няма връзка.</p><p style="margin-top:16px;"><button type="button" onclick="location.reload()">Опитай пак</button></p>';
+    document.body.appendChild(d);
+  }
+  function start(v){
+    if(started)return;started=true;
+    var q=v?'?v='+v:'',css=document.createElement('link'),js=document.createElement('script');
+    js.src=base+'patna.js'+q;js.onerror=fail;
+    css.rel='stylesheet';css.href=base+'patna.css'+q;
+    css.onload=css.onerror=function(){document.body.appendChild(js);};
+    document.head.appendChild(css);
+  }
+  setTimeout(function(){start('');},4000);
+  fetch(base+'patna.js',{method:'HEAD',cache:'no-store'}).then(function(r){
+    start(r.ok?String(r.headers.get('ETag')||'').replace(/^W\//,'').replace(/[^\w-]/g,''):'');
+  },function(){start('');});
+})();
+</script>
+</body>
+</html>

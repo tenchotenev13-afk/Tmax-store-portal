@@ -166,12 +166,13 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Пише само собственикът на колата; всички книжки виждат `patna_viewers` и admin — по имейл, не по роля; подаден месец отваря само admin (24.12).
 - Изминатите км не се пазят — смятат се (24.12).
 - Екранът е отделна страница с отделна икона на телефона, без таб в портала; вход при всяко отваряне (24.12).
+- На телефона се инсталира обвивката `https://tenchotenev13-afk.github.io/patna-knizhka/` (репо `patna-knizhka` = `patna-shell/`, не се пипа на ръка); кодът е само в `patna/` (25.12).
 - Застъпване със съседен ден се отказва („Застъпва дд.мм“), дупка — не; „Попълни“ (`fill_gap`) иска точните км и свободен ден между двата записа (24.12).
 - Неактивна кола: в „Месец“ само за четене, в „Днес“ я няма (24.12).
 - Дупка в подаден по-късен месец: admin отваря месеца с `reopen_month` (24.12).
 - Старата книжка на Тенчо е внесена до 21.12; резерва до нощното копие е Google таблицата (24.12).
 - Снимка на километража (`ocr_km`, Gemini): само попълва полето, записва човекът; снимката не се пази; без дневен лимит засега (24.12).
-- **Отворени:** Тенчо: 24-12-patna-neaktivna-kola-zapis, 24-12-patna-ocr-limit, 24-12-patna-snimka-telefon, 24-12-patna-telefon-instalirane, 24-12-patna-zapisi-sled-21-12; Code: 24-12-patna-dupka-podaden-mesec, 24-12-patna-etapi-2-4, 24-12-patna-noshtno-kopie; чат: 24-12-patna-etap1-puskane, 24-12-patna-etap2a-puskane; Живко: 24-12-patna-ogledalo.
+- **Отворени:** Тенчо: 24-12-patna-neaktivna-kola-zapis, 24-12-patna-ocr-limit, 24-12-patna-snimka-telefon, 24-12-patna-zapisi-sled-21-12, 25-12-patna-obvivka-puskane; Code: 24-12-patna-dupka-podaden-mesec, 24-12-patna-etapi-2-4, 24-12-patna-noshtno-kopie, 25-12-patna-obvivka-obnoviavane; чат: 24-12-patna-etap1-puskane, 24-12-patna-etap2a-puskane; Живко: 24-12-patna-ogledalo.
 
 ### Минуси и график ревизии (арх. 1652–1690)
 - 3+ реда 955 за 30 дни → задължително становище; писмо пн 08:00, само артикули с

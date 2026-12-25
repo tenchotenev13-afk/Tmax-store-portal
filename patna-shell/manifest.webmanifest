@@ -1,0 +1,16 @@
+{
+  "name": "Пътна книжка — ТеМАХ",
+  "short_name": "Пътна книжка",
+  "description": "Километри и маршрути на служебните коли",
+  "id": "/patna-knizhka/",
+  "start_url": "/patna-knizhka/",
+  "scope": "/patna-knizhka/",
+  "display": "standalone",
+  "background_color": "#991b1b",
+  "theme_color": "#991b1b",
+  "lang": "bg",
+  "icons": [
+    { "src": "icon-v2-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-v2-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

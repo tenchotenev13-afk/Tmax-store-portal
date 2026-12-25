@@ -38,7 +38,7 @@ const { ok, section, report } = require('../.claude/skills/tmax-jsdom-test/harne
 
 const ROOT = path.resolve(process.argv[2] || path.join(__dirname, '..'));
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
-const HTML = read('patna/index.html'), JS = read('patna/patna.js');
+const HTML = read('patna/index.html'), JS = read('patna/patna.js'), CSS = read('patna/patna.css');
 const NOW = Date.parse('2026-12-23T22:30:00Z');
 const CAR = { id: 1, plate: 'CB0001AA', make: 'Тест', user_email: 'own@t.bg', active: true, last_km: 1000, last_day: '2026-12-21' };
 const CAR2 = { id: 2, plate: 'CB0002AA', make: null, user_email: 'own@t.bg', active: true, last_km: null, last_day: null };
@@ -131,7 +131,7 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
     M.icons.every(i => i.purpose === 'any maskable') && M.theme_color === '#991b1b' && M.background_color === '#991b1b');
   M.icons.forEach(i => ok(i.src + ': съществува, с обявения размер, различна от портала', png(i.src) === i.sizes &&
     !fs.readFileSync(path.join(ROOT, 'patna', i.src)).equals(fs.readFileSync(path.join(ROOT, 'icon-' + parseInt(i.sizes, 10) + '.png')))));
-  ok('theme-color и горната лента са като манифеста', /<meta name="theme-color" content="#991b1b">/.test(HTML) && /\.pk-top\{background:#991b1b;/.test(HTML));
+  ok('theme-color и горната лента са като манифеста', /<meta name="theme-color" content="#991b1b">/.test(HTML) && /\.pk-top\{background:#991b1b;/.test(CSS));
   const href = r => (new RegExp('<link rel="' + r + '"[^>]*href="([^"]+)"').exec(HTML) || [])[1];
   ok('index.html: favicon и apple-touch-icon сочат новите файлове', href('icon') === 'icon-v2-192.png' && href('apple-touch-icon') === 'apple-touch-icon.png' && png('apple-touch-icon.png') === '180x180');
   ok('старите икони ги няма', !fs.existsSync(path.join(ROOT, 'patna/icon-192.png')) && !fs.existsSync(path.join(ROOT, 'patna/icon-512.png')));

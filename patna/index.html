@@ -11,69 +11,7 @@
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="manifest.webmanifest">
 <title>Пътна книжка — ТеМАХ</title>
-<style>
-:root{--main:#0f766e;--dark:#115e59;--red:#b91c1c;--grn:#15803d;--border:#cbd5e1;--text:#0f172a;--muted:#5b6b80;}
-*{margin:0;padding:0;box-sizing:border-box;}
-body{font-family:system-ui,'Segoe UI',Roboto,sans-serif;background:#f1f5f9;color:var(--text);font-size:16px;line-height:1.4;}
-button,input,select{font:inherit;color:inherit;}
-.pk-top{background:#991b1b;color:#fff;padding:10px 16px;padding-top:calc(10px + env(safe-area-inset-top));display:flex;align-items:center;gap:12px;}
-.pk-top h1{font-size:18px;flex:1;}
-.pk-top button{background:none;border:1px solid rgba(255,255,255,.5);color:#fff;border-radius:8px;padding:8px 14px;cursor:pointer;}
-.pk-wrap{max-width:860px;margin:0 auto;padding:16px;}
-.pk-tabs{display:flex;gap:8px;margin-bottom:16px;}
-.pk-tabs button{flex:1;padding:12px;border:1px solid var(--border);background:#fff;border-radius:10px;font-weight:600;cursor:pointer;}
-.pk-tabs button.on{background:var(--main);border-color:var(--main);color:#fff;}
-.pk-card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:16px;margin-bottom:16px;}
-.pk-l{display:block;font-size:14px;font-weight:600;margin:14px 0 4px;}
-.pk-card>.pk-l:first-child,.pk-box>form>.pk-l:first-child{margin-top:0;}
-.pk-i{width:100%;padding:11px 12px;border:1.5px solid var(--border);border-radius:9px;background:#fff;min-width:0;}
-.pk-i[readonly]{background:#f1f5f9;color:var(--muted);}
-.pk-km{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums;}
-.pk-two{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
-.pk-b{padding:12px 18px;border-radius:9px;border:1px solid var(--border);background:#fff;font-weight:600;cursor:pointer;}
-.pk-b.main{background:var(--main);border-color:var(--main);color:#fff;}
-.pk-b.red{background:var(--red);border-color:var(--red);color:#fff;}
-.pk-b.wide{width:100%;margin-top:18px;}
-.pk-b.small{padding:8px 12px;font-size:14px;}
-button:disabled{opacity:.55;cursor:default;}
-button:focus-visible,.pk-i:focus-visible{outline:3px solid #5eead4;outline-offset:1px;}
-.pk-muted{color:var(--muted);font-size:14px;}
-.pk-err,.pk-ok,.pk-warn{border-radius:9px;padding:11px 12px;margin-top:14px;font-weight:600;overflow-wrap:anywhere;}
-.pk-err{background:#fee2e2;color:var(--red);}
-.pk-ok{background:#dcfce7;color:var(--grn);}
-.pk-warn{background:#fef3c7;color:#78350f;}
-.pk-kmrow{display:flex;gap:10px;}
-.pk-kmrow .pk-i{flex:1;}
-.pk-kmrow .pk-b{white-space:nowrap;}
-.pk-gap{background:#fef3c7;color:#78350f;border-radius:9px;padding:10px 12px;margin-bottom:8px;display:flex;align-items:center;gap:10px;}
-.pk-gap span{flex:1;}
-.pk-t{width:100%;border-collapse:collapse;font-size:15px;}
-.pk-t th{text-align:left;font-size:13px;color:var(--muted);padding:6px 8px;border-bottom:1.5px solid var(--border);}
-.pk-t td{padding:8px;border-bottom:1px solid #e2e8f0;vertical-align:top;overflow-wrap:anywhere;}
-.pk-t .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
-.pk-t .day{white-space:nowrap;}
-.pk-t .act{white-space:nowrap;text-align:right;}
-.pk-t tfoot td{font-weight:700;border-bottom:none;}
-.pk-ov{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;}
-#pk-modal{background:rgba(15,23,42,.55);z-index:10;}
-#pk-login{background:var(--dark);z-index:20;}
-.pk-box{background:#fff;border-radius:14px;padding:20px;width:100%;max-width:420px;margin:auto;}
-.pk-box h2{font-size:19px;margin-bottom:12px;}
-.pk-acts{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;}
-[hidden]{display:none!important;}
-@media(max-width:640px){
-  .pk-t,.pk-t tbody,.pk-t tfoot{display:block;}
-  .pk-t thead{display:none;}
-  .pk-t tr{display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px 10px;padding:10px 0;border-bottom:1px solid #e2e8f0;}
-  .pk-t td{display:block;padding:2px 0;border:none;}
-  .pk-t td[data-l]::before{content:attr(data-l);display:block;font-size:12px;font-weight:400;color:var(--muted);}
-  .pk-t .n{text-align:left;}
-  .pk-t .full{grid-column:1/-1;}
-  .pk-t .day{font-weight:700;}
-  .pk-t .act{text-align:left;padding-top:6px;}
-  .pk-t td.none{display:none;}
-}
-</style>
+<link rel="stylesheet" href="patna.css">
 </head>
 <body>
 <div id="pk-app" hidden>
