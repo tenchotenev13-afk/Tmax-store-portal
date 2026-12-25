@@ -383,7 +383,7 @@ function grCanEdit(){ return !!(grData && grData.can_edit) && !grLocked(); }
    (2) save_rows отива към обекта и месеца, от които са редовете (grData.gr_for), не към избраните в лентата.
    grLoading — номерът на текущото зареждане; надминато от друго (друг изглед) вече не заключва. */
 var grLoading = 0, grLeaving = false;
-function grLocked(){ return grLeaving || (!!grLoading && grLoading === grLoadSeq) || (!!grData && !grOwnMonth()); }
+function grLocked(){ return grLeaving || grTrzBusy || (!!grLoading && grLoading === grLoadSeq) || (!!grData && !grOwnMonth()); }
 function grOwnMonth(){ var f = grData && grData.gr_for; return !f || (f.store === grStore && f.month === grMonth); }
 function grLoadingShow(){
   var el = document.getElementById('mod-grafik'), old = document.getElementById('gr-loading'), bar = document.getElementById('gr-toolbar'), on = grLocked();
@@ -428,7 +428,7 @@ function grPairSum(x){
   if(!x2) return x;
   var E = GrafikEngine, r2 = function(n){ return Math.round(n * 100) / 100; };
   var h = r2(x.intHours + x2.intHours), t = r2(x.intTarget + x2.intTarget), d = Math.round((h - t) * 2) / 2;
-  return { staff: x.staff, second: x2, internal: r2(x.internal + x2.internal), intHours: h, intTarget: t, intDiff: d, normInternal: r2(x.normInternal + x2.normInternal),
+  return { staff: x.staff, second: x2, internal: r2(x.internal + x2.internal), intHours: h, intTarget: t, intDiff: d, intExc: r2((x.intExc || 0) + (x2.intExc || 0)), normInternal: r2(x.normInternal + x2.normInternal),
     under_norm_int: d < 0 && E.underNormOk(x.staff) && E.underNormOk(x2.staff) ? E.underNormReason(x.staff) || E.underNormReason(x2.staff) : '', noDays: x.noDays };
 }
 function grRowSum(x){ return grOfficialOn() ? x : grPairSum(x); }
@@ -638,7 +638,7 @@ function grWfCheck(){
     return (grChanges || []).some(function(c){ return (c.staff_id === id || c.staff_id === mate) && (a[c.day - 1] || '') !== (b[c.day - 1] || ''); });
   });
   var bad = hasCh ? GR_WF_CHANGE_TXT : GrafikEngine.workFixDiff({ setup: grData.setup || {}, ym: grMonth, staff: grData.staff || [], before: grWfBase, after: grRows,
-    snapshot: grData.month_row && grData.month_row.snapshot, fixes: grFixesOwn() }).length ? GR_WF_TXT : '';
+    snapshot: grData.month_row && grData.month_row.snapshot, fixes: grFixesOwn(), was: grData.work_fixes || [] }).length ? GR_WF_TXT : '';
   if(!bad){ grWfBase = grWfClone(); return true; }
   ids.forEach(function(id){
     grRows[id] = grWfRow(grWfBase[id]);
@@ -675,7 +675,24 @@ function grTailCols(){ return grOfficialOn() ? 3 : 2; }          // работе
    законовата — от 10.12.2026 (заменя В2): ТОЧНО нормата, вкл. часовете на празник (x.official = всички,
    x.diff = всички − нормата, и плюс, и минус); празничните — само пояснение „(вкл. N пр.)“ за ТРЗ. */
 function grDiffOf(x){ return grOfficialOn() ? x.diff : x.intDiff; }
-function grDiffOk(x){ return grOfficialOn() ? GrafikEngine.rowNormOk(x) : x.intDiff >= 0 || !!x.under_norm_int; }   // правило 3 (15.12.2026): до 3 ч. под законовата — наред
+/* Решение на Тенчо 25.12.2026: Б и НО не свалят вътрешната цел (22.12), но не са повод за предупреждение. x.intExc — договорът ×
+   делниците с Б / НО (grIntExcused); липсващото след тях (grIntShort < 0) решава цвета, брояча „под 160“, 💡 и прозореца при
+   „Подай“. Числата („Часове“, целта, „До нормата“, отчетът по хора) и официалният — без промяна. */
+function grIntExcused(M, x, letters, locked){ return grIntExcDays(M, x, letters, locked).length * (+x.staff.hours_per_day || 8); }
+function grIntExcDays(M, x, letters, locked){
+  var s = x.staff, out = [];
+  for(var d = 0; d < M.days; d++){
+    if(M.dow[d] > 5 || (M.extra && M.extra[d]) || (x.pairOut || [])[d]) continue;                    // не е в целта
+    if((s.hired_on && M.dates[d] < s.hired_on) || (s.left_on && M.dates[d] > s.left_on) || GrafikEngine.inMaternity(s, M.dates[d])) continue;
+    var c = (letters || [])[d] || (locked || {})[d + 1] || (x.intFill || {})[d + 1] || '';          // intFill — празник сред болничен
+    if(c !== 'Б' && c !== 'НО' && c !== 'Н') continue;
+    if((grChanges || []).some(function(h){ return h.staff_id === s.id && h.day === d + 1 && GrafikEngine.isRealHoursChange(h); })) continue;   // реалните часове вече са в „Часове“
+    out.push(d);
+  }
+  return out;
+}
+function grIntShort(x){ return Math.min(0, x.intDiff + (x.intExc || 0)); }
+function grDiffOk(x){ return grOfficialOn() ? GrafikEngine.rowNormOk(x) : grIntShort(x) >= 0 || !!x.under_norm_int; }   // правило 3 (15.12.2026): до 3 ч. под законовата — наред
 // Правило 3: редът е приет до 3 ч. под законовата норма (официалният изглед) — стойността се вижда, не е червена.
 function grTolRow(x){ return !!x && grOfficialOn() && x.under_tol > 0; }
 var GR_TOL_COLOR = '#b45309';
@@ -718,7 +735,7 @@ function grOffText(off){
    22.12.2026 (решение на Тенчо): без ръчно въведените почивни дни (M.intWorkDays; януари 2027: 20 × 8 = 160). */
 function grIntNormMonth(){ return grCalc.month.intWorkDays * 8; }
 // 22.12.2026: по човек — двата договора са един ред със сбора (grPairSum), както в мрежата.
-function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return !grPairFollower(x); }).map(grPairSum).filter(function(x){ return x.intDiff < 0 && !grIntExempt(x) && !x.under_norm_int; }) : []; }   // разрешено под нормата (16.12.2026) — не
+function grUnderInternal(){ return grCalc ? grCalc.rows.filter(function(x){ return !grPairFollower(x); }).map(grPairSum).filter(function(x){ return grIntShort(x) < 0 && !grIntExempt(x) && !x.under_norm_int; }) : []; }   // разрешено под нормата (16.12.2026) — не
 function grColorOff(off){ return off ? '#dc2626' : grUnderInternal().length ? '#b45309' : '#16a34a'; }
 /* Секторът е от списъка на магазина (grafik_sectors → setup.sectors) по sector_id.
    Старият текст от бланката (staff.sector) НЕ се ползва — от него се разпадаше покритието. */
@@ -822,7 +839,7 @@ function grLoadMonthGo(seq, quiet){
     grRows = {};
     grUndoReset();
     (grData.rows || []).forEach(function(r){ grRows[r.staff_id] = { letters: (r.letters || []).slice(), locked: r.locked || {} }; });
-    grDirty = {}; grSaveState = ''; grSaved = {};
+    grDirty = {}; grSaveState = ''; grSaved = {}; grTrzNo = {};
     grVer = {}; grStale = null;
     (grData.rows || []).forEach(function(r){ grSaved[r.staff_id] = 1; if(r.updated_at) grVer[r.staff_id] = r.updated_at; });
     grWfKey = {}; Object.keys(grRows).forEach(function(id){ grWfKey[id] = grRowKey(grRows[id]); });
@@ -1184,7 +1201,8 @@ function grPeopleModel(data, ym){
       });
     }
     var pr = GrafikEngine.presence(setup, ym, snapRows, changes, 0), M = pr.month;
-    var realD = GrafikEngine.realWorkDeltas(setup, ym, draft ? snapRows : (st.snapshot && st.snapshot.rows) || [], changes, st.pairs || [], draft || !!(st.snapshot && st.snapshot.hours_fill));   // 24.12.2026: „Вътрешни реално“ − „Вътрешни по план“; снимката — без поправките на ТРЗ
+    var realD = GrafikEngine.realWorkDeltas(setup, ym, draft ? snapRows : (st.snapshot && st.snapshot.rows) || [], changes, st.pairs || [], draft || !!(st.snapshot && st.snapshot.hours_fill),
+      draft ? null : { fixes: st.fixes || [], letters: st.letters || {}, was: st.work_was || [] });   // 24.12.2026: „Вътрешни реално“ − „Вътрешни по план“; 25.12: отсъствие / почивка от ТРЗ в ден без ред
     var part = {}; (st.staff || []).forEach(function(x){ if(x.pair_id) part[x.id] = +x.pair_part || 0; });   // 18.12.2026: двата договора — първият, после вторият (чернова; подаден — по реда на снимката)
     var trips = {};
     changes.forEach(function(c){ if(c.trip_store) (trips[c.staff_id] = trips[c.staff_id] || {})[c.trip_store] = 1; });
@@ -1211,7 +1229,7 @@ function grPeopleModel(data, ym){
           // „Вътрешни по план“ = вътрешните часове по буквите (снимката; чернова — intHours), после „реално“ и вътрешната цел.
           // Подаден преди 09.12 — снимката е без int_hours / int_target → празно, не старото internal (то е по кодовете).
           // 24.12.2026 (решение на Тенчо, заменя 22.12): две колони — планът без реалните часове; „реално“ — и отсъствията от
-          // „Днес“ / „Промени“ (0 ч.; платеният отпуск „О“ — договорът, като планирания), и числата, и сменените букви (GrafikEngine.realWorkDeltas). Чернова — реално = план.
+          // „Днес“ / „Промени“ (0 ч.; платеният отпуск „О“ — договорът, като планирания), и числата, и сменените букви, а в ден без ред — отсъствието / почивката от поправка на ТРЗ, 25.12.2026 (GrafikEngine.realWorkDeltas). Чернова — реално = план.
           typeof sr.int_hours === 'number' ? grNum(sr.int_hours) : '', typeof sr.int_hours === 'number' ? grNum(sr.int_hours + (realD[sr.staff_id] || 0)) : '', typeof sr.int_target === 'number' ? grNum(sr.int_target) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
           .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), r.holDays, grNum(r.holHours), note]) });   // работата на празник — от присъствената; част от „Отработени“ (10.12.2026), за плащането
     });
@@ -1472,19 +1490,40 @@ function grLoadLeave(seq){
 
 /* ─── Изчисляване ──────────────────────────────────────── */
 /* Сметката на месеца от grRows, без екрана — за grRecalc и за пробата на „💡 Изравни“ (grEvenTrial). */
+/* 25.12.2026: и в работния изглед официалните полета (кодовете в подсказките, „извън нормата (офиц.)“) са по подаденото; коригираният
+   ден — с кода на новата си буква. Работните полета (часове, цел, предупреждения) — от буквите сега. */
+function grOffAsFiled(calc, sub, was){
+  var by = {};
+  sub.rows.forEach(function(y){ by[y.staff.id] = y; });
+  calc.rows.forEach(function(x){
+    var y = by[x.staff.id], days = (was[x.staff.id] || []).map(function(c){ return c.day; }), other = function(d){ return days.indexOf(d.day || d) < 0; };
+    if(!y || !days.length) return;
+    x.codes = y.codes.map(function(c, i){ return other(i + 1) ? c : x.codes[i]; });
+    ['changed', 'removed', 'added'].forEach(function(k){ x[k] = (y[k] || []).filter(other); });
+    ['official', 'officialAll', 'holidayHours', 'holidayDays', 'target', 'diff', 'reachable', 'under_tol', 'under_norm', 'message'].forEach(function(k){ x[k] = y[k]; });
+  });
+}
 function grCompute(){
   var staff = (grData.staff || []).slice().sort(function(a, b){
     return (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name).localeCompare(String(b.short_name), 'bg') ||
       (a.pair_id && a.pair_id === b.pair_id ? (+a.pair_part || 0) - (+b.pair_part || 0) : 0);   // 18.12.2026: двата договора — първият, после вторият (и в снимката)
   });
-  var input = staff.map(function(s){
-    var r = grRows[s.id] || { letters: [], locked: {} };
-    return { staff: s, letters: r.letters, locked: r.locked };
-  });
-  var calc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, { noHoursFill: !grHoursFillOn(), oldTrz: !grTrzRulesOn(), oldDays: !grDayRulesOn(), snap: grSnapCodes(grData.status, grData.month_row) });
+  /* 25.12.2026: официалният изглед на подаден месец — от буквите ПРИ ПОДАВАНЕТО (work_fixes.was): корекция в работния не мести
+     и таблицата (Excel, присъствената и печатът са по снимката). */
+  var was = {};
+  if(grFiled()) (grData.work_fixes || []).forEach(function(c){ (was[c.staff_id] = was[c.staff_id] || []).push(c); });
+  var inOf = function(sub){ return staff.map(function(s){
+    var r = grRows[s.id] || { letters: [], locked: {} }, L = r.letters;
+    if(sub && was[s.id]){ L = L.slice(); was[s.id].forEach(function(c){ while(L.length < c.day) L.push(''); L[c.day - 1] = c.was || ''; }); }
+    return { staff: s, letters: L, locked: r.locked };
+  }); };
+  var input = inOf(grOfficialOn()), opts = { noHoursFill: !grHoursFillOn(), oldTrz: !grTrzRulesOn(), oldDays: !grDayRulesOn(), snap: grSnapCodes(grData.status, grData.month_row) };
+  var calc = GrafikEngine.computeMonth(grData.setup || {}, grMonth, input, grPrev, opts);
+  if(!grOfficialOn() && Object.keys(was).length) grOffAsFiled(calc, GrafikEngine.computeMonth(grData.setup || {}, grMonth, inOf(true), grPrev, opts), was);
   /* 22.12.2026 (реални часове, решение на Тенчо): промяна с число в „Промени“ / „Днес“ — само работните полета („Часове“,
      „До нормата“ в работния изглед); официалните (кодовете, Офиц., Цел, Excel за ТРЗ) остават по плана. */
   GrafikEngine.applyRealHours(grData.setup || {}, grMonth, input, grPrev, calc, grChanges);
+  calc.rows.forEach(function(x){ var r = grRows[x.staff.id] || {}; x.intExc = grIntExcused(calc.month, x, x.pair ? x.pair.letters : r.letters, r.locked); });
   /* 11.12.2026: целият месец в майчинство — най-отдолу (редът на изчислението и снимката при „Подай“); майчинство само за
      част от месеца — на мястото си. От 18.12.2026 официалните изходи (👁, Excel за ТРЗ, печатът, присъствената) НЕ
      следват този ред — те са азбучни (grAlphaSort); той важи за „✎ Буквите“. */
@@ -1726,6 +1765,8 @@ function grUpdate(){
       var now = document.getElementById('gr-warnings');
       if(now && open !== null) now.open = open;
     }
+    var tb = document.getElementById('gr-trzabs-box');
+    if(tb) tb.innerHTML = grTrzAbsHtml();
     var off = grOffCount(), oe = document.getElementById('gr-offnorm');
     if(oe){ oe.textContent = grOffText(off); oe.style.color = grColorOff(off); }
   }
@@ -1788,6 +1829,7 @@ function grMobileHtml(){
   if(!grCalc.rows.length) return h + '<div class="card" style="color:#64748b;">Няма служители в графика за месеца.</div>';
   return h + (mode === 'person' ? grMobPersonHtml(P, M) : grMobDayHtml(P, M));
 }
+function grMobTrzHtml(ta){ return ta ? ' <span class="gr-trzabs-mark" style="color:' + GR_TRZABS_COLOR + ';font-size:12px;" title="' + escAttrVal(grTrzAbsTip(ta)) + '">◥ ТРЗ: ' + escVal(grTrzAbsName(ta)) + '</span>' : ''; }
 function grMobDayHtml(P, M){
   var d = grMobDayIdx(), hol = M.holiday[d], gaps = grDayGaps()[d] || [];
   var opts = M.dates.map(function(s, i){ return '<option value="' + i + '"' + (i === d ? ' selected' : '') + '>' + escVal(grChDayLabel(i + 1)) + (M.holiday[i] ? ' · празник' : '') + (grBroOn(s) ? ' · старт брошура' : '') + '</option>'; }).join('');
@@ -1798,7 +1840,7 @@ function grMobDayHtml(P, M){
   if(hol) h += '<div class="card" style="background:#fee2e2;color:#991b1b;">🎌 ' + escVal(hol) + '</div>';
   var bro = grBroOn(M.dates[d]);
   if(bro) h += '<div class="card gr-mob-bro" style="background:' + GR_BRO_FILL + ';color:#365314;">📰 Старт на брошура ' + escVal(bro) + ' — планирай повече хора</div>';
-  var c = grCoverage();
+  var c = grCoverage(), tm = grTrzAbsMap();
   c.order.forEach(function(sk){
     var mem = grGroupMembers(sk);   // телефонът не сгъва — всички в сектора
     var on = c.sec[sk][d], bad = gaps.indexOf(sk) >= 0;
@@ -1810,7 +1852,7 @@ function grMobDayHtml(P, M){
       var ab = grMobAbs(x, d + 1);   // 17.12.2026: отсъствие от „Промени“ — реалната буква
       var work = !ab && grOnShift(L) && !GrafikEngine.inMaternity(x.staff, M.dates[d]);   // 11.12.2026: и числото
       h += '<div class="gr-mob-person" style="display:flex;justify-content:space-between;gap:8px;padding:3px 0;border-top:1px solid #f1f5f9;font-size:14px;' + (work ? '' : 'color:#94a3b8;') + '">' +
-        '<span>' + escVal(x.staff.short_name || x.staff.full_name) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, L) : (grAbsOffDay(x, d) ? '' : grMobLetter(L, x.codes[d])) + grMobCodeText(P, x, d, L)) + '</span></div>';
+        '<span>' + escVal(x.staff.short_name || x.staff.full_name) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, L) : (grAbsOffDay(x, d) ? '' : grMobLetter(L, x.codes[d])) + grMobCodeText(P, x, d, L)) + grMobTrzHtml(tm[x.staff.id + '|' + (d + 1)]) + '</span></div>';
     });
     h += '</div>';
   });
@@ -1830,12 +1872,13 @@ function grMobPersonHtml(P, M){
       '<span>Часове: <b id="gr-mob-int">' + escVal(grHrsTxt(y.internal)) + '</b></span>') +
     '<span>До нормата: <b id="gr-mob-diff" style="color:' + (!er && grIntExempt(x) && !grOfficialOn() ? '#64748b' : !er && grUnormRow(y) ? GR_UNORM_COLOR : !er && grTolRow(y) ? GR_TOL_COLOR : !er && grDiffOk(y) ? '#16a34a' : '#dc2626') + ';"' + (!er && grUnormRow(y) ? ' title="' + escAttrVal(grUnormTxt(y)) + '"' : '') + (!er && grIntExempt(x) && !grOfficialOn() ? ' title="' + GR_OUT_TXT + '"' : !er && grTolRow(y) ? ' title="' + escAttrVal(GrafikEngine.TOL_TXT) + '"' : '') + '>' + (df > 0 ? '+' : '') + escVal(grHrsTxt(df)) + '</b></span></div></div>';
   h += '<div class="card" id="gr-mob-days" style="padding:4px 10px;">';
+  var tm = grTrzAbsMap();
   for(var d = 0; d < M.days; d++){
     var l = L[d] || '', w = M.dow[d], hol = M.holiday[d], ab = grMobAbs(x, d + 1);
     var bro = grBroOn(M.dates[d]);
     var bg = ab ? GR_CH_ABS_FILL : l === 'О' && !grAbsOffDay(x, d) ? GR_GRID_FILL.o : l === 'Б' && !grAbsOffDay(x, d) ? GR_GRID_FILL.b : hol ? '#fee2e2' : bro ? GR_BRO_FILL : (w >= 6 ? '#f1f5f9' : '');
     h += '<div class="gr-mob-day"' + (bro ? ' title="' + escAttrVal('старт на брошура ' + bro) + '"' : '') + ' style="display:flex;justify-content:space-between;gap:8px;padding:4px 6px;border-top:1px solid #f1f5f9;font-size:14px;' + (bg ? 'background:' + bg + ';' : '') + '">' +
-      '<span style="white-space:nowrap;">' + escVal(grChDayLabel(d + 1)) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, l) : (grAbsOffDay(x, d) ? '' : grMobLetter(l, x.codes[d])) + grMobCodeText(P, x, d, l)) + '</span></div>';
+      '<span style="white-space:nowrap;">' + escVal(grChDayLabel(d + 1)) + '</span><span style="text-align:right;">' + (ab ? grMobAbsHtml(ab, l) : (grAbsOffDay(x, d) ? '' : grMobLetter(l, x.codes[d])) + grMobCodeText(P, x, d, l)) + grMobTrzHtml(tm[x.staff.id + '|' + (d + 1)]) + '</span></div>';
   }
   return h + '</div>';
 }
@@ -1943,6 +1986,7 @@ function grGridPageHtml(){
   if(grFiled()) h += grPresenceButtons();
   h += '</div>';
   h += grReturnBannerHtml() + grFixPendHtml() + grFixAutoHtml();
+  h += '<div id="gr-trzabs-box">' + grTrzAbsHtml() + '</div>';
   h += grOffBoxHtml();
   h += '<div id="gr-warn-box">' + grWarningsHtml() + '</div>';
   /* Подсказката е НАД мрежата: кутията на мрежата залепва под лентата и трябва да е последна в
@@ -2207,6 +2251,8 @@ function grRowHtml(ci, r, ctx){
     var inR = picked || rg.multi && r >= rg.r0 && r <= rg.r1 && d >= rg.d0 && d <= rg.d1;
     var corner = edit && r === rg.r1 && d === rg.d1, btnDrop = edit && sel && !grEdit;
     var gap = gapOf(d);
+    var ta = ctx.trzAbs[s.id + '|' + (d + 1)];                     // 25.12.2026: отсъствие от ТРЗ, което го няма в работния
+    if(ta) title += ' · ' + grTrzAbsTip(ta);
     var wfx = ctx.wf[s.id + '|' + (d + 1)];
     if(wfx) title += ' · ' + grWfTip(wfx);
     if(gap){ title += ' · в сектора няма човек на смяна'; if(!bg) bg = '#fecaca'; }
@@ -2214,9 +2260,9 @@ function grRowHtml(ci, r, ctx){
     if(bro){ title += ' · старт на брошура ' + bro; if(!bg || bg === '#f1f5f9') bg = GR_BRO_FILL; }
     /* Официалният изглед — кодът; число без код за деня остава с числото (грешка), за да се види. */
     var shown = sel && grEdit ? grEdit : devAbs ? (off ? grOffCode(grChAbsLetter(dev.actual)) : grChAbsLetter(dev.actual)) : devHrs ? dev.actual : offAbs ? (GrafikEngine.isAbsCode(ctx.P, code) ? grOffCode(code) : '') : fx ? grOffCode(fx.code || '') : mat ? (L || (off ? grOffCode(code) : code)) : off ? (rmd ? '' : code || (GrafikEngine.isHours(L) && !(x.pairOut || [])[d] ? L : '')) : L;
-    out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + (fx ? ' gr-fixed' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="' + (ctx.fixCan ? 'grFixClick(' : 'grSelect(') + r + ',' + d + ',event)" ondblclick="' + (ctx.fixCan ? 'grFixDbl(\'' + escAttrVal(s.id) + '\',' + d + ',event)' : 'grDropOpen(' + r + ',' + d + ')') + '" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
+    out += '<td class="gr-c' + (inR ? ' gr-insel' : '') + (gap ? ' gr-secgap' : '') + (fx ? ' gr-fixed' : '') + (ta ? ' gr-trzabs' : '') + '" id="gr-c-' + r + '-' + d + '" data-r="' + r + '" data-d="' + d + '" onclick="' + (ctx.fixCan ? 'grFixClick(' : 'grSelect(') + r + ',' + d + ',event)" ondblclick="' + (ctx.fixCan ? 'grFixDbl(\'' + escAttrVal(s.id) + '\',' + d + ',event)' : 'grDropOpen(' + r + ',' + d + ')') + '" title="' + escAttrVal(title) + '" style="text-align:center;border:1px solid #e2e8f0;cursor:cell;min-width:26px;height:18px;' +
       (gap ? 'border-left:2px solid #dc2626;border-right:2px solid #dc2626;' : '') +
-      (bg ? 'background:' + bg + ';' : '') + (sel ? 'outline:2px solid #2563eb;outline-offset:-2px;' : '') + (inR ? 'box-shadow:inset 0 0 0 1000px rgba(37,99,235,.15);' : '') +
+      (bg ? 'background:' + bg + ';' : '') + (ta ? 'background-image:linear-gradient(225deg,' + GR_TRZABS_COLOR + ' 7px,transparent 7px);' : '') + (sel ? 'outline:2px solid #2563eb;outline-offset:-2px;' : '') + (inR ? 'box-shadow:inset 0 0 0 1000px rgba(37,99,235,.15);' : '') +
       (sel || corner ? 'position:relative;' : '') + (devAbs ? 'font-weight:700;color:#4c1d95;' : '') + (warnDays[d + 1] ? 'color:#dc2626;font-weight:700;' : intDays[d + 1] && !off ? 'color:#b45309;font-weight:700;' : '') + (off ? 'font-size:10px;white-space:nowrap;' : '') + '">' +
       escVal(shown) + (lk ? '<span style="font-size:9px;">🔒</span>' : '') + (fx ? '<span class="gr-fix-mark" style="font-size:8px;color:#0f766e;vertical-align:super;">✎</span>' : '') +
       (wfx ? '<span class="gr-wf-mark" style="font-size:8px;color:#1d4ed8;vertical-align:super;">✎</span>' : '') +
@@ -2245,7 +2291,7 @@ function grRowHtml(ci, r, ctx){
      цел (intTarget — делниците × договора; от 22.12.2026 като Excel-а: О / Б / НО не я свалят, О е в часовете):
      под нея — червено, над нея + 3 ч. — оранжево. НО — отделно като брой дни (колоната „НО“ в Excel-а). */
   var noTxt = x.noDays ? ' · НО: ' + x.noDays + (x.noDays === 1 ? ' ден' : ' дни') : '';
-  var inC = grIntExempt(x) ? '' : y.internal < y.intTarget ? GR_GRID_FILL.under : y.internal > y.intTarget + 3 ? GR_GRID_FILL.over : '';
+  var inC = grIntExempt(x) ? '' : y.internal + (y.intExc || 0) < y.intTarget ? GR_GRID_FILL.under : y.internal > y.intTarget + 3 ? GR_GRID_FILL.over : '';
   out += (off ? '' : '<td class="gr-int" style="' + (inC ? 'background:' + inC + ';' : '') + '" title="' + escAttrVal('вътрешни ' + grHrsTxt(y.internal) + ' ч. · цел ' + grHrsTxt(y.intTarget) + ' ч. (делниците × договора; О — по договора, Б и НО — 0 ч.)' + noTxt + (x2 ? ' · сборът на двата договора: ' + grPairIntTxt(x) + ' · ' + grPairIntTxt(y.second) : '') + (grIntExempt(x) ? ' · ' + GR_OUT_TXT + ' — не се проверява' : '')) + '">' + y.internal + (x.noDays ? '<span class="gr-no" title="Неплатен отпуск (НО) — дни; 0 ч., целта не пада" style="display:block;font-size:9px;color:#64748b;font-weight:400;">НО ' + x.noDays + '</span>' : '') + '</td>') + (off ? '<td class="gr-off">' + os.hours + holTxt + '</td><td class="gr-tg">' + tg + '</td>' : '') +
     '<td class="gr-diff' + (tol ? ' gr-tol' : '') + (und ? ' gr-unorm' : '') + '" style="color:' + dc + ';font-weight:700;white-space:nowrap;" title="' + escAttrVal(er || (und ? grUnormTxt(grUnormRow(y) ? y : y2) + ' · ' : '') + (tol ? GrafikEngine.TOL_TXT + ' · ' : '') + (pairTip ? pairTip + ' · ' : '') + diffTip) + '">' + diffTxt +
     (function(){ var ht = er || fol ? '' : grHintText(grNormHint(x)); return ht ? ' <span class="gr-hint" title="' + escAttrVal('💡 ' + ht) + '" role="button" onclick="event.stopPropagation();grEvenOpen(\'' + escAttrVal(x.staff.id) + '\')" style="cursor:pointer;">💡</span>' : ''; })() +
@@ -2255,6 +2301,7 @@ function grRowHtml(ci, r, ctx){
 }
 function grRowCtx(){
   return { M: grCalc.month, chMap: grChMap(), rg: grRange(), edit: grCellEdit(), official: grOfficialOn(), trz: grDayRulesOn(), P: GrafikEngine.prepare(grData.setup || {}),
+    trzAbs: grTrzAbsMap(),
     wf: grOfficialOn() ? {} : grWfMap(),                       // 23.12.2026: корекциите след подаването — само в работния
     fix: grFixMapOf(grFixesOwn()), fixCan: grOfficialOn() && grFixCan(), fixSel: grFixSelMap(),   // 18.12.2026: поправките на ТРЗ; 24.12.2026: изборът
     grp: grGroupMode() === 'sector' && !grOfficialOn(), gaps: grDayGaps() };   // 18.12.2026: официалният — без групи (и без червените колони А5)
@@ -2391,20 +2438,23 @@ function grNormHint(x, legal){   // legal — винаги законовата 
   var mode = legal || grOfficialOn() ? '' : 'internal';               // т.3 В: в работния изглед — вътрешната цел
   if(mode && grIntExempt(x)) return null;                               // 10.12.2026: без вътрешна норма — без 💡
   var dOf = function(r){ return mode ? r.intDiff : r.diff; };
-  var okOf = function(r){ return mode ? r.intDiff >= 0 || !!r.under_norm_int : GrafikEngine.rowNormOk(r); };   // вътрешната цел — минимум (09.12.2026); законовата — правило 3
+  var okOf = function(r){ return mode ? grIntShort(r) >= 0 || !!r.under_norm_int : GrafikEngine.rowNormOk(r); };   // вътрешната цел — минимум (09.12.2026); законовата — правило 3
   var xs = mode ? grPairSum(x) : null;                                  // 22.12.2026: работният изглед — по сбора, както редът
   if(!x || (xs ? okOf(xs) : okOf(x) && !(x2 && !okOf(x2)))) return null;   // празният ред е с разлика 0 в двигателя
   var r = grRows[x.staff.id] || { letters: [], locked: {} };
   var key = grMonth + '|' + x.staff.id + '|' + mode, sig = JSON.stringify([r.letters, r.locked, x.staff.hours_per_day, x.staff.hired_on, x.staff.left_on, x.staff.maternity_from, x.staff.maternity_to, grPrevTail(x.staff.id),
-    m2 ? [m2.id, m2.hours_per_day, m2.hired_on, m2.left_on, m2.maternity_from, m2.maternity_to] : null, xs && x2 ? [x.intHours, xs.intHours, xs.intTarget] : null]);
+    m2 ? [m2.id, m2.hours_per_day, m2.hired_on, m2.left_on, m2.maternity_from, m2.maternity_to] : null, xs && x2 ? [x.intHours, xs.intHours, xs.intTarget] : null, mode ? (xs || x).intExc : 0]);
   var c = grHintCache[key];
   if(c && c.sig === sig) return c.hint;
   var setup = grData.setup || {}, E = GrafikEngine;
   var P = E.prepare(setup), M = E.monthInfo(grMonth, setup.extra_days);
-  var h0 = E.normHint(P, M, x.staff, r.letters || [], r.locked || {}, m2, mode, grPrevTail(x.staff.id));
+  /* 25.12.2026: в работния 💡 не наваксва Б / НО — за подсказката те са като „О“ (часовете по договора, целта е същата). */
+  var hL = (r.letters || []).slice();
+  if(mode && x.intExc) grIntExcDays(M, x, hL, r.locked).forEach(function(d){ if(hL[d]) hL[d] = 'О'; });
+  var h0 = E.normHint(P, M, x.staff, hL, r.locked || {}, m2, mode, grPrevTail(x.staff.id));
   if(!h0 && xs && x2 && okOf(x) && okOf(x2)){ grHintCache[key] = { sig: sig, hint: null }; return null; }   // под сбора само от закръгляне (79,75 + 79,75) — без „попълни още дни“
   var h = h0 || { kind: 'many', diff: xs ? dOf(xs) : !okOf(x) ? dOf(x) : dOf(x2) };
-  h.why = dOf(x) ? E.normExplain(P, M, x.staff, r.letters || [], r.locked || {}, mode, m2) : null;   // дни срещу нормата, празници (01.12.2026)
+  h.why = dOf(x) ? E.normExplain(P, M, x.staff, hL, r.locked || {}, mode, m2) : null;   // дни срещу нормата, празници (01.12.2026)
   if(x2) h.pair = xs ? grPairIntTxt(x) + ' · ' + grPairIntTxt(xs.second) : grPairNormTxt(x) + ' · ' + grPairNormTxt(x2);  // т.5: „Склад: 76/80 ч. · Каса: 80/80 ч.“
   grHintCache[key] = { sig: sig, hint: h };
   return h;
@@ -3656,8 +3706,8 @@ function grSubmitUnderWarn(under){
   var old = document.getElementById('gr-under-modal');
   if(old) old.parentNode.removeChild(old);
   document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="gr-under-modal"><div class="modal"><h3>⚠ Под вътрешната норма</h3>' +
-    '<p style="font-size:13px;margin:0;">' + under.length + (under.length === 1 ? ' човек е' : ' души са') + ' под вътрешната цел (делниците × договора; О — по договора в часовете, Б и НО — 0 ч., като Excel-а на обектите). Официалната норма е наред — графикът може да се подаде.</p>' +
-    '<ul id="gr-under-list" style="margin:6px 0 0 18px;font-size:13px;">' + under.map(function(x){ return '<li>' + escVal(grSubmitUnderName(x) + ' — ' + grHrsTxt(x.intHours) + ' ч. вместо поне ' + grHrsTxt(x.intTarget)) + (x.noDays ? ' · НО ' + x.noDays + (x.noDays === 1 ? ' ден' : ' дни') : '') + '</li>'; }).join('') + '</ul>' +
+    '<p style="font-size:13px;margin:0;">' + under.length + (under.length === 1 ? ' човек е' : ' души са') + ' под вътрешната цел (делниците × договора; О — по договора в часовете). Часовете, които липсват заради Б или НО, не се броят. Официалната норма е наред — графикът може да се подаде.</p>' +
+    '<ul id="gr-under-list" style="margin:6px 0 0 18px;font-size:13px;">' + under.map(function(x){ return '<li>' + escVal(grSubmitUnderName(x) + ' — ' + grHrsTxt(x.intHours) + ' ч. вместо поне ' + grHrsTxt(x.intTarget) + (x.intExc ? ' · не стигат ' + grHrsTxt(-grIntShort(x)) + ' ч. (без ' + grHrsTxt(x.intExc) + ' ч. за Б / НО)' : '')) + (x.noDays ? ' · НО ' + x.noDays + (x.noDays === 1 ? ' ден' : ' дни') : '') + '</li>'; }).join('') + '</ul>' +
     '<p style="font-size:12px;color:#64748b;margin:10px 0 0;">' + escVal(GR_SUBMIT_AFTER) + '</p>' +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-under-modal\')">Откажи</button>' +
     '<button class="btn btn-green" id="gr-under-go" onclick="closeModal(\'gr-under-modal\');grSubmitGo()">📤 Подай все пак</button></div></div></div>');
@@ -5309,6 +5359,131 @@ function grFixPendGo(){
   return grApi('submit', { store: grStore, month: grMonth }).then(function(res){
     toast(res.ok ? GR_FIX_RESUMED : grErrText(res), res.ok ? undefined : '#dc2626');
     return grLoadMonth();
+  });
+}
+/* ─── Отсъствие от ТРЗ в официалния, което го няма в работния (решение на Тенчо 25.12.2026) ─────────────
+   Подаден месец: поправка с отсъствие или почивка в ден, в който работният има смяна → ъгълче в клетката (вижда го всеки) и лента
+   над таблицата за този, който може да коригира работния (can_work_fix — обект, регионален, admin). „Приложи в работния“ минава
+   през корекцията без връщане (grWfCheck и save_rows с work_fix); отказан ден се прескача и се казва защо. Само на екрана —
+   писмата, Excel за ТРЗ, присъствената и печатът не минават оттук. */
+var GR_TRZABS_COLOR = '#be185d';
+var grTrzNo = {}, grTrzBusy = false;                       // отказите на сървъра: човек|ден → защо; до следващото зареждане на месеца
+function grTrzKey(id, day){ return id + '|' + day; }
+function grTrzAbsName(a){ return a.code ? grOffCode(a.code) : 'почивка'; }
+function grTrzAbsTip(a){ var f = a.fix, at = f.updated_at || f.created_at; return 'ТРЗ: ' + grTrzAbsName(a) + ' — ' + (f.reason || '') + ' (' + grFixWho(f.updated_by || f.created_by) + (at ? ', ' + grFmtAt(at) : '') + ')'; }
+function grTrzAbsMap(){
+  var out = {};
+  if(!grData || !grCalc || !grFiled() || grOfficialOn()) return out;
+  var E = GrafikEngine, P = E.prepare(grData.setup || {});
+  grFixesOwn().forEach(function(f){
+    var s = grStaffById(f.staff_id), code = f.code || '';
+    if(!s || (code && !E.isAbsCode(P, code))) return;                                 // работен код — не е отсъствие
+    var mate = grPairMate(s), x = grCalcById(s.id), id = mate && x && grPairFollower(x) ? mate.id : s.id, k = id + '|' + f.day;
+    if(!grCalcById(id) || (out[k] && out[k].fix.staff_id === id)) return;             // 2 договора — един ред; първият е водещ
+    var r = grRows[id] || {}, L = (r.letters || [])[f.day - 1] || '', lk = (r.locked || {})[f.day] || '';
+    var ch = (grChanges || []).filter(function(c){ return c.day === f.day && (c.staff_id === id || (mate && (c.staff_id === mate.id || c.staff_id === s.id))); })[0] || null;
+    var v = ch ? (ch.actual === 'почивка' ? '' : ch.actual) : L || lk;                // „Промени“ вече показва реалното
+    if(!(E.isWork(P, v) || E.isHours(v) || v === 'О4' || E.codeHours(P, v) > 0)) return;
+    out[k] = { id: id, day: f.day, code: code, letter: E.fixLetter(P, code), fix: f, why: '' };
+    out[k].why = grTrzWhy(out[k], ch, lk);
+  });
+  return out;
+}
+/* Защо денят не може да се приложи — '' значи може. Последната дума е на grWfCheck и на сървъра. */
+function grTrzWhy(a, ch, lk){
+  var iso = grMonth + '-' + grPad(a.day);
+  if(ch) return 'има „Промяна“ — смени я в ✎ Промени';
+  if(lk) return 'клетката е заключена 🔒';
+  if(a.letter === null || (a.letter && grAllowedLetters().indexOf(a.letter) < 0)) return 'буква „' + grTrzAbsName(a) + '“ няма в работния';
+  if(a.letter && grRestAbs(iso, a.letter)) return 'почивен ден — ' + a.letter + ' не се въвежда';
+  if(a.letter && GrafikEngine.inMaternity(grStaffById(a.id), iso)) return 'в майчинство (👥 Персонал)';
+  return grTrzNo[grTrzKey(a.id, a.day)] || '';
+}
+/* 8, 11–15, 18–20.01 */
+function grTrzDays(days){
+  var d = days.slice().sort(function(a, b){ return a - b; }), out = [];
+  d.forEach(function(n){ var l = out[out.length - 1]; if(l && l[1] === n - 1) l[1] = n; else out.push([n, n]); });
+  return out.map(function(p){ return p[0] === p[1] ? p[0] : p[0] + '–' + p[1]; }).join(', ') + '.' + grMonth.slice(5, 7);
+}
+/* „12.01 — има „Промяна“; 16.01 — …“ */
+function grTrzWhyTxt(list){
+  var by = {}, ks = [];
+  list.forEach(function(a){ if(!by[a.why]){ by[a.why] = []; ks.push(a.why); } by[a.why].push(a.day); });
+  return ks.map(function(w){ return grTrzDays(by[w]) + ' — ' + w; }).join('; ');
+}
+function grTrzOf(id){ var m = grTrzAbsMap(); return Object.keys(m).map(function(k){ return m[k]; }).filter(function(a){ return a.id === id; }).sort(function(a, b){ return a.day - b.day; }); }
+function grTrzCan(){ return grWorkFixOn() && !!grMe && grMe.kind !== 'trz' && grMe.kind !== 'view'; }
+function grTrzAbsHtml(){
+  if(!grTrzCan()) return '';                               // телефонът няма лента (grMobileHtml)
+  var m = grTrzAbsMap(), ids = [];
+  Object.keys(m).forEach(function(k){ if(ids.indexOf(m[k].id) < 0) ids.push(m[k].id); });
+  if(!ids.length) return '';
+  var name = function(id){ var s = grStaffById(id) || {}; return s.full_name || s.short_name || ''; };
+  ids.sort(function(a, b){ return name(a).localeCompare(name(b), 'bg'); });
+  return '<div class="card" id="gr-trzabs" style="border-left:4px solid ' + GR_TRZABS_COLOR + ';background:#fdf2f8;font-size:13px;"><b>◥ ТРЗ отбелязаха отсъствие в официалния, което го няма в работния:</b>' +
+    ids.map(function(id){
+      var list = grTrzOf(id), by = {}, ks = [], no = list.filter(function(a){ return a.why; });
+      list.forEach(function(a){ var n = grTrzAbsName(a); if(!by[n]){ by[n] = []; ks.push(n); } by[n].push(a); });
+      return '<div class="gr-trzabs-row" data-id="' + escAttrVal(id) + '" style="margin-top:4px;"><b>' + escVal(name(id)) + '</b> ' + ks.map(function(n){
+        var rs = by[n].map(function(a){ return a.fix.reason || ''; }).filter(function(r, i, l){ return r && l.indexOf(r) === i; });
+        return escVal(grTrzDays(by[n].map(function(a){ return a.day; })) + ' — ' + n + (rs.length ? ' (' + rs.join('; ') + ')' : ''));
+      }).join('; ') +
+        (no.length < list.length ? ' <button class="btn-sm gr-trzabs-btn" title="Записва отсъствието в работния; официалният остава същият" onclick="grTrzApply(\'' + escAttrVal(id) + '\')">Приложи в работния</button>' : '') +
+        (no.length ? '<div class="gr-trzabs-no" style="color:#9d174d;font-size:12px;">Не се прилага: ' + escVal(grTrzWhyTxt(no)) + '</div>' : '') + '</div>';
+    }).join('') + '</div>';
+}
+/* Всички дни наведнъж; откаже ли проверката — ден по ден, за да се знае кой точно. Редът се пази и на сървъра (версия, одит). */
+function grTrzApply(id){
+  if(!grTrzCan() || grTrzBusy || grLocked()) return;
+  var own = grData, no = [], done = [], stop = '';
+  var other = function(){ return own !== grData || grLeaving || (!!grLoading && grLoading === grLoadSeq); };   // отворен е друг месец
+  grSubmitting = true;
+  return grFlush().then(function(saved){
+    if(own !== grData || grLocked()) return;
+    grTrzBusy = true;                                      // grLocked: докато пише, мрежата не приема нищо и тихо обновяване няма
+    grSetSaveState('⏳ Записва…');
+    if(!saved){ stop = 'първо графикът трябва да се запише'; return; }
+    no = grTrzOf(id).filter(function(a){ return a.why; });
+    var go = grTrzOf(id).filter(function(a){ return !a.why; });
+    var one = function(list){                              // → true, ако са записани
+      var good = grWfRow(grRows[id]), row = grWfRow(grRows[id]);
+      list.forEach(function(a){ while(row.letters.length < a.day) row.letters.push(''); row.letters[a.day - 1] = a.letter; });
+      grRows[id] = row;
+      if(!grWfCheck()) return Promise.resolve('сменя официалния график');
+      var L = row.letters.slice(0, grCalc.month.days);
+      while(L.length && !L[L.length - 1]) L.pop();
+      return grApi('save_rows', { store: own.gr_for.store, month: own.gr_for.month, work_fix: true, rows: [grWithVer({ staff_id: id, letters: L, locked: row.locked })] }).then(function(res){
+        if(other()) return '';
+        if(res.ok){ grVerSet([id], res.data.updated_at); grPairApplyDerived(res.data); grWfSaved([id], [{ staff_id: id, letters: L, locked: row.locked }], res.data); return true; }
+        grRows[id] = good; grWfBase[id] = grWfRow(good);
+        if(['official_changed', 'work_fix_change', 'work_fix_marked', 'rest_absence'].indexOf(res.data.reason) < 0) stop = grErrText(res);
+        return res.data.reason === 'work_fix_marked' ? 'отбелязан в ✅ Днес — запиши го в ✎ Промени' : res.data.reason === 'work_fix_change' ? 'има „Промяна“ — смени я в ✎ Промени' : res.data.reason === 'official_changed' ? 'сменя официалния график' : grErrText(res);
+      });
+    };
+    if(!go.length) return;
+    return one(go).then(function(r){
+      if(r === true){ done = go; return; }
+      if(stop || other()) return;
+      return go.reduce(function(p, a){
+        return p.then(function(){
+          if(stop || other()) return;
+          return (go.length === 1 ? Promise.resolve(r) : one([a])).then(function(q){
+            if(q === true) done.push(a); else if(q && !stop){ a.why = q; no.push(a); }
+          });
+        });
+      }, Promise.resolve());
+    });
+  }).then(function(){ grTrzBusy = grSubmitting = false; }, function(e){ grTrzBusy = grSubmitting = false; throw e; }).then(function(){
+    if(own !== grData || grLocked()) return;
+    var s = grStaffById(id) || {}, nm = s.full_name || s.short_name || '';
+    var t = (done.length ? '✔ Приложено в работния — ' + nm + ': ' + grTrzDays(done.map(function(a){ return a.day; })) + '. Официалният е същият.' : 'Нищо не е приложено — ' + nm + '.') +
+      (no.length ? ' Прескочени: ' + grTrzWhyTxt(no) + '.' : '') + (stop ? ' Спряно: ' + stop : '');
+    return grLoadMonth().then(function(){
+      if(other() && grLoading) return;
+      no.forEach(function(a){ grTrzNo[grTrzKey(id, a.day)] = a.why; });
+      if(no.length && grView === 'grid') grRender();
+      toast(t, no.length || stop || !done.length ? '#b45309' : undefined);
+    });
   });
 }
 function grFixCan(){ return !!grData && grData.can_fix === true && !!grMe && (grMe.kind === 'trz' || !!grMe.can_admin); }

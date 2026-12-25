@@ -123,7 +123,12 @@ const PRES_BEFORE = { real: 0, int: -24, tot: 160 };
     cell('k1') && cell('k1').innerHTML);
   ok('БОЛЕН и ПЪЛЕН — без „НО“', !!cell('k2') && !cell('k2').querySelector('.gr-no') && !cell('k3').querySelector('.gr-no') && !/НО:/.test(cell('k2').getAttribute('title')));
   ok('подсказката не казва вече „минус отсъствията“', !/минус отсъствията/.test(div.innerHTML));
-  ok('под целта: НЕПЛАТЕН и БОЛЕН (червен фон), ПЪЛЕН — не', /background:/.test(cell('k1').getAttribute('style')) && /background:/.test(cell('k2').getAttribute('style')) && !/background:#FF8080/i.test(cell('k3').getAttribute('style')));
+  /* 25.12.2026: липсващото само заради Б / НО не е „под нормата“ — без цвят, без брояч, извън прозореца. */
+  const red = id => cell(id).getAttribute('style').indexOf('background:' + w.GR_GRID_FILL.under) >= 0;
+  ok('само Б / НО до целта: никой не е червен, grUnderInternal е празен, „всички ≥ 184“ (25.12.2026)', !red('k1') && !red('k2') && !red('k3') && w.grUnderInternal().length === 0 && /^всички ≥ 184/.test(w.grOffText(w.grOffCount())), w.grOffText(w.grOffCount()));
+  /* Още по два непокрити делника (16 ч.) — това вече е недостиг. */
+  await guard('grRecalc с недостиг', () => { ['k1', 'k2'].forEach(k => { w.grRows[k].letters[2] = ''; w.grRows[k].letters[3] = ''; }); w.grRecalc(); div.innerHTML = w.grGridHtml(); });
+  ok('под целта и след Б / НО: НЕПЛАТЕН и БОЛЕН (червен фон), ПЪЛЕН — не', red('k1') && red('k2') && !red('k3'));
   const under = w.grUnderInternal().map(x => x.staff.id).sort().join();
   ok('grUnderInternal: k1, k2', under === 'k1,k2', under);
   const txt = w.grOffText(w.grOffCount());
@@ -134,10 +139,10 @@ const PRES_BEFORE = { real: 0, int: -24, tot: 160 };
   w.grCanEdit = () => true; w.grCommitEdit = () => {}; w.grSubmitGo = () => { went++; };
   await guard('grSubmit', () => { w.grSubmit(); });
   const ul = w.document.getElementById('gr-under-list');
-  ok('„Подай“ → прозорецът „⚠ Под вътрешната норма“ с двамата; НЕПЛАТЕН — „· НО 2 дни“', !!ul && ul.children.length === 2 && /НЕПЛАТЕН Тест — 168 ч\. вместо поне 184 · НО 2 дни/.test(ul.textContent) && /БОЛЕН Тест — 168 ч\. вместо поне 184/.test(ul.textContent) && went === 0,
+  ok('„Подай“ → прозорецът „⚠ Под вътрешната норма“ с двамата; НЕПЛАТЕН — „· НО 2 дни“', !!ul && ul.children.length === 2 && /НЕПЛАТЕН Тест — 152 ч\. вместо поне 184 · не стигат 16 ч\. \(без 16 ч\. за Б \/ НО\) · НО 2 дни/.test(ul.textContent) && /БОЛЕН Тест — 152 ч\. вместо поне 184 · не стигат 16 ч\. \(без 16 ч\. за Б \/ НО\)/.test(ul.textContent) && went === 0,
     ul && ul.textContent);
   const mtxt = (w.document.getElementById('gr-under-modal') || {}).textContent || '';
-  ok('прозорецът: „Б и НО — 0 ч.“, без „минус отсъствията“', /Б и НО — 0 ч\./.test(mtxt) && !/минус отсъствията/.test(mtxt), mtxt.slice(0, 200));
+  ok('прозорецът: часовете заради Б или НО не се броят (25.12.2026), без „минус отсъствията“', /Часовете, които липсват заради Б или НО, не се броят\./.test(mtxt) && !/минус отсъствията/.test(mtxt), mtxt.slice(0, 200));
   await guard('click', () => { realClick(w, w.document.getElementById('gr-under-go')); });
   ok('„📤 Подай все пак“ подава (grSubmitGo — веднъж)', went === 1, String(went));
 

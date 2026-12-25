@@ -905,7 +905,7 @@ function addDay(start: string, day: number): string {
 export type WorkRows = Record<string, { letters: string[]; locked: Record<string, string> }>;
 export type WorkCell = { staff_id: string; day: number; was: string; now: string };
 type WorkDiff = { staff_id: string; day: number; from: string | number; to: string | number }[];
-export const workFixDiff = (GrafikEngine as unknown as { workFixDiff: (o: { setup: unknown; ym: string; staff: Staff[]; before: WorkRows; after: WorkRows; snapshot: unknown; fixes: FixRow[] }) => WorkDiff }).workFixDiff;
+export const workFixDiff = (GrafikEngine as unknown as { workFixDiff: (o: { setup: unknown; ym: string; staff: Staff[]; before: WorkRows; after: WorkRows; snapshot: unknown; fixes: FixRow[]; was?: { staff_id: string; day: number; was: string }[] }) => WorkDiff }).workFixDiff;
 export const WORK_FIX_TXT = "Тази промяна сменя официалния график — запиши я в ✎ Промени или върни графика.";
 export const WORK_FIX_CHANGE_TXT = "За този ден вече има промяна — смени я в ✎ Промени.";
 export const WORK_FIX_MARK_TXT = "За този ден човекът вече е отбелязан в ✅ Днес — запиши разликата в ✎ Промени.";
@@ -2707,8 +2707,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
             return cells.some((c) => c.day === d && mk.some((x) => x.staff_id === c.staff_id));
           }));
           if (marked.some(Boolean)) throw new HttpError(409, "work_fix_marked", WORK_FIX_MARK_TXT);
-          const [raw, all, fixes] = await Promise.all([repo.setupRaw(store), repo.listStaff(store), repo.listFixes([month.id])]);
-          const diff = workFixDiff({ setup: resolveSetup(raw, m.start, m.end, seasonPin(month)), ym: m.start.slice(0, 7), staff: all, before, after, snapshot: month.snapshot, fixes });
+          const [raw, all, fixes, was] = await Promise.all([repo.setupRaw(store), repo.listStaff(store), repo.listFixes([month.id]), workFixList(repo, month, cur)]);   // 25.12.2026: was — буквите при подаването
+          const diff = workFixDiff({ setup: resolveSetup(raw, m.start, m.end, seasonPin(month)), ym: m.start.slice(0, 7), staff: all, before, after, snapshot: month.snapshot, fixes, was });
           if (diff.length) throw new HttpError(409, "official_changed", WORK_FIX_TXT, { cells: diff });
           // Непосредствено преди записа: върнат / подаден наново, докато се смята → отказ.
           const again = await repo.getMonth(store, m.start);
@@ -3593,12 +3593,21 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           const changes = (await repo.listChanges(mo!.id)).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, trip_store: c.trip_store || null, planned_letter: c.planned_letter }));   // 22.12.2026: + planned_letter („Вътрешни реално“)
           // Поправките на ТРЗ (18.12.2026) — отчетът по хора брои като Excel за ТРЗ.
           const fixes = (await repo.listFixes([mo!.id])).map((f) => ({ staff_id: f.staff_id, day: f.day, code: f.code }));
+          // 25.12.2026: „Вътрешни реално“ брои и отсъствията от поправките на ТРЗ — планът за деня е буквата при ПОДАВАНЕТО
+          // (work_was — сменените след него, вкл. от „Приложи в работния“; върнат месец — от пазеното подаване).
+          const cur = view ? view.rows : await repo.listRows(mo!.id);
+          const work_was = (await workFixList(repo, snapRow!, cur)).map((c) => ({ staff_id: c.staff_id, day: c.day, was: c.was }));
+          const letters: Record<string, string[]> = {};
+          if (fixes.length) {
+            cur.forEach((x) => { letters[x.staff_id] = (x.letters || []).slice(); });
+            work_was.forEach((c) => { if (letters[c.staff_id]) letters[c.staff_id][c.day - 1] = c.was; });
+          }
           // 24.12.2026: двойките (човек с 2 договора) — „Вътрешни реално“ дели деня между двата реда (GrafikEngine.realWorkDeltas).
           const all = await repo.listStaff(n);
           const pairs = all.filter((x) => isPaired(x) && pairPart(x) === 1).flatMap((a) => all.filter((x) => x.id !== a.id && x.pair_id === a.pair_id && isPaired(x))
             .map((s) => ({ first: a.id, second: s.id, from: s.hired_on || "", to: s.left_on || "" })));
           return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
-            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs };
+            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs, letters, work_was };
         }
         const [staff, rows] = await Promise.all([repo.listStaff(n), mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[])]);
         return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,

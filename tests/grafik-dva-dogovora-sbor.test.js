@@ -106,7 +106,7 @@ const toggle = async h => { const b = Array.from(h.doc.querySelectorAll('button'
     ok('НО: 1 ден (дни на човека — не се събират)', txt(nx) === 'НО 1', txt(nx));
     n.w.grSubmitUnderWarn(n.w.grUnderInternal());
     const nl = txt(q(n, '#gr-under-list'));
-    ok('…и в прозореца при „Подай“: 150 вместо 160 · НО 1 ден', /150 ч\. вместо поне 160 · НО 1 ден$/.test(nl), nl);
+    ok('…и в прозореца при „Подай“: 150 вместо 160 · не стигат 2 ч. (без 8 ч. за Б / НО) · НО 1 ден', /150 ч\. вместо поне 160 · не стигат 2 ч\. \(без 8 ч\. за Б \/ НО\) · НО 1 ден$/.test(nl), nl);
     // 15 × 10 + 9,5 = 159,5: по 79,75 на договор — двигателят закръгля всеки до 0, сборът е −0,5.
     const L1595 = L160.slice(); L1595[L1595.lastIndexOf('10')] = '9,5';
     const r1 = await open(pair(), { a: L1595 }), rs = see(r1, 'a');

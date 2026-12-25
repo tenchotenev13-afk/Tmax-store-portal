@@ -1667,13 +1667,28 @@ var module = { exports: {} };
      pairs: [{first, second, from, to}] — човек с 2 договора: денят се дели между двата реда както в мрежата
      (E.rowDayInternal) — числото е за човека, сборът на двата реда е числото. Ден извън втория договор — целият на първия.
      oPlan — снимката е с hours_fill (22.12.2026; и черновата): плановата „О“ вече носи договора; в по-старите е 0 ч. (целта
-     е намалена) → тук се добавя по договора за всеки ден „О“ от rows[].codes (снимката БЕЗ поправките на ТРЗ) без ред. */
-  E.realWorkDeltas = function (setup, ym, rows, changes, pairs, oPlan) {
+     е намалена) → тук се добавя по договора за всеки ден „О“ от rows[].codes (снимката БЕЗ поправките на ТРЗ) без ред.
+     trz (решение на Тенчо 25.12.2026, заради заплатите): { fixes: [{staff_id, day, code}], letters: {staff_id: [букви при подаването]},
+     was: [{staff_id, day, was}] }. Ден без ред, с поправка на ТРЗ — отсъствие или почивка → както същото отсъствие от „Днес“;
+     работен код — не се брои. Редът печели. Планът е буквата при подаването (както int_hours в снимката) — и когато
+     „Приложи в работния“ или корекция я е сменила преди реда (was). */
+  E.realWorkDeltas = function (setup, ym, rows, changes, pairs, oPlan, trz) {
     var out = {}, P = E.prepare(setup || {}), M = E.monthInfo(ym, (setup || {}).extra_days), hpd = {}, by = {}, paired = {};
     (rows || []).forEach(function (r) { hpd[r.staff_id] = +r.hours_per_day || 8; });
     (changes || []).forEach(function (c) { if (c.day >= 1 && c.day <= M.days) by[c.staff_id + '|' + c.day] = c; });
+    var sub = (trz && trz.letters) || {}, was = {}, all = (changes || []).slice();
+    ((trz && trz.was) || []).forEach(function (c) { was[c.staff_id + '|' + c.day] = c.was || ''; });
+    ((trz && trz.fixes) || []).forEach(function (f) {
+      var k = f.staff_id + '|' + f.day, code = f.code || '';
+      if (by[k] || !hpd[f.staff_id] || !sub[f.staff_id] || !(f.day >= 1 && f.day <= M.days)) return;
+      if (code && code !== 'О4' && !Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, code)) return;   // работен код — само в официалния
+      all.push(by[k] = { staff_id: f.staff_id, day: f.day, actual: code || 'почивка', planned_letter: sub[f.staff_id][f.day - 1] || '', trz: true });
+    });
     var isAbs = function (a) { return Object.prototype.hasOwnProperty.call(E.PRESENCE_ABSENCE, a); };
-    var pl = function (c) { return c && typeof c.planned_letter === 'string' ? c.planned_letter : ''; };
+    var pl = function (c) {
+      var w0 = c && was[c.staff_id + '|' + c.day];
+      return w0 !== undefined && c ? w0 : c && typeof c.planned_letter === 'string' ? c.planned_letter : '';
+    };
     var plan = function (s, mate, L, w, L1) {
       return E.rowDayInternal(P, s, mate, L, '', w, L1) + (oPlan && L === 'О' && L1 !== 'О4' ? s.hours_per_day : 0);
     };
@@ -1688,8 +1703,9 @@ var module = { exports: {} };
       var a = { hours_per_day: hpd[p.first], pair_id: 'p', pair_part: 1 }, b = { hours_per_day: hpd[p.second], pair_id: 'p', pair_part: 2 };
       for (var d = 1; d <= M.days; d++) {
         var c1 = by[p.first + '|' + d], c2 = by[p.second + '|' + d], w = M.dow[d - 1], iso = M.dates[d - 1];
+        if (c2 && c2.trz && c1 && c1.actual && !isAbs(c1.actual)) c2 = null;             // работният ред на първия е за човека — печели
         if (!c1 && !c2) continue;
-        var on2 = !(p.from && iso < p.from) && !(p.to && iso > p.to), L1 = pl(c1);
+        var on2 = !(p.from && iso < p.from) && !(p.to && iso > p.to), L1 = c1 || !c2.trz ? pl(c1) : (sub[p.first] || [])[d - 1] || '';
         if (c1) add(p.first, real(on2 ? a : { hours_per_day: a.hours_per_day }, b, c1.actual, w, '') - plan(a, b, L1, w, ''));
         if (!on2) continue;
         // Вторият без свой ред следва първия (числото и смяна със същото „В“ не се записват на него).
@@ -1698,7 +1714,7 @@ var module = { exports: {} };
         if (c2 || work1) add(p.second, real(b, a, c2 ? c2.actual : E.pairLetter(c1.actual, P), w, work1 ? c1.actual : '') - plan(b, a, L2, w, L1));
       }
     });
-    (changes || []).forEach(function (c) {
+    all.forEach(function (c) {
       if (paired[c.staff_id] || by[c.staff_id + '|' + c.day] !== c) return;
       var s = { hours_per_day: hpd[c.staff_id] || 8 }, w = M.dow[c.day - 1];
       add(c.staff_id, real(s, null, c.actual, w, '') - plan(s, null, pl(c), w, ''));
@@ -1884,11 +1900,42 @@ var module = { exports: {} };
      снимката: месец, подаден по стари правила или преди смяна в „Смени и букви“, не изглежда променен заради новия двигател.
      Ден с поправка на ТРЗ — кодът е на ТРЗ, буквата под него не го мести. Часовете следват кодовете; нормата (target) се мести и
      без код (отсъствие под поправка) — затова се сверява отделно (day: 0).
-     o: { setup, ym, staff, before, after ({id: {letters, locked}}), snapshot, fixes } → [{staff_id, day, from, to}]; [] = същият. */
+     Решение на Тенчо 25.12.2026 (отсъствие от ТРЗ → работния, сесия grafik-bolnichen-trz-otsastvie): ден, в който буквата е
+     точно поправката на ТРЗ — О / Б / НО или почивка — се сравнява с буквата при подаването (E.fixCover; was — корекциите дотук),
+     и преди, и след: официалният за деня е поправката, а останалите дни — снимката. Върната на подадената буква — винаги минава. Без това отпускът сваля нормата и изравняването мести другите дни само в сметката.
+     При 2 договора — само ако поправката е и на двата. Официалният изглед се смята от буквите при подаването (grafik.js, grCompute).
+     o: { setup, ym, staff, before, after ({id: {letters, locked}}), snapshot, fixes, was ([{staff_id, day, was}]) } → [{staff_id, day, from, to}]; [] = същият. */
   E.filedOpts = function (snapshot) {
     var s = snapshot || {}, rows = s.rows || [], snap = {}, has = function (k) { return rows.some(function (r) { return !!r && r[k] === true; }); };
     rows.forEach(function (r) { if (r) snap[r.staff_id] = r.codes || []; });
     return { noHoursFill: s.hours_fill !== true, oldTrz: !has('trz_rules'), oldDays: !has('trz_days'), snap: snap };
+  };
+  // Буквата в работния, която отговаря на поправка на ТРЗ: отсъствие (Н → НО) или '' (почивка); null — работен код, майчинство.
+  E.fixLetter = function (P, code) {
+    if (!code) return '';
+    return code === E.MATERNITY || !E.isAbsence(P, code) ? null : code === 'Н' ? 'НО' : code;
+  };
+  E.fixCover = function (P, o) {
+    var B = {}, A = {}, fx = {}, was = {}, staff = o.staff || [], cp = function (r) { return { letters: ((r || {}).letters || []).slice(), locked: (r || {}).locked || {} }; };
+    (o.fixes || []).forEach(function (f) { fx[f.staff_id + '|' + f.day] = E.fixLetter(P, f.code); });
+    (o.was || []).forEach(function (c) { was[c.staff_id + '|' + c.day] = c.was || ''; });
+    staff.forEach(function (s) { B[s.id] = cp((o.before || {})[s.id]); A[s.id] = cp((o.after || {})[s.id]); });
+    var get = function (src, id, i) { return src[id].letters[i] || ''; };
+    var put = function (src, id, i, v) { while (src[id].letters.length <= i) src[id].letters.push(''); src[id].letters[i] = v; };
+    staff.forEach(function (s) {
+      var part = E.pairPart(s), mate = part ? staff.filter(function (m) { return m.pair_id === s.pair_id && m.id !== s.id; })[0] : null;
+      if (part === 2 && mate) return;                               // вторият следва първия
+      var ids = [s.id].concat(mate ? [mate.id] : []);
+      for (var i = 0; i < Math.max(B[s.id].letters.length, A[s.id].letters.length); i++) {
+        var k = '|' + (i + 1), lb = get(B, s.id, i), la = get(A, s.id, i);
+        var sub = ids.map(function (id) { return was[id + k] !== undefined ? was[id + k] : get(B, id, i); });   // буквите при подаването
+        var on = function (L) { return ids.every(function (id) { return fx[id + k] === L; }); };
+        var cb = on(lb), ca = on(la) || (la !== lb && la === sub[0]);                 // върната на подадената — официалният е същият
+        if (cb || (ca && la !== lb && la === sub[0])) ids.forEach(function (id, n) { put(B, id, i, sub[n]); });
+        if (ca) ids.forEach(function (id, n) { put(A, id, i, sub[n]); });
+      }
+    });
+    return { before: B, after: A };
   };
   E.workFixDiff = function (o) {
     var opts = E.filedOpts(o.snapshot), out = [], fixed = {};
@@ -1902,7 +1949,7 @@ var module = { exports: {} };
       }), null, opts).rows.forEach(function (x) { by[x.staff.id] = x; });
       return by;
     };
-    var A = calc(o.before), B = calc(o.after);
+    var cov = E.fixCover(E.prepare(setup), o), A = calc(cov.before), B = calc(cov.after);
     Object.keys(B).forEach(function (id) {
       var a = A[id], b = B[id], s = opts.snap[id] || a.codes;
       b.codes.forEach(function (c, i) {

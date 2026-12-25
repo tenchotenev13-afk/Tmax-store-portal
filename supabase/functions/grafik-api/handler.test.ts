@@ -5171,6 +5171,42 @@ Deno.test("work_fix: поправките на ТРЗ са наслагани �
   eq((await fix(U.mgrK, ids[0], 3, "О")).body.reason, "official_changed", "отпуск под поправка сваля нормата");
 });
 
+Deno.test("report_people 25.12: буквите при подаването — за отсъствията от ТРЗ във „Вътрешни реално“; и след „Приложи“, и при върнат месец", async () => {
+  const { r, m, ids, letters, fix } = await wfReady();
+  const get = async () => { const x = (await call(r, U.trz, { action: "report_people", month: "2026-11" })).body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0]; return x; };
+  eq([(await get()).letters, (await get()).work_was], [{}, []], "без поправки — празно");
+  r.fixes.push({ id: nid(), month_id: m.id, staff_id: ids[1], day: 5, code: "О", prev_code: "Д1/З", reason: "x" });
+  eq((await get()).letters[ids[1]][4], "ЛД", "подадената буква");
+  eq((await fix(U.mgrK, ids[1], 5, "О")).status, 200, "„Приложи“");
+  let k = await get();
+  eq([letters(ids[1])[4], k.letters[ids[1]][4], k.work_was], ["О", "ЛД", [{ staff_id: ids[1], day: 5, was: "ЛД" }]], "работният е О, отчетът — от подадената");
+  eq((await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "за корекция" })).status, 200, "върнат");
+  r.rows.filter((x) => x.staff_id === ids[1])[0].letters[4] = "М";
+  k = await get();
+  eq([k.filed, k.letters[ids[1]][4]], [true, "ЛД"], "върнат: от пазеното подаване, не от черновата");
+});
+Deno.test("work_fix: отсъствие / почивка точно по поправката на ТРЗ → минава (25.12.2026); друг ден или друга буква — не", async () => {
+  const { r, m, ids, letters, fix } = await wfReady();
+  const add = (id: string, d: number, code: string) => r.fixes.push({ id: nid(), month_id: m.id, staff_id: id, day: d, code, prev_code: "Д1/З", reason: "x" });
+  const snap = JSON.stringify(m.snapshot);
+  add(ids[0], 3, "О"); add(ids[0], 4, ""); add(ids[1], 5, "О"); add(ids[1], 6, "О");
+  eq((await fix(U.mgrK, ids[0], 3, "Б")).body.reason, "official_changed", "Б под поправка О — не е същото");
+  eq((await fix(U.mgrK, ids[0], 5, "О")).body.reason, "official_changed", "О в ден без поправка");
+  eq((await fix(U.mgrK, ids[0], 3, "")).body.reason, "official_changed", "почивка под поправка О");
+  eq((await fix(U.mgrK, ids[0], 3, "О")).status, 200, "О под поправка О");
+  eq((await fix(U.mgrK, ids[0], 4, "")).status, 200, "празно под поправка „почивка“");
+  // ЛД: без правилото изравняването мести другите дни в сметката — виж E.fixCover
+  eq((await fix(U.mgrK, ids[1], 5, "О")).status, 200, "дълга смяна → О"); eq((await fix(U.mgrK, ids[1], 6, "О")).status, 200, "и вторият ден");
+  eq([letters(ids[0])[2], letters(ids[0])[3], letters(ids[1])[4], letters(ids[1])[5]], ["О", "", "О", "О"], "записано");
+  eq((await fix(U.mgrK, ids[1], 5, "ЛД")).status, 200, "и обратно — официалният пак е поправката");
+  eq((await fix(U.mgrK, ids[0], 6, "О")).body.reason, "official_changed", "след това друг ден — пак отказ");
+  // ТРЗ маха поправката → обектът връща подадената буква (was — от одита)
+  eq((await fix(U.mgrK, ids[1], 5, "О")).status, 200, "пак О"); r.fixes = r.fixes.filter((f) => f.staff_id !== ids[1] || f.day !== 5);
+  eq((await fix(U.mgrK, ids[1], 5, "П")).body.reason, "official_changed", "без поправка: друга смяна — не");
+  eq((await fix(U.mgrK, ids[1], 5, "ЛД")).status, 200, "без поправка: подадената — да");
+  eq([JSON.stringify(m.snapshot) === snap, m.status, wfAudit(r).length], [true, "approved", 7], "снимка, статус, одит");
+});
+
 Deno.test("work_fix: месец, подаден преди новите правила, или с друга карта след подаването — не изглежда променен", async () => {
   const { r, m, ids, fix } = await wfReady();
   const s = m.snapshot as Snap;
