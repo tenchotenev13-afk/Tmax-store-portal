@@ -170,7 +170,8 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Неактивна кола: в „Месец“ само за четене, в „Днес“ я няма (24.12).
 - Дупка в подаден по-късен месец: admin отваря месеца с `reopen_month` (24.12).
 - Старата книжка на Тенчо е внесена до 21.12; резерва до нощното копие е Google таблицата (24.12).
-- **Отворени:** Тенчо: 24-12-patna-neaktivna-kola-zapis, 24-12-patna-telefon-instalirane, 24-12-patna-zapisi-sled-21-12; Code: 24-12-patna-dupka-podaden-mesec, 24-12-patna-etapi-2-4, 24-12-patna-noshtno-kopie; чат: 24-12-patna-etap1-puskane, 24-12-patna-etap2a-puskane; Живко: 24-12-patna-ogledalo.
+- Снимка на километража (`ocr_km`, Gemini): само попълва полето, записва човекът; снимката не се пази; без дневен лимит засега (24.12).
+- **Отворени:** Тенчо: 24-12-patna-neaktivna-kola-zapis, 24-12-patna-ocr-limit, 24-12-patna-snimka-telefon, 24-12-patna-telefon-instalirane, 24-12-patna-zapisi-sled-21-12; Code: 24-12-patna-dupka-podaden-mesec, 24-12-patna-etapi-2-4, 24-12-patna-noshtno-kopie; чат: 24-12-patna-etap1-puskane, 24-12-patna-etap2a-puskane; Живко: 24-12-patna-ogledalo.
 
 ### Минуси и график ревизии (арх. 1652–1690)
 - 3+ реда 955 за 30 дни → задължително становище; писмо пн 08:00, само артикули с

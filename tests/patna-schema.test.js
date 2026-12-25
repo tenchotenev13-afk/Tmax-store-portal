@@ -75,7 +75,7 @@ const front = fs.readdirSync(ROOT).concat(fs.readdirSync(path.join(ROOT, 'patna'
   .filter(f => /patna_(vehicles|entries|months|viewers|import_raw|save_day|fill_gap)/.test(read(f)));
 ok('порталът и страницата patna/ не викат patna_* пряко', front.length === 0, front.join(', '));
 const code = f => read('supabase/functions/patna-api/' + f).split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
-ok('patna-api не чете patna_import_raw', !/patna_import_raw/.test(code('handler.ts') + code('repo.ts')));
+ok('patna-api не чете patna_import_raw', !/patna_import_raw/.test(code('handler.ts') + code('repo.ts') + code('ocr.ts')));
 const note = (/SWAP_NOTE = "([^"]+)"/.exec(code('handler.ts')) || [])[1];
 ok('„смяна на кола“ — същият низ в SQL и handler.ts', !!note && FN.includes("<> '" + note + "'"), note);
 

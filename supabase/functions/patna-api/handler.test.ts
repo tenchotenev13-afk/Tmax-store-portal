@@ -2,11 +2,12 @@
 //
 // Пропуск, права (собственик / patna_viewers / admin; accounting без запис — не),
 // save_day (затваря предишния ден, подаден месец, км назад), edit / delete /
-// submit / reopen, fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
+// submit / reopen, ocr_km (Gemini е фалшив fetch — истинският не се вика), fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
 // Базата е в паметта (fakeRepo); saveDay в нея повтаря само ЗАПИСА на rpc
 // patna_save_day; fillGap — записа на patna_fill_gap. Самият SQL не се проверява тук.
 import { type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
+import { OCR_URL, parseKm } from "./ocr.ts";
 
 Deno.env.set("PORTAL_SESSION_SECRET", "test-secret-" + "p".repeat(48));
 Deno.env.set("SUPABASE_SERVICE_ROLE_KEY", "service-" + "k".repeat(40));
@@ -314,4 +315,86 @@ Deno.test("непознато действие → 400; грешка от баз
   const orig = console.error; console.error = () => {};
   try { refused(await call(w, "own", { action: "my" }), 500, "internal", "база"); } finally { console.error = orig; }
   eq([needMonth("2026-12"), needMonth("2026-09").next], [{ first: "2026-12-01", next: "2027-01-01" }, "2026-10-01"], "needMonth");
+});
+
+// ── ocr_km ────────────────────────────────────────────────────────────────
+const KEY = "AIza-taen-klyuch";
+const IMG = "/9j/" + "A".repeat(40);
+const OCR = { action: "ocr_km", vehicle_id: 1, image: IMG };
+// Фалшив Gemini: reply — текст, статус или хвърлена грешка. Връща и заявките, и записаното в лога.
+async function gemini(reply: string | number | Error, fn: (sent: { url: string; init: RequestInit }[], log: string[]) => Promise<void>, key: string | null = KEY, finishReason = "STOP") {
+  const real = globalThis.fetch, err = console.error, sent: { url: string; init: RequestInit }[] = [], log: string[] = [];
+  if (key) Deno.env.set("GEMINI_API_KEY", key); else Deno.env.delete("GEMINI_API_KEY");
+  console.error = (...a: unknown[]) => { log.push(a.map((x) => x instanceof Error ? x.stack || x.message : String(x)).join(" ")); };
+  globalThis.fetch = ((url: string, init: RequestInit) => {
+    sent.push({ url: String(url), init });
+    if (reply instanceof Error) return Promise.reject(reply);
+    if (typeof reply === "number") return Promise.resolve(new Response("bad key " + KEY, { status: reply }));
+    return Promise.resolve(Response.json({ candidates: [{ finishReason, content: { parts: [{ text: "мисъл 999999", thought: true }, { text: reply }] } }] }));
+  }) as typeof fetch;
+  try { await fn(sent, log); } finally { globalThis.fetch = real; console.error = err; Deno.env.delete("GEMINI_API_KEY"); }
+}
+const kmWorld = () => world({ entries: [{ day: "2026-12-01", start_km: 9000, end_km: 10000 }] });
+
+Deno.test("ocr_km без пропуск → 401; Gemini не се вика", () => gemini("10100", async (sent) => {
+  const r = await handlePatna(new Request("http://x", { method: "POST", body: JSON.stringify(OCR) }), () => kmWorld().repo, NOW);
+  eq([r.status, (await r.json()).ok, sent.length], [401, false, 0], "без пропуск");
+}));
+
+Deno.test("ocr_km: чужда кола (и за viewer / admin) и неактивна → отказ; Gemini не се вика", () => gemini("10100", async (sent) => {
+  for (const who of ["other", "viewer", "admin"]) refused(await call(kmWorld(), who, OCR), 403, "forbidden", who);
+  refused(await call(kmWorld(), "own", { ...OCR, vehicle_id: 3 }), 403, "forbidden", "неактивна");
+  eq(sent.length, 0, "Gemini е извикан");
+}));
+
+Deno.test("ocr_km без тайната → „не е настроено“; Gemini не се вика", () => gemini("10100", async (sent) => {
+  const r = await call(kmWorld(), "own", OCR);
+  refused(r, 503, "ocr_not_configured", "без тайна");
+  eq([r.d.error, sent.length], ["Разпознаването не е настроено", 0], "текст");
+}, null));
+
+Deno.test("ocr_km: голяма, празна или чужда по вид снимка → отказ; точно на лимита минава", () => gemini("10100", async (sent) => {
+  const max = 1.5 * 1024 * 1024, big = (n: number) => "/9j/" + "A".repeat(n - 4);
+  const r = await call(kmWorld(), "own", { ...OCR, image: big(max + 1) });
+  refused(r, 413, "image_too_large", "голяма"); eq(r.d.error, "Снимката е твърде голяма", "текст");
+  for (const image of [undefined, "", 5, "iVBORw0KGgo=", "data:image/jpeg;base64," + IMG, IMG + "<"]) refused(await call(kmWorld(), "own", { ...OCR, image }), 400, "bad_request", String(image));
+  eq(sent.length, 0, "Gemini е извикан");
+  eq((await call(kmWorld(), "own", { ...OCR, image: big(max) })).status, 200, "на лимита");
+}));
+
+Deno.test("ocr_km: заявката към Gemini; успех; нищо не се записва; ключът не е в отговора", () => gemini(" 10 100 km\n", async (sent, log) => {
+  const w = kmWorld(), r = await call(w, "own", OCR);
+  eq(r.d, { ok: true, km: 10100, last_km: 10000, warning: null }, "отговор");
+  eq([w.st.saves, w.st.writes, w.st.fills, log.length], [0, 0, 0, 0], "записи и лог");
+  const b = JSON.parse(String(sent[0].init.body));
+  eq([sent.length, sent[0].url, sent[0].url.includes(KEY), new Headers(sent[0].init.headers).get("x-goog-api-key")], [1, OCR_URL, false, KEY], "адрес и ключ");
+  eq(b.contents[0].parts, [{ inlineData: { mimeType: "image/jpeg", data: IMG } }, { text: "This is a car odometer. Reply ONLY with the total km reading as digits." }], "снимка и подсказка");
+  eq(b.generationConfig.temperature, 0, "температура");
+}));
+
+Deno.test("ocr_km: warning — точно на границите", async () => {
+  const LOW = "По-малко от последния записан км", HIGH = "Много над последния км — провери";
+  for (const [t, want] of [["9999", LOW], ["10000", null], ["12000", null], ["12001", HIGH]] as [string, string | null][]) {
+    await gemini(t, async () => { eq((await call(kmWorld(), "own", OCR)).d.warning, want, t); });
+  }
+  await gemini("5", async () => { eq((await call(world(), "own", OCR)).d, { ok: true, km: 5, last_km: null, warning: null }, "кола без записи"); });
+});
+
+Deno.test("ocr_km: без цифри, отказ или прекъсване → „Не успях…“; ключът не е в отговора и в лога", async () => {
+  for (const reply of ["I cannot read this image", "", "0", "99999999", 400, 429, new TypeError("failed " + KEY)]) {
+    await gemini(reply, async (sent, log) => {
+      const r = await call(kmWorld(), "own", OCR);
+      refused(r, 502, "ocr_failed", String(reply)); eq(r.d.error, "Не успях да разчета — въведи на ръка", "текст");
+      eq([sent.length, JSON.stringify(r.d).includes(KEY), log.join().includes(KEY)], [1, false, false], "ключът е изтекъл: " + reply);
+    });
+  }
+});
+
+Deno.test("ocr_km: отрязан отговор (MAX_TOKENS) → „Не успях…“, не половин число", () => gemini("1010", async () => {
+  refused(await call(world(), "own", OCR), 502, "ocr_failed", "отрязан");
+}, KEY, "MAX_TOKENS"));
+
+Deno.test("parseKm: едно число, с разделители; два реда или изречение → null", () => {
+  eq(["123456", "123 456 km", "123,456", "123.456 км", "123456.7", "123,456.7"].map(parseKm), [123456, 123456, 123456, 123456, 123456, 123456], "приема");
+  eq(["", "km", "12 34", "123456\n789", "The reading is 123456", "-5", "0"].map(parseKm), [null, null, null, null, null, null, null], "отказва");
 });

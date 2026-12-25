@@ -22,7 +22,7 @@ var patnaRelog=null;        /* {promise,resolve,reject} — един вход з
 var patnaLoginBusy=false;
 var patnaCars=[],patnaCarId=null,patnaDayCarId=null,  /* в „Днес“ — само активна; в „Месец“ — и неактивна */
     patnaTab='day';
-var patnaDayDefault='',patnaRouteTouched=false,patnaSaving=false;
+var patnaDayDefault='',patnaRouteTouched=false,patnaSaving=false,patnaOcrBusy=false;
 var patnaMonth='',patnaData=null,patnaMonthSeq=0;
 var patnaModalOk=null,patnaModalBusy=false;
 
@@ -56,7 +56,7 @@ function patnaDaysBetween(a,b){
 }
 function patnaMsg(id,kind,text){
   var e=patnaEl(id);if(!e)return;
-  e.className=kind==='ok'?'pk-ok':'pk-err';
+  e.className=kind==='ok'?'pk-ok':kind==='warn'?'pk-warn':'pk-err';
   e.textContent=text||'';
   e.hidden=!text;
 }
@@ -141,7 +141,7 @@ function patnaLogout(){
 }
 function patnaReset(){
   patnaCars=[];patnaCarId=null;patnaDayCarId=null;patnaTab='day';patnaData=null;patnaMonth='';patnaMonthSeq++;
-  patnaSaving=false;patnaModalBusy=false;patnaCloseModal();
+  patnaSaving=false;patnaOcrBusy=false;patnaModalBusy=false;patnaCloseModal();
   patnaEl('pk-main').innerHTML='';
 }
 function patnaNeedLogin(){
@@ -234,10 +234,13 @@ function patnaRenderLast(){
 }
 function patnaPickCar(id){
   patnaCarId=id?Number(id):null;
-  var c=patnaCar();
+  var c=patnaCar(),was=patnaDayCarId,shot=patnaEl('pk-photo-msg');
   if(!c||c.active!==false)patnaDayCarId=patnaCarId;
+  /* Число от снимка на едната кола не остава за другата. */
+  if(shot&&!shot.hidden&&shot.className!=='pk-err'&&patnaDayCarId!==was)patnaEl('pk-km').value='';
   patnaData=null;
   patnaMsg('pk-day-msg','ok','');
+  patnaMsg('pk-photo-msg','ok','');
   patnaMsg('pk-month-msg','ok','');
   patnaRenderLast();
   if(patnaTab==='month')patnaLoadMonth();
@@ -269,7 +272,10 @@ function patnaDayHtml(){
   patnaDayDefault=patnaSofia();
   return '<form class="pk-card" novalidate onsubmit="patnaSaveDay();return false;">'+
     '<label class="pk-l" for="pk-km">Километраж</label>'+
-    '<input class="pk-i pk-km" id="pk-km" inputmode="numeric" autocomplete="off" maxlength="9">'+
+    '<div class="pk-kmrow"><input class="pk-i pk-km" id="pk-km" inputmode="numeric" autocomplete="off" maxlength="9" oninput="patnaMsg(\'pk-photo-msg\',\'ok\',\'\')">'+
+    '<button type="button" class="pk-b" id="pk-photo-btn" onclick="patnaPhotoOpen()">📷 Снимка</button></div>'+
+    '<input type="file" id="pk-photo" accept="image/*" capture="environment" onchange="patnaPhoto(this)" hidden>'+
+    '<div id="pk-photo-msg" role="status" hidden></div>'+
     '<label class="pk-l" for="pk-date">Дата</label>'+
     '<input class="pk-i" id="pk-date" type="date" value="'+patnaDayDefault+'" max="'+patnaDayDefault+'">'+
     '<div class="pk-two">'+
@@ -298,8 +304,59 @@ function patnaFreshDate(){
   if(e.value===patnaDayDefault)e.value=t;
   e.max=t;patnaDayDefault=t;
 }
+/* Снимка на километража: смалява се тук, patna-api я разчита, числото влиза в
+   полето. Нищо не се записва само — човекът натиска „Запази“. Докато се чака,
+   полето и „Запази“ са заключени: иначе се записва старото число. */
+function patnaPhotoOpen(){
+  if(patnaOcrBusy||patnaSaving)return;
+  var car=patnaCar();
+  if(!car||car.active===false){patnaMsg('pk-photo-msg','err','Избери кола.');return;}
+  patnaEl('pk-photo').click();
+}
+/* Най-дълга страна 1280 px, JPEG 0,85 → base64 без префикса. */
+function patnaShrink(file){
+  return new Promise(function(res,rej){
+    var url=URL.createObjectURL(file),img=new Image();
+    var bad=function(){URL.revokeObjectURL(url);rej({message:'Снимката не може да се отвори — въведи на ръка.'});};
+    img.onerror=bad;
+    img.onload=function(){
+      try{
+        var k=Math.min(1,1280/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');
+        c.width=Math.round(img.naturalWidth*k);c.height=Math.round(img.naturalHeight*k);
+        c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+        var b=c.toDataURL('image/jpeg',0.85).split(',')[1];
+        if(!b)throw 0;
+        URL.revokeObjectURL(url);
+        res(b);
+      }catch(e){bad();}
+    };
+    img.src=url;
+  });
+}
+function patnaPhoto(input){
+  var file=input.files&&input.files[0],car=patnaCar(),epoch=patnaEpoch;
+  if(!file||!car||patnaOcrBusy||patnaSaving)return;
+  var btn=patnaEl('pk-photo-btn'),km=patnaEl('pk-km'),save=patnaEl('pk-save');
+  var lock=function(on){patnaOcrBusy=on;btn.disabled=save.disabled=km.readOnly=on;btn.textContent=on?'Разпознавам…':'📷 Снимка';};
+  lock(true);
+  patnaMsg('pk-photo-msg','ok','');
+  patnaShrink(file).then(function(b){
+    if(epoch!==patnaEpoch)throw {stale:true};
+    return patnaApi({action:'ocr_km',vehicle_id:car.id,image:b});
+  }).then(function(d){
+    if(patnaDayCarId!==car.id)throw {message:'Колата е сменена — снимай пак.'};
+    if(patnaKm(d.km)===null)throw {message:'Не успях да разчета — въведи на ръка'};
+    lock(false);
+    km.value=d.km;
+    patnaMsg('pk-photo-msg',d.warning?'warn':'ok',d.warning||'Разчетено: '+d.km+' км. Провери и натисни „Запази“.');
+  }).catch(function(e){
+    if(e.stale||epoch!==patnaEpoch)return;
+    lock(false);patnaMsg('pk-photo-msg','err',e.message||'Грешка — опитай пак.');
+  });
+  input.value='';   /* същата снимка пак да задейства onchange */
+}
 function patnaSaveDay(){
-  if(patnaSaving)return;
+  if(patnaSaving||patnaOcrBusy)return;
   var err=function(m){patnaMsg('pk-day-msg','err',m);};
   var car=patnaCar(),km=patnaKm(patnaVal('pk-km')),day=patnaVal('pk-date');
   if(!car||car.active===false){err('Избери кола.');return;}
@@ -318,6 +375,7 @@ function patnaSaveDay(){
     if(d.closed_day)t+=' Затворен е '+patnaDM(d.closed_day)+(typeof d.closed_km==='number'?': '+d.closed_km+' км':'')+'.';
     patnaMsg('pk-day-msg','ok',t);
     patnaEl('pk-km').value='';
+    patnaMsg('pk-photo-msg','ok','');
     patnaRouteTouched=false;
     patnaAddCities([from,to]);
     patnaEl('pk-cities').innerHTML=patnaCityOptions();

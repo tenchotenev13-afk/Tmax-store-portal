@@ -11,6 +11,8 @@
       човек → нищо не се повтаря; изход → закъснял отговор не се рисува.
    5. „Месец“: таблица, ОБЩО, дупки, „Попълни“, редакция, изтриване, подаване;
       подаден месец — без бутони за промяна.
+   6. Снимка на километража: числото влиза в полето, нищо не се записва само.
+      Image и canvas са фалшиви — истинска снимка тук не се чете.
 
    ГРАНИЦИ: правилата на сървъра са в supabase/functions/patna-api/
    handler.test.ts (deno, извън npm test). Видът и инсталирането като отделна
@@ -22,6 +24,10 @@
    натискане, бъдеща дата, 401 без повторение / с прерисуване / за друг човек,
    грешка като успех, ОБЩО от сървъра, дата по UTC, закъснели отговори, неактивна кола с бутони /
    в „Днес“; по   handler.ts: само началният км, без следващ запис, подаден месец, застъпване (и в save_day).
+   Снимката и иконите (patna-ikona-snimka): 18, всички падат, оцелели няма. Трите от заданието:
+   ocr_km без проверка на собственика (deno); save_day сам след разчитането; без предупреждение
+   при по-малък км (deno). Останалите: неактивна кола, +2000, размер, ключ в адреса / в лога, мисълта
+   на модела, двойна заявка, цвят на съобщенията, сменена кола, без смаляване, запис докато чака, отрязан отговор, число от снимка за друга кола, размер в манифеста.
 
    Пускане:  node tests/patna-page.test.js . */
 'use strict';
@@ -76,6 +82,12 @@ async function page(opt = {}) {
           return res(200, { ok: true });
         });
       };
+      /* jsdom не чете снимки: Image и canvas са фалшиви, размерите и качеството се записват. */
+      w.__shot = { w: 4000, h: 3000 };
+      w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
+      w.Image = class { set src(v) { setTimeout(() => w.__shot.bad ? this.onerror() : this.onload(), 0); } get naturalWidth() { return w.__shot.w; } get naturalHeight() { return w.__shot.h; } };
+      w.HTMLCanvasElement.prototype.getContext = () => ({ drawImage() {} });
+      w.HTMLCanvasElement.prototype.toDataURL = function (t, q) { w.__shot.out = [this.width, this.height, t, q].join(); return 'data:image/jpeg;base64,/9j/AAAA'; };
       if (opt.session) w.sessionStorage.setItem('patna_session', JSON.stringify({ token: 'old', email: 'own@t.bg' }));
       if (opt.local) Object.keys(opt.local).forEach(k => w.localStorage.setItem(k, opt.local[k]));
     }
@@ -94,6 +106,14 @@ async function page(opt = {}) {
     click(b) { if (!b) throw new Error('няма такъв бутон'); b.click(); },
     async login(email = 'own@t.bg', pass = 'тайна-парола') { P.set('pk-email', email); P.set('pk-pass', pass); P.click(el('pk-login-btn')); await settle(); },
     async month() { P.click(el('pk-tab-month')); await settle(); },
+    /* истински клик по бутона; камерата я няма — файлът се слага в input-а, който бутонът е отворил */
+    async photo() {
+      const i = el('pk-photo'); let opened = 0;
+      const h = () => { opened++; }; i.addEventListener('click', h); P.click(el('pk-photo-btn')); i.removeEventListener('click', h);
+      if (!opened) return false;
+      Object.defineProperty(i, 'files', { configurable: true, value: [{ name: 'km.jpg', type: 'image/jpeg' }] });
+      i.dispatchEvent(new w.Event('change', { bubbles: true })); await settle(); return true;
+    },
     async save(km) { P.set('pk-km', km); P.click(el('pk-save')); await settle(); }
   };
   await settle();
@@ -106,11 +126,15 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
   const M = JSON.parse(read('patna/manifest.webmanifest'));
   ok('manifest: име, кратко име, start_url и scope в папката, standalone', M.name === 'Пътна книжка — ТеМАХ' && M.short_name === 'Пътна книжка' &&
     M.id === '/Tmax-store-portal/patna/' && M.start_url === './' && M.scope === './' && M.display === 'standalone');
-  [192, 512].forEach(n => {
-    const b = fs.readFileSync(path.join(ROOT, 'patna/icon-' + n + '.png'));
-    ok('icon-' + n + ': PNG с точния размер, различна от портала', b.toString('latin1', 1, 4) === 'PNG' && b.readUInt32BE(16) === n && b.readUInt32BE(20) === n &&
-      !b.equals(fs.readFileSync(path.join(ROOT, 'icon-' + n + '.png'))));
-  });
+  const png = f => { const b = fs.readFileSync(path.join(ROOT, 'patna', f)); return b.toString('latin1', 1, 4) === 'PNG' ? b.readUInt32BE(16) + 'x' + b.readUInt32BE(20) : 'не е PNG'; };
+  ok('manifest: двете нови икони, any maskable, червен фон', M.icons.map(i => i.src).join() === 'icon-v2-192.png,icon-v2-512.png' &&
+    M.icons.every(i => i.purpose === 'any maskable') && M.theme_color === '#991b1b' && M.background_color === '#991b1b');
+  M.icons.forEach(i => ok(i.src + ': съществува, с обявения размер, различна от портала', png(i.src) === i.sizes &&
+    !fs.readFileSync(path.join(ROOT, 'patna', i.src)).equals(fs.readFileSync(path.join(ROOT, 'icon-' + parseInt(i.sizes, 10) + '.png')))));
+  ok('theme-color и горната лента са като манифеста', /<meta name="theme-color" content="#991b1b">/.test(HTML) && /\.pk-top\{background:#991b1b;/.test(HTML));
+  const href = r => (new RegExp('<link rel="' + r + '"[^>]*href="([^"]+)"').exec(HTML) || [])[1];
+  ok('index.html: favicon и apple-touch-icon сочат новите файлове', href('icon') === 'icon-v2-192.png' && href('apple-touch-icon') === 'apple-touch-icon.png' && png('apple-touch-icon.png') === '180x180');
+  ok('старите икони ги няма', !fs.existsSync(path.join(ROOT, 'patna/icon-192.png')) && !fs.existsSync(path.join(ROOT, 'patna/icon-512.png')));
   ok('страницата сочи своите manifest и икона; един скрипт — patna.js', /href="manifest\.webmanifest"/.test(HTML) && !/\.\.\//.test(HTML) &&
     JSON.stringify(HTML.match(/<script[^>]*>/g)) === '["<script src=\\"patna.js\\">"]');
   ok('без service worker и без пряко четене на таблици', !/serviceWorker|sw\.js|OneSignal/i.test(HTML + JS) && !/rest\/v1|patna_(vehicles|entries|months|viewers)/.test(JS));
@@ -301,6 +325,69 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
   p = await page({ session: true, api: { list: () => 'net' } });
   await p.month();
   ok('провал на месеца → грешка, не „няма записи“', /Няма връзка/.test(p.txt('pk-month-body')) && !/Няма записи/.test(p.txt('pk-month-body')));
+
+  section('6. Снимка на километража');
+  /* Проверява се по <button id="pk-photo-btn">; input-ът е скрит и го отваря бутонът. */
+  const KM = (km, warning) => ({ ok: true, km, last_km: 1000, warning: warning || null });
+  p = await page({ session: true, api: { ocr_km: () => KM(1234), save_day: () => ({ ok: true, entry: { id: 5 }, closed_day: null }) } });
+  const shot = p.el('pk-photo-btn'), file = p.el('pk-photo');
+  ok('<button> „📷 Снимка“ е до „Километраж“', shot && shot.tagName === 'BUTTON' && shot.type === 'button' && shot.textContent === '📷 Снимка' && p.vis('pk-photo-btn') && shot.parentNode === p.el('pk-km').parentNode);
+  ok('input-ът е за снимка от задната камера', file.type === 'file' && file.getAttribute('accept') === 'image/*' && file.getAttribute('capture') === 'environment');
+  ok('бутонът отваря input-а', await p.photo());
+  ok('смалена до 1280 px, JPEG 0,85', p.w.__shot.out === '1280,960,image/jpeg,0.85', p.w.__shot.out);
+  ok('ocr_km: колата и base64 без префикс', p.n('ocr_km') === 1 && p.last('ocr_km').vehicle_id === 1 && p.last('ocr_km').image === '/9j/AAAA');
+  ok('числото е в полето, зелено', p.el('pk-km').value === '1234' && p.el('pk-photo-msg').className === 'pk-ok' && p.vis('pk-photo-msg'));
+  ok('НЯМА извикване на save_day', p.n('save_day') === 0 && !/Записано/.test(p.txt('pk-main')));
+  ok('бутоните и полето са отключени', !shot.disabled && shot.textContent === '📷 Снимка' && !p.el('pk-save').disabled && !p.el('pk-km').readOnly);
+  p.click(p.el('pk-save')); await settle();
+  ok('„Запази“ записва числото; съобщението изчезва', p.n('save_day') === 1 && p.last('save_day').start_km === 1234 && !p.vis('pk-photo-msg'));
+  p.w.__shot = { w: 600, h: 800 }; await p.photo();
+  ok('малка снимка не се уголемява', p.w.__shot.out === '600,800,image/jpeg,0.85', p.w.__shot.out);
+
+  p = await page({ session: true, api: { ocr_km: () => KM(900, 'По-малко от последния <b>км</b>') } });
+  await p.photo();
+  ok('предупреждение → жълто, числото е в полето', p.el('pk-photo-msg').className === 'pk-warn' && p.txt('pk-photo-msg') === 'По-малко от последния <b>км</b>' && p.el('pk-km').value === '900' && p.n('save_day') === 0);
+  p.set('pk-km', '1900');
+  ok('поправено на ръка → предупреждението изчезва', !p.vis('pk-photo-msg'));
+
+  p = await page({ session: true, api: { ocr_km: (b, n) => n === 1 ? { status: 502, d: { ok: false, error: 'Не успях да разчета — въведи на ръка' } } : n === 2 ? 'net' : { ok: true, km: null } } });
+  p.set('pk-km', '77'); await p.photo();
+  ok('грешка → червено с текста; въведеното остава', p.el('pk-photo-msg').className === 'pk-err' && p.txt('pk-photo-msg') === 'Не успях да разчета — въведи на ръка' && p.el('pk-km').value === '77' && !p.el('pk-photo-btn').disabled);
+  await p.photo();
+  ok('без връзка → червено', p.el('pk-photo-msg').className === 'pk-err' && /Няма връзка/.test(p.txt('pk-photo-msg')));
+  await p.photo();
+  ok('отговор без число → червено, полето не се пипа', p.el('pk-photo-msg').className === 'pk-err' && p.el('pk-km').value === '77');
+  p.w.__shot = { bad: true }; await p.photo();
+  ok('файл, който не е снимка → червено, без заявка', p.el('pk-photo-msg').className === 'pk-err' && p.n('ocr_km') === 3 && !p.el('pk-save').disabled);
+
+  let relO; const gateO = new Promise(r => { relO = r; });
+  p = await page({ session: true, api: { ocr_km: () => gateO } });
+  p.set('pk-km', '55'); await p.photo();
+  ok('докато чака: „Разпознавам…“, всичко е заключено', p.txt('pk-photo-btn') === 'Разпознавам…' && p.el('pk-photo-btn').disabled && p.el('pk-km').readOnly && p.el('pk-save').disabled);
+  p.el('pk-photo-btn').disabled = false; const again = await p.photo();
+  p.el('pk-photo').dispatchEvent(new p.w.Event('change')); await settle();
+  p.el('pk-save').disabled = false; p.click(p.el('pk-save')); await settle();
+  ok('двойно натискане → една заявка; „Запази“ не записва старото число', !again && p.n('ocr_km') === 1 && p.n('save_day') === 0, String(p.n('ocr_km')));
+  p.click(p.btns(null, 'Изход')[0]); await p.login('drug@t.bg');
+  relO(KM(4321)); await settle();
+  ok('закъснял отговор след изход не влиза във формата на следващия', p.el('pk-km').value === '' && !p.vis('pk-photo-msg') && !p.el('pk-photo-btn').disabled);
+
+  p = await page({ session: true, api: { ocr_km: b => b.session === 'old' ? E401 : KM(1234) } });
+  p.set('pk-to', 'Троян'); await p.photo();
+  ok('401 → входът; полетата остават', p.vis('pk-login') && p.el('pk-to').value === 'Троян');
+  await p.login();
+  ok('след входа снимката се разчита, без запис', !p.vis('pk-login') && p.n('ocr_km') === 2 && p.el('pk-km').value === '1234' && p.el('pk-to').value === 'Троян' && p.n('save_day') === 0);
+
+  let relC; const gateC = new Promise(r => { relC = r; });
+  p = await page({ session: true, cars: [CAR, CAR2], api: { ocr_km: () => gateC } });
+  ok('без избрана кола → „Избери кола“, камерата не се отваря', !(await p.photo()) && p.txt('pk-photo-msg') === 'Избери кола.' && p.el('pk-photo-msg').className === 'pk-err');
+  p.set('pk-car', '1'); await p.photo(); p.set('pk-car', '2');
+  relC(KM(1234)); await settle();
+  ok('колата е сменена, докато чака → числото не влиза за другата', p.el('pk-km').value === '' && /Колата е сменена/.test(p.txt('pk-photo-msg')) && !p.el('pk-save').disabled);
+  await p.photo(); const had = p.el('pk-km').value; p.set('pk-car', '1');
+  ok('колата е сменена след разчитането → числото от снимката се маха', had === '1234' && p.el('pk-km').value === '' && !p.vis('pk-photo-msg'));
+  p.set('pk-km', '88'); p.set('pk-car', '2');
+  ok('ръчно въведеното остава, както досега', p.el('pk-km').value === '88');
 
   report();
 })().catch(e => { console.error(e); process.exit(1); });

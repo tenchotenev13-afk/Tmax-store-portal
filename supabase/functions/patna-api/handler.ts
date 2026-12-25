@@ -16,9 +16,11 @@
 // start_km, route} (застъпване със следващия запис → отказ) · edit_day {id, start_km, end_km, route, note} (само
 // подадените полета; застъпване със съседен ден → отказ, дупка — не) ·
 // fill_gap {vehicle_id, day, start_km, end_km, route} · delete_day {id} · submit_month / reopen_month
-// {vehicle_id, month} · report {month}. month — "ГГГГ-ММ".
+// {vehicle_id, month} · report {month} · ocr_km {vehicle_id, image} (само активна моя кола; чете
+// километража от снимка през Gemini — ocr.ts; нищо не записва, без дневен лимит). month — "ГГГГ-ММ".
 // Грешките — { ok:false, reason, error }. patna_import_raw не се чете оттук.
 import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
+import { readOdometer } from "./ocr.ts";
 
 // ── Типове ────────────────────────────────────────────────────────────────
 export type Row = Record<string, unknown>;
@@ -63,6 +65,8 @@ export class HttpError extends Error {
 export const SWAP_NOTE = "смяна на кола";      // същият низ е и в rpc patna_save_day
 export const MAX_KM = 9_999_999;
 export const MAX_TEXT = 500;
+export const MAX_IMAGE = 1.5 * 1024 * 1024;      // знака base64
+export const KM_JUMP = 2000;
 
 const bad = (m: string) => new HttpError(400, "bad_request", m);
 const forbidden = (m: string) => new HttpError(403, "forbidden", m);
@@ -95,6 +99,13 @@ function optText(v: unknown, what: string): string | null {
   const s = v.trim();
   if (s.length > MAX_TEXT) throw bad(what + " — най-много " + MAX_TEXT + " знака.");
   return s || null;
+}
+// JPEG в base64, без „data:“ префикс.
+function needImage(v: unknown): string {
+  if (typeof v !== "string" || !v) throw bad("Няма снимка.");
+  if (v.length > MAX_IMAGE) throw new HttpError(413, "image_too_large", "Снимката е твърде голяма");
+  if (!/^\/9j\/[A-Za-z0-9+/]+={0,2}$/.test(v)) throw bad("Невалидна снимка.");
+  return v;
 }
 const ddmm = (iso: string) => iso.slice(8, 10) + "." + iso.slice(5, 7);
 const mmyyyy = (first: string) => first.slice(5, 7) + "." + first.slice(0, 4);
@@ -253,6 +264,22 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       // Изминатите км на затворения ден: краят му е началният км на новия.
       const closed = prev && r.closed_day === prev.day ? d.start_km - prev.start_km : null;
       return { entry: r.entry, closed_day: r.closed_day, closed_km: closed };
+    }
+
+    case "ocr_km": {
+      const v = await needOwn(repo, u, b.vehicle_id);
+      if (!v.active) throw forbidden("Колата е неактивна.");
+      const image = needImage(b.image);
+      const key = Deno.env.get("GEMINI_API_KEY");
+      if (!key) throw new HttpError(503, "ocr_not_configured", "Разпознаването не е настроено");
+      const km = await readOdometer(image, key);
+      if (km === null || km > MAX_KM) throw new HttpError(502, "ocr_failed", "Не успях да разчета — въведи на ръка");
+      const last = await repo.lastBefore(v.id, null);
+      const last_km = last ? lastKm(last) : null;
+      const warning = last_km === null ? null
+        : km < last_km ? "По-малко от последния записан км"
+        : km > last_km + KM_JUMP ? "Много над последния км — провери" : null;
+      return { km, last_km, warning };
     }
 
     case "fill_gap": {
