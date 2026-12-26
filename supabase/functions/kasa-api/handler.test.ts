@@ -3,7 +3,7 @@
 // База в паметта (MemRepo) — без мрежа. MemRepo изпълнява Query БУКВАЛНО
 // (вкл. липсващ филтър по обект), затова „обект А не получава ред на Б“ се
 // проверява от самата функция, не от фикстурата.
-import { handleKasa, resolveScope, needStore, daysBetween, HttpError, ROW_CAP, DOC_URL_SECONDS, STORNO_ITEMS_MAX, DOC_MAX_BYTES, DOC_PATH,
+import { handleKasa, resolveScope, needStore, daysBetween, HttpError, ROW_CAP, DOC_URL_SECONDS, KASA_READS, STORNO_ITEMS_MAX, DOC_MAX_BYTES, DOC_PATH,
   type AuditEntry, type Query, type Repo, type Row, type User, type WriteResult } from "./handler.ts";
 import { guardQuery, guardWrite } from "./repo.ts";
 import { signSession } from "../_shared/session.ts";
@@ -277,8 +277,58 @@ Deno.test("accounting с assigned: само своите обекти; чужд 
   eq(stores(kindRows(s.data, "oborot")), [R, SH], "низ {\"Шумен\",Раднево}");
 });
 
-Deno.test("accounting без assigned и admin (със и без assigned) → всички обекти", async () => {
-  for (const who of [U.accAll, U.admin, U.admAsg]) {
+// ── Счетоводител без обекти (решение 26.12.2026) ─────────────────────────
+// Таблицата покрива всяко четене; ново четене в KASA_READS без ред тук пада.
+const READS = (repo: MemRepo): Row[] => [
+  { action: "day", store: K, date: "2026-11-18" },
+  { action: "day", date: "2026-11-18" },
+  ...["reports", "glavna", "zoborot", "documents", "storno"].map((k) => ({ action: "range", kinds: [k], from: "2026-11-01", to: "2026-11-30" })),
+  { action: "range", kinds: ["reports"], store: K, from: "2026-11-01", to: "2026-11-30" },
+  { action: "range", kinds: ["oborot", "reports"], from: "2026-11-01", to: "2026-11-30" },
+  { action: "storno_items", storno_id: repo.t.kasa_storno[0].id },
+  { action: "banner" },
+  { action: "report_rows", kind: "daily_kasa", day: "2026-11-18" },
+  { action: "report_rows", kind: "cross_kasa", from_stamp: "2026-11-01T00:00:00Z", from_iso: "2026-11-01", to_iso: "2026-11-30" },
+  { action: "doc_url", document_id: repo.t.kasa_documents[0].id },
+];
+Deno.test("accounting без обекти: всяко касово четене → 403, нито една заявка към таблица, нито линк", async () => {
+  eq(Array.from(new Set(READS(new MemRepo()).map((a) => a.action))).sort(), KASA_READS.slice().sort(), "таблицата покрива всички четения");
+  for (const empty of [null, [], "{}", "", [" "]]) {
+    const who: User = { ...U.accAll, assigned_stores: empty };
+    const repo = new MemRepo();
+    repo.users = [who];
+    for (const a of READS(repo)) {
+      const r = await call(repo, who, a);
+      eq([r.status, r.data.reason, r.data.message], [403, "forbidden", "Нямате достъп до касовите данни."], JSON.stringify([empty, a]));
+    }
+    eq([repo.queries.length, repo.signed.length], [0, 0], "без заявки и без подписан линк");
+  }
+});
+Deno.test("същите четения: admin → 200 за всички; accounting с обекти → само своите", async () => {
+  for (const who of [U.admin, U.admAsg]) {
+    const repo = new MemRepo();
+    for (const a of READS(repo)) if (a.action !== "day" || a.store) eq((await call(repo, who, a)).status, 200, who.email + " " + JSON.stringify(a));
+  }
+  const repo = new MemRepo();
+  for (const k of ["reports", "glavna", "zoborot", "documents", "storno"]) {
+    const r = await call(repo, U.accAsg, { action: "range", kinds: [k], from: "2026-11-01", to: "2026-11-30" });
+    eq([r.status, stores(kindRows(r.data, k))], [200, [SH]], k);
+  }
+  eq((await call(repo, U.accAsg, { action: "banner" })).status, 200, "banner");
+  eq((await call(repo, U.accAsg, { action: "report_rows", kind: "daily_kasa", day: "2026-11-18" })).status, 200, "report_rows");
+  const own = (t: string, s: string) => String(repo.t[t].find((x) => x.store_name === s)!.id);
+  eq((await call(repo, U.accAsg, { action: "storno_items", storno_id: own("kasa_storno", SH) })).status, 200, "свое сторно");
+  eq((await call(repo, U.accAsg, { action: "storno_items", storno_id: own("kasa_storno", K) })).status, 404, "чуждо сторно");
+  eq((await call(repo, U.accAsg, { action: "doc_url", document_id: own("kasa_documents", SH) })).status, 200, "свой документ");
+  eq((await call(repo, U.accAsg, { action: "doc_url", document_id: own("kasa_documents", K) })).status, 404, "чужд документ");
+});
+Deno.test("accounting без обекти: Вечерният оборот (range само oborot) е без промяна — всички обекти", async () => {
+  const r = await call(new MemRepo(), U.accAll, { action: "range", kinds: ["oborot"], from: "2026-11-01", to: "2026-11-30" });
+  eq([r.status, stores(kindRows(r.data, "oborot"))], [200, [R, SH, K, CO].sort()], "oborot");
+});
+
+Deno.test("admin (със и без assigned) → всички обекти", async () => {
+  for (const who of [U.admin, U.admAsg]) {
     const repo = new MemRepo();
     const r = await call(repo, who, { action: "range", kinds: ["reports"], from: "2026-01-01", to: "2026-12-31" });
     eq(stores(kindRows(r.data, "reports")), [R, SH, K, CO].sort(), who.email);
@@ -385,7 +435,8 @@ Deno.test("непознато действие и не-POST", async () => {
 Deno.test("resolveScope — таблица роля → обхват (решения 2, 3, 4)", () => {
   eq(resolveScope(U.admin).stores, "all", "admin");
   eq(resolveScope(U.admAsg).stores, "all", "admin с assigned");
-  eq(resolveScope(U.accAll).stores, "all", "accounting без assigned");
+  eq([resolveScope(U.accAll).stores, resolveScope(U.accAll).noKasa], ["all", true], "accounting без assigned — без касовите четения");
+  eq(resolveScope(U.accAsg).noKasa, false, "accounting с assigned — с касовите четения");
   eq(resolveScope(U.accAsg).stores, [SH], "accounting с assigned");
   eq(resolveScope(U.mgrK).stores, [K], "manager");
   eq(resolveScope(U.kasaR).stores, [R], "kasa");

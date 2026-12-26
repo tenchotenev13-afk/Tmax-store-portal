@@ -25,7 +25,8 @@ const D = dayOffset(-1);           /* вчера — стойността по �
 
 const ACC_USER = {
   email: 'sch@temax.bg', display_name: 'Счетоводство',
-  role: 'accounting', store_name: 'Централен офис'
+  role: 'accounting', store_name: 'Централен офис', /* без обекти не вижда касови данни (26.12.2026) */
+  assigned_stores: ['Троян', 'Ловеч', 'Плевен']
 };
 
 /* Точно каквото връща stores днес: 23 имена, от които 5 не подават отчет. */

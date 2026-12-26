@@ -30,7 +30,8 @@ const { boot, ok, section, report, guard, ticks } = H;
 
 const ADMIN = {
   email: 'acc@temax.bg', display_name: 'Счетоводство',
-  role: 'accounting', store_name: 'Централен офис'
+  role: 'accounting', store_name: 'Централен офис', /* без обекти не вижда касови данни (26.12.2026) */
+  assigned_stores: ['Шумен', 'Карлово', 'Троян', 'Добрич', 'Враца']
 };
 
 const mk = (id, store, ret, nw, articles) => ({

@@ -26,7 +26,7 @@ const { boot, realClick, btn, ok, section, report, ticks } = H;
 
 const ADMIN = {
   email: 'acc@temax.bg', display_name: 'Счетоводство',
-  role: 'accounting', store_name: 'Централен офис'
+  role: 'accounting', store_name: 'Централен офис', assigned_stores: ['Шумен'] /* без обекти не вижда касови данни (26.12.2026) */
 };
 
 const mk = (id, ret, nw, articles) => ({

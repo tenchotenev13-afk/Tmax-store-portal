@@ -13,12 +13,14 @@ var histStores = [];
    блокиран или хвърлящ localStorage не бива да чупи екрана. */
 var HIST_SUBTAB_KEY = 'temax_hist_subtab';
 function histSubtabGet(){
+  if(roleNoKasaData()) return 'search'; /* „Дневен преглед“ е само касов — няма го */
   try{ var v=localStorage.getItem(HIST_SUBTAB_KEY); if(v==='search'||v==='daily') return v; }catch(e){}
   return 'daily';
 }
 function setHistSubtab(t){
-  t=(t==='search')?'search':'daily';
-  try{ localStorage.setItem(HIST_SUBTAB_KEY,t); }catch(e){}
+  var noKasa=roleNoKasaData();
+  t=(t==='search'||noKasa)?'search':'daily';
+  if(!noKasa) try{ localStorage.setItem(HIST_SUBTAB_KEY,t); }catch(e){}
   var d=document.getElementById('h-sub-daily'), s=document.getElementById('h-sub-search');
   if(d) d.style.display=(t==='daily')?'':'none';
   if(s) s.style.display=(t==='search')?'':'none';
@@ -85,6 +87,7 @@ function loadHistory(){
 /* Директен скок към История, филтрирана за Сторно бележки — ползва се от банера
    при вход (notifications.js), за да не се налага админ/счетоводство да търсят ръчно. */
 function goToStornoHistory(){
+  if(roleNoKasaData()) return;
   showModule('history');
   setHistSubtab('search'); /* резултатите са в подтаба „Търсене по период“ */
   var now=new Date();
@@ -150,19 +153,23 @@ function runHistorySearch(){
 
   /* kasa-api (R18, R19 — етап 1б-3): една заявка „range“ за двата вида
      (kasaRangeGet в kasa.js я споделя), редът — като в старите заявки. */
+  /* Счетоводител без обекти: никаква заявка към kasa-api (roleNoKasaData). */
+  var noKasa=roleNoKasaData();
+  var wantKasa=!noKasa&&(type==='all'||type==='kasa');
+  var wantStorno=!noKasa&&(type==='all'||type==='storno');
   var hKinds=[];
-  if(type==='all'||type==='kasa') hKinds.push('reports');
-  if(type==='all'||type==='storno') hKinds.push('storno');
+  if(wantKasa) hKinds.push('reports');
+  if(wantStorno) hKinds.push('storno');
   var hP=histKasaParams(hKinds,from,to,store);
 
-  if(type==='all'||type==='kasa'){
+  if(wantKasa){
     /* kasa-api чете на страници по 1000 (PostgREST реже тихо): 01.09–31.10 по
        всички обекти са 1309 реда (11.10.2026). */
     promises.push(kasaRangeGet('reports',hP,histKasaSorter(['date.desc','id.desc']))
       .then(function(d){histData.kasa=Array.isArray(d)?d:[];}));
   } else { histData.kasa=[]; }
 
-  if(type==='all'||type==='storno'){
+  if(wantStorno){
     /* kasa-api чете на страници: 30 дни сторна по всички обекти са над
        1000 реда (2287 на 11.10.2026). */
     promises.push(kasaRangeGet('storno',hP,histKasaSorter(['storno_date.desc','id.desc']))
@@ -214,6 +221,9 @@ function histKasaSorter(spec){
 /* ─── RENDER SHELL ──────────────────────────────────────────── */
 function renderHistoryShell(){
   var wrap=document.getElementById('mod-history');if(!wrap)return;
+  /* Счетоводител без обекти (roleNoKasaData): без „Дневен преглед“ (само касов;
+     с един подтаб лента не трябва) и без касовите типове в търсенето. */
+  var noKasa=roleNoKasaData();
   /* Default period: current month */
   var now=new Date();
   /* localDateISO, НЕ toISOString(): new Date(г,м,д) е МЕСТНА полунощ, а в UTC
@@ -228,12 +238,13 @@ function renderHistoryShell(){
 
     '<button type="button" class="btn btn-ghost" id="h-patna-btn" onclick="histPatnaOpen()" style="display:none;margin-bottom:14px;">🚗 Пътни книжки</button>'+
     /* Подтабове — същият вид като в Стока на път / За връщане */
+    (noKasa?'':
     '<div style="display:flex;gap:0;margin-bottom:14px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;max-width:520px;">'+
       '<button id="h-st-daily" onclick="setHistSubtab(\'daily\')" style="flex:1;padding:9px;font-size:13px;font-weight:500;border:none;cursor:pointer;font-family:inherit;background:#fff;color:#64748b;">📅 Дневен преглед</button>'+
       '<button id="h-st-search" onclick="setHistSubtab(\'search\')" style="flex:1;padding:9px;font-size:13px;font-weight:500;border:none;cursor:pointer;font-family:inherit;background:#fff;color:#64748b;">🔍 Търсене по период</button>'+
     '</div>'+
 
-    '<div id="h-sub-daily"><div id="daily-overview" style="margin-bottom:16px;"></div></div>'+
+    '<div id="h-sub-daily"><div id="daily-overview" style="margin-bottom:16px;"></div></div>')+
     '<div id="h-sub-search" style="display:none;">'+
     '<div class="card" style="margin-bottom:16px;">'+
       '<div style="display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;">'+
@@ -248,8 +259,8 @@ function renderHistoryShell(){
             '<option value="all">Всички</option>'+
             '<option value="transport">Транспортни заявки</option>'+
             '<option value="client">Клиентски заявки</option>'+
-            '<option value="kasa">Касови отчети</option>'+
-            '<option value="storno">Сторно бележки</option>'+
+            (noKasa?'':'<option value="kasa">Касови отчети</option>'+
+            '<option value="storno">Сторно бележки</option>')+
           '</select></div>'+
         '<div style="flex:0 0 auto;"><label class="fl">&nbsp;</label>'+
           '<button onclick="runHistorySearch()" class="btn btn-green" style="width:100%;margin-top:0;">Търси →</button></div>'+
@@ -302,7 +313,8 @@ function renderHistoryResults(){
     '</div>'+
     '<div style="display:flex;gap:8px;">'+
     '<button onclick="printHistoryReport()" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:8px;padding:7px 14px;font-size:13px;font-weight:500;cursor:pointer;">🖨 Разпечатай отчета</button>'+
-    '<button onclick="exportKasaToExcel()" style="border:1px solid #16a34a;background:#f0fdf4;color:#16a34a;border-radius:8px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;">📊 Експорт Excel</button>'+
+    /* Excel-ът е само от касови листове — без касови данни няма какво да изнесе. */
+    (roleNoKasaData()?'':'<button onclick="exportKasaToExcel()" style="border:1px solid #16a34a;background:#f0fdf4;color:#16a34a;border-radius:8px;padding:7px 14px;font-size:13px;font-weight:600;cursor:pointer;">📊 Експорт Excel</button>')+
     '</div>'+
   '</div>';
 
@@ -693,8 +705,8 @@ function printHistoryReport(){
     '<div class="summary">'+
       '<div class="metric"><div class="metric-lbl">Транспортни заявки</div><div class="metric-val" style="color:#2563eb;">'+totalT+'</div></div>'+
       '<div class="metric"><div class="metric-lbl">Клиентски заявки</div><div class="metric-val" style="color:#16a34a;">'+totalC+'</div><div class="metric-lbl">'+tDone+' изпълнени</div></div>'+
-      '<div class="metric"><div class="metric-lbl">ПОС отчети</div><div class="metric-val" style="color:#d97706;">'+totalK+'</div></div>'+
-      '<div class="metric" style="border-color:'+razC+'"><div class="metric-lbl">Обща касова разлика</div><div class="metric-val" style="color:'+razC+';">'+(tRaz<0?'–':'')+Math.abs(tRaz).toFixed(2)+'</div><div class="metric-lbl">EUR</div></div>'+
+      (roleNoKasaData()?'':'<div class="metric"><div class="metric-lbl">ПОС отчети</div><div class="metric-val" style="color:#d97706;">'+totalK+'</div></div>'+
+      '<div class="metric" style="border-color:'+razC+'"><div class="metric-lbl">Обща касова разлика</div><div class="metric-val" style="color:'+razC+';">'+(tRaz<0?'–':'')+Math.abs(tRaz).toFixed(2)+'</div><div class="metric-lbl">EUR</div></div>')+
     '</div>'+
     (totalK?
       '<h2>💰 Касови отчети ('+totalK+')</h2>'+
@@ -722,6 +734,7 @@ function printHistoryReport(){
 ══════════════════════════════════════════════════════════════ */
 
 function exportKasaToExcel(){
+  if(roleNoKasaData()) return;
   var from  = histFilter.from;
   var to    = histFilter.to;
   var store = histFilter.store;

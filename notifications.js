@@ -194,7 +194,9 @@ function showLoginBanner(){
   var kasaBanner=function(){ return kasaBannerP||(kasaBannerP=kasaApi('banner',{})); };
   /* Върнати за корекция. Без обект няма „свой“ върнат отчет — функцията
      връща празно, затова заявка не се праща (освен ако не тръгне за сторното). */
-  (currentUser.store_name
+  /* Счетоводител без обекти: без двете касови карти и без заявка (roleNoKasaData). */
+  var noKasa=roleNoKasaData();
+  (currentUser.store_name&&!noKasa
     ? kasaBanner().then(function(d){ return (d&&d.returned_reports)||[]; })
     : Promise.resolve([])
   ).then(function(ret){
@@ -216,7 +218,7 @@ function showLoginBanner(){
      {count, by_store, read, partial} се смята в kasa-api със същото
      stornoIndicator (копие + синхронизиращ тест, решение 13). При .partial
      банерът НЕ мълчи — тишината би значила „няма разминаване“. */
-  if(['admin','accounting'].indexOf(currentUser.role)>=0){
+  if(['admin','accounting'].indexOf(currentUser.role)>=0&&!noKasa){
     kasaBanner().then(function(d){ return (d&&d.storno_flagged)||null; }).then(function(sf){
       if(!sf) return;
       var partialNote=sf.partial?' &nbsp;·&nbsp; ⚠️ Непълни данни — прочетени '+sf.read+' реда':'';

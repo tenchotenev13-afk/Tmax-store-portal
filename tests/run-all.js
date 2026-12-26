@@ -751,7 +751,8 @@ const TESTS = [
   'patna-embed.test.js',
   'history-patna-buton.test.js',
   'logo-assets.test.js',
-  'print-logo.test.js'
+  'print-logo.test.js',
+  'kasa-bez-magazini.test.js'
 ];
 
 /* Броячът не е изписан еднакво навсякъде — едни тестове казват

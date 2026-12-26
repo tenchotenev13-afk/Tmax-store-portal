@@ -325,6 +325,7 @@ var dailyOverviewDate = null;
 function dailyActiveDate(){ return dailyOverviewDate || (function(){ var d=new Date(); d.setDate(d.getDate()-1); return localDateISO(d); })(); }
 
 function loadDailyOverview(dateOverride) {
+  if (roleNoKasaData()) return; /* целият преглед е касов (shared.js) */
   if(dateOverride) dailyOverviewDate = dateOverride;
   var wrap = document.getElementById('daily-overview') || document.getElementById('h-results');
   if (!wrap) return;

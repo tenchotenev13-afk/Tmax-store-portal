@@ -9,9 +9,9 @@
 const { boot, ok, section, report, realClick, ticks } = require('../.claude/skills/tmax-jsdom-test/harness');
 const settle = async () => { for (let i = 0; i < 8; i++) await ticks(); };
 
-async function env(answer, role = 'accounting') {
+async function env(answer, role = 'accounting', assigned = ['Троян']) {
   const h = boot({ modules: ['transport.js', 'client-orders.js', 'kasa.js', 'kasa-docs.js', 'history.js', 'notifications.js'],
-    user: { email: 'l@t.bg', display_name: 'Л', role, store_name: 'Централен офис', assigned_stores: [] }, data: { stores: [{ name: 'Троян' }] } });
+    user: { email: 'l@t.bg', display_name: 'Л', role, store_name: 'Централен офис', assigned_stores: assigned }, data: { stores: [{ name: 'Троян' }] } });
   h.w.transportOrders = []; h.w.clientOrders = [];
   h.w.eval("currentSession='tok-1'");
   h.my = []; h.warns = []; h.toasts = []; h.answer = answer;
@@ -39,6 +39,8 @@ const yes = () => [200, { ok: true, vehicles: [], can_view_all: true }];
     h = await env(() => [200, a]);
     ok('accounting, can_view_all ' + n + ' → няма бутон', !h.shown('h-patna-btn') && h.my.length === 1);
   }
+  h = await env(yes, 'accounting', []);
+  ok('счетоводител без обекти (без касови данни, 26.12.2026) → бутонът си е', h.shown('h-patna-btn') && !h.$('h-st-daily'));
   h = await env(() => [200, { ok: true, vehicles: [] }], 'admin');
   ok('решава сървърът, не ролята: admin без can_view_all → няма бутон', !h.shown('h-patna-btn'));
 

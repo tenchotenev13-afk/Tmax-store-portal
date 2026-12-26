@@ -144,9 +144,15 @@ export type Scope = {
   reportStores: string[] | "all";     // обхват за report_rows
   actions: Action[];
   stornoBanner: boolean;              // брояч „сторна с по-малка сума“ в banner
+  noKasa?: boolean;                   // счетоводител без обекти: касовите четения → 403 (needKasaRead)
 };
 
 // ── Константи ─────────────────────────────────────────────────────────────
+// Решение на Тенчо 26.12.2026: accounting с ПРАЗЕН assigned_stores не вижда касови
+// данни (отчети, сторно, документи). Отказ, не празен списък — празният изглежда
+// като „няма отчети“. Вечерният оборот (range само с „oborot“) не е сред тях;
+// записите не са променени. Порталът само крие (roleNoKasaData в shared.js).
+export const KASA_READS: Action[] = ["day", "range", "storno_items", "banner", "report_rows", "doc_url"];
 export const DOC_URL_SECONDS = 300;   // решение 8
 export const ROW_CAP = 20000;         // таван на таблица в един отговор
 export const MAX_RANGE_DAYS = 400;    // за заявка през повече от един обект
@@ -308,12 +314,13 @@ function resolveScopeBase(u: User): Scope {
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_WRITE, STORNO_RETURN, DOC_WRITE,
         REPORT_SAVE, REPORT_CONFIRM, REPORT_UNLOCK, GLAVNA_SAVE, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK, DAY_READY, DAY_RETURN), stornoBanner: true };
   }
-  // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички.
+  // 2) accounting — assigned ограничава, ако го има (като storeQ); иначе всички,
+  //    но без касовите четения (noKasa, 26.12.2026).
   if (u.role === "accounting") {
     const s: string[] | "all" = assigned.length ? assigned : "all";
     return { role: u.role, email, name: "", oborot: null, own, stores: s, reportStores: s,
       actions: (["day", "range", "storno_items", "banner", "report_rows", "doc_url"] as Action[]).concat(STORNO_RETURN, DOC_WRITE,
-        REPORT_SAVE, REPORT_UNLOCK, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK, DAY_RETURN), stornoBanner: true };
+        REPORT_SAVE, REPORT_UNLOCK, GLAVNA_UNLOCK, ZOBOROT_SAVE, ZOBOROT_UNLOCK, DAY_RETURN), stornoBanner: true, noKasa: !assigned.length };
   }
   // 4) controlling — само report_rows за всички (+ банерът за своя обект).
   if (u.role === "controlling") {
@@ -732,6 +739,13 @@ async function auditSafe(repo: Repo, e: AuditEntry): Promise<void> {
   try { await repo.audit(e); } catch (x) { console.error("kasa-api audit:", x); }
 }
 
+// Счетоводител без обекти (Scope.noKasa) — преди всяка заявка към касова таблица.
+function needKasaRead(sc: Scope, action: Action, b: Record<string, unknown>): void {
+  if (!sc.noKasa || KASA_READS.indexOf(action) < 0) return;
+  if (action === "range" && Array.isArray(b.kinds) && b.kinds.length && b.kinds.every((k) => String(k) === "oborot")) return;
+  throw new HttpError(403, "forbidden", "Нямате достъп до касовите данни.");
+}
+
 // ── Действия ──────────────────────────────────────────────────────────────
 export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>, now: number): Promise<Record<string, unknown>> {
   const action = String(b.action || "") as Action;
@@ -739,6 +753,7 @@ export async function dispatch(repo: Repo, sc: Scope, b: Record<string, unknown>
     throw new HttpError(400, "bad_action", "Непознато действие.");
   }
   if (sc.actions.indexOf(action) < 0) throw new HttpError(403, "forbidden", "Нямате достъп до касовите данни.");
+  needKasaRead(sc, action, b);
 
   switch (action) {
     // Един ден на един обект: R2–R7, R9, R13, R15, R17.

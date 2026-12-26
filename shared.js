@@ -2296,6 +2296,17 @@ function roleApplyOnlyGrafik(){
    не се пипа. „Днес" за accounting иска is_regional, който auth-login НЕ връща:
    чете се след входа (rolesLoadRegional), дотогава табът е скрит. */
 function roleCanSeeHistory(){ return !!currentUser && ['admin','accounting'].indexOf(currentUser.role)>=0; }
+/* Счетоводител БЕЗ обекти (роля accounting, празен assigned_stores) не вижда
+   касови данни: касови отчети, сторно бележки, касови документи (решение на
+   Тенчо 26.12.2026). Празният списък навсякъде другаде значи „всички обекти“
+   (assignedStores → null), затова правилото е отделно. Тук само се крие и не се
+   праща заявка — границата е в kasa-api (resolveScope → noKasa → 403).
+   Транспорт, клиентски и другите табове не го ползват. */
+function roleNoKasaData(){
+  if(!currentUser || currentUser.role!=='accounting') return false;
+  var a=assignedStores();
+  return !(a||[]).some(function(s){ return !!String(s==null?'':s).trim(); });
+}
 function roleCanSeeToday(){
   if(!currentUser) return false;
   if(currentUser.role==='admin' || currentUser.role==='controlling') return true;
