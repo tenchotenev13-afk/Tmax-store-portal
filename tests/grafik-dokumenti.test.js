@@ -238,7 +238,7 @@ const panel = (w, staff) => staff.map(s => ['Б', 'О', 'Н'].map(v => w.grDocsA
   }
   {
     const T = await open('manager', { db, letters: Object.fromEntries(STAFF.map(s => [s.id, fill()])) }); await T.docs();
-    ok('без отсъствия: филтрите и „Обнови“ стоят', T.rows().length === 0 && T.d.querySelectorAll('#gr-docs-bar button').length === 5 && !!T.d.getElementById('gr-doc-new') && !!T.d.getElementById('gr-docs-empty'));
+    ok('без отсъствия: филтрите и „Обнови“ стоят', T.rows().length === 0 && T.d.querySelectorAll('#gr-docs-bar button').length === 6 && !!T.d.getElementById('gr-doc-new') && !!T.d.getElementById('gr-docs-empty'));
     const rest = T.d.getElementById('gr-docs-rest');
     ok('документ без отсъствие остава видим и може да се изтрие', !!rest && /Служител 1/.test(rest.textContent) && T.btn(rest, 'Изтрий').length === 1);
   }

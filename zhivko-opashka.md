@@ -28,6 +28,10 @@
 
 ## Чака изпращане
 
+(grafik-dokumenti-3-schema.sql — документът е „обработен“ от ТРЗ; миграция grafik_dokumenti_3, версия 20261226212017, приложена 26.12.2026; сесия grafik-dokumenti-3. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото)
+- 26.12 · grafik_documents.processed_by — text, NULL, без default
+- 26.12 · grafik_documents.processed_at — timestamptz, NULL, без default
+
 (grafik-skladove-prava-schema.sql — права само в графика, по акаунт; миграция grafik_skladove_prava, версия 20261226192314, приложена 26.12.2026; сесия grafik-skladove-prava. САМО ЗА СВЕДЕНИЕ — grafik_access не е в огледалото, без anon и без mirror_reader)
 - 26.12 · grafik_access.as_manager — boolean, NOT NULL, default false
 - 26.12 · grafik_access.skip_stores — text[], NOT NULL, default '{}'

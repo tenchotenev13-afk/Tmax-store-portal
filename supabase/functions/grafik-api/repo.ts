@@ -20,7 +20,7 @@ const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";  
 
 // Документи към отсъствия (25.12.2026, миграция grafik_dokumenti) — частен bucket, без storage политики.
 const DOC_BUCKET = "grafik-docs";
-const DOC_COLS = "id,store_name,month,staff_id,date_from,date_to,doc_type,file_path,file_name,file_size,mime,uploaded_by,uploaded_at,apply_state,applied_days,reviewed_by,reviewed_at,reject_reason,mismatch_note";   // от apply_state — етап 2 (миграция grafik_dokumenti_2)
+const DOC_COLS = "id,store_name,month,staff_id,date_from,date_to,doc_type,file_path,file_name,file_size,mime,uploaded_by,uploaded_at,apply_state,applied_days,reviewed_by,reviewed_at,reject_reason,mismatch_note,processed_by,processed_at";   // от apply_state — етап 2 (миграция grafik_dokumenti_2); processed_* — етап 3 (grafik_dokumenti_3)
 
 const FIX_PAGE = 1000;   // редове на страница в listFixes
 
@@ -518,12 +518,14 @@ export function makeRepo(client?: any): Repo {
       return ok<DocRow>(await db.from("grafik_documents").insert(fields).select(DOC_COLS).single());
     },
     // was — очакваният apply_state (null — без статус); сменен междувременно → null, нищо не се пише.
-    async updateDoc(id, fields, was) {
-      const q = db.from("grafik_documents").update(fields).eq("id", id);
+    async updateDoc(id, fields, was, open) {
+      let q = db.from("grafik_documents").update(fields).eq("id", id);
+      if (open !== undefined) q = open ? q.is("processed_at", null) : q.not("processed_at", "is", null);
       return ok<DocRow | null>(await (was === null ? q.is("apply_state", null) : q.eq("apply_state", was)).select(DOC_COLS).maybeSingle());
     },
-    async deleteDoc(id) {
-      return ok<unknown[]>(await db.from("grafik_documents").delete().eq("id", id).select("id")).length > 0;
+    async deleteDoc(id, onlyOpen) {
+      const q = db.from("grafik_documents").delete().eq("id", id);
+      return ok<unknown[]>(await (onlyOpen ? q.is("processed_at", null) : q).select("id")).length > 0;
     },
     async docSignUpload(path) {
       const r = await db.storage.from(DOC_BUCKET).createSignedUploadUrl(path);
@@ -543,6 +545,13 @@ export function makeRepo(client?: any): Repo {
       // deno-lint-ignore no-explicit-any
       const o = (r.data || []).find((x: any) => x && x.name === name);
       return o && o.metadata ? { size: Number(o.metadata.size), mime: String(o.metadata.mimetype || "") } : null;
+    },
+    // Файловете в папката на обекта и месеца — за „файлове без запис“.
+    async docFiles(folder) {
+      const r = await db.storage.from(DOC_BUCKET).list(folder, { limit: 1000 });
+      if (r.error) throw new Error(r.error.message);
+      // deno-lint-ignore no-explicit-any
+      return (r.data || []).map((x: any) => ({ path: folder + "/" + String(x.name), created_at: x.created_at || null }));
     },
     async docRemove(path) {
       const r = await db.storage.from(DOC_BUCKET).remove([path]);

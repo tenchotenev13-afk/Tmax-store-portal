@@ -384,7 +384,7 @@ const btn = (T, re) => Array.from(T.panel().querySelectorAll('button')).filter(b
     /* Проверката в grafik-pin.test.js (т.11) не вижда събитията на документите — те минават през docEvt / docEntry / docById. */
     const src = fs.readFileSync(path.join(ROOT, 'supabase', 'functions', 'grafik-api', 'handler.ts'), 'utf8'), T = await open('admin', DB());
     const evs = Array.from(new Set(src.match(/"grafik_doc_[a-z_]+"/g).map(x => x.slice(1, -1)))), miss = evs.filter(e => !T.w.GR_AUDIT_LABEL[e]);
-    ok('всяко събитие grafik_doc_* има етикет в „Кой отваря“ (' + evs.length + ')', evs.length === 7 && !miss.length, evs.join() + ' / ' + miss.join());
+    ok('всяко събитие grafik_doc_* има етикет в „Кой отваря“ (' + evs.length + ')', evs.length === 10 && !miss.length, evs.join() + ' / ' + miss.join());
   }
   fs.rmSync(TMP, { recursive: true, force: true });
   report();

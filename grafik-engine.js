@@ -2026,6 +2026,85 @@
     return t.join('; ');
   };
 
+  /* ── Отсъствията за „📎 Документи“ (26.12.2026, сесия grafik-dokumenti-3; дотогава — в grafik.js) — ЕДНО правило за отчета по
+     хора, панела и броячите в „🏬 Обекти“ (grafik-api doc_summary). ── */
+  // „Цял ден“ по режима: подаден — само ако снимката му е строена с него (regime_shifts), иначе картата отпреди.
+  E.setupFor = function (setup, filed, snapRows) { return filed && !E.regimeShifts(snapRows) ? E.oldDaySetup(setup || {}) : setup || {}; };
+  // Копие на редовете с поправките на ТРЗ; r.fixed — поправките на реда. Без поправки — същият масив.
+  E.fixApply = function (rows, list, idOf) {
+    idOf = idOf || function(r){ return r.staff_id; };
+    if(!list || !list.length) return rows;
+    return (rows || []).map(function(r){
+      var id = idOf(r), mine = list.filter(function(f){ return f.staff_id === id; });
+      if(!mine.length) return r;
+      var o = {}; for(var k in r) if(Object.prototype.hasOwnProperty.call(r, k)) o[k] = r[k];
+      o.codes = (r.codes || []).slice();
+      mine.forEach(function(f){ while(o.codes.length < f.day) o.codes.push(''); o.codes[f.day - 1] = f.code || ''; });
+      o.fixed = mine;
+      return o;
+    });
+  };
+  /* Дните на хората в обекта (кодовете + „Промени“ + поправките на ТРЗ). st: { setup, filed, snapshot, changes, fixes, staff, rows }. */
+  E.peoplePresence = function (st, ym) {
+    var setup = E.setupFor(st.setup, st.filed, (st.snapshot && st.snapshot.rows) || []), snapRows, changes = [], draft = !st.filed;
+    if(st.filed){
+      snapRows = E.fixApply((st.snapshot && st.snapshot.rows) || [], st.fixes || []);   // 18.12.2026: поправките на ТРЗ
+      changes = st.changes || [];
+    } else {
+      var staff = (st.staff || []).slice().sort(function(a, b){ return (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name || '').localeCompare(String(b.short_name || ''), 'bg'); });
+      var lr = {}; (st.rows || []).forEach(function(r){ lr[r.staff_id] = r; });
+      var calc = E.computeMonth(setup, ym, staff.map(function(x){ var r = lr[x.id] || {}; return { staff: x, letters: r.letters || [], locked: r.locked || {} }; }), null);
+      /* Без ВТР (логистичните складове) няма кодове и Б / О / НО не стигат до официалния — отсъствието е буквата, само в работен ден. */
+      var PM = setup.no_vtr ? E.monthInfo(ym, setup.extra_days) : null;
+      if (PM) calc.rows.forEach(function (x) {
+        var L = (lr[x.staff.id] || {}).letters || [];
+        x.codes = PM.dates.map(function (dt, i) {
+          var c = L[i] === 'НО' ? 'Н' : L[i], off = PM.dow[i] > 5 || PM.holiday[i] || (PM.extra && PM.extra[i]);
+          return !x.codes[i] && !off && (c === 'Б' || c === 'О' || c === 'Н') && !E.inMaternity(x.staff, dt) ? c : x.codes[i] || '';
+        });
+      });
+      snapRows = calc.rows.map(function(x){
+        return { staff_id: x.staff.id, full_name: x.staff.full_name, short_name: x.staff.short_name, contract_title: x.staff.contract_title || '',
+          hours_per_day: +x.staff.hours_per_day || 8, codes: x.codes, official: x.official, target: x.target, diff: x.diff, norm: x.norm, internal: x.internal,
+          int_hours: x.intHours, int_target: x.intTarget, official_store: x.staff.official_store || null, not_in_store_hours: x.staff.not_in_store_hours === true,
+          under_norm: x.under_norm || '', trz_rules: true, trz_days: true, abs_off: x.absOff || {} };
+      });
+    }
+    return { setup: setup, snapRows: snapRows, changes: changes, draft: draft, pr: E.presence(setup, ym, snapRows, changes, 0) };
+  };
+  E.DOC_KIND = { 'Б': 'bolnichen', 'О': 'otpusk', 'Н': 'drugo' };
+  /* q — E.peoplePresence; staff — персоналът (за двата договора: един човек, документът е към първия). → { key, staff_id, ids, name,
+     v, from, to, days, date_from, date_to }. Почивка в събота / неделя / празник между два еднакви дни не къса периода. */
+  E.docsAbs = function (q, staff, ym) {
+    var M = q.pr.month, byId = {}, st = {}, done = {}, out = [];
+    q.pr.rows.forEach(function (r) { byId[r.staff_id] = r; });
+    (staff || []).forEach(function (s) { st[s.id] = s; });
+    q.pr.rows.forEach(function (r) {
+      if (done[r.staff_id]) return;
+      var s = st[r.staff_id], mate = s && E.pairPart(s) ? staff.filter(function (x) { return x.pair_id === s.pair_id && x.id !== s.id; })[0] : null, r2 = mate ? byId[mate.id] : null, cur = null;
+      if (r2 && E.pairPart(s) === 2) { var t = r; r = r2; r2 = t; }
+      var ids = [r.staff_id]; if (r2) ids.push(r2.staff_id);
+      ids.forEach(function (id) { done[id] = 1; });
+      for (var d = 0; d < M.days; d++) {
+        var v = r.cells[d].v, v2 = r2 ? r2.cells[d].v : '';
+        if (!E.DOC_KIND[v] && E.DOC_KIND[v2]) v = v2;
+        if (E.DOC_KIND[v]) {
+          if (cur && cur.v === v) { cur.to = d + 1; cur.days++; }
+          else { cur = { staff_id: ids[0], ids: ids, name: r.name, v: v, from: d + 1, to: d + 1, days: 1 }; out.push(cur); }
+        } else if (!(v === '' && !v2 && (M.dow[d] > 5 || M.holiday[d] || (M.extra && M.extra[d])))) cur = null;
+      }
+    });
+    out.forEach(function (a) { a.key = a.staff_id + '|' + a.v + '|' + a.from + '|' + a.to; a.date_from = ym + '-' + pad(a.from); a.date_to = ym + '-' + pad(a.to); });
+    return out.sort(function (a, b) { return String(a.name).localeCompare(String(b.name), 'bg') || a.from - b.from; });
+  };
+  // Документът е към отсъствието: същият човек и вид, периодите се застъпват (графикът може да е сменен след качването).
+  E.docFits = function (a, d) { return a.ids.indexOf(d.staff_id) >= 0 && E.DOC_KIND[a.v] === d.doc_type && d.date_from <= a.date_to && d.date_to >= a.date_from; };
+  // Броячите: no — отсъствия без документ; open / done — документи (и тези без отсъствие, и чакащите ТРЗ — необработени).
+  E.docSummary = function (abs, docs) {
+    var done = (docs || []).filter(function (d) { return !!d.processed_at; }).length;
+    return { abs: abs.length, no: abs.filter(function (a) { return !(docs || []).some(function (d) { return E.docFits(a, d); }); }).length, open: (docs || []).length - done, done: done };
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = E;
   else root.GrafikEngine = E;
 })(this);

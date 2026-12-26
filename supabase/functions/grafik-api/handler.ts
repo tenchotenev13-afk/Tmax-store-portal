@@ -265,13 +265,14 @@ export interface Repo {
   listDocs(store: string, month: string): Promise<DocRow[]>;
   getDoc(id: string): Promise<DocRow | null>;
   insertDoc(fields: Record<string, unknown>): Promise<DocRow>;
-  updateDoc(id: string, fields: Record<string, unknown>, was: string | null): Promise<DocRow | null>;   // was — очакваният apply_state; друг → null
-  deleteDoc(id: string): Promise<boolean>;
+  updateDoc(id: string, fields: Record<string, unknown>, was: string | null, open?: boolean): Promise<DocRow | null>;   // was — очакваният apply_state, open — още ли е необработен; друго → null
+  deleteDoc(id: string, onlyOpen: boolean): Promise<boolean>;      // onlyOpen — само ако не е обработен
   // null — хранилището отказа (подписите) / файла го няма (docInfo: размерът и видът са от хранилището).
   docSignUpload(path: string): Promise<string | null>;
   docSignUrl(path: string, seconds: number): Promise<string | null>;
   docInfo(path: string): Promise<{ size: number; mime: string } | null>;
   docRemove(path: string): Promise<void>;
+  docFiles(folder: string): Promise<{ path: string; created_at: string | null }[]>;
 }
 export type DocRow = {
   id: string; store_name: string; month: string; staff_id: string; date_from: string; date_to: string; doc_type: string;
@@ -279,6 +280,7 @@ export type DocRow = {
   // Етап 2 (миграция grafik_dokumenti_2): какво е станало с графика.
   apply_state?: "applied" | "pending_trz" | "accepted" | "rejected" | null; applied_days?: DocCell[] | null;
   reviewed_by?: string | null; reviewed_at?: string | null; reject_reason?: string | null; mismatch_note?: string | null;
+  processed_by?: string | null; processed_at?: string | null;      // етап 3 (миграция grafik_dokumenti_3): NULL — необработен
 };
 export type DocCell = { staff_id: string; day: number; was: string; now: string };
 export type GAuditEntry = {
@@ -1089,6 +1091,8 @@ const DE = GrafikEngine as unknown as {
   prepare: (s: unknown) => unknown; docWork: (P: unknown, v: string, filed: boolean) => boolean; docPlan: (o: Record<string, unknown>) => DocPlan;
   docItems: (p: DocPlan, chosen: DocCell[]) => DocCell[]; docKey: (p: DocPlan | DocCell[]) => string; docNote: (l: string, a: DocCellD[], b: DocCellD[], c: DocCellD[], ym: string, none: boolean) => string;
   inMaternity: (s: Staff, date: string) => boolean;
+  peoplePresence: (st: Record<string, unknown>, ym: string) => unknown; docsAbs: (q: unknown, staff: Staff[], ym: string) => unknown[];
+  docSummary: (abs: unknown[], docs: DocRow[]) => { abs: number; no: number; open: number; done: number };
 };
 export const DOC_FAIL_TXT = "Документът е качен, графикът НЕ е променен — опитай пак.";
 const DOC_STALE_TXT = "Графикът е сменен междувременно — виж сравнението отново.";
@@ -1179,7 +1183,8 @@ const docEvt = (repo: Repo, acc: Access, event: string, d: DocRow, extra: Record
   const e = docEntry(acc, event, d);
   return repo.gAudit({ ...e, success, details: { ...(e.details as Record<string, unknown>), ...extra } });
 };
-const docPending = (w: DocWant) => ({ apply_state: "pending_trz", applied_days: w.items, mismatch_note: w.note, reviewed_by: null, reviewed_at: null, reject_reason: null });
+const docPending = (w: DocWant) => ({ apply_state: "pending_trz", applied_days: w.items, mismatch_note: w.note, reviewed_by: null, reviewed_at: null, reject_reason: null,
+  processed_by: null, processed_at: null });                       // чака ТРЗ ⇒ не е обработен
 // Записът в черновата за вече записан документ. Одитът е ПРЕДИ него и не се преглъща; пада ли нещо — редът пази DOC_FAIL_TXT.
 async function docApplyDraft(repo: Repo, acc: Access, c: DocCtx, d: DocRow, w: DocWant): Promise<DocRow> {
   await docEvt(repo, acc, "grafik_doc_apply", d, { cells: w.items });
@@ -1239,6 +1244,64 @@ async function docReview(repo: Repo, acc: Access, b: Record<string, unknown>) {
     throw e;
   }
   return { document: docView(r), saved: items.length };
+}
+
+// ── „Обработен“, броячите в „🏬 Обекти“ и файловете без запис (решения на Тенчо 25–26.12.2026, сесия grafik-dokumenti-3) ──
+const canDocProcess = (a: Access, s: string) => (a.kind === "trz" || a.canAdmin) && canDocRead(a, s);
+export const DOC_DONE_TXT = "Документът е обработен от ТРЗ — първо ТРЗ да натисне „↩ Не е обработен“.";
+// Обработен документ обектът не трие и не предлага наново (предложението сваля „обработен“ и би отворило триенето). Admin може.
+async function docDoneStop(repo: Repo, acc: Access, d: DocRow, event: string): Promise<void> {
+  if (!d.processed_at || acc.canAdmin) return;
+  await docEvt(repo, acc, event, d, { reason: "processed" }, false).catch(() => {});
+  throw new HttpError(409, "processed", DOC_DONE_TXT);
+}
+async function docProcess(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  if (typeof b.done !== "boolean") throw new HttpError(400, "bad_request", "done трябва да е да / не.");
+  const event = b.done ? "grafik_doc_process" : "grafik_doc_unprocess", d = await docById(repo, acc, b, canDocProcess, event);
+  if (acc.kind === "trz" && !hasSubmission(await repo.getMonth(d.store_name, d.month))) throw new HttpError(404, "not_submitted", "Графикът за този месец още не е подаден.");
+  if (b.done && d.apply_state === "pending_trz") throw new HttpError(409, "pending_trz", "Документът чака ТРЗ — първо „Приеми“ или „Откажи“.");
+  if (!!d.processed_at === b.done) throw new HttpError(409, "stale", b.done ? "Документът вече е обработен — обнови списъка." : "Документът вече не е обработен — обнови списъка.");
+  // Одитът е преди записа и не се преглъща. was — статусът, който е видян: станал ли е междувременно „чака ТРЗ“, нищо не се пише.
+  await docEvt(repo, acc, event, d, {});
+  const r = await repo.updateDoc(d.id, b.done ? { processed_by: acc.name || acc.email, processed_at: new Date().toISOString() } : { processed_by: null, processed_at: null }, d.apply_state || null, !d.processed_at);
+  if (!r) { await docEvt(repo, acc, event, d, { reason: "stale" }, false).catch(() => {}); throw new HttpError(409, "stale", "Документът е сменен междувременно — обнови списъка."); }
+  return { document: docView(r) };
+}
+// Броячите: обектите са тези от „overview“ за СЪЩИЯ човек (acc — без docAccess: admin-регионален вижда там само своите); числата — от
+// правилото на панела (GrafikEngine.docsAbs / docSummary) върху същите данни, които load_month дава на този човек. Без имена.
+async function docSummaryAll(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  if (["admin", "regional", "trz", "view"].indexOf(acc.kind) < 0) throw new HttpError(403, "forbidden", "Нямате достъп до „🏬 Обекти“.");
+  const m = needMonth(b.month), ym = m.start.slice(0, 7), names = await repo.storeNames(), sc = await scopeStores(repo, names, m.start);
+  const visible = (acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0)).filter((n) => !!(sc.company[n] || sc.noVtr[n]));
+  const byStore: Record<string, MonthRow> = {};
+  (await repo.listMonths(m.start, visible)).forEach((r) => { byStore[r.store_name] = r; });
+  const list = await Promise.all(visible.map(async (n) => {
+    const mo = byStore[n] || null;
+    if (acc.kind === "trz" && !hasSubmission(mo)) return null;      // неподаден месец — ТРЗ няма брояч
+    const can_open = canDocRead(docAccess(acc), n);
+    try {
+      const view = acc.kind === "trz" ? lastSubmittedView(mo!) : null, seen = view ? view.month_row : mo, filed = isFiled(seen);
+      const [raw, staff, docs, rows, changes, fixes] = await Promise.all([repo.setupRaw(n), repo.listStaff(n), repo.listDocs(n, m.start),
+        !filed && mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[]), filed ? repo.listChanges(mo!.id) : Promise.resolve([] as ChangeRow[]), filed ? repo.listFixes([mo!.id]) : Promise.resolve([] as FixRow[])]);
+      const who = view && view.staff ? view.staff : staff;
+      const q = DE.peoplePresence({ setup: resolveSetup(raw, m.start, m.end, seasonPin(seen)), filed, snapshot: filed ? seen!.snapshot : null, changes, fixes, staff: who, rows }, ym);
+      const s = DE.docSummary(DE.docsAbs(q, who, ym), docs);
+      return sc.noVtr[n] && !s.abs && !docs.length ? null : { store: n, no: s.no, open: s.open, done: s.done, can_open };
+    } catch (e) { console.error("doc_summary " + n + ":", e); return { store: n, error: true, can_open }; }   // един обект не спира другите
+  }));
+  return { month: m.start, stores: list.filter((x) => !!x) };
+}
+// Файл без ред: затворен раздел преди „Запиши пак“, отнето право, паднало чистене. Само по-стари от денонощие — по-новият може още да чака
+// „Запиши пак“ в нечий раздел. Затова се чисти с бутон от ТРЗ / admin, а не само при запис.
+export const DOC_ORPHAN_HOURS = 24;
+async function docOrphans(repo: Repo, store: string, m: MonthSpan): Promise<string[]> {
+  const id = await repo.storeId(store);
+  if (!id) return [];
+  const files = await repo.docFiles(id.toLowerCase() + "/" + m.start.slice(0, 7)), old = Date.now() - DOC_ORPHAN_HOURS * 3600000;
+  const cand = files.filter((f) => DOC_PATH.test(f.path) && !!f.created_at && Date.parse(f.created_at) < old).map((f) => f.path);
+  if (!cand.length) return [];
+  const used = (await repo.listDocs(store, m.start)).map((d) => d.file_path);      // след файловете: записаният междувременно не е без ред
+  return cand.filter((p) => used.indexOf(p) < 0);
 }
 
 // Поправка на ТРЗ в официалния (решение на Тенчо 18.12.2026): ТРЗ и admin; при „одобрен от регионалния“ и „одобрен“.
@@ -2531,6 +2594,7 @@ export function letterRowError(r: { day_kind: string; hours_per_day: number | nu
 }
 
 async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unlocked = true, nowS = Math.floor(Date.now() / 1000)): Promise<Record<string, unknown>> {
+  if (b.action === "doc_summary") return await docSummaryAll(repo, acc, b);   // преди docAccess: обхватът е на „Обекти“
   if (typeof b.action === "string" && b.action.indexOf("doc_") === 0) acc = docAccess(acc);
   switch (b.action) {
     case "me": {
@@ -4443,6 +4507,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     // „Нанеси“ за вече качен документ: черновата → в графика; подаден / одобрен → предложение до ТРЗ.
     case "doc_apply": {
       const d = await docById(repo, acc, b, canDocWrite, "grafik_doc_apply");
+      await docDoneStop(repo, acc, d, "grafik_doc_apply");
       const m = needMonth(d.month.slice(0, 7)), c = await docCtx(repo, d.store_name, m, d);
       if (c.filed && d.apply_state === "pending_trz") throw new HttpError(409, "already_proposed", "Предложението вече чака ТРЗ.");
       // Отказът важи за това подаване; след ново подаване (и при махната поправка на приет документ) се предлага пак.
@@ -4452,19 +4517,32 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       await docCheck(repo, acc, c, w);
       if (!c.filed) return { document: docView(await docApplyDraft(repo, acc, c, d, w)) };
       await docEvt(repo, acc, "grafik_doc_propose", d, { cells: w.items });
-      const r = await repo.updateDoc(d.id, docPending(w), d.apply_state || null);
+      const r = await repo.updateDoc(d.id, docPending(w), d.apply_state || null, !d.processed_at);   // обработен междувременно → отказ
       if (!r) { await docEvt(repo, acc, "grafik_doc_propose", d, { reason: "plan_changed" }, false).catch(() => {}); throw new HttpError(409, "plan_changed", DOC_STALE_TXT); }
+      if (d.processed_at) await docEvt(repo, acc, "grafik_doc_unprocess", d, { reason: "proposed" }).catch((e) => console.error("grafik_doc_unprocess audit:", e));   // admin: предложението сваля „обработен“
       return { document: docView(r) };
     }
 
     // Предложенията: „Приеми“ (всичко или нищо) / „Откажи“ с причина — ТРЗ и admin.
     case "doc_review": return await docReview(repo, acc, b);
 
+    case "doc_process": return await docProcess(repo, acc, b);
+
     case "doc_list": {
       const store = await needStore(repo, acc, b.store, "read");
       if (!canDocRead(acc, store)) throw new HttpError(403, "forbidden_store", "Нямате достъп до документите на този обект.");
-      const m = needMonth(b.month);
-      return { store, month: m.start, can_upload: canDocWrite(acc, store), can_apply: canDocWrite(acc, store) && canEdit(acc, store), can_review: acc.kind === "trz" || acc.canAdmin, documents: (await repo.listDocs(store, m.start)).map(docView) };
+      const m = needMonth(b.month), can = canDocProcess(acc, store);
+      const orphans = can ? await docOrphans(repo, store, m).then((l) => l.length, (e) => { console.error("doc_list orphans:", e); return null; }) : undefined;
+      return { store, month: m.start, ...(can ? { orphans } : {}), can_process: can, can_delete_done: acc.canAdmin, can_upload: canDocWrite(acc, store), can_apply: canDocWrite(acc, store) && canEdit(acc, store), can_review: acc.kind === "trz" || acc.canAdmin, documents: (await repo.listDocs(store, m.start)).map(docView) };
+    }
+
+    case "doc_orphans_clean": {
+      const store = await needStore(repo, acc, b.store, "read"), m = needMonth(b.month);
+      if (!canDocProcess(acc, store)) throw new HttpError(403, "forbidden_store", "Файловете без запис чистят ТРЗ и admin.");
+      const list = await docOrphans(repo, store, m);
+      if (list.length) await repo.gAudit(gEntry(acc, "grafik_doc_orphans_clean", store, m.start.slice(0, 7), true, { files: list.map((p) => p.split("/")[2]) }, null));
+      for (const p of list) await repo.docRemove(p);
+      return { deleted: list.length };
     }
 
     // Одитът е условие за линка: не се ли запише кой отваря — линк няма.
@@ -4476,13 +4554,18 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       return { url, expires_in: DOC_URL_SECONDS };
     }
 
-    // Първо файлът, после редът: паднал ред се трие пак, а файл без ред би останал невидим.
+    // Първо редът, с условие „още не е обработен“ (26.12.2026): отбележи ли го ТРЗ в същия миг, нищо не се трие. Паднал след това файл
+    // не е невидим — излиза във „файлове без запис“.
     case "doc_delete": {
       const d = await docById(repo, acc, b, canDocWrite, "grafik_doc_delete");
-      await repo.docRemove(d.file_path);
-      if (!(await repo.deleteDoc(d.id))) throw new HttpError(404, "not_found", "Документът вече е изтрит — обнови списъка.");
+      await docDoneStop(repo, acc, d, "grafik_doc_delete");
+      if (!(await repo.deleteDoc(d.id, !acc.canAdmin))) {
+        if (await repo.getDoc(d.id)) throw new HttpError(409, "processed", DOC_DONE_TXT);
+        throw new HttpError(404, "not_found", "Документът вече е изтрит — обнови списъка.");
+      }
+      const left = await repo.docRemove(d.file_path).then(() => false, (e) => { console.error("grafik_doc_delete file:", e); return true; });
       await repo.gAudit(docEntry(acc, "grafik_doc_delete", d)).catch((e) => console.error("grafik_doc_delete audit:", e));
-      return { deleted: 1 };
+      return { deleted: 1, ...(left ? { file_left: true } : {}) };
     }
   }
   throw new HttpError(400, "bad_request", "Непознато действие.");

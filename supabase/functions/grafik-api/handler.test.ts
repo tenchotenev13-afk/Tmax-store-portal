@@ -384,12 +384,14 @@ class MemRepo implements Repo {
     if (this.docs.some((d) => d.file_path === f.file_path)) throw new HttpError(400, "db_constraint", 'duplicate key value violates unique constraint "grafik_documents_file_path_key"');
     const d = { id: nid(), uploaded_at: new Date().toISOString(), ...f } as DocRow; this.docs.push(d); return d;
   }
-  async updateDoc(id: string, f: Record<string, unknown>, was: string | null) { const d = this.docs.filter((x) => x.id === id && (x.apply_state || null) === was)[0]; return d ? Object.assign(d, f) as DocRow : null; }
-  async deleteDoc(id: string) { const n = this.docs.length; this.docs = this.docs.filter((d) => d.id !== id); return this.docs.length < n; }
+  async updateDoc(id: string, f: Record<string, unknown>, was: string | null, open?: boolean) { const d = this.docs.filter((x) => x.id === id && (x.apply_state || null) === was && (open === undefined || !x.processed_at === open))[0]; return d ? Object.assign(d, f) as DocRow : null; }
+  async deleteDoc(id: string, onlyOpen: boolean) { const n = this.docs.length; this.docs = this.docs.filter((d) => d.id !== id || (onlyOpen && !!d.processed_at)); return this.docs.length < n; }
   async docSignUpload(path: string) { return "https://x/upload/" + path; }
   async docSignUrl(path: string, s: number) { if (!this.files[path]) return null; this.signed.push([path, s]); return "https://x/sign/" + path; }
   async docInfo(path: string) { return this.files[path] || null; }
   async docRemove(path: string) { delete this.files[path]; }
+  fileAt: Record<string, string> = {};
+  async docFiles(folder: string) { return Object.keys(this.files).filter((p) => p.indexOf(folder + "/") === 0).map((path) => ({ path, created_at: this.fileAt[path] || new Date().toISOString() })); }
 }
 
 // По подразбиране заявката носи и валиден ключ за ПИН-а (етап Б) за същото влизане — за да
@@ -5745,4 +5747,63 @@ Deno.test("документи 2: admin, регионален другаде — 
   eq((await call(x.r, U.admReg, { action: "fix_set", ...day })).status, 403, "ръчна поправка — както досега");
   const y = await doc2("draft");
   eq((await call(y.r, U.admReg, { action: "save_rows", store: "Кърджали", month: "2026-11", rows: [{ staff_id: y.id, letters: y.letters(y.id) }] })).status, 403, "ръчен запис в чужд обект — както досега");
+});
+
+// ── Етап 3 (26.12.2026, сесия grafik-dokumenti-3): „обработен“, броячите, файловете без запис. Екранът — tests/grafik-dokumenti-3.test.js.
+Deno.test("документи 3: „обработен“ — само ТРЗ и admin; обектът не трие и не предлага обработен; admin трие", async () => {
+  const r = new MemRepo(), ids = await submittedK(r);
+  await docPut(r, U.mgrK, { staff_id: ids[0] });
+  const id = r.docs[0].id, go = async (w: User, done: unknown) => { const x = await call(r, w, { action: "doc_process", document_id: id, done }); return x.status === 200 ? 200 : x.body.reason; };
+  for (const w of [U.mgrK, U.regSh, U.sklK]) eq(await go(w, true), "forbidden_store", w.email);
+  eq([await go(U.trz, "true"), !!r.docs[0].processed_at], ["bad_request", false], "done е да / не");
+  eq([await go(U.trz, true), await go(U.trz, true), !!r.docs[0].processed_by], [200, "stale", true], "веднъж");
+  const del = async (w: User) => { const x = await call(r, w, { action: "doc_delete", document_id: id }); return x.status === 200 ? 200 : x.body.reason; };
+  eq([await del(U.mgrK), Object.keys(r.files).length, r.docs.length], ["processed", 1, 1], "обектът не трие");
+  eq((await call(r, U.mgrK, { action: "doc_apply", document_id: id, plan: {} })).body.reason, "processed", "и не предлага");
+  eq([await go(U.trz, false), r.docs[0].processed_at, r.docs[0].processed_by], [200, null, null], "върнат");
+  r.docs[0].apply_state = "pending_trz";
+  eq([await go(U.trz, true), await go(U.admin, true), r.docs[0].processed_at], ["pending_trz", "pending_trz", null], "чака ТРЗ — не");
+  r.docs[0].apply_state = "rejected";
+  eq([await go(U.admin, true), await del(U.admin), r.docs.length], [200, 200, 0], "admin");
+  eq([docAudit(r, "grafik_doc_process").filter((e) => e.success).length, docAudit(r, "grafik_doc_unprocess").length, docAudit(r, "grafik_doc_delete").filter((e) => !e.success).length], [2, 1, 1], "одитът");
+});
+
+Deno.test("документи 3: „обработен“ в същия миг — триенето и предложението на обекта не минават; паднал файл се казва", async () => {
+  const x = await doc2("submitted"), r = x.r; await x.put(U.mgrK, { apply: false });
+  const d = r.docs[0], key = (await docKeyOf(r, x.id)).plan, get = r.getDoc.bind(r);
+  let n = 0;
+  r.getDoc = async (id: string) => { const y = await get(id), c = y ? { ...y } : null; if (!n++) Object.assign(d, { processed_by: "ТРЗ", processed_at: "2026-11-20T08:00:00Z" }); return c; };   // ТРЗ — веднага след първото четене
+  const act = (w: User, action: string) => call(r, w, { action, document_id: d.id, plan: { key, free: [] } });
+  const a = await act(U.mgrK, "doc_delete");
+  eq([a.status, a.body.reason, r.docs.length, Object.keys(r.files).length], [409, "processed", 1, 1], "триене");
+  n = 0; d.processed_at = null;
+  const y = await act(U.mgrK, "doc_apply");
+  eq([y.status, y.body.reason, !!d.processed_at, d.apply_state ?? null], [409, "plan_changed", true, null], "предложение");
+  const z = await act(U.admin, "doc_apply");
+  eq([z.status, d.apply_state, d.processed_at, docAudit(r, "grafik_doc_unprocess").length], [200, "pending_trz", null, 1], "admin: сваля „обработен“, с одит");
+  r.docRemove = async () => { throw new Error("хранилището"); };
+  eq([(await act(U.mgrK, "doc_delete")).body.file_left, r.docs.length], [true, 0], "файлът остана");
+});
+
+Deno.test("документи 3: файл без запис — само по-стар от денонощие; чистят ТРЗ и admin; записаният остава", async () => {
+  const r = new MemRepo(), ids = await submittedK(r);
+  await docPut(r, U.mgrK, { staff_id: ids[0] });
+  const used = r.docs[0].file_path, base = used.replace(/[^/]+$/, ""), old = base + crypto.randomUUID() + ".pdf", neu = base + crypto.randomUUID() + ".pdf", other = base.replace("2026-11", "2026-10") + crypto.randomUUID() + ".pdf";
+  for (const p of [old, neu, other]) r.files[p] = { ...JPG };
+  for (const p of [used, old, other]) r.fileAt[p] = "2026-01-01T00:00:00Z";
+  const list = async (w: User) => (await call(r, w, { action: "doc_list", store: "Кърджали", month: "2026-11" })).body.orphans;
+  eq([await list(U.trz), await list(U.admin), await list(U.mgrK)], [1, 1, undefined], "броят");
+  const clean = (w: User) => call(r, w, { action: "doc_orphans_clean", store: "Кърджали", month: "2026-11" });
+  eq([(await clean(U.mgrK)).status, !!r.files[old]], [403, true], "обектът — не");
+  eq((await clean(U.trz)).body.deleted, 1, "ТРЗ");
+  eq([used, old, neu, other].map((p) => !!r.files[p]), [true, false, true, true], "само старият без запис");
+  eq(docAudit(r, "grafik_doc_orphans_clean").length, 1, "одит");
+});
+
+Deno.test("документи 3: doc_summary — обектите от „Обекти“; ТРЗ само подадените; управител — отказ", async () => {
+  const r = new MemRepo(); await submittedK(r);
+  const sum = (w: User) => call(r, w, { action: "doc_summary", month: "2026-11" }), names = async (w: User, a: string) => (await call(r, w, { action: a, month: "2026-11" })).body.stores.map((s: { store: string }) => s.store);
+  eq(await names(U.admin, "doc_summary"), await names(U.admin, "overview"), "admin");
+  eq(await names(U.trz, "doc_summary"), ["Кърджали"], "ТРЗ");
+  eq([(await sum(U.mgrK)).status, JSON.stringify((await sum(U.admin)).body).indexOf("full_name")], [403, -1], "управител; без имена");
 });
