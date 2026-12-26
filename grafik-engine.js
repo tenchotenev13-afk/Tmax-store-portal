@@ -1958,6 +1958,74 @@
     return out;
   };
 
+  /* „📎 Документи“ с дати (решение на Тенчо 25.12.2026, сесия grafik-dokumenti-2) — ЕДНО правило за панела и за grafik-api.
+     Документът важи само за дните със смяна в периода: почивката остава почивка, същият код — без промяна.
+     o: { setup, ym, type, from, to (дати), filed, rows: [{ staff_id, vals }], changes, others: [{ date_from, date_to }] }
+       vals — буквите на работния (чернова) или официалните кодове с поправките на ТРЗ (filed; двата договора — два реда);
+       changes — „Промени“ на подадения: ден, който вече е със същото отсъствие там, е същият; others — другите документи на
+       човека от този вид: дните им не са „в повече“.
+     → { letter, set — за нанасяне, drop — същият код извън документа (само в отсъствието, което го застъпва), other — друго
+         отсъствие в периода: не се сменя, само се казва }; всяко — [{ staff_id, day, was, now? }]. none — в периода няма нито смяна,
+         нито отсъствие (празен ред, човек извън подадения график, само почивки): това НЕ е „съвпада“. */
+  E.DOC_LETTER = { bolnichen: 'Б', otpusk: 'О', drugo: 'НО' };
+  E.docWork = function (P, v, filed) {
+    if (!v) return false;
+    return filed ? !E.isAbsCode(P, v) : E.isWork(P, v) || E.isHours(v);
+  };
+  E.docPlan = function (o) {
+    var P = E.prepare(o.setup), M = E.monthInfo(o.ym, o.setup.extra_days), letter = E.DOC_LETTER[o.type];
+    var code = o.filed && letter === 'НО' ? 'Н' : letter, from = +o.from.slice(8, 10), to = +o.to.slice(8, 10);
+    var out = { letter: letter, set: [], drop: [], other: [], none: true }, ch = {};
+    (o.changes || []).forEach(function (c) { ch[c.staff_id + '|' + c.day] = c.actual; });
+    var covered = function (d) { return (o.others || []).some(function (x) { return +x.date_from.slice(8, 10) <= d && d <= +x.date_to.slice(8, 10); }); };
+    (o.rows || []).forEach(function (r) {
+      var val = function (d) { return (r.vals || [])[d - 1] || ''; }, cell = function (d) { return { staff_id: r.staff_id, day: d, was: val(d) }; };
+      var act = function (d) { return o.filed ? ch[r.staff_id + '|' + d] : undefined; };
+      var same = function (d) { var a = act(d); return val(d) === code || a === letter || (a === 'Н' && letter === 'НО'); };
+      var off = function (d) { return !val(d) && (M.dow[d - 1] > 5 || !!M.holiday[d - 1] || !!(M.extra && M.extra[d - 1])); };
+      var run = [], hit = false, d, c;
+      var close = function () {
+        if (hit) run.forEach(function (x) { if ((x < from || x > to) && val(x) === code && act(x) === undefined && !covered(x)) out.drop.push(cell(x)); });
+        run = []; hit = false;
+      };
+      for (d = 1; d <= M.days; d++) {
+        if (d >= from && d <= to && (same(d) || val(d))) out.none = false;
+        if (same(d)) { run.push(d); if (d >= from && d <= to) hit = true; }
+        else if (!off(d)) close();
+        if (d < from || d > to || same(d) || !val(d)) continue;
+        c = cell(d);
+        if (E.docWork(P, c.was, o.filed)) { c.now = code; out.set.push(c); } else out.other.push(c);
+      }
+      close();
+    });
+    return out;
+  };
+  /* Предложението, което ТРЗ приемат СЕГА: дните за нанасяне по днешния официален + освободените с избраната от обекта смяна. */
+  E.docItems = function (plan, chosen) {
+    var by = {};
+    (chosen || []).forEach(function (c) { by[c.staff_id + '|' + c.day] = c.now; });
+    return plan.set.concat(plan.drop.filter(function (c) { return typeof by[c.staff_id + '|' + c.day] === 'string'; })
+      .map(function (c) { return { staff_id: c.staff_id, day: c.day, was: c.was, now: by[c.staff_id + '|' + c.day] }; }));
+  };
+  // Подпис на показаното: сървърът отказва, ако междувременно графикът е друг.
+  E.docKey = function (plan) {
+    var one = function (l) { return l.map(function (c) { return c.staff_id + ':' + c.day + ':' + c.was + ':' + (c.now === undefined ? '' : c.now); }).sort().join(','); };
+    return Array.isArray(plan) ? one(plan) : [one(plan.set), one(plan.drop), one(plan.other)].join('|');
+  };
+  // 5–8, 11 → „05–08, 11.01“; денят е веднъж и при два договора.
+  E.docDays = function (cells, ym) {
+    var d = cells.map(function (c) { return c.day; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).sort(function (a, b) { return a - b; }), out = [];
+    d.forEach(function (n) { var l = out[out.length - 1]; if (l && l[1] === n - 1) l[1] = n; else out.push([n, n]); });
+    return out.map(function (p) { return p[0] === p[1] ? pad(p[0]) : pad(p[0]) + '–' + pad(p[1]); }).join(', ') + '.' + ym.slice(5, 7);
+  };
+  E.docNote = function (letter, set, drop, other, ym, none) {
+    var t = none ? ['няма смени в периода на документа'] : [];
+    if (set.length) t.push('+ ' + letter + ' на ' + E.docDays(set, ym));
+    if (drop.length) t.push('− ' + E.docDays(drop, ym));
+    if (other.length) t.push('друго отсъствие на ' + E.docDays(other, ym));
+    return t.join('; ');
+  };
+
   if (typeof module !== 'undefined' && module.exports) module.exports = E;
   else root.GrafikEngine = E;
 })(this);

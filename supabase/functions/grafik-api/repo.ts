@@ -20,7 +20,7 @@ const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";  
 
 // Документи към отсъствия (25.12.2026, миграция grafik_dokumenti) — частен bucket, без storage политики.
 const DOC_BUCKET = "grafik-docs";
-const DOC_COLS = "id,store_name,month,staff_id,date_from,date_to,doc_type,file_path,file_name,file_size,mime,uploaded_by,uploaded_at";
+const DOC_COLS = "id,store_name,month,staff_id,date_from,date_to,doc_type,file_path,file_name,file_size,mime,uploaded_by,uploaded_at,apply_state,applied_days,reviewed_by,reviewed_at,reject_reason,mismatch_note";   // от apply_state — етап 2 (миграция grafik_dokumenti_2)
 
 const FIX_PAGE = 1000;   // редове на страница в listFixes
 
@@ -516,6 +516,11 @@ export function makeRepo(client?: any): Repo {
     },
     async insertDoc(fields) {
       return ok<DocRow>(await db.from("grafik_documents").insert(fields).select(DOC_COLS).single());
+    },
+    // was — очакваният apply_state (null — без статус); сменен междувременно → null, нищо не се пише.
+    async updateDoc(id, fields, was) {
+      const q = db.from("grafik_documents").update(fields).eq("id", id);
+      return ok<DocRow | null>(await (was === null ? q.is("apply_state", null) : q.eq("apply_state", was)).select(DOC_COLS).maybeSingle());
     },
     async deleteDoc(id) {
       return ok<unknown[]>(await db.from("grafik_documents").delete().eq("id", id).select("id")).length > 0;

@@ -52,9 +52,17 @@ async function loadApi() {
   const imp = f => import(url.pathToFileURL(path.join(TMP, f)).href);
   API = { h: await imp('grafik-api/handler.mjs'), s: await imp('_shared/session.mjs'), p: await imp('grafik-api/pin-token.mjs') };
 }
+/* SETUP → суровите таблици на grafik-api (resolveSetup ги сглобява обратно). */
+const VT = SETUP.vtr_id, nul = { valid_from: null, valid_to: null };
+const RAW = () => ({ storeCompany: [Object.assign({ company_id: 'c' }, nul)], companies: [{ id: 'c', name: 'Т' }], terms: [Object.assign({ company_id: 'c', vtr_id: VT }, nul)],
+  codes: SETUP.codes.map(c => Object.assign({ vtr_id: VT }, nul, c)), letterMap: SETUP.letter_map.map(l => Object.assign({ vtr_id: VT }, nul, l)), hoursCodes: [], extraDays: [], regimes: [],
+  seasons: [Object.assign({ vtr_id: VT, months: { 1: 'З1', 2: 'З1' }, labels: {} }, nul)] });
 const DB = () => ({ docs: [], files: {}, audit: [], n: 0 });
 function repoOf(db) {
   return {
+    /* Етап 2: сравнението с графика — черновата с LET (или opt.letters), без „Промени“ и поправки. */
+    getMonth: async (st, m) => ({ id: 'm-1', store_name: st, month: m, status: 'draft', submitted_at: null, snapshot: null }), setupRaw: async () => RAW(), listStaff: async () => STAFF,
+    listRows: async () => Object.keys(db.letters || LET).map(id => ({ staff_id: id, letters: (db.letters || LET)[id], locked: {} })),
     getUser: async id => Object.values(USERS).find(u => u.id === id) || null,
     listAccess: async () => Object.keys(USERS).map(k => ({ id: k, list: k === 'trz' ? 'trz' : 'edit', email: USERS[k].email, note: null })),
     storeNames: async () => [STORE, OTHER], storeId: async n => (n === STORE ? '5a000000-0000-4000-8000-000000000001' : '5a000000-0000-4000-8000-000000000002'),
@@ -69,7 +77,7 @@ function repoOf(db) {
 
 async function open(who, opt) {
   opt = opt || {};
-  const db = opt.db || DB(), user = USERS[who], S = { calls: [], puts: [], db }, filed = !!opt.snapshot, let_ = opt.letters || LET;
+  const db = opt.db || DB(); if (opt.letters) db.letters = opt.letters; const user = USERS[who], S = { calls: [], puts: [], db }, filed = !!opt.snapshot, let_ = opt.letters || LET;
   const store = who === 'foreign' ? OTHER : STORE;
   const h = boot({ modules: ['grafik-engine.js', 'kasa-docs.js', 'grafik.js'], user, data: {}, confirm: opt.confirm !== false, globals: { currentSession: 'x' } });
   h.w.matchMedia = q => ({ matches: !!opt.phone && /max-width: 767px/.test(q), addListener() {}, addEventListener() {} });
@@ -118,12 +126,14 @@ async function open(who, opt) {
   T.loaded = () => !!T.panel() && !/Зареждане/.test(T.panel().textContent);
   T.docs = async () => { if (h.w.grView !== 'grid') { h.w.grView = 'grid'; await h.w.grLoadMonth(); await ticks(10); } realClick(h.w, T.tab()); await T.wait(T.loaded); };
   T.pick = async (k, name, type, size) => {
-    const row = T.row(k), inp = row.querySelector('input[type=file]'); let c = 0;
-    inp.addEventListener('click', () => { c++; });
-    realClick(h.w, T.btn(row, 'Качи')[0]); T.inputOpened = c;
+    realClick(h.w, T.btn(T.row(k), 'Качи')[0]);               // етап 2: „Качи“ отваря формата с датите от отсъствието
+    const inp = h.doc.getElementById('gr-doc-in'); T.accept = inp.getAttribute('accept');
+    T.form = ['staff', 'type', 'from', 'to'].map(x => h.doc.getElementById('gr-doc-' + x).value).join();
     const f = new h.w.File(['x'], name, { type }); if (size) Object.defineProperty(f, 'size', { value: size });
     Object.defineProperty(inp, 'files', { value: [f], configurable: true });
     const n = h.toasts.length; fire(h.w, inp, 'change');
+    const go = h.doc.getElementById('gr-doc-save'); T.cmp = h.doc.getElementById('gr-doc-cmp').textContent;
+    if (go && !go.disabled) realClick(h.w, go);
     await T.wait(() => h.toasts.length > n && !Object.keys(h.w.grDocBusy).length && T.loaded());
   };
   return T;
@@ -159,7 +169,8 @@ const panel = (w, staff) => staff.map(s => ['Б', 'О', 'Н'].map(v => w.grDocsA
   {
     const T = await open('manager', { db }); await T.docs();
     await T.pick(K1, 'болничен.jpg', 'image/jpeg');
-    ok('бутонът отваря избора на файл; accept — снимка и PDF', T.inputOpened === 1 && T.row(K1).querySelector('input').getAttribute('accept') === 'image/*,application/pdf');
+    ok('„Качи“ отваря формата с човека, вида и датите на отсъствието; accept — снимка и PDF', T.form === [sid(1), 'bolnichen', YM + '-02', YM + '-04'].join() && T.accept === 'image/*,application/pdf', T.form);
+    ok('графикът съвпада — само се прикачва', /съвпада/.test(T.cmp) && !/⚠/.test(T.cmp), T.cmp);
     ok('doc_upload_url → PUT → doc_register', T.S.calls.map(c => c.action).filter(a => /^doc_(u|r)/.test(a)).join() === 'doc_upload_url,doc_register' && T.S.puts.length === 1 && !/apikey|authorization/i.test(JSON.stringify(T.S.puts[0].headers)));
     ok('записан за човека, периода и вида', db.docs.length === 1 && [db.docs[0].staff_id, db.docs[0].date_from, db.docs[0].date_to, db.docs[0].doc_type, db.docs[0].month].join() === [sid(1), YM + '-02', YM + '-04', 'bolnichen', YM + '-01'].join(), JSON.stringify(db.docs));
     ok('„✔ има документ“ само на този ред', T.st(K1) === '✔ има документ' && T.rows().filter(r => /✔ има/.test(r.textContent)).length === 1);
@@ -227,7 +238,7 @@ const panel = (w, staff) => staff.map(s => ['Б', 'О', 'Н'].map(v => w.grDocsA
   }
   {
     const T = await open('manager', { db, letters: Object.fromEntries(STAFF.map(s => [s.id, fill()])) }); await T.docs();
-    ok('без отсъствия: филтрите и „Обнови“ стоят', T.rows().length === 0 && T.d.querySelectorAll('#gr-docs-bar button').length === 4 && !!T.d.getElementById('gr-docs-empty'));
+    ok('без отсъствия: филтрите и „Обнови“ стоят', T.rows().length === 0 && T.d.querySelectorAll('#gr-docs-bar button').length === 5 && !!T.d.getElementById('gr-doc-new') && !!T.d.getElementById('gr-docs-empty'));
     const rest = T.d.getElementById('gr-docs-rest');
     ok('документ без отсъствие остава видим и може да се изтрие', !!rest && /Служител 1/.test(rest.textContent) && T.btn(rest, 'Изтрий').length === 1);
   }

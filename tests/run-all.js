@@ -699,6 +699,7 @@ const TESTS = [
   'grafik-otsastvie-pochiven.test.js',
   'grafik-nedelya-zatvaryane.test.js',
   'grafik-dokumenti.test.js',
+  'grafik-dokumenti-2.test.js',
   'delete-tables-whitelist.test.js',
   'preocenka-buletin-vrazka.test.js',
   'preocenka-dovarshvane.test.js',

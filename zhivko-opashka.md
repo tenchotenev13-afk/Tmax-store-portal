@@ -28,6 +28,14 @@
 
 ## Чака изпращане
 
+(grafik-dokumenti-2-schema.sql — статус на документа към отсъствие в графика; миграция grafik_dokumenti_2, версия 20261225215513, приложена 25.12.2026; сесия grafik-dokumenti-2. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото)
+- 25.12 · grafik_documents.apply_state — text, NULL, без default; стойности 'applied', 'pending_trz', 'accepted', 'rejected'
+- 25.12 · grafik_documents.applied_days — jsonb, NULL, без default
+- 25.12 · grafik_documents.reviewed_by — text, NULL, без default
+- 25.12 · grafik_documents.reviewed_at — timestamptz, NULL, без default
+- 25.12 · grafik_documents.reject_reason — text, NULL, без default
+- 25.12 · grafik_documents.mismatch_note — text, NULL, без default
+
 (patna-vehicles-home-city-schema.sql — „Пътна книжка“, начален град; сесия patna-vid. миграция patna_vehicles_home_city, версия 20261225133018, приложена 25.12.2026; четене с mirror_reader)
 - 25.12 · patna_vehicles.home_city — text, NULL, без default
 
