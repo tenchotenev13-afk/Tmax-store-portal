@@ -384,6 +384,11 @@ export function regimeSeason(raw: SetupRaw, vtr: string | null, start: string) {
   const label = (c: string | null) => c ? ((row && row.labels && row.labels[c]) || c) : null;
   return { row, def, ord, label, allowed: def ? Array.from(new Set(known)).filter((k) => k.charAt(0) === def.charAt(0)).sort() : [] };
 }
+// Дружество без правилник към месеца (26.12.2026): „няма правилник (ВТР) за ТЦД 2“ — името съкратено, както го ползват.
+export function noVtrText(company: string | null | undefined): string {
+  const n = String(company || "").replace(/["„“”]/g, "").replace(/\s+(ЕООД|ООД|ЕАД|АД)$/i, "").trim(), t = /ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА\s+(\d+)$/i.exec(n);
+  return "няма правилник (ВТР) за " + (t ? "ТЦД " + t[1] : n || "дружеството");
+}
 // Дружество, утвърдил, ВТР, кодове, сезон и буква → код, валидни към първия ден на месеца.
 // pin — сезонът от снимката на подаден месец (seasonPin): бие заповедта и подразбирането.
 export function resolveSetup(raw: SetupRaw, start: string, end: string, pin?: string | null) {
@@ -400,6 +405,8 @@ export function resolveSetup(raw: SetupRaw, start: string, end: string, pin?: st
   if (company && !company.addr) missing.push("адрес на дружеството");
   if (company && !term) missing.push("утвърдил / ВТР");
   return {
+    // 26.12.2026 (логистичните складове): дружество без ВТР — готовият текст за екрана и отказа на „Подай“; иначе null.
+    no_vtr: company && !term ? noVtrText(company.name) : null,
     company: company ? { id: company.id, name: company.name, eik: company.eik, mol: company.mol, addr: company.addr } : null,
     store: sc ? { blank_name: sc.blank_name, address: sc.address } : null,
     approver: term ? term.approver : null,
@@ -1906,19 +1913,19 @@ async function dailyView(repo: Repo, acc: Access, store: string, m: { start: str
 
 // Обектите в обзора: с дружество (grafik_store_company) И ВТР на дружеството (grafik_company_terms),
 // валидни към първия ден на месеца. Без дружество → noCompany (admin го вижда като пропуск);
-// с дружество без ВТР (ТЦД 2 — логистичните складове) → извън обхвата, мълчаливо.
-export async function scopeStores(repo: Repo, names: string[], start: string): Promise<{ company: Record<string, string>; noCompany: string[] }> {
+// с дружество без ВТР (ТЦД 2 — логистичните складове) → noVtr: от 26.12.2026 са обекти в графика („me“, „Обекти“),
+// само „Подай“ е спрян; отчетът по хора остава по company — без ВТР няма кодове и официални часове.
+export async function scopeStores(repo: Repo, names: string[], start: string): Promise<{ company: Record<string, string>; noVtr: Record<string, string>; noCompany: string[] }> {
   const [sc, te, co] = await Promise.all([repo.adminList("grafik_store_company"), repo.adminList("grafik_company_terms"), repo.adminList("companies")]) as
     [SetupRaw["storeCompany"], SetupRaw["terms"], SetupRaw["companies"]];
-  const company: Record<string, string> = {}, noCompany: string[] = [];
+  const company: Record<string, string> = {}, noVtr: Record<string, string> = {}, noCompany: string[] = [];
   for (const n of names) {
     const link = sc.filter((r) => r.store_name === n && validAt(r, start))[0];
     if (!link) { noCompany.push(n); continue; }
-    if (!te.some((t) => t.company_id === link.company_id && validAt(t, start))) continue;
     const c = co.filter((x) => x.id === link.company_id)[0];
-    company[n] = (c && c.name) || "—";
+    (te.some((t) => t.company_id === link.company_id && validAt(t, start)) ? company : noVtr)[n] = (c && c.name) || "—";
   }
-  return { company, noCompany };
+  return { company, noVtr, noCompany };
 }
 
 // „Извън нормата" в подадена снимка — същите думи като при „Подай" (submitIssues / grSubmitIssues).
@@ -2521,11 +2528,11 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!unlocked) return { ...base, stores: [] };
       const names = await repo.storeNames();
       const visible = acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0);
-      // Пакет 1, т.8: in_scope — обектът има дружество И ВТР за текущия месец (scopeStores, както „Обекти“).
-      // Логистичните складове (ТЦД 2, без ВТР) и „Централен офис“ остават видими, но браузърът не ги
-      // предлага за избор и не отваря графика им по подразбиране — без грешка „липсва дружество“.
+      // Пакет 1, т.8: in_scope — обектът има дружество за текущия месец (scopeStores, както „Обекти“). „Централен
+      // офис“ (без дружество) остава видим, но браузърът не го предлага за избор и не го отваря по подразбиране.
+      // 26.12.2026: логистичните складове (ТЦД 2, дружество без ВТР) са в избора; „Подай“ при тях е спрян (submit).
       const sc = await scopeStores(repo, visible, sofiaMonthStart(nowS));
-      return { ...base, stores: visible.map((n) => ({ name: n, can_edit: canEdit(acc, n), in_scope: !!sc.company[n] })) };
+      return { ...base, stores: visible.map((n) => ({ name: n, can_edit: canEdit(acc, n), in_scope: !!(sc.company[n] || sc.noVtr[n]) })) };
     }
 
     // ── Етап В: печат / файл (браузърът казва какво), одит — кой и за кой обект.
@@ -2989,6 +2996,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         return { status: month.status, submitted_at: month.submitted_at, submitted_by_name: month.submitted_by_name, fixes_removed: n, resumed: true };
       }
       const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end);
+      if (setup.no_vtr) throw new HttpError(409, "missing_company", "Не може да се подаде: " + setup.no_vtr + ".");
       if (setup.missing.length) throw new HttpError(409, "missing_company", "Липсват данни за дружеството — админ (" + setup.missing.join(", ") + ").");
       // Редове на хора извън месеца (датата им на назначаване/напускане е сменена след
       // въвеждането) остават в grafik_rows, но не са в графика → не се искат в снимката.
@@ -3751,13 +3759,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     }
 
     case "overview": {
-      // Етап 1е-1 (решение на Тенчо 04.11.2026): само обектите, чието дружество има ВТР за
-      // месеца — логистичните складове (ТЦД 2, без ВТР) не са в обхвата. „Извън нормата" —
+      // Етап 1е-1 (решение на Тенчо 04.11.2026): обектите с дружество за месеца; от 26.12.2026 — и тези без
+      // ВТР (логистичните складове, ТЦД 2), с no_vtr — не се броят за неподадени. „Извън нормата" —
       // само за подадените (от снимката); за черновите — последната промяна (кой, кога).
       const m = needMonth(b.month);
       const names = await repo.storeNames();
       const sc = await scopeStores(repo, names, m.start);
-      const visible = (acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0)).filter((n) => !!sc.company[n]);
+      const visible = (acc.readAll ? names : names.filter((n) => acc.read.indexOf(n) >= 0)).filter((n) => !!(sc.company[n] || sc.noVtr[n]));
       // ТРЗ (решение на Тенчо 08.12.2026): „Служители“ / „Активни“ — същите числа като за admin, за
       // всички обекти (вкл. черновите; броят се от allMonths). Статусът / подаването / промените — само
       // за подадените (months); за черновата — само статусът, без редове и последна промяна.
@@ -3792,7 +3800,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const r = byStore[n], st = r ? stats[r.id] : null, sub = !!r && asSub(r), reo = reopenedOf(r), trzReo = sub && !!reo;
         const lastBy = st && st.last_by ? st.last_by.toLowerCase() : null;
         return {
-          store: n, state: monthState(acc, byAll[n]), company: sc.company[n], status: r ? (trzReo ? "submitted" : r.status) : byAll[n] ? byAll[n].status : null,
+          store: n, state: monthState(acc, byAll[n]), company: sc.company[n] || sc.noVtr[n], ...(sc.noVtr[n] ? { no_vtr: noVtrText(sc.noVtr[n]) } : {}), status: r ? (trzReo ? "submitted" : r.status) : byAll[n] ? byAll[n].status : null,
           submitted_at: r ? (trzReo ? reo!.submitted_at : r.submitted_at) : null,
           submitted_by_name: r ? (trzReo ? reo!.submitted_by_name : r.submitted_by_name) : null, rows: st ? st.rows : 0,
           reopened: reo ? { at: reo.at, by_name: reo.by_name, comment: reo.comment || null } : null,

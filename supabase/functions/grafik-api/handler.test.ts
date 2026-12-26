@@ -12,6 +12,7 @@ import {
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, DOC_MAX_BYTES,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
+  noVtrText,
 } from "./handler.ts";
 import GrafikEngine from "./grafik-engine.js";
 import { signSession } from "../_shared/session.ts";
@@ -831,7 +832,7 @@ Deno.test("overview: регионалният вижда само своите",
 });
 
 // ── Обзор (етап 1е-1, решение 04.11.2026) ─────────────────────────────────
-Deno.test("overview: обхват — само обекти с дружество И ВТР; ТЦД 2 (без ВТР) мълчаливо навън", async () => {
+Deno.test("overview: обхват — обектите с дружество; ТЦД 2 (без ВТР) — с no_vtr (26.12.2026)", async () => {
   const r = new MemRepo();
   const C2 = "6a1d0000-0000-4000-8000-0000000000c2";
   r.stores.push("Логистичен склад Добрич");
@@ -840,7 +841,8 @@ Deno.test("overview: обхват — само обекти с дружеств�
   // Връзка, изтекла преди месеца → все едно няма дружество.
   r.admin.grafik_store_company.push({ id: nid(), store_name: "Добрич", company_id: C3, blank_name: "x", address: null, valid_from: null, valid_to: "2026-10-31" });
   const ab = (await call(r, U.admin, { action: "overview", month: "2026-11" })).body;
-  eq(ab.stores.map((s: { store: string }) => s.store), ["Кърджали", "Шумен", "Раднево"], "ТЦД 2 и Добрич — не");
+  eq(ab.stores.map((s: { store: string }) => s.store), ["Кърджали", "Шумен", "Раднево", "Логистичен склад Добрич"], "складът на ТЦД 2 — да; Добрич — не");
+  eq(ab.stores.map((s: { no_vtr?: string }) => s.no_vtr || ""), ["", "", "", "няма правилник (ВТР) за ТЦД 2"], "само складът е без ВТР");
   eq(ab.no_company, ["Добрич"], "Добрич (изтекла връзка) — в пропуските; складът на ТЦД 2 — не");
   eq(ab.stores[0].company, "\"ТЕМАКС ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА 3\" ЕООД", "дружеството");
   // Връзката на Добрич от декември → в обзора за декември.
@@ -2823,14 +2825,58 @@ Deno.test("т.8 регионален admin (edit): свой обект — пи�
   eq((await call(r2, reg, { action: "approve", store: "Кърджали", month: "2026-11" })).status, 403, "не одобрява (и в чужд)");
   eq((await call(r2, reg, { action: "return", store: "Кърджали", month: "2026-11", comment: "x" })).status, 403, "не връща чужд");
   eq(r2.months[0].status, "submitted", "…и месецът е непокътнат");
-  // me: всички обекти за четене; логистичният склад — без ВТР → in_scope: false (браузърът не го предлага).
+  // me: всички обекти за четене; логистичният склад — без дружество → in_scope: false (браузърът не го предлага).
   const me = (await call(r, reg, { action: "me" })).body;
   const st: Record<string, { can_edit: boolean; in_scope: boolean }> = {};
   (me.stores as { name: string; can_edit: boolean; in_scope: boolean }[]).forEach((x) => { st[x.name] = x; });
   eq([me.kind, me.can_admin, st["Шумен"].can_edit, st["Кърджали"].can_edit, st["Логистичен склад Добрич"].in_scope, st["Шумен"].in_scope],
-    ["regional", false, true, false, false, true], "me: свой — пише; чужд — чете; складът — извън обхвата");
+    ["regional", false, true, false, false, true], "me: свой — пише; чужд — чете; складът без дружество — извън обхвата");
   const ov = (await call(r, reg, { action: "overview", month: "2026-11" })).body;
   assert(ov.status !== 500 && !(ov.stores as { store: string }[]).some((x) => x.store === "Логистичен склад Добрич"), "обзорът — без склада, без грешка");
+});
+
+// ── Логистичните складове (26.12.2026): дружество (ТЦД 2) без ВТР — обекти в графика, но „Подай“ е спрян ──
+Deno.test("склад без ВТР: в избора и „Обекти“ за admin, ТРЗ и ролята logistics; „Подай“ — 409 с текста; отчетът не пада", async () => {
+  const r = new MemRepo(), SK = "Логистичен склад Добрич", C2 = "6a1d0000-0000-4000-8000-0000000000c2";
+  r.stores.push(SK, "Централен офис");
+  r.admin.companies.push({ id: C2, name: "\"ТЕМАКС ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА 2\" ЕООД", eik: "206360338", mol: null, addr: null });
+  r.admin.grafik_store_company.push({ id: nid(), store_name: SK, company_id: C2, blank_name: "x", address: null, valid_from: "2026-11-01", valid_to: null });
+  const own = { ...U.sklK, store_name: SK };
+  r.users = r.users.map((u) => u.id === own.id ? own : u);
+  const scope = async (u: User) => {
+    const o: Record<string, [boolean, boolean]> = {};
+    ((await call(r, u, { action: "me" })).body.stores as { name: string; can_edit: boolean; in_scope: boolean }[]).forEach((x) => { o[x.name] = [x.in_scope, x.can_edit]; });
+    return o;
+  };
+  const a = await scope(U.admin);
+  eq([a[SK], a["Централен офис"][0], a["Кърджали"][0]], [[true, true], false, true], "admin: складът — да; ЦО (без дружество) — не");
+  eq((await scope(U.trz))[SK], [true, false], "ТРЗ — вижда, не пише");
+  eq(await scope(own), { [SK]: [true, false] }, "logistics — само своя склад, без редакция");
+  eq((await scope(U.mgrK))[SK], undefined, "управител на друг обект — не");
+
+  const add = await call(r, U.admin, { action: "staff_save", store: SK, fields: { short_name: "Иван Тестов", full_name: "Иван Тестов", hours_per_day: 8 } });
+  eq(add.status, 200, "човек в склада");
+  const id = add.body.staff.id;
+  eq((await call(r, U.admin, { action: "save_rows", store: SK, month: "2026-11", rows: [{ staff_id: id, letters: L30(["П"]) }] })).status, 200, "графикът се попълва");
+  const lm = (await call(r, U.admin, { action: "load_month", store: SK, month: "2026-11", prev: true })).body;
+  eq([lm.staff.length, lm.can_edit, lm.setup.no_vtr, lm.setup.codes, lm.setup.letter_map], [1, true, "няма правилник (ВТР) за ТЦД 2", [], []], "месецът се отваря");
+  const s = await call(r, U.admin, { action: "submit", store: SK, month: "2026-11", snapshot: snap([id]) });
+  eq([s.status, s.body.reason, s.body.message], [409, "missing_company", "Не може да се подаде: няма правилник (ВТР) за ТЦД 2."], "„Подай“ — отказ");
+  eq(r.months.filter((x) => x.store_name === SK)[0].status, "draft", "…и остава чернова");
+  for (const u of [U.admin, U.trz]) {
+    const ov = (await call(r, u, { action: "overview", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === SK)[0];
+    eq([ov.no_vtr, ov.staff, ov.status], ["няма правилник (ВТР) за ТЦД 2", 1, "draft"], "„Обекти“");
+  }
+  const rp = await call(r, U.admin, { action: "report_people", month: "2026-11" });
+  eq([rp.status, rp.body.stores.some((x: { store: string }) => x.store === SK)], [200, false], "отчетът по хора — без склада, не пада");
+  // ВТР за ТЦД 2 → обикновен обект, без друга промяна.
+  r.admin.grafik_company_terms.push({ ...r.admin.grafik_company_terms[0], id: nid(), company_id: C2, valid_from: null, valid_to: null });
+  eq((await call(r, U.admin, { action: "load_month", store: SK, month: "2026-11" })).body.setup.no_vtr, null, "с ВТР — без спирането");
+  eq((await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === SK)[0].no_vtr, undefined, "с ВТР — обикновен ред");
+});
+Deno.test("noVtrText: ТЦД N; друго дружество — името без кавички и формата", () => {
+  eq([noVtrText("\"ТЕМАКС ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА 2\" ЕООД"), noVtrText("\"ТЕМАКС ЮГ\" ЕООД"), noVtrText(null)],
+    ["няма правилник (ВТР) за ТЦД 2", "няма правилник (ВТР) за ТЕМАКС ЮГ", "няма правилник (ВТР) за дружеството"], "текст");
 });
 
 Deno.test("sofiaMonthStart: границата на месеца по българско време", () => {

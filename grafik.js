@@ -282,8 +282,8 @@ function grPinLock(){
   var card = document.getElementById('gr-admin-card');
   if(card) card.innerHTML = '<div class="card-title">📆 График</div>' + grPinFormHtml('adm', grMe && grMe.pin, '🔒 Въведи ПИН-а за графика.');
 }
-/* Пакет 1, т.8: обектите за избор — само в обхвата на графика (дружество + ВТР; me.in_scope). Логистичните
-   складове и „Централен офис“ не се предлагат и не се отварят по подразбиране. Стар сървър (без in_scope) — всички. */
+/* Пакет 1, т.8: обектите за избор — само в обхвата на графика (с дружество; me.in_scope). „Централен офис“ не се
+   предлага и не се отваря по подразбиране; логистичните складове (без ВТР) — да, от 26.12.2026. Стар сървър (без in_scope) — всички. */
 function grScopeStores(){ return ((grMe && grMe.stores) || []).filter(function(s){ return s.in_scope !== false; }); }
 /* Без ПИН ли е „me“ (сървър от етап Б)? Стар сървър — без поле pin → както досега. */
 function grNeedsPin(me){ return !!me && !!me.pin && me.unlocked === false; }
@@ -978,8 +978,9 @@ function grOverviewHtml(){
   var filed = function(s){ return grStFiled(s.status); };
   /* Етап Б: „върнат“ = чернова с коментар (ТРЗ я виждат като последното подаване + етикета). */
   var returned = function(s){ return !!(s.reopened && s.reopened.comment); };
-  var cnt = { approved: 0, regional: 0, submitted: 0, returned: 0, draft: 0, none: 0 }, mine = 0;
+  var cnt = { approved: 0, regional: 0, submitted: 0, returned: 0, draft: 0, none: 0 }, mine = 0, noVtr = 0;
   list.forEach(function(s){
+    if(s.no_vtr){ noVtr++; return; }                       // 26.12.2026: без ВТР не може да подаде — не е „неподаден“
     if(returned(s)) cnt.returned++;
     else if(s.status === 'approved') cnt.approved++;
     else if(s.status === 'approved_regional') cnt.regional++;
@@ -998,8 +999,8 @@ function grOverviewHtml(){
   var fOpt = function(v, t){ return '<option value="' + v + '"' + (fl === v ? ' selected' : '') + '>' + t + '</option>'; };
   var h = '<div class="card" id="gr-overview"><div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:8px;">' +
     '<b>Обекти — ' + escVal(grMonthLabel(grMonth)) + '</b>' +
-    '<span id="gr-ov-count" style="color:#64748b;font-size:12px;">' + sub + ' подадени от ' + list.length + '</span>' +
-    '<span id="gr-ov-sum" style="color:#64748b;font-size:12px;">· ' + [cnt.approved + ' одобрени', cnt.regional + ' чакат ТРЗ', cnt.submitted + ' чакат регионалния', cnt.returned + ' върнати', cnt.draft + ' чернови', cnt.none + ' не са започнати'].join(' · ') + '</span>' +
+    '<span id="gr-ov-count" style="color:#64748b;font-size:12px;">' + sub + ' подадени от ' + (list.length - noVtr) + '</span>' +
+    '<span id="gr-ov-sum" style="color:#64748b;font-size:12px;">· ' + [cnt.approved + ' одобрени', cnt.regional + ' чакат ТРЗ', cnt.submitted + ' чакат регионалния', cnt.returned + ' върнати', cnt.draft + ' чернови', cnt.none + ' не са започнати'].concat(noVtr ? [noVtr + ' без ВТР'] : []).join(' · ') + '</span>' +
     (canBulk || mine ? '<span id="gr-ov-mine" style="color:#1d4ed8;font-size:12px;font-weight:600;">· ' + mine + ' чакат мен</span>' : '') +
     '<select id="gr-ov-filter" onchange="grOvSetFilter(this.value)" style="font-size:12px;" title="Покажи само обектите в това състояние">' +
       fOpt('all', 'Всички') + (canBulk || mine ? fOpt('mine', 'Чакат мен (' + mine + ')') : '') + fOpt('submitted', 'Чакат регионалния') + fOpt('approved_regional', 'Чакат ТРЗ') +
@@ -1029,6 +1030,7 @@ function grOverviewHtml(){
         : s.status === 'submitted' ? '<span class="gr-ov-st gr-ov-submitted" style="background:#dcfce7;color:#166534;border-radius:10px;padding:1px 8px;font-weight:600;" title="' + escAttrVal(grStepsTitle(s)) + '">✔ Подаден — чака регионалния</span>'
         : s.status === 'draft' ? '<span class="gr-ov-st" style="background:#fef3c7;color:#92400e;border-radius:10px;padding:1px 8px;font-weight:600;">✎ Чернова</span>'
         : '<span class="gr-ov-st" style="color:#94a3b8;">— не е започнат</span>';
+      if(s.no_vtr) st += '<div class="gr-ov-novtr" style="color:#92400e;font-size:11px;margin-top:2px;">' + escVal(s.no_vtr) + ' — не се подава</div>';
       st += s.reopened ? '<div style="margin-top:3px;">' + grReopenedHtml(s.reopened) + '</div>' : '';
       var when = filed(s) ? (s.submitted_by_name ? 'от ' + escVal(s.submitted_by_name) + ' · ' : '') + escVal(grFmtAt(s.submitted_at))
         : s.last_at ? escVal(s.last_by || '') + ' · ' + escVal(grFmtAt(s.last_at)) : '<span style="color:#94a3b8;">—</span>';
@@ -1968,7 +1970,9 @@ function grEnsureVisible(){
 }
 function grGridPageHtml(){
   var M = grCalc.month, setup = grData.setup || {}, h = '';
-  if(setup.missing && setup.missing.length){
+  if(setup.no_vtr){
+    h += '<div class="card" id="gr-missing" style="border-left:4px solid #d97706;color:#92400e;">⚠ „Подай“ е спрян: ' + escVal(setup.no_vtr) + '. Графикът може да се попълва; кодовете и официалните часове идват с правилника.</div>';
+  } else if(setup.missing && setup.missing.length){
     h += '<div class="card" id="gr-missing" style="border-left:4px solid #dc2626;color:#991b1b;">⚠ Липсват данни за дружеството — админ (' + escVal(setup.missing.join(', ')) + '). Графикът може да се попълва, но не и да се подаде.</div>';
   }
   var off = grOffCount();
@@ -3706,6 +3710,7 @@ function grSnapshot(){
 function grSubmit(){
   if(!grCanEdit() || !grCalc) return;
   var setup = grData.setup || {};
+  if(setup.no_vtr){ toast('Не може да се подаде: ' + setup.no_vtr + '.', '#dc2626'); return; }
   if(setup.missing && setup.missing.length){ toast('Не може да се подаде: липсват данни за дружеството — админ (' + setup.missing.join(', ') + ').', '#dc2626'); return; }
   grCommitEdit();
   var issues = grSubmitIssues();
