@@ -28,7 +28,7 @@
 
 ## Чака изпращане
 
-(grafik-skladove-prava-schema.sql — права само в графика, по акаунт; още НЕ е приложена; сесия grafik-skladove-prava. САМО ЗА СВЕДЕНИЕ — grafik_access не е в огледалото, без anon и без mirror_reader)
+(grafik-skladove-prava-schema.sql — права само в графика, по акаунт; миграция grafik_skladove_prava, версия 20261226192314, приложена 26.12.2026; сесия grafik-skladove-prava. САМО ЗА СВЕДЕНИЕ — grafik_access не е в огледалото, без anon и без mirror_reader)
 - 26.12 · grafik_access.as_manager — boolean, NOT NULL, default false
 - 26.12 · grafik_access.skip_stores — text[], NOT NULL, default '{}'
 

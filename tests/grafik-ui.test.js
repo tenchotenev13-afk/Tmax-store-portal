@@ -3184,6 +3184,23 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const bufy = await wby.xlsx.writeBuffer(); const k0 = t.S.calls.length;
     await t.w.grEgnFile({ files: [{ name: 'x.xlsx', arrayBuffer: () => Promise.resolve(bufy) }], value: 'x' }); await ticks(4);
     ok('файл без „Обект“ / „ЕГН“ → съобщение, без заявка', !t.S.calls.slice(k0).some(c => c.action === 'egn_import') && t.calls.toast.some(x => /Не намирам колоните/.test(x)));
+    // Справката на ОМЕКС „персонал логистични складове“ (26.12.2026) — без колона „Обект“; подредбата е на истинския файл, хората са измислени.
+    const wbo = new ExcelJS.Workbook(), wo = wbo.addWorksheet('Sheet1');
+    [['ОМЕКС® 2000 Заплати'], ['Месец: декември 2026 - «Темакс»; Селекция: «>>Всички служители»'], ['Избрани звена: «ЛС Търговище», «ЛС Добрич»'], ['Изготвил: "Х"'], [], ['Длъжности'], [],
+      ['No.', 'Име, презиме, фамилия', 'Служебен н', 'ЕГН', 'Длъжност'], [],
+      ['Темакс - Търговски център за дома 2 ЕООД', null, 'Булстат 206360338'], [null, 'Складове'], [null, null, 'ЛС Търговище'],
+      ['1', 'Петя Колева Маринова', 10000001, 8001010019, 'получател товари'], ['2', 'Стоян Илиев Ганев', 10000002, 452057773, 'получател товари'],
+      ['Общо:', 'Служители:   2'], [],
+      ['Темакс - Търговски център за дома 2 ЕООД'], [null, 'Складове'], [null, null, 'ЛС Добрич'],
+      ['3', 'Мира Дончева Янкова', 10000003, 8001010019, 'склададжия'], ['Общо:', 'Служители:   1'],
+      ['4', 'Без Група Тестов', 10000004, 8001010019, 'склададжия'], [], ['ОБЩО ЗА СЕЛЕКЦИЯТА:'], ['Общо:', 'Служители:   4']].forEach(x => wo.addRow(x));
+    const bufo = await wbo.xlsx.writeBuffer(), k1 = t.S.calls.length;
+    await t.w.grEgnFile({ files: [{ name: 'TempDoc.xlsx', arrayBuffer: () => Promise.resolve(bufo) }], value: 'x' }); await ticks(8);
+    const om = t.S.calls.slice(k1).filter(c => c.action === 'egn_import');
+    ok('ОМЕКС: само хората, обектът — от реда-група; след „Общо:“ групата не продължава', om.length === 1 && !om[0].apply && om[0].rows.map(x => x.name + '|' + x.store).join(';') ===
+      'Петя Колева Маринова|ЛС Търговище;Стоян Илиев Ганев|ЛС Търговище;Мира Дончева Янкова|ЛС Добрич;Без Група Тестов|', om.length ? JSON.stringify(om[0].rows) : 'няма заявка');
+    ok('ОМЕКС: ЕГН, а не служебният номер; 9-цифрено — както е (сървърът връща нулата)', om.length === 1 && om[0].rows.map(x => x.egn).join() === '8001010019,452057773,8001010019,8001010019');
+    ok('ОМЕКС: номерът на реда е от файла', om.length === 1 && t.w.grEgnImp.rows.map(x => x.line).join() === '13,14,20,22');
     // Отказ от сървъра (напр. без ключ) → съобщението на екрана.
     const z = await open(ADM); const hz = z.S.handle; z.S.handle = (u, b) => b.action === 'egn_list' ? { status: 503, body: { ok: false, reason: 'egn_key_missing', message: 'ЕГН не е настроено (липсва ключът) — обади се на администратора.' } } : hz(u, b);
     realClick(z.w, z.doc.getElementById('gr-egn-tab')); await ticks(8);

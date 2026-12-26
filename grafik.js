@@ -1285,7 +1285,7 @@ function grEgnShow(seq){
 function grEgnHtml(){
   var h = '<div class="card" id="gr-egn">' +
     '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;"><b>🔐 ЕГН — ' + escVal(grStore) + '</b><span style="flex:1"></span>' +
-    '<label class="btn-sm" style="cursor:pointer;" title="Excel с колони „Три имена“, „Обект“, „ЕГН“ — всички обекти наведнъж">📥 Импорт от Excel (ТРЗ)<input type="file" id="gr-egn-file" accept=".xlsx" style="display:none;" onchange="grEgnFile(this)"></label></div>' +
+    '<label class="btn-sm" style="cursor:pointer;" title="Справката на ОМЕКС с ЕГН или Excel с колони „Три имена“, „Обект“, „ЕГН“ — всички обекти наведнъж">📥 Импорт от Excel (ТРЗ)<input type="file" id="gr-egn-file" accept=".xlsx" style="display:none;" onchange="grEgnFile(this)"></label></div>' +
     '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Виждат и въвеждат само admin и ТРЗ. На екрана — само последните 4 цифри; пълното ЕГН излиза само в „📤 Месечен отчет по хора (Excel)“. Двата договора на един човек — едно ЕГН.</div>';
   if(grEgnImp) h += grEgnImpHtml();
   if(grEgnErr) return h + '<div id="gr-egn-err" style="color:#dc2626;">' + escVal(grEgnErr) + '</div></div>';
@@ -1321,7 +1321,9 @@ function grEgnSave(id){
     return grEgnShow();
   });
 }
-/* Импорт: първият лист; заглавният ред — в първите 10 реда (клетки с „ЕГН“, „име“, „обект“/„магазин“). */
+/* Импорт: първият лист; заглавният ред — в първите 10 реда (клетки с „ЕГН“, „име“, „обект“/„магазин“).
+   Без колона „обект“ — справката на ОМЕКС (26.12.2026): „No. | Име… | Служебен н | ЕГН“, хората са с № в първата
+   колона, а обектът е на свой ред, само в третата; дружество, „Складове“ и „Общо:“ прекъсват групата. */
 function grEgnCell(v){
   if(v && typeof v === 'object'){
     if(v.richText) return v.richText.map(function(t){ return t.text; }).join('');
@@ -1343,12 +1345,31 @@ function grEgnRowsFromAoa(aoa){
     });
     if(c.n >= 0 && c.s >= 0 && c.e >= 0){ hr = i; ci = c; }
   }
-  if(hr < 0) return null;
+  if(hr < 0) return grEgnRowsOmeks(aoa);
   var out = [];
   for(var k = hr + 1; k < aoa.length; k++){
     var r = aoa[k] || [], nm = String(grEgnCell(r[ci.n])).trim(), st = String(grEgnCell(r[ci.s])).trim(), eg = grEgnCell(r[ci.e]);
     if(!nm && !st && (eg === '' || eg === null)) continue;
     out.push({ line: k + 1, name: nm, store: st, egn: typeof eg === 'number' ? String(eg) : String(eg).trim() });
+  }
+  return out;
+}
+function grEgnRowsOmeks(aoa){
+  var hr = -1, cn = -1, ce = -1, out = [], st = '';
+  var tx = function(r, j){ return String(grEgnCell((r || [])[j])).trim(); };
+  for(var i = 0; i < Math.min(aoa.length, 10) && hr < 0; i++){
+    cn = ce = -1;
+    for(var j = 1; j < (aoa[i] || []).length; j++){
+      var t = tx(aoa[i], j).toLowerCase();
+      if(ce < 0 && /^егн/.test(t)) ce = j; else if(cn < 0 && /^им/.test(t)) cn = j;
+    }
+    if(cn >= 0 && ce >= 0 && /^(no|№)/i.test(tx(aoa[i], 0))) hr = i;
+  }
+  if(hr < 0) return null;
+  for(var k = hr + 1; k < aoa.length; k++){
+    var r = aoa[k] || [], a = tx(r, 0), b = tx(r, 1), c = tx(r, 2);
+    if(/^\d+\.?$/.test(a)) out.push({ line: k + 1, name: tx(r, cn), store: st, egn: tx(r, ce) });
+    else if(a || b || c) st = !a && !b ? c : '';
   }
   return out;
 }
@@ -1368,7 +1389,7 @@ function grEgnFile(input){
   }).catch(function(e){ toast('Файлът не се прочете: ' + (e && e.message ? e.message : e), '#dc2626'); });
 }
 function grEgnImportRows(rows){
-  if(!rows){ toast('Не намирам колоните „Три имена“, „Обект“ и „ЕГН“ в първите 10 реда.', '#dc2626'); return Promise.resolve(); }
+  if(!rows){ toast('Не намирам колоните „Три имена“, „Обект“ и „ЕГН“ в първите 10 реда, а файлът не е и справката на ОМЕКС с ЕГН.', '#dc2626'); return Promise.resolve(); }
   if(!rows.length){ toast('Във файла няма редове под заглавния.', '#dc2626'); return Promise.resolve(); }
   var send = rows.map(function(r){ return { name: r.name, store: r.store, egn: r.egn }; });
   return grApi('egn_import', { rows: send }).then(function(res){

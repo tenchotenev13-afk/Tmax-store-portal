@@ -1,6 +1,8 @@
 -- grafik-skladove-prava-schema.sql — Работен график: права само в графика, по акаунт (решение на Тенчо 26.12.2026;
 -- сесия grafik-skladove-prava). Rollback — grafik-skladove-prava-schema-down.sql.
 --
+-- ПРИЛОЖЕНА 26.12.2026 (apply_migration grafik_skladove_prava, версия 20261226192314).
+--
 -- ЗАЩО: общите акаунти на двата склада (роля logistics) стават управители на своя склад само в графика, а регионалният
 -- с двата склада остава регионален само за Търговище. Ролята и assigned_stores в users важат за целия портал — не се пипат.
 --   as_manager  — при list = 'edit': правата на управител за users.store_name;
