@@ -1328,7 +1328,10 @@ var NOTIF_IMPLEMENTED_TOPICS = [
   { key: 'store_open_items',      fn: 'bulletin-notify' },
   { key: 'store_open_items_regional', fn: 'bulletin-notify' },
   { key: 'store_today_left',      fn: 'bulletin-notify' },
-  { key: 'weekly_routed',         fn: 'send-routed-report' }
+  { key: 'weekly_routed',         fn: 'send-routed-report' },
+  /* when — собствен месечен крон; полетата за разписание на темата не го описват. */
+  { key: 'patna_monthly',         fn: 'patna-monthly', when: '10-о число 09:00' },
+  { key: 'patna_remind',          fn: 'patna-monthly', when: '1-во и 5-о число 09:00' }
 ];
 /* Кой обслужва темата — низ или null. */
 function notifTopicBuilderFn(key){
@@ -1368,6 +1371,8 @@ function notifTimeText(t){
 function notifScheduleText(t){
   if (!t) return '—';
   var hm = notifTimeText(t);
+  var own = NOTIF_IMPLEMENTED_TOPICS.filter(function(x){ return x.key === t.key && x.when; })[0];
+  if (own) return own.when;
   if (t.schedule_type === 'manual') return 'само ръчно';
   if (t.schedule_type === 'weekly') {
     var d = NOTIF_DOW_LABELS[t.day_of_week] || 'без зададен ден';

@@ -17,7 +17,8 @@
 // start_km, route} (застъпване със следващия запис → отказ) · edit_day {id, start_km, end_km, route, note} (само
 // подадените полета; застъпване със съседен ден → отказ, дупка — не) ·
 // fill_gap {vehicle_id, day, start_km, end_km, route} · delete_day {id} · submit_month / reopen_month
-// {vehicle_id, month} · report {month} (всички коли, с driver_name;
+// {vehicle_id, month} (list / report: auto_closed — месецът е заключен от patna-monthly на
+// 10-о число, не е подаден; reopen_month отваря и него) · report {month} (всички коли, с driver_name;
 // неактивна без записи в месеца се пропуска, активна без записи — не) · ocr_km {vehicle_id, image} (само активна моя кола; чете
 // километража от снимка през Gemini — ocr.ts, с повтор и резервен модел; нищо не записва, без дневен лимит). month — "ГГГГ-ММ".
 // Грешките — { ok:false, reason, error }. patna_import_raw не се чете оттук.
@@ -67,6 +68,7 @@ export class HttpError extends Error {
 
 // ── Константи и проверки на входа ─────────────────────────────────────────
 export const SWAP_NOTE = "смяна на кола";      // същият низ е и в rpc patna_save_day
+export const AUTO_BY = "автоматично (10-то)";    // submitted_by на месец, заключен от patna-monthly
 export const MAX_KM = 9_999_999;
 export const MAX_TEXT = 500;
 export const MAX_IMAGE = 1.5 * 1024 * 1024;      // знака base64
@@ -149,6 +151,7 @@ function monthView(v: Vehicle, entries: Entry[], prev: Entry | null, m: Month | 
     vehicle: v, rows, total_km: rows.reduce((s, r) => s + (r.km_driven ?? 0), 0),
     warnings: gaps(entries, prev),
     submitted: !!m, submitted_at: m ? m.submitted_at : null, submitted_by: m ? m.submitted_by : null,
+    auto_closed: !!m && m.submitted_by === AUTO_BY,
   };
 }
 
@@ -190,7 +193,7 @@ async function needOwn(repo: Repo, u: User, id: unknown): Promise<Vehicle> {
   return v;
 }
 const submittedError = (first: string) =>
-  new HttpError(409, "month_submitted", "Месец " + mmyyyy(first) + " вече е подаден — промени не се приемат.");
+  new HttpError(409, "month_submitted", "Месец " + mmyyyy(first) + " вече е подаден или заключен — промени не се приемат.");
 async function needOpenMonth(repo: Repo, vehicleId: number, day: string): Promise<void> {
   if (await repo.isSubmitted(vehicleId, monthOf(day))) throw submittedError(monthOf(day));
 }
@@ -210,8 +213,9 @@ function saveBlocked(r: { blocked: string; last_km?: number; last_day?: string }
     case "exists": return new HttpError(409, "exists", "За " + ddmm(d.day) + " вече има запис за тази кола — редактирай него.");
     case "km": return new HttpError(400, "km_too_low",
       "Началният км (" + d.start_km + ") е по-малък от последния записан — " + r.last_km + " км на " + ddmm(String(r.last_day)) + ".");
+    // Само от rpc-то преди миграцията patna_save_day_locked.
     case "prev_submitted": return new HttpError(409, "prev_month_submitted",
-      "Записът за " + ddmm(String(r.last_day)) + " е без краен км, а месецът му вече е подаден. Помоли администратор да отвори месец " +
+      "Записът за " + ddmm(String(r.last_day)) + " е без краен км, а месецът му вече е подаден или заключен. Помоли администратор да отвори месец " +
       mmyyyy(monthOf(String(r.last_day))) + ".");
   }
   return new HttpError(500, "internal", "Записът е отказан от базата (" + r.blocked + ").");
@@ -238,6 +242,21 @@ async function needNoOverlap(repo: Repo, e: Entry, n: Entry): Promise<void> {
     const next = await repo.firstAfter(e.vehicle_id, e.day);
     if (next && lastKm(n) > next.start_km) throw overlap(next.day);
   }
+}
+
+// ── Отчетът за месеца — за „Справка“ и за писмото на patna-monthly ────────
+export type Report = { month: string; vehicles: Row[] };
+export async function buildReport(repo: Pick<Repo, "vehicles" | "entries" | "months" | "lastBefore" | "names">, month: string): Promise<Report> {
+  const m = needMonth(month);
+  const [all, entries, months] = await Promise.all([
+    repo.vehicles(null), repo.entries(null, m.first, m.next), repo.months(m.first)]);
+  const cars = all.filter((v) => v.active || entries.some((e) => e.vehicle_id === v.id));
+  const emails = [...new Set(cars.flatMap((v) => v.user_email ? [v.user_email.toLowerCase()] : []))];
+  const [prev, users] = await Promise.all([
+    Promise.all(cars.map((v) => repo.lastBefore(v.id, m.first))), repo.names(emails)]);
+  return { month, vehicles: cars.map((v, i) => ({
+    ...monthView(v, entries.filter((e) => e.vehicle_id === v.id), prev[i], months.find((x) => x.vehicle_id === v.id) || null),
+    driver_name: users.find((x) => same(v.user_email, x.email))?.display_name || null })) };
 }
 
 // ── Действия ──────────────────────────────────────────────────────────────
@@ -275,16 +294,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
 
     case "report": {
       if (!(await canViewAll(repo, u))) throw forbidden("Нямате достъп до отчета за пътните книжки.");
-      const m = needMonth(b.month);
-      const [all, entries, months] = await Promise.all([
-        repo.vehicles(null), repo.entries(null, m.first, m.next), repo.months(m.first)]);
-      const cars = all.filter((v) => v.active || entries.some((e) => e.vehicle_id === v.id));
-      const emails = [...new Set(cars.flatMap((v) => v.user_email ? [v.user_email.toLowerCase()] : []))];
-      const [prev, users] = await Promise.all([
-        Promise.all(cars.map((v) => repo.lastBefore(v.id, m.first))), repo.names(emails)]);
-      return { month: b.month, vehicles: cars.map((v, i) => ({
-        ...monthView(v, entries.filter((e) => e.vehicle_id === v.id), prev[i], months.find((x) => x.vehicle_id === v.id) || null),
-        driver_name: users.find((x) => same(v.user_email, x.email))?.display_name || null })) };
+      return { ...await buildReport(repo, b.month as string) };
     }
 
     case "save_day": {
@@ -297,9 +307,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const prev = await repo.lastBefore(v.id, day);
       if (prev) {
         if (d.start_km < lastKm(prev)) throw saveBlocked({ blocked: "km", last_km: lastKm(prev), last_day: prev.day }, d);
-        if (prev.end_km === null && !isSwap(prev) && await repo.isSubmitted(v.id, monthOf(prev.day))) {
-          throw saveBlocked({ blocked: "prev_submitted", last_day: prev.day }, d);
-        }
+        // Отворен последен ден в заключен месец: rpc попълва само крайния му км.
       }
       const next = await repo.firstAfter(v.id, day);
       if (next && d.start_km > next.start_km) throw overlap(next.day);
@@ -376,7 +384,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
       const open = (await repo.entries(v.id, m.first, m.next)).find((e) => e.end_km === null && !isSwap(e));
       if (open) throw new HttpError(409, "open_day", "Попълни крайния км за " + ddmm(open.day));
       const r = await repo.submitMonth(v.id, m.first, u.email);
-      if (!r) throw new HttpError(409, "month_submitted", "Месец " + mmyyyy(m.first) + " вече е подаден.");
+      if (!r) throw new HttpError(409, "month_submitted", "Месец " + mmyyyy(m.first) + " вече е подаден или заключен.");
       return { submitted: r };
     }
 

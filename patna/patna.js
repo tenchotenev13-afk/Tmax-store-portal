@@ -605,7 +605,7 @@ function patnaRenderMonth(){
         '<button type="button" class="pk-b small" onclick="patnaDelete('+r.id+')">Изтрий</button></div>':'')+'</div></details>';
   });
   if(idle)h+='<div class="pk-card" id="pk-idle">Колата е неактивна — книжката ѝ е само за четене.</div>';
-  if(d.submitted)h+='<div class="pk-ok" id="pk-submitted" style="margin:0 0 14px;">Подаден на '+patnaDMY(patnaSofia(new Date(d.submitted_at)))+'</div>';
+  if(d.submitted)h+='<div class="pk-ok" id="pk-submitted" style="margin:0 0 14px;">'+patnaSentText(patnaSofia(new Date(d.submitted_at)),d.auto_closed)+'</div>';
   h+='<div class="pk-tiles">'+patnaTile('pk-total','Общо км',total)+patnaTile('pk-days','Дни',rows.length)+
     patnaTile('pk-gaps','Дупки',warn.length,warn.length?' gap':'')+'</div>';
   warn.forEach(function(w,i){
@@ -651,9 +651,14 @@ function patnaLoadReport(){
       '<button type="button" class="pk-b wide" onclick="patnaLoadReport()">Опитай пак</button>';
   });
 }
+/* patnaRepSum, patnaSentText, patnaXl* и помощните им са копирани текст в текст в
+   supabase/functions/patna-monthly/xlsx-book.js (Excel-ът от писмото на 10-о число):
+   промяна тук → и там, в същия комит. Тест: tests/patna-monthly-sync.test.js. */
+/* auto — месецът е заключен от писмото на 10-о число, не е подаден от човека. */
+function patnaSentText(day,auto){return (auto?'Заключен автоматично на ':'Подаден на ')+patnaDMY(day);}
 /* Едни и същи сборове за екрана, Excel и печата. */
 function patnaRepSum(v){
-  var s={rows:v.rows||[],warn:v.warnings||[],km:0,gap:0,sent:v.submitted?patnaSofia(new Date(v.submitted_at)):''};
+  var s={rows:v.rows||[],warn:v.warnings||[],km:0,gap:0,sent:v.submitted?patnaSofia(new Date(v.submitted_at)):'',auto:!!v.auto_closed};
   s.rows.forEach(function(r){s.km+=r.km_driven||0;});
   s.warn.forEach(function(w){s.gap+=w.km;});
   return s;
@@ -672,14 +677,14 @@ function patnaRepCard(v,i){
   return '<details class="pk-card pk-rep" name="pk-rep"><summary><span class="pk-carid"><span class="pk-plate"><i>BG</i><b>'+patnaEsc(c.plate)+'</b></span>'+
       '<span class="pk-make">'+patnaEsc(v.driver_name||'Без шофьор')+(c.active===false?' · неактивна':'')+'</span></span>'+
     '<span class="pk-last"><b>'+s.km+' км</b>'+s.rows.length+(s.rows.length===1?' ден':' дни')+'</span>'+
-    '<span class="pk-tags">'+(s.sent?'<span class="ok">Подаден '+patnaDM(s.sent)+'</span>':'<span>Неподаден</span>')+
+    '<span class="pk-tags">'+(s.sent?(s.auto?'<span>Заключен автоматично на ':'<span class="ok">Подаден ')+patnaDM(s.sent)+'</span>':'<span>Неподаден</span>')+
       (s.gap?'<span class="gap">Дупки '+s.gap+' км</span>':'')+'</span></summary>'+
     '<div class="pk-repbody">'+h+'<button type="button" class="pk-b line wide" onclick="patnaPrint('+i+')">Печат</button></div></details>';
 }
 function patnaRenderReport(){
   var list=patnaRep.vehicles,km=0,sent=0,body=patnaEl('pk-r-body');
   if(!list.length){body.innerHTML='<div class="pk-card">Няма коли за '+patnaMonthName(patnaRep.month)+'.</div>';return;}
-  list.forEach(function(v){var s=patnaRepSum(v);km+=s.km;if(s.sent)sent++;});
+  list.forEach(function(v){var s=patnaRepSum(v);km+=s.km;if(s.sent&&!s.auto)sent++;});
   body.innerHTML='<div class="pk-tiles">'+patnaTile('pk-r-cars','Коли',list.length)+patnaTile('pk-r-km','Общо км',km)+
       patnaTile('pk-r-sent','Подадени',sent+' от '+list.length)+'</div>'+
     '<div class="pk-repacts"><button type="button" class="pk-b" id="pk-r-xls"'+(patnaExcelBusy?' disabled':'')+' onclick="patnaExcel()">Excel</button>'+
@@ -723,9 +728,9 @@ function patnaXlBook(X,rep){
   rep.vehicles.forEach(function(v){
     var c=v.vehicle,s=patnaRepSum(v);
     km+=s.km;days+=s.rows.length;gap+=s.gap;
-    sum.push([c.plate,c.make||'',v.driver_name||'',s.km,s.rows.length,s.gap,s.sent?patnaXlDay(s.sent):PATNA_OPEN]);
+    sum.push([c.plate,c.make||'',v.driver_name||'',s.km,s.rows.length,s.gap,!s.sent?PATNA_OPEN:s.auto?patnaSentText(s.sent,true):patnaXlDay(s.sent)]);
     var a=[[[c.plate,c.make,v.driver_name].filter(Boolean).join(' · ')+' — '+patnaMonthName(rep.month)],
-      [s.sent?'Подаден на '+patnaDMY(s.sent):PATNA_OPEN],
+      [s.sent?patnaSentText(s.sent,s.auto):PATNA_OPEN],
       ['Дата','Начален км','Краен км','Изминати км','Маршрут','Бележка']];
     s.rows.forEach(function(r){a.push([patnaXlDay(r.day),r.start_km,r.end_km,r.km_driven,r.route||'',r.note||'']);});
     a.push(['ОБЩО',null,null,patnaXlSum('D',4,s.rows.length+3,s.km)]);

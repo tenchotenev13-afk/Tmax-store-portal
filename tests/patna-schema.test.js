@@ -13,6 +13,8 @@
       и двата съседни км, съседите не се променят; EXECUTE — само service_role.
    7. patna_vehicles.home_city (patna-vid, 25.12.2026): само тази колона, NULL, без default;
       данните и rollback-ът им — една и съща кола; ред в опашката.
+   8. patna_save_day след patna-save-day-locked (26.12.2026, patna-etap3): в заключен месец
+      се пише само end_km на последния отворен запис; rollback-ът е старото тяло.
    5. Огледалото: петте таблици в mirror-tables.txt и в zhivko-opashka.md.
 
    ГРАНИЦИ: чете файловете, не базата. Правилата на patna-api са в
@@ -114,5 +116,20 @@ ok('rollback-ът — същата кола, само нашата стойно�
 ok('ред в zhivko-opashka.md', queue.includes('patna_vehicles.home_city — text, NULL, без default'));
 ok('огледалото: SELECT е върху цялата таблица, не по колони', /^grant select on [^()]*public\.patna_vehicles[^()]* to mirror_reader;$/m.test(SQL));
 ok('patna-api чете колоната', /const VEHICLE = "[^"]*\bhome_city\b/.test(code('repo.ts')));
+
+section('8. patna_save_day — заключен предишен месец');
+const LS = active('patna-save-day-locked-schema.sql'), LD = active('patna-save-day-locked-schema-down.sql');
+const fnOf = s => (/create (?:or replace )?function public\.patna_save_day[\s\S]*?\$\$;/.exec(s) || [''])[0].replace('create or replace', 'create');
+const LF = fnOf(LS), wsp = s => s.replace(/\s+/g, ' ').trim();
+ok('rollback-ът е точно тялото от patna-schema.sql', !!LF && fnOf(LD) === FN);
+const ups = LF.match(/update [\s\S]*?;/g) || [];
+ok('един update: само end_km (и updated_at), само на предишния запис и само ако е празен', JSON.stringify(ups.filter(u => !/^update;/.test(u))) ===
+  JSON.stringify(['update public.patna_entries set end_km = p_start_km, updated_at = now() where id = prev.id and end_km is null;']), ups.join(' | '));
+ok('един insert, без delete; patna_months само се чете', (LF.match(/insert into/g) || []).length === 1 && !/delete from|(update|into) public\.patna_months/.test(LF));
+const rest = FN.replace(/ {6}if exists \(select 1 from public\.patna_months m\n[\s\S]*?v_closed := prev\.day;\n/, '#');
+ok('друго в тялото не е сменено', rest.includes('#') &&
+  wsp(LF.replace(/ {6}update public[\s\S]*?end if;\n/, '#')) === wsp(rest));
+ok('EXECUTE — само service_role', [LS, LD].every(s => /revoke all on function public\.patna_save_day\([^)]*\) from public, anon, authenticated;/.test(s) &&
+  JSON.stringify(s.match(/^grant .*$/gm)) === '["grant execute on function public.patna_save_day(bigint, date, integer, text, text) to service_role;"]') && !/security definer/.test(LS));
 
 report();

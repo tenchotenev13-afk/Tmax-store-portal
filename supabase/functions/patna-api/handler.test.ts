@@ -7,7 +7,7 @@
 // set_home_city (собственик, дължина), top_destinations (ред, лимит, 90 дни, друг формат), повторите на ocr_km.
 // Базата е в паметта (fakeRepo); saveDay в нея повтаря само ЗАПИСА на rpc
 // patna_save_day; fillGap — записа на patna_fill_gap. Самият SQL не се проверява тук.
-import { destination, type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
+import { AUTO_BY, destination, type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { OCR_BACKUP, OCR_MODEL, ocrUrl, parseKm, readOdometer } from "./ocr.ts";
 
@@ -126,6 +126,19 @@ Deno.test("my: само моите коли, неактивната — с activ
   eq((await call(w, "other", { action: "my" })).d.vehicles[0].last_km, null, "кола без записи");
 });
 
+Deno.test("auto_closed: само месецът, заключен от patna-monthly; заключен → без промени; reopen_month (admin) го отваря", async () => {
+  const w = world({ entries: [{ day: "2026-12-01", start_km: 100, end_km: 150 }], months: [[1, "2026-12-01"], [2, "2026-12-01"]] });
+  w.st.months[0].submitted_by = AUTO_BY;
+  const flags = async () => (await call(w, "admin", { action: "report", month: "2026-12" })).d.vehicles.map((v: Record<string, unknown>) => [v.submitted, v.auto_closed]);
+  eq(await flags(), [[true, true], [true, false]], "report");
+  eq((await call(w, "own", { action: "list", vehicle_id: 1, month: "2026-12" })).d.auto_closed, true, "list");
+  refused(await call(w, "own", { action: "edit_day", id: 1, note: "x" }), 409, "month_submitted", "редакция");
+  refused(await call(w, "own", { action: "submit_month", vehicle_id: 1, month: "2026-12" }), 409, "month_submitted", "подаване");
+  refused(await call(w, "own", { action: "reopen_month", vehicle_id: 1, month: "2026-12" }), 403, "forbidden", "собственик");
+  eq((await call(w, "admin", { action: "reopen_month", vehicle_id: 1, month: "2026-12" })).d.reopened, "2026-12", "admin");
+  eq(await flags(), [[false, false], [true, false]], "отворен");
+});
+
 Deno.test("set_home_city: собственикът записва, my го връща; чужда кола и лоша дължина → отказ без запис", async () => {
   const w = world(), set = (city: unknown, who = "own") => call(w, who, { action: "set_home_city", vehicle_id: 1, city });
   eq((await call(w, "own", { action: "my" })).d.vehicles.map((v: Vehicle) => v.home_city), ["Хасково", null], "преди");
@@ -241,15 +254,18 @@ Deno.test("save_day: минал ден с км над следващия зап�
   eq((await call(w, "own", { ...day, day: "2026-12-24", start_km: 900 })).status, 200, "без следващ запис; друга кола не се гледа");
 });
 
-Deno.test("save_day: подаден месец → отказ; отворен ден в подаден предишен месец → ясен отказ, но „смяна на кола“ не пречи", async () => {
+Deno.test("save_day: подаден месец → отказ; отворен последен ден в заключен предишен месец → попълва се само крайният му км; „смяна на кола“ — не", async () => {
   const day = { action: "save_day", vehicle_id: 1, day: "2026-12-02", start_km: 200 };
   const a = world({ months: [[1, "2026-12-01"]] });
   refused(await call(a, "own", day), 409, "month_submitted", "подаден месец");
   const b = world({ entries: [{ day: "2026-11-30", start_km: 100 }], months: [[1, "2026-11-01"]] });
-  const r = await call(b, "own", day);
-  refused(r, 409, "prev_month_submitted", "предишният е в подаден месец");
-  if (!r.d.error.includes("30.11")) throw new Error("не казва кой ден: " + r.d.error);
-  eq([a.st.saves, b.st.saves, b.st.entries[0].end_km], [0, 0, null], "без запис");
+  const was = structuredClone(b.st.entries[0]), r = await call(b, "own", day);
+  eq([r.status, r.d.closed_day, r.d.closed_km, a.st.saves, b.st.writes], [200, "2026-11-30", 100, 0, 0], "минава, без друг запис");
+  eq([b.st.entries[0], b.st.months.length], [{ ...was, end_km: 200 }, 1], "само end_km; месецът остава заключен");
+  refused(await call(b, "own", { ...day, day: "2026-11-29" }), 409, "month_submitted", "нов ден в заключения месец");
+  refused(await call(b, "own", { action: "edit_day", id: 1, end_km: 201 }), 409, "month_submitted", "редакция в заключения месец");
+  b.repo.saveDay = () => Promise.resolve({ blocked: "prev_submitted", last_day: "2026-11-30" });
+  refused(await call(b, "own", { ...day, day: "2026-12-03" }), 409, "prev_month_submitted", "rpc-то преди миграцията");
   const c = world({ entries: [{ day: "2026-11-30", start_km: 100, note: "смяна на кола" }], months: [[1, "2026-11-01"]] });
   eq([(await call(c, "own", day)).status, c.st.entries[0].end_km], [200, null], "смяна на кола");
 });
