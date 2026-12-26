@@ -158,7 +158,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   `kasa-api` → 403, порталът крие през `roleNoKasaData()`; оборотът и записите — без
   промяна (26.12).
 - Подсказката в Равнение е само на екрана (14.10).
-- **Отворени:** 04-11-kasa-roles-accounting, 08-12-oborot-tablica-telefon, 09-11-kasa-fixes-3, 22-12-kasa-instrukcii-prichina, 26-11-kasa-docs-dup-file-url; Code: 09-11-kasa-glavna-8-rows, 09-12-kasa-close-day-comments, 13-10-limit1000-loadstorno, 26-11-kasa-etap3-zapisi, 26-12-kasa-push-bez-magazini; чат: 19-11-kasa-api-pilot, 26-12-kasa-bez-magazini-live.
+- **Отворени:** 04-11-kasa-roles-accounting, 08-12-oborot-tablica-telefon, 09-11-kasa-fixes-3, 22-12-kasa-instrukcii-prichina, 26-11-kasa-docs-dup-file-url, 26-12-kasa-bez-magazini-live; Code: 09-11-kasa-glavna-8-rows, 09-12-kasa-close-day-comments, 13-10-limit1000-loadstorno, 26-11-kasa-etap3-zapisi, 26-12-kasa-push-bez-magazini; чат: 19-11-kasa-api-pilot.
 
 ### Онлайн магазин (`online-oborot.js`; архив на CLAUDE.md, „Модули“)
 - В таба е само формата за деня, без списък и Excel (04.12).
