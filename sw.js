@@ -22,7 +22,8 @@ var ASSETS = [
   '/Tmax-store-portal/push.js',
   '/Tmax-store-portal/email.js',
   '/Tmax-store-portal/icon-192.png',
-  '/Tmax-store-portal/icon-512.png'
+  '/Tmax-store-portal/icon-512.png',
+  '/Tmax-store-portal/temax-logo.png'
 ];
 
 /* Инсталация — кешираме всичко */
