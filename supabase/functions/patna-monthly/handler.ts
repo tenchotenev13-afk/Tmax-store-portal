@@ -10,6 +10,8 @@
 //   Администрация → Известия). Няма получател → грешка и нищо не се заключва.
 // {mode:"remind"} — 1-во и 5-о число, 09:00: писмо до собственика на активна
 //   кола с неподаден минал месец. Изключение „изключва“ на тема patna_remind го спира.
+// Кола без нито един запис до края на месеца „още не е започнала“ — без напомняне,
+//   без заключване и извън отчета (startedOnly).
 // {mode, test:true, month?} — само admin с пропуск: писмата отиват САМО до него,
 //   нищо не се заключва и не се отбелязва; в отчета колите, които биха се
 //   заключили, се показват като заключени. Същото прави test_email на темата.
@@ -149,6 +151,16 @@ async function sendTest(repo: MonthlyRepo, mail: Mail, r: Result): Promise<void>
   r.failed++;
 }
 
+// Същата база, но без колите, които до края на месеца нямат НИТО ЕДИН запис.
+// Кола със стари записи и празен месец остава — с 0 км.
+function startedOnly(repo: MonthlyRepo, month: string): MonthlyRepo {
+  const { next } = needMonth(month);
+  return { ...repo, vehicles: async (email) => {
+    const all = await repo.vehicles(email), last = await Promise.all(all.map((v) => repo.lastBefore(v.id, next)));
+    return all.filter((_v, i) => last[i]);
+  } };
+}
+
 // ── Отчетът на 10-о число ─────────────────────────────────────────────────
 // Кои коли се заключват (същите, които влизат в отчета) и кой отворен последен ден
 // има краен км в следващия запис. Само чете.
@@ -265,7 +277,8 @@ export async function handleMonthly(req: Request, getRepo: () => MonthlyRepo, X:
     if (!test && !topic) throw new Error("няма тема " + key + " в notification_topics");
     if (!test && !topic!.active) return json({ ok: true, mode, month, skipped: "темата е изключена" }, 200);
     const testTo = test ? me!.email : topic!.test_email || null;
-    const r = mode === "report" ? await runReport(repo, X, month, testTo, now) : await runRemind(repo, month, dayOf(today), testTo);
+    const cars = startedOnly(repo, month);
+    const r = mode === "report" ? await runReport(cars, X, month, testTo, now) : await runRemind(cars, month, dayOf(today), testTo);
 
     if (!test) {
       await repo.status(key, (r.failed ? "ГРЕШКА: " : "ok: ") + r.sent + " писма, " + r.failed + " неуспешни, " + r.already + " вече пратени" +

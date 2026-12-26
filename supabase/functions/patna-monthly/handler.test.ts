@@ -5,10 +5,10 @@
 // пускане; провал при пращане → без маркер; тест → нищо не се пише; кой вика и кога.
 // Базата и пощата са в паметта; repo.ts — в repo.test.ts. Кронът и SMTP не се проверяват тук.
 //
-// МУТАЦИИ (26.12.2026; чистият код — зелен): 33, всички падат, оцелели няма — тук, в repo.test.ts, в
+// МУТАЦИИ (26.12.2026; чистият код — зелен): 38, всички падат, оцелели няма — тук, в repo.test.ts, в
 // patna-api/handler.test.ts, tests/patna-monthly-sync.test.js и tests/patna-schema.test.js (SQL). От заданието:
 // заключва и подадените; remind и до подалите; второ писмо при повторно пускане; Excel без ОБЩО; save_day пипа и друго
-// в заключен месец. „Заключва и подадените“ първо оцеля — базата отказва второ подаване; тестът вече гледа опитите.
+// в заключен месец; кола без записи се заключва / получава напомняне. „Заключва и подадените“ първо оцеля — базата отказва второ подаване; тестът вече гледа опитите.
 import * as X from "npm:xlsx@0.18.5";
 import { cronWindow, handleMonthly, type Mail, type MonthlyRepo, type Override, prevMonth, type Topic } from "./handler.ts";
 import { AUTO_BY, type Entry, type Month, type User, type Vehicle } from "../patna-api/handler.ts";
@@ -33,15 +33,16 @@ function world() {
   const e = (id: number, vehicle_id: number, day: string, start_km: number, end_km: number | null, route: string | null = "А - Б - А"): Entry =>
     ({ id, vehicle_id, user_email: "x", day, start_km, end_km, route, note: null });
   const st = {
-    // 1 — подадена; 2 — неподадена, с дупка и отворен ден; 3 — активна без записи; 4 — неактивна със записи; 5 — неактивна без; 6 — без собственик
+    // 1 — подадена; 2 — неподадена, с дупка и отворен ден; 3 — активна без записи в месеца; 4 — неактивна със записи; 5 — неактивна, само със стари записи; 6 — без собственик; 7 — активна, още незапочнала: първият ѝ запис е след месеца
     cars: [car(1, "CB0001AA", "Ani@t.bg"), car(2, "CB0002AA", "boris@t.bg"), car(3, "CB0003AA", "vera@t.bg"), car(4, "CB0004AA", "boris@t.bg", false),
-      car(5, "CB0005AA", "vera@t.bg", false), car(6, "CB0006AA", null)],
+      car(5, "CB0005AA", "vera@t.bg", false), car(6, "CB0006AA", null), car(7, "CB0007AA", "galya@t.bg")],
     entries: [e(1, 1, "2026-12-01", 100, 150), e(2, 1, "2026-12-02", 150, 250), e(3, 2, "2026-11-28", 900, 1000), e(4, 2, "2026-12-03", 1040, 1100),
-      e(5, 2, "2026-12-30", 1100, null), e(6, 4, "2026-12-05", 10, 17), e(7, 1, "2027-01-02", 250, 999)],
+      e(5, 2, "2026-12-30", 1100, null), e(6, 4, "2026-12-05", 10, 17), e(7, 1, "2027-01-02", 250, 999),
+      e(20, 3, "2026-11-02", 5, 9), e(21, 6, "2026-10-02", 5, 9), e(22, 7, "2027-01-01", 70, 90), e(23, 5, "2026-08-02", 5, 9)],
     months: [{ vehicle_id: 1, month: "2026-12-01", submitted_at: "2027-01-03T08:00:00Z", submitted_by: "ani@t.bg" }] as Month[],
     topics: { patna_monthly: { key: "patna_monthly", active: true, test_email: null }, patna_remind: { key: "patna_remind", active: true, test_email: null } } as Record<string, Topic>,
     over: { patna_monthly: [{ user_email: LID, mode: "include", channel: "email" }], patna_remind: [] } as Record<string, Override[]>,
-    active: ["ani@t.bg", "boris@t.bg", "vera@t.bg", LID, "two@t.bg"],
+    active: ["ani@t.bg", "boris@t.bg", "vera@t.bg", "galya@t.bg", LID, "two@t.bg"],
     closes: [] as number[][], log: [] as string[], mails: [] as Mail[], status: [] as [string, string, number, boolean][], locks: 0, tries: [] as number[],
     fails: (_m: Mail): boolean | "throw" => false,
   };
@@ -114,7 +115,7 @@ Deno.test("report: последният ден без краен км се за�
   // Без следващ запис, „смяна на кола“, отворен ден по средата, следващ с по-малък км, подадена кола → не се пипа.
   const cases: [string, (w: W) => void][] = [["без следващ", () => {}], ["смяна на кола", (x) => { add(x); x.st.entries[4].note = "смяна на кола"; }],
     ["по средата", (x) => { add(x); x.st.entries[3].end_km = null; x.st.entries[4].end_km = 1150; }],
-    ["по-малък км", (x) => { add(x); x.st.entries[8].start_km = 1099; }],
+    ["по-малък км", (x) => { add(x); x.st.entries.find((e) => e.id === 9)!.start_km = 1099; }],
     ["подадена", (x) => { add(x); x.st.months.push({ vehicle_id: 2, month: "2026-12-01", submitted_at: "2027-01-02T08:00:00Z", submitted_by: "b" }); }]];
   for (const [name, f] of cases) { const x = world(); f(x); eq([(await call(x, REPORT, T10)).d.closed, x.st.closes.length], [0, 0], name); }
 });
@@ -182,6 +183,19 @@ Deno.test("report: без (активен) получател или без те
   }
   const w = world(); w.st.topics.patna_monthly.active = false;
   eq([(await call(w, REPORT, T10)).d.skipped, w.st.locks, w.st.mails.length], ["темата е изключена", 0, 0], "изключена");
+});
+
+Deno.test("кола без нито един запис до края на месеца: без напомняне, без заключване, извън писмото и Excel-а; с първи запис в месеца — влиза", async () => {
+  const seen = (w: W) => JSON.stringify([w.st.tries.includes(7), w.st.mails.some((m) => m.to === "galya@t.bg"), w.st.mails.some((m) => m.html.includes("CB0007AA")), w.st.mails.some((m) => m.attachments && book(m).SheetNames.includes("CB0007AA"))]);
+  for (const first of [null, "2027-01-01", "2026-12-31"]) {
+    const w = world(), yes = first === "2026-12-31";
+    w.st.entries = w.st.entries.filter((e) => e.vehicle_id !== 7 || first);
+    if (first) w.st.entries.find((e) => e.vehicle_id === 7)!.day = first;
+    await call(w, REMIND, T1); await call(w, REPORT, T10);
+    eq(seen(w), JSON.stringify([yes, yes, yes, yes]), "първи запис: " + first);
+  }
+  const t = world(); await call(t, { mode: "report", test: true, month: "2026-12" }, T10, { who: "admin" });
+  eq(seen(t), "[false,false,false,false]", "тестовото писмо");
 });
 
 Deno.test("remind: само до собствениците на активни неподадени; км, дни, дупки, отворен ден, линк", async () => {
