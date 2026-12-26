@@ -1321,7 +1321,7 @@ function renderTransferPrint(t, cargo, coNum) {
        режат на листа (Козлодуй-0015, 12.11.2026). Само таблицата с товарите. */
     '.tf-cargo td{overflow-wrap:anywhere;}' +
     '.tf-head{display:flex;justify-content:space-between;align-items:flex-start;}' +
-    '.tf-logo{height:24pt;width:auto;flex-shrink:0;margin-left:8mm;}' +
+    '.tf-logo{height:24pt;width:auto;flex-shrink:0;margin:0 1mm 0 8mm;}' +
     /* „Проверено" — проверката ПРЕДИ тръгване (снабдител / началник склад),
        на собствен ред над трите подписа за предаване (решение 12.11.2026). */
     '.tf-check{margin-top:8mm;font-size:9pt;}' +

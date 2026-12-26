@@ -475,7 +475,7 @@ function renderTransportPrint(o){
     '.p-title{font-size:16pt;font-weight:800;letter-spacing:.15em;text-transform:uppercase;line-height:1;margin:1mm 0 2mm;}'+
     '.p-store-name{font-size:12pt;font-weight:700;margin-bottom:1mm;}'+
     '.p-store-addr{font-size:8.5pt;color:#444;}'+
-    '.p-logo{height:24pt;width:auto;flex-shrink:0;margin-left:8mm;}'+
+    '.p-logo{height:24pt;width:auto;flex-shrink:0;margin:0 1mm 0 8mm;}'+
     '.p-table{width:100%;border-collapse:collapse;margin-bottom:3mm;}'+
     '.p-table td{padding:.6mm 0;font-size:9pt;vertical-align:top;line-height:1.35;}'+
     '.p-table td:first-child{width:44mm;font-weight:600;}'+

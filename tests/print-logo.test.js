@@ -10,7 +10,15 @@
    Мутации (26.12.2026) — всички събарят теста, оцелели няма:
      a) старият низ обратно само в transfers.js;
      b) без последните 10 знака на новия в client-orders.js;
-     c) без <img> в бланката на Транспорт (transport.js).
+     c) без <img> в бланката на Транспорт (transport.js);
+     d) старото margin-left:8mm (без резерв вдясно) в transport.js;
+     e) същото в transfers.js.
+
+   Резервът вдясно (секция 3): Транспорт и Трансфери са точно 190mm = 718.1px,
+   колкото е печатното поле, и без резерв браузърът реже края на „Х“
+   (PDF от headless Edge, 26.12.2026). ПРОВЕРКАТА Е ПО CSS, НЕ РЕАЛЕН РЕНДЕР:
+   пази правилото, не доказва вида на листа. Зареждане и Разлики са с отстъп
+   16px, излизат от полето и браузърът ги смалява — там логото е цяло.
 
    Пускане:  node tests/print-logo.test.js .
 */
@@ -105,6 +113,17 @@ const ORDER = { id: 'o1', in_num: 'Троян-1', store_name: 'Троян', fulf
   await blank('Трансфери', 1, 'tf-logo', () => w.renderTransferPrint(TRANSFER, [CARGO], {}));
   w.clientOrders = [Object.assign({ _status: w.calcStatus(null, 'pending'), _days: 1 }, ORDER)];
   await blank('Клиентски', 2, null, () => w.loadPrint('o1'));
+
+  section('3) Място вдясно от логото (CSS, не рендер)');
+  function rightMm(html, cls) {
+    const rule = (html.match(new RegExp('\\.' + cls + '\\{([^}]*)\\}')) || [])[1] || '';
+    const m = rule.match(/(?:^|;)margin:0 ([\d.]+)mm 0 [\d.]+mm(?:;|$)/);
+    return m ? parseFloat(m[1]) : 0;
+  }
+  w.loadTransportPrint('tr-1');
+  ok('Транспорт: поне 1mm вдясно от логото', rightMm(wrap.innerHTML, 'p-logo') >= 1, rightMm(wrap.innerHTML, 'p-logo'));
+  w.renderTransferPrint(TRANSFER, [CARGO], {});
+  ok('Трансфери: поне 1mm вдясно от логото', rightMm(wrap.innerHTML, 'tf-logo') >= 1, rightMm(wrap.innerHTML, 'tf-logo'));
   h.close();
 
   report();
