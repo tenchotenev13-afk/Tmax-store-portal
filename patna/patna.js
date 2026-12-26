@@ -15,7 +15,9 @@
 
    „Справка“ (етап 2б) — само при can_view_all от „my“; само чете. Правото се
    проверява на сървъра (report). Excel — SheetJS от cdnjs, зареден при бутона.
-   Тест: tests/patna-page.test.js. */
+   ?embed=spravka (26.12.2026) — вграден в История на портала: само „Справка“, без
+   лента, „Изход“ и форма за вход; пропускът на портала само се чете.
+   Тест: tests/patna-page.test.js, tests/patna-embed.test.js. */
 var PATNA_URL='https://xiwkdiqqplgdcrkewgtv.supabase.co',PATNA_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inhpd2tkaXFxcGxnZGNya2V3Z3R2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzk1NTA5MjYsImV4cCI6MjA5NTEyNjkyNn0.aOlvvQI6x5wS60iH7rMDD7j_Go9FMP1YkWrLnfeL0CA';
 var PATNA_SKEY='patna_session',PATNA_CITIES='patna_cities',PATNA_LAST='patna_last_route';
 var PATNA_DEF_CITIES=['Димитровград','Кърджали','Раднево','Хасково','Стара Загора','Пловдив','Трявна','Троян'];
@@ -23,6 +25,8 @@ var PATNA_MONTHS=['януари','февруари','март','април','м�
 var PATNA_WDAYS=['Нд','Пн','Вт','Ср','Чт','Пт','Сб'],PATNA_JUMP=2000,PATNA_BACK=23;   /* „‹“ — до толкова месеца назад */
 var PATNA_WRITES={save_day:1,edit_day:1,delete_day:1,fill_gap:1,submit_month:1};   /* при тях „няма връзка“ не значи „не е записано“ */
 
+var PATNA_EMBED=/[?&]embed=spravka(&|$)/.test(location.search);
+var PATNA_PORTAL='tmax_portal_session';   /* PORTAL_SS_KEY в shared.js — {session,user} */
 var patnaSession=null;      /* {token,email} */
 var patnaEpoch=0;           /* сменя се при изход / друг човек — закъснял отговор се изхвърля */
 var patnaRelog=null;        /* {promise,resolve,reject} — един вход за всички чакащи заявки */
@@ -98,6 +102,7 @@ function patnaAddCities(list){
 
 /* ── Вход и пропуск ──────────────────────────────────────────────────── */
 function patnaSessionSave(){
+  if(PATNA_EMBED)return;   /* вграден: нищо не се записва */
   try{
     if(patnaSession)sessionStorage.setItem(PATNA_SKEY,JSON.stringify(patnaSession));
     else sessionStorage.removeItem(PATNA_SKEY);
@@ -106,7 +111,24 @@ function patnaSessionSave(){
 function patnaSessionLoad(){
   try{var x=JSON.parse(sessionStorage.getItem(PATNA_SKEY));return x&&x.token&&x.email?x:null;}catch(e){return null;}
 }
+/* Вграден: пропускът на портала от същия таб. Чете се наново всеки път. */
+function patnaPortalSession(){
+  try{
+    var x=JSON.parse(sessionStorage.getItem(PATNA_PORTAL));
+    return x&&x.session&&x.user&&x.user.email?{token:x.session,email:String(x.user.email).toLowerCase()}:null;
+  }catch(e){return null;}
+}
+/* patna_session на друг човек от същия таб не показва неговата справка в портала. */
+function patnaEmbedSession(){
+  var own=patnaSessionLoad(),p=patnaPortalSession();
+  return own&&(!p||own.email===p.email)?own:p;
+}
+function patnaEmbedNote(text){
+  patnaEl('pk-login').hidden=true;patnaEl('pk-app').hidden=false;
+  patnaEl('pk-main').innerHTML='<div class="pk-card" id="pk-embed-note" role="alert">'+text+'</div>';
+}
 function patnaShowLogin(note){
+  if(PATNA_EMBED){patnaEmbedNote('Влезте в портала.');return;}
   patnaEl('pk-login-note').textContent=note||'Влез с акаунта си от портала.';
   patnaMsg('pk-login-err','err','');
   patnaEl('pk-login').hidden=false;
@@ -186,6 +208,12 @@ function patnaApi(body){
       if(r.status===401){
         /* Друга заявка вече е подновила пропуска — само се повтаря. */
         if(!patnaRelog&&patnaSession&&patnaSession.token!==token)return go();
+        if(PATNA_EMBED){
+          var p=patnaPortalSession();
+          if(p&&p.token!==token){patnaSession=p;return go();}
+          patnaEpoch++;patnaReset();patnaShowLogin();
+          throw {stale:true};
+        }
         return patnaNeedLogin().then(go);
       }
       if(r.status!==200||r.d.ok!==true)throw {message:r.d.error||'Грешка на сървъра — опитай пак.'};
@@ -241,6 +269,12 @@ function patnaNavBtn(t,label,svg){
 function patnaRenderShell(){
   var rep=!patnaAll?'':'<div id="pk-report" hidden>'+patnaReportHtml()+'</div>';
   var repBtn=!patnaAll?'':patnaNavBtn('report','Справка','<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 17v-3M12 17v-6M15 17v-2"/>');
+  if(PATNA_EMBED){
+    if(!patnaAll){patnaEmbedNote('Нямате право да виждате справката.');return;}
+    patnaEl('pk-main').innerHTML=rep;
+    patnaShowTab('report');
+    return;
+  }
   if(!patnaCars.length){
     /* Без кола: с право за всички — направо „Справка“, иначе — текстът. */
     patnaEl('pk-main').innerHTML=patnaAll?rep+'<div class="pk-nav" role="group" aria-label="Екран">'+repBtn+'</div>':PATNA_NOCAR;
@@ -295,6 +329,7 @@ function patnaShowTab(t){
   ['day','month','report'].forEach(function(x){
     if(!patnaEl('pk-'+x))return;
     patnaEl('pk-'+x).hidden=x!==t;
+    if(!patnaEl('pk-tab-'+x))return;   /* вграден: без лента */
     patnaEl('pk-tab-'+x).className=x===t?'on':'';
     patnaEl('pk-tab-'+x).setAttribute('aria-pressed',String(x===t));
   });
@@ -827,5 +862,6 @@ function patnaSubmit(){
 
 /* ── Старт ───────────────────────────────────────────────────────────── */
 document.addEventListener('visibilitychange',function(){if(!document.hidden)patnaFreshDate();});
-patnaSession=patnaSessionLoad();
+if(PATNA_EMBED)document.querySelector('.pk-top').hidden=true;
+patnaSession=PATNA_EMBED?patnaEmbedSession():patnaSessionLoad();
 if(patnaSession)patnaStart();else patnaShowLogin();

@@ -30,9 +30,49 @@ function setHistSubtab(t){
   });
 }
 
+/* ─── ПЪТНИ КНИЖКИ (26.12.2026) ─────────────────────────────────
+   Бутонът се вижда само при can_view_all от patna-api (списъкът там или
+   admin) — ролята не стига. Панелът е patna/?embed=spravka: същият таб, затова
+   вграденият екран сам чете пропуска на портала. */
+var histPatnaSeq = 0;
+function histPatnaCheck(){
+  var seq=++histPatnaSeq, tok=currentSession;
+  var no=function(why){ console.warn('Пътни книжки: бутонът не се показва — '+why); };
+  if(!tok){ no('няма пропуск'); return; }
+  fetch(SB_URL+'/functions/v1/patna-api',{
+    method:'POST',
+    headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},
+    body:JSON.stringify({action:'my',session:tok})
+  }).then(function(r){
+    return r.json().catch(function(){return null;}).then(function(d){
+      if(seq!==histPatnaSeq||tok!==currentSession) return; /* друг вход или ново отваряне */
+      if(!r.ok||!d||d.ok!==true){ no('patna-api '+r.status+' '+((d&&d.error)||'')); return; }
+      var b=document.getElementById('h-patna-btn');
+      if(b&&d.can_view_all===true) b.style.display='';
+    });
+  }).catch(function(e){ no((e&&e.message)||'няма връзка'); });
+}
+function histPatnaOpen(){
+  var p=document.getElementById('h-patna'), m=document.getElementById('h-main');
+  if(!p||!m) return;
+  m.style.display='none';
+  p.style.display='';
+  p.innerHTML='<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;">'+
+      '<div class="pg-title" style="flex:1;margin:0;">🚗 Пътни книжки</div>'+
+      '<button type="button" class="btn btn-ghost" id="h-patna-close" onclick="histPatnaClose()">✕ Затвори</button>'+
+    '</div>'+
+    '<iframe src="patna/?embed=spravka" title="Пътни книжки — справка" style="display:block;width:100%;height:80vh;border:1px solid #e2e8f0;border-radius:8px;"></iframe>';
+}
+function histPatnaClose(){
+  var p=document.getElementById('h-patna'), m=document.getElementById('h-main');
+  if(p){ p.innerHTML=''; p.style.display='none'; }
+  if(m) m.style.display='';
+}
+
 /* ─── LOAD ──────────────────────────────────────────────────── */
 function loadHistory(){
   renderHistoryShell(); /* тя вика и loadHistoryStores() — второ викане тук дублираше обектите */
+  histPatnaCheck();
   setTimeout(function(){
     var dw=document.getElementById('daily-overview');
     if(dw&&typeof loadDailyOverview==='function'){
@@ -182,10 +222,11 @@ function renderHistoryShell(){
   var firstDay=localDateISO(new Date(now.getFullYear(),now.getMonth(),1));
   var lastDay =localDateISO(new Date(now.getFullYear(),now.getMonth()+1,0));
 
-  wrap.innerHTML='<div class="page">'+
+  wrap.innerHTML='<div class="page"><div id="h-patna" style="display:none;"></div><div id="h-main">'+
     '<div class="pg-title">📊 История & Търсене</div>'+
     '<div class="pg-sub">Преглед на всички записи по период, магазин и тип</div>'+
 
+    '<button type="button" class="btn btn-ghost" id="h-patna-btn" onclick="histPatnaOpen()" style="display:none;margin-bottom:14px;">🚗 Пътни книжки</button>'+
     /* Подтабове — същият вид като в Стока на път / За връщане */
     '<div style="display:flex;gap:0;margin-bottom:14px;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;max-width:520px;">'+
       '<button id="h-st-daily" onclick="setHistSubtab(\'daily\')" style="flex:1;padding:9px;font-size:13px;font-weight:500;border:none;cursor:pointer;font-family:inherit;background:#fff;color:#64748b;">📅 Дневен преглед</button>'+
@@ -222,7 +263,7 @@ function renderHistoryShell(){
       '</div>'+
     '</div>'+
     '</div>'+ /* край на #h-sub-search */
-  '</div>';
+  '</div></div>';
 
   setHistSubtab(histSubtabGet());
   loadHistoryStores();
