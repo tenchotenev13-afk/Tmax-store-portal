@@ -224,7 +224,9 @@ function checkPdf(label, rec) {
     if (ok('обект: „🖨 Печат" с моя обект', pb.length === 1, String(pb.length))) {
       realClick(h.w, pb[0]); await ticks();
       const html = printHtml(h);
-      ok('обект: печатът е само на моята част', /ТОВАРЕН ЛИСТ — Петрич/.test(html) && html.indexOf('G1') < 0);
+      /* Без вградените картинки: base64 на логото може случайно да съдържа „G1" (26.12.2026). */
+      const noImg = html.replace(/data:image\/[^"]*/g, '');
+      ok('обект: печатът е само на моята част', /ТОВАРЕН ЛИСТ — Петрич/.test(noImg) && noImg.indexOf('G1') < 0);
       checkHtml('товарен лист (обект)', html, 'Товарил: име и подпис', LP_SIGN);
     }
     h.w.loadLoadingLists(); await ticks(); await ticks();
