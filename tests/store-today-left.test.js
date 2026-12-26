@@ -13,7 +13,7 @@
         Минуси / Стока на път с „отмята се от …" (Минуси — само за обект от
         minus_stores), изключена за всички / за обекта (не / само там),
         друг ден, спряна, „не се отнася" (не), пренесена за днес (да,
-        „⏱ пренесена"); обект с всичко отметнато — без писмо; получатели —
+        „⏱ пренесена"); обект с всичко отметнато — в bez_zadachi; получатели —
         manager и sklad да; kasa, info, регионален, неактивен — не;
      2. на живо — едно писмо на обект, to = масив, тема, екраниране, без
         <table>, лог „<дата>|<обект>", второ пускане — нищо;
@@ -31,6 +31,15 @@
         да; Палети 17:00, Минуси 20:00, Консумативи 20:00 (без модул) — да,
         независимо от часа. Часовете в кода = часовете на кроновете (само за
         показване, не филтрират).
+     8. (v35, 26.12.2026, vecherno-obekt-2; искане на Теодор) обект с всичко
+        отметнато и обект без задачи получават същото писмо с реда „✅ Няма
+        незавършени…", без списък; повторно пускане — 0 дубликати; грешка при
+        четене → „✅" НЕ се праща, обектът с незавършени — да, грешката е в
+        last_status.
+   Мутации v35 (26.12.2026) — всяка събаря теста: М13 обектът без задачи не
+   получава писмо, М14 празен списък вместо реда, М15 без лог за тези писма,
+   М16 грешката при четене пренебрегната, М17 друг текст на реда. (М3 от
+   18.12 — „празен обект с писмо" — вече е искано поведение.)
    Мутации (18.12.2026) — всяка СЪБАРЯ теста (exit 1): М1 ролите
    пренебрегнати, М2 allDay пренебрегнат, М3 празен обект с писмо, М4 Минуси
    винаги автоматични, М5 без STL_OWN_CRON, М6 scheduled без active, М7 без
@@ -82,6 +91,8 @@ function fakeSb(db, log) {
               log.push(q);
               /* v22: db.__throw(table, q) → true = клиентът хвърля (не връща error). */
               if (db.__throw && db.__throw(table, q)) return Promise.reject(new Error('boom ' + table)).then(res, rej);
+              /* db.__error(table, q) → true = PostgREST връща error (без хвърляне). */
+              if (db.__error && db.__error(table, q)) return Promise.resolve({ data: null, error: { message: 'timeout ' + table } }).then(res, rej);
               const arr = db[table] || (db[table] = []);
               let out;
               if (q.op === 'insert') {
@@ -249,8 +260,9 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
     const r = await L.call({ topic_key: 'store_today_left', dry_run: true });
     const tr = plannedOf(r, TR), lv = plannedOf(r, LV);
     ok('ok, нищо не е пратено', r.ok === true && L.mails().length === 0, JSON.stringify(r).slice(0, 300));
-    ok('2 обекта с писмо (Троян, Ловеч)', r.result.obekti === 2 && !!tr && !!lv, JSON.stringify(r.result.planned && r.result.planned.map(p => p.obekt)));
-    ok('Кърджали и Сливен — всичко отметнато → без писмо', JSON.stringify(r.result.bez_pismo_nishto_za_dnes) === JSON.stringify([KJ, SL]), JSON.stringify(r.result.bez_pismo_nishto_za_dnes));
+    ok('и 4-те обекта с писмо', r.result.obekti === 4 && !!tr && !!lv, JSON.stringify(r.result.planned && r.result.planned.map(p => p.obekt)));
+    ok('Кърджали и Сливен — всичко отметнато → bez_zadachi, в плана с 0 задачи', JSON.stringify(r.result.bez_zadachi) === JSON.stringify([KJ, SL])
+      && [KJ, SL].every(s => plannedOf(r, s) && plannedOf(r, s).zadachi.length === 0), JSON.stringify(r.result.bez_zadachi));
     const trT = (tr && tr.zadachi) || [], lvT = (lv && lv.zadachi) || [];
     const has = (arr, re) => arr.some(x => re.test(x));
     /* Троян */
@@ -288,7 +300,7 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
     const em = p => (p ? p.poluchateli.map(x => x.email).sort().join(',') : '');
     ok('Троян: управител и склад — да; каса, инфо, регионален — НЕ', em(tr) === 'sklad.troyan@temax.bg,troyan@temax.bg', em(tr));
     ok('Ловеч: неактивният — НЕ', em(lv) === 'lovech@temax.bg', em(lv));
-    ok('recipients = 3', r.result.recipients === 3, r.result.recipients);
+    ok('recipients = 5 (Троян 2, Ловеч, Кърджали, Сливен по 1)', r.result.recipients === 5, r.result.recipients);
   }
 
   section('2. На живо — по ЕДНО писмо на обект, лог, второ пускане');
@@ -296,7 +308,7 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
     const L = load(db(), FRI);
     const r = await L.call({ topic_key: 'store_today_left' });
     const m = L.mails();
-    ok('2 писма (Троян, Ловеч), нищо за Кърджали / Сливен', m.length === 2 && r.result.sent_emails === 2, JSON.stringify(r.result));
+    ok('4 писма — по едно на обект', m.length === 4 && r.result.sent_emails === 4 && r.result.bez_zadachi === 2, JSON.stringify(r.result));
     const trM = m.filter(x => /Троян/.test(x.body.subject))[0];
     ok('Троян: to = [управител, склад]', trM && [].concat(trM.body.to).sort().join(',') === 'sklad.troyan@temax.bg,troyan@temax.bg', trM && JSON.stringify(trM.body.to));
     ok('тема „ТеМАХ — Какво остава за днес · Троян (18.12)"', trM && trM.body.subject === 'ТеМАХ — Какво остава за днес · Троян (18.12)', trM && trM.body.subject);
@@ -304,10 +316,11 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
     ok('писмото: заглавие и екраниран ред', /Какво остава за днес/.test(html) && /Снимки &lt;витрина&gt;/.test(html) && !/Снимки <витрина>/.test(html));
     ok('писмото: без <table> (не се реже на телефон)', (html.match(/<table/g) || []).length === 0, (html.match(/<table/g) || []).length);
     ok('писмото: „отмята се от Палети" и Минуси, без „Вечерен оборот"', /отмята се от Палети/.test(html) && /отмята се от Минуси/.test(html) && !/Вечерен оборот/.test(html));
-    ok('лог „2026-12-18|Троян" и „…|Ловеч"', L.db.notification_log.map(x => x.ref_key).sort().join(' / ') === '2026-12-18|Ловеч / 2026-12-18|Троян',
+    ok('Троян (с незавършени): списъкът, без „✅ Няма незавършени"', (html.match(/☐ /g) || []).length === 7 && !/Няма незавършени/.test(html), (html.match(/☐ /g) || []).length);
+    ok('лог за всеки обект, и за тези без задачи', L.db.notification_log.map(x => x.ref_key).sort().join(' / ') === [KJ, LV, SL, TR].map(s => '2026-12-18|' + s).join(' / '),
       JSON.stringify(L.db.notification_log.map(x => x.ref_key)));
     const r2 = await L.call({ topic_key: 'store_today_left' });
-    ok('второ пускане — нула нови писма, 2 вече пратени', L.mails().length === 2 && r2.result.already_sent === 2, JSON.stringify(r2.result));
+    ok('второ пускане — нула нови писма, 4 вече пратени', L.mails().length === 4 && r2.result.already_sent === 4, JSON.stringify(r2.result));
   }
 
   section('3. Собствен крон: scheduled=true и крон 15');
@@ -317,7 +330,7 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
     ok('active=false + scheduled → skipped, нищо не е пратено', /изключена/.test(r.result.skipped || '') && L.mails().length === 0, JSON.stringify(r.result));
     const L2 = load(db({ notification_topics: [Object.assign(clone(TOPIC), { active: true })] }), FRI);
     const r2 = await L2.call({ topic_key: 'store_today_left', scheduled: true });
-    ok('active=true + scheduled → праща (2)', L2.mails().length === 2, JSON.stringify(r2.result));
+    ok('active=true + scheduled → праща (4)', L2.mails().length === 4, JSON.stringify(r2.result));
     /* Крон 15 (без topic_key) в 17:00 — дори с час в полето, темата не тръгва оттам. */
     const L3 = load(db({ notification_topics: [Object.assign(clone(TOPIC), { active: true, scheduled_time: '16:45:00' })] }), '2026-12-18T15:00:00Z');
     const r3 = await L3.call({});
@@ -328,7 +341,7 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
   {
     const L = load(db({ notification_topics: [Object.assign(clone(TOPIC), { test_email: 't@temax.bg' })] }), FRI);
     await L.call({ topic_key: 'store_today_left' });
-    ok('test_email → по писмо на обект до тестовия адрес, без лог', L.mails().length === 2 && L.mails().every(x => x.body.to === 't@temax.bg') && L.db.notification_log.length === 0);
+    ok('test_email → по писмо на обект до тестовия адрес, без лог', L.mails().length === 4 && L.mails().every(x => x.body.to === 't@temax.bg') && L.db.notification_log.length === 0);
     const L2 = load(db({ notification_matrix: [] }), FRI);
     const r2 = await L2.call({ topic_key: 'store_today_left' });
     ok('матрица без имейл → skipped', /Матрицата/.test(r2.result.skipped || '') && L2.mails().length === 0, JSON.stringify(r2.result));
@@ -398,6 +411,51 @@ const plannedOf = (r, store) => ((r.result.planned || []).filter(p => p.obekt ==
     ok('сутрешното непроменено: SOI_ROLES = manager, sklad, info', /const SOI_ROLES = \['manager', 'sklad', 'info'\];/.test(src));
     const admin = fs.readFileSync(path.join(ROOT, 'admin.js'), 'utf8');
     ok('admin.js: NOTIF_IMPLEMENTED_TOPICS и колона в „Кой какво получава"', /key: 'store_today_left',\s+fn: 'bulletin-notify'/.test(admin) && /key: 'store_today_left', src: 'bulletin', label: 'Какво остава за днес'/.test(admin));
+  }
+
+  section('8. Обект без незавършени задачи също получава писмо (v35)');
+  {
+    const LINE = '✅ Няма незавършени задачи за днес — всичко е отметнато.';
+    const mailOf = (L, s) => L.mails().filter(x => x.body.subject === 'ТеМАХ — Какво остава за днес · ' + s + ' (18.12)');
+    const clean = (name, m, to) => {
+      const h = m.length === 1 ? String(m[0].body.html) : '';
+      ok(name + ': едно писмо, същата тема, до ' + to, m.length === 1 && [].concat(m[0].body.to).join(',') === to, JSON.stringify(m.map(x => x.body.to)));
+      ok(name + ': точно един ред „✅ Няма незавършени…"', h.split(LINE).length === 2);
+      ok(name + ': без списък, със същото заглавие', !!h && !/☐/.test(h) && !/Неотметнати задачи/.test(h) && /🕓 Какво остава за днес/.test(h) && !/<table/.test(h));
+    };
+    const L = load(db(), FRI);
+    await L.call({ topic_key: 'store_today_left' });
+    clean('Кърджали (всичко отметнато)', mailOf(L, KJ), 'kardzhali@temax.bg');
+    /* Никъде няма нито една задача → строителят връща skip, без byStore. */
+    const L2 = load(db({ bulletin_tasks: [], recurring_tasks: [], task_completions: [] }), FRI);
+    const r2 = await L2.call({ topic_key: 'store_today_left' });
+    ok('без задачи изобщо: 4 обекта, 4 писма', r2.result.obekti === 4 && L2.mails().length === 4 && r2.result.bez_zadachi === 4, JSON.stringify(r2.result));
+    clean('Сливен (няма задачи)', mailOf(L2, SL), 'sliven@temax.bg');
+    const again = await L2.call({ topic_key: 'store_today_left' });
+    ok('повторно пускане: 0 дубликати', L2.mails().length === 4 && again.result.already_sent === 4 && L2.db.notification_log.length === 4, JSON.stringify(again.result));
+    /* Останал е само „Вечерен оборот" (модул oborot) → за писмото няма незавършени. */
+    const L3 = load(db({ bulletin_tasks: [], task_completions: [], recurring_tasks: clone(RECS).filter(x => x.id === 'r1') }), FRI);
+    await L3.call({ topic_key: 'store_today_left' });
+    clean('Троян (остава само оборотът)', mailOf(L3, TR), 'troyan@temax.bg,sklad.troyan@temax.bg');
+    /* Грешка при четене: „всичко е отметнато" не се твърди. */
+    const L4 = load(db({ __error: (t, q) => t === 'bulletin_tasks' && q.op === 'select' }), FRI);
+    const r4 = await L4.call({ topic_key: 'store_today_left' });
+    ok('грешка при bulletin_tasks: нито едно „✅"', !L4.mails().some(x => String(x.body.html).indexOf(LINE) >= 0), JSON.stringify(r4.result));
+    ok('…Троян и Ловеч (с прочетени незавършени) — получават списъка', mailOf(L4, TR).length === 1 && mailOf(L4, LV).length === 1 && L4.mails().length === 2);
+    ok('…грешката и обектите без писмо са в last_status, без лог за тях', /ГРЕШКА при четене: bulletin_tasks: timeout/.test(L4.db.notification_topics[0].last_status)
+      && /Кърджали, Сливен/.test(L4.db.notification_topics[0].last_status) && L4.db.notification_log.length === 2, L4.db.notification_topics[0].last_status);
+    ok('без грешка last_status е „ok"', /^ok: 4 обекта, 4 писма/.test(L.db.notification_topics[0].last_status), L.db.notification_topics[0].last_status);
+  }
+
+  section('9. Описанието на темата — store-today-left-vsichki-data.sql');
+  {
+    const OLD = 'Обект без нищо останало не получава писмо.';
+    const sql = fs.readFileSync(path.join(ROOT, 'store-today-left-vsichki-data.sql'), 'utf8');
+    const [fwd, back] = sql.split('-- ROLLBACK');
+    const was = fs.readFileSync(path.join(ROOT, 'store-today-left-data.sql'), 'utf8');
+    ok('старото изречение е точно веднъж в store-today-left-data.sql', was.split(OLD).length === 2, was.split(OLD).length - 1);
+    const line = vm.runInContext('STL_ALL_DONE', load(db(), FRI).ctx);
+    ok('новото изречение носи реда от писмото (STL_ALL_DONE); rollback връща старото', fwd.indexOf(line) >= 0 && !!back && back.indexOf(line) >= 0 && back.indexOf(OLD) >= 0);
   }
 
   report();

@@ -61,10 +61,11 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Срок на заявката = `co_eta`, ако е processed, иначе `delivery` (16.11).
 - Регионалните — едно писмо 08:00, извън `overdue_tasks`; Тенчо е през
   `soi_regional_extra`, профилът му не се пипа (19.11). Акаунт „Тест“ остава (16.11).
-- „Какво остава за днес“: 16:50, сб–нд 16:00, до manager и sklad; без „Вечерен
-  оборот“ и без стари просрочени (18.12).
+- „Какво остава за днес“: 16:50, сб–нд 16:00, и в празник, до manager и sklad на
+  ВСИЧКИ обекти — без незавършени идва с ред „✅ Няма незавършени…“; без „Вечерен
+  оборот“ и без стари просрочени (26.12).
 - Подател portal@temax.bg; пропуснати писма не се пращат повторно (19.10).
-- **Отворени:** 09-12-pallets-pickup-first-mail, 12-11-cors-preflight-pisma, 12-11-otcheti-gmail-dvoini-zadachi, 14-10-warehouse-report-arrives, 17-11-bulletin-notify-topic-isolation, 17-11-regional-without-scope, 18-12-vecherno-obekt-vklyuchvane, 19-11-sutreshno-regionalni-live, 27-10-pallets-stefan-live; Code: 09-11-oborot-cron-comment, 13-10-is-regional-empty, 27-10-oborot-cron-comment; чат: 24-11-late-transport-always-live.
+- **Отворени:** 09-12-pallets-pickup-first-mail, 12-11-cors-preflight-pisma, 12-11-otcheti-gmail-dvoini-zadachi, 14-10-warehouse-report-arrives, 17-11-bulletin-notify-topic-isolation, 17-11-regional-without-scope, 26-12-vecherno-obekt-vsichki, 19-11-sutreshno-regionalni-live, 27-10-pallets-stefan-live; Code: 09-11-oborot-cron-comment, 13-10-is-regional-empty, 27-10-oborot-cron-comment; чат: 24-11-late-transport-always-live.
 
 ### Зареждане (арх. 938–956, 2007–2024)
 - В „Ревизии и преоценка“ от 15.11; supply вижда в таба само него (16.11).

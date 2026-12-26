@@ -16,6 +16,15 @@
 //                    на регионален, част на обект (v26)
 //   store_today_left — Какво остава за днес: по едно писмо на обект (v34)
 //
+// v35 (26.12.2026, след v34; сесия vecherno-obekt-2) — ЕДНО нещо:
+//   store_today_left тръгва до ВСИЧКИ обекти (искане на Теодор 26.12): обект
+//   без незавършени задачи за деня получава същото писмо с един ред вместо
+//   списъка (STL_ALL_DONE). Не се ли прочете нещо от базата — „всичко е
+//   отметнато" НЕ се праща (stlWatchReads), а грешката е в last_status;
+//   обектите с незавършени получават писмото си както досега. dry_run:
+//   bez_zadachi вместо bez_pismo_nishto_za_dnes. Получатели, часове, кронове,
+//   правилото за оборота и другите теми — непипнати.
+//
 // v34 (18.12.2026, след v33; сесия vecherno-obekt-1) — ЕДНО нещо: нова тема
 //   store_today_left „Какво остава за днес" (искане на Теодор, решения на
 //   Тенчо 18.12): всеки ден по писмо на обект до manager / sklad (STL_ROLES)
@@ -3833,7 +3842,8 @@ async function runStoreOpenItemsRegional(supabase: any, topic: any, bg: any, dry
    ключът в BUL_AUTO_MODULES; STL_SKIP_LINKS) — по връзката, не по име.
    Всички останали задачи за деня влизат независимо от часа си (решение на
    Тенчо 18.12: управителят трябва да ги възложи, преди да си тръгне).
-   Обект без нищо останало → БЕЗ писмо.
+   Обект без нищо останало (всичко отметнато или няма задачи) → същото писмо
+   с един ред вместо списъка — STL_ALL_DONE (v35, искане на Теодор 26.12).
 
    Час: делник 16:50, събота и неделя 16:00 — ДВА отделни крона
    (store-today-left-weekday / -weekend, двата UTC кандидата + проверка за
@@ -3880,7 +3890,30 @@ function stlSortItems(a: any[]): any[] {
   return a.slice().sort((x, y) => String(x.dueTime || '99:99').localeCompare(String(y.dueTime || '99:99'))
     || String(x.title).localeCompare(String(y.title), 'bg'));
 }
+const STL_ALL_DONE = '✅ Няма незавършени задачи за днес — всичко е отметнато.';
+/* Клиент, който записва грешките при четене в errs. Помощните четения на
+   buildTodayDeadlines приемат грешката за празен списък — без това провалена
+   заявка би излязла като „всичко е отметнато". */
+function stlWatchReads(supabase: any, errs: string[]): any {
+  const wrap = (q: any, table: string): any => new Proxy(q, {
+    get(t: any, k: any) {
+      if (k === 'then') {
+        return (res: any, rej: any) => t.then((r: any) => {
+          if (r && r.error) errs.push(table + ': ' + (r.error.message || String(r.error)));
+          return r;
+        }).then(res, rej);
+      }
+      const v = t[k];
+      return typeof v === 'function' ? (...a: any[]) => wrap(v.apply(t, a), table) : v;
+    },
+  });
+  return { from: (table: string) => wrap(supabase.from(table), table) };
+}
 function stlHtmlFor(store: string, lines: string[], bg: ReturnType<typeof bgNow>): string {
+  if (!lines.length) {
+    return soiEmailShell('🕓 Какво остава за днес', esc(store) + ' · ' + esc(bgDate(bg.dateStr)),
+      '<div style="margin-top:14px;padding:14px 12px;background:#F0FDF4;border:1px solid #BBF7D0;border-radius:8px;font-size:14px;font-weight:700;color:#15803d;line-height:1.45;">' + esc(STL_ALL_DONE) + '</div>', SOI_FOOTER);
+  }
   const rows = lines.map((l) => '<div style="padding:9px 10px;border-bottom:1px solid #E5E7EB;background:#ffffff;font-size:14px;color:#1f2937;line-height:1.45;">☐ ' + esc(l) + '</div>').join('');
   return soiEmailShell('🕓 Какво остава за днес', esc(store) + ' · ' + esc(bgDate(bg.dateStr)),
     soiBox('Неотметнати задачи със срок днес (' + lines.length + ')', rows, 'amber'), SOI_FOOTER);
@@ -3890,7 +3923,8 @@ async function runStoreTodayLeft(supabase: any, topic: any, bg: any, dryRun: boo
   if (!rec.on) {
     return { topic: topic.key, skipped: 'Матрицата: групата store няма имейл за темата (' + (rec.channel || 'няма ред') + ')', recipients: 0 };
   }
-  const built: any = await buildTodayDeadlines(supabase, bg, true);
+  const readErrs: string[] = [];
+  const built: any = await buildTodayDeadlines(stlWatchReads(supabase, readErrs), bg, true);
   const { data: ms } = await supabase.from('app_settings').select('key,value').eq('key', 'minus_stores');
   const minusStores = mnuParseStores(((ms || [])[0] || {}).value);
 
@@ -3900,12 +3934,15 @@ async function runStoreTodayLeft(supabase: any, topic: any, bg: any, dryRun: boo
   for (const store of Object.keys(rec.byStore).sort()) {
     const mine = ((built.byStore && built.byStore[store]) ? built.byStore[store].items : [])
       .filter((it: any) => stlIncluded(it));
-    if (!mine.length) { empty.push(store); continue; }
+    if (!mine.length) {
+      empty.push(store);
+      if (readErrs.length) continue;   /* не знаем дали е отметнато — без писмо */
+    }
     plan.push({ store: store, to: rec.byStore[store], lines: stlSortItems(mine).map((it) => stlItemText(it, minusStores, store)) });
   }
   if (dryRun) {
-    return { topic: topic.key, dry_run: true, date: bg.dateStr, chas_na_prashtane: sendTime, obekti: plan.length, bez_pismo_nishto_za_dnes: empty,
-      skip: built.skip || null, recipients: plan.reduce((a, p) => a + p.to.length, 0),
+    return { topic: topic.key, dry_run: true, date: bg.dateStr, chas_na_prashtane: sendTime, obekti: plan.length, bez_zadachi: empty,
+      read_errors: readErrs, skip: built.skip || null, recipients: plan.reduce((a, p) => a + p.to.length, 0),
       planned: plan.map((p) => ({ obekt: p.store, zadachi: p.lines,
         poluchateli: p.to.map((r: any) => ({ name: r.name, email: r.email, role: r.role })) })) };
   }
@@ -3917,8 +3954,13 @@ async function runStoreTodayLeft(supabase: any, topic: any, bg: any, dryRun: boo
     detail: p.lines.length + ' задачи · ' + p.to.length + ' адреса',
   }));
   const r = await soiSendAll(supabase, topic, items, 'обекта');
+  if (readErrs.length) {
+    const msg = 'ГРЕШКА при четене: ' + readErrs.join('; ').slice(0, 300) + ' · без писмо: ' + (empty.concat(r.noMail).join(', ') || 'няма') + ' · пратени ' + r.sent;
+    console.error(topic.key + ': ' + msg);
+    await supabase.from('notification_topics').update({ last_status: msg }).eq('key', topic.key);
+  }
   return { topic: topic.key, obekti: r.done, sent_emails: r.sent, failed_emails: r.failed, already_sent: r.already,
-    bez_zadachi: empty.length, test_email: topic.test_email || null, errors: r.errs, bez_pismo: r.noMail };
+    read_errors: readErrs, bez_zadachi: empty.length, test_email: topic.test_email || null, errors: r.errs, bez_pismo: r.noMail };
 }
 
 /* ЕДИНСТВЕНИЯТ списък с темите, които имат строител. notification_topics
