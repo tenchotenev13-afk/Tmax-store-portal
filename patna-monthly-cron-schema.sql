@@ -1,6 +1,8 @@
 -- patna-monthly-cron-schema.sql — двата крона на patna-monthly (26.12.2026, сесия patna-etap3).
 -- СЛЕД деплоя на функцията и patna-monthly-topics-data.sql; отделно „давай“.
 -- Rollback: patna-monthly-cron-schema-down.sql. Ред за огледалото НЯМА (само крон).
+-- Миграция patna_monthly_cron, версия 20261226204657, приложена 26.12.2026 (apply_migration): крон 38 и 39,
+-- сверени в cron.job; командата им = тази на weekly-routed-report с трите замени.
 --
 -- 09:00 българско време: два UTC часа + проверка в командата (CLAUDE.md, „Схемни промени“);
 -- едното събуждане праща, другото дава 0 rows. Зимно 07 UTC, лятно 06 UTC; денят в UTC и в София
