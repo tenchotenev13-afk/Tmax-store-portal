@@ -12,7 +12,7 @@ import {
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, DOC_MAX_BYTES,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
-  noVtrText,
+  noVtrText, resolveAccess, type Access,
 } from "./handler.ts";
 import GrafikEngine from "./grafik-engine.js";
 import { signSession } from "../_shared/session.ts";
@@ -2874,6 +2874,77 @@ Deno.test("склад без ВТР: в избора и „Обекти“ за 
   eq((await call(r, U.admin, { action: "load_month", store: SK, month: "2026-11" })).body.setup.no_vtr, null, "с ВТР — без спирането");
   eq((await call(r, U.admin, { action: "overview", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === SK)[0].no_vtr, undefined, "с ВТР — обикновен ред");
 });
+// ── Права само в графика (26.12.2026): общите акаунти на складовете — управители; регионален без един обект ──
+const SKD = "Логистичен склад Добрич", SKT = "Логистичен склад Търговище";
+function skRepo(): { r: MemRepo; d: User; t: User; f: User } {
+  const r = new MemRepo(), C2 = "6a1d0000-0000-4000-8000-0000000000c2";
+  r.stores.push(SKD, SKT);
+  r.admin.companies.push({ id: C2, name: "\"ТЕМАКС ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА 2\" ЕООД", eik: "206360338", mol: null, addr: "гр. Варна" });
+  for (const s of [SKD, SKT]) r.admin.grafik_store_company.push({ id: nid(), store_name: s, company_id: C2, blank_name: "x", address: null, valid_from: null, valid_to: null });
+  r.admin.grafik_company_terms.push({ ...r.admin.grafik_company_terms[0], id: nid(), company_id: C2, valid_from: null, valid_to: null });   // ВТР — за „Подай“
+  const mk = (email: string, f: Partial<User>, a: Record<string, unknown>): User => {
+    const u = { id: nid(), email, display_name: email, store_name: null, role: "logistics", is_regional: false, assigned_stores: [], active: true, ...f } as User;
+    r.users.push(u); r.access.push({ id: nid(), list: "edit", email, note: null, ...a }); return u;
+  };
+  return { r, d: mk("skl.d@temax.bg", { store_name: SKD }, { as_manager: true }), t: mk("skl.t@temax.bg", { store_name: SKT }, { as_manager: true }),
+    f: mk("reg.f@temax.bg", { store_name: "Централен офис", role: "admin", is_regional: true, assigned_stores: [SKD, SKT, "Шумен"] }, { skip_stores: [SKD] }) };
+}
+Deno.test("as_manager: logistics пише и подава само в своя склад; без отметката — само чете; view / trz не се разширяват", async () => {
+  const { r, d } = skRepo();
+  const me = (await call(r, d, { action: "me" })).body;
+  eq([me.kind, me.can_admin, me.can_reopen, me.can_approve, me.can_approve_regional, me.stores.map((x: { name: string; can_edit: boolean }) => [x.name, x.can_edit])],
+    ["manager", false, false, false, false, [[SKD, true]]], "me — управител само на своя склад");
+  const add = await call(r, d, { action: "staff_save", store: SKD, fields: { short_name: "Иван Тестов", full_name: "Иван Тестов", hours_per_day: 8 } });
+  eq(add.status, 200, "персонал"); const id = add.body.staff.id;
+  eq((await call(r, d, { action: "save_rows", store: SKD, month: "2026-11", rows: [{ staff_id: id, letters: L30(["П"]) }] })).status, 200, "букви");
+  eq((await call(r, d, { action: "load_month", store: SKT, month: "2026-11" })).status, 403, "другият склад — не");
+  eq((await call(r, d, { action: "load_month", store: "Кърджали", month: "2026-11" })).status, 403, "магазин — не");
+  eq((await call(r, d, { action: "submit", store: SKD, month: "2026-11", snapshot: snap([id]) })).status, 200, "подава (има ВТР)");
+  eq(r.mails.length, 0, "Добрич е без регионален — писмо при „Подай“ няма до кого");
+  for (const a of ["approve_regional", "approve"]) eq((await call(r, d, { action: a, store: SKD, month: "2026-11" })).status, 403, a + " — не");
+  eq((await call(r, d, { action: "access_list" })).status, 403, "не администрира");
+  eq((resolveAccess(d, "edit") as Access).kind, "viewer", "без отметката — както досега");
+  eq([(resolveAccess(d, "view", false, { asManager: true }) as Access).edit, (resolveAccess(d, "trz", false, { asManager: true }) as Access).edit], [[], []], "view / trz");
+  eq((resolveAccess(U.admin, "edit", false, { asManager: true }) as Access).kind, "admin", "admin остава admin");
+});
+Deno.test("skip_stores: регионалният пише и одобрява в Търговище, не в Добрич; без останали обекти не става admin; писмата", async () => {
+  const { r, d, t, f } = skRepo();
+  const st: Record<string, boolean> = {};
+  (await call(r, f, { action: "me" })).body.stores.forEach((x: { name: string; can_edit: boolean }) => { st[x.name] = x.can_edit; });
+  eq([st[SKD], st[SKT], st["Шумен"], st["Кърджали"]], [false, true, true, false], "me: Добрич — само чете");
+  for (const [u, s] of [[d, SKD], [t, SKT]] as [User, string][]) {
+    const id = (await call(r, u, { action: "staff_save", store: s, fields: { short_name: "Иван Тестов", full_name: "Иван Тестов", hours_per_day: 8 } })).body.staff.id;
+    await call(r, u, { action: "save_rows", store: s, month: "2026-11", rows: [{ staff_id: id, letters: L30(["П"]) }] });
+    eq((await call(r, u, { action: "submit", store: s, month: "2026-11", snapshot: snap([id]) })).status, 200, "подава " + s);
+  }
+  eq(r.mails.map((m) => m.to), [["reg.f@temax.bg"]], "„Подай“ — писмо до регионалния само за Търговище");
+  const ok = async (u: User, s: string) => (await call(r, u, { action: "approve_regional", store: s, month: "2026-11" })).body;
+  const st2 = (s: string) => r.months.filter((x) => x.store_name === s)[0].status;
+  await ok(f, SKD); eq(st2(SKD), "submitted", "Добрич — не одобрява");
+  await ok(f, SKT); eq(st2(SKT), "approved_regional", "Търговище — одобрява");
+  await ok(U.admin, SKD); eq(st2(SKD), "approved_regional", "Добрич — одобрява admin");
+  r.mails = [];
+  for (const s of [SKD, SKT]) await call(r, U.trz, { action: "approve", store: s, month: "2026-11" });
+  eq([st2(SKD), st2(SKT)], ["approved", "approved"], "ТРЗ одобрява");
+  eq(r.mails.map((m) => m.to.slice().sort()), [["skl.d@temax.bg"], ["reg.f@temax.bg", "skl.t@temax.bg"]], "окончателно: акаунтът на склада; регионалният — само Търговище");
+  r.mails = [];
+  await call(r, U.trz, { action: "return", store: SKD, month: "2026-11", comment: "x" });
+  eq(r.mails.map((m) => m.to), [["skl.d@temax.bg"]], "връщане — без регионалния");
+  const none = resolveAccess({ ...f, assigned_stores: [SKD] }, "edit", false, { skipStores: [SKD] }) as Access;
+  eq([none.kind, none.canAdmin, none.edit], ["regional", false, []], "без останали обекти — не става admin");
+});
+Deno.test("egn_import: „ЛС Добрич“ / „ЛС Търговище“ = логистичните складове, не магазините", async () => {
+  const { r } = skRepo();
+  r.stores.push("Добрич", "Търговище");
+  const mk = async (s: string, n: string) => (await call(r, U.admin, { action: "staff_save", store: s, fields: { short_name: n, full_name: n, hours_per_day: 8 } })).body.staff.id;
+  const a = await mk(SKD, "Петя Колева Маринова"), b2 = await mk(SKT, "Стоян Илиев Ганев"), m = await mk("Добрич", "Петя Колева Маринова");
+  const rows = [{ name: "Петя Колева Маринова", store: "ЛС Добрич", egn: E1 }, { name: "Стоян Илиев Ганев", store: " лс  търговище", egn: E2 },
+    { name: "Петя Колева Маринова", store: "Добрич", egn: E3 }, { name: "Стоян Илиев Ганев", store: "ЛС Варна", egn: E4 }];
+  const p = (await call(r, U.admin, { action: "egn_import", rows })).body.rows as { status: string; staff_ids?: string[] }[];
+  eq(p.map((x) => [x.status, x.staff_ids || null]), [["new", [a]], ["new", [b2]], ["new", [m]], ["no_store", null]], "съответствието");
+  eq((await call(r, U.admin, { action: "egn_import", rows: [{ ...rows[0], store: SKD }] })).body.rows[0].status, "new", "пълното име — както досега");
+});
+
 Deno.test("noVtrText: ТЦД N; друго дружество — името без кавички и формата", () => {
   eq([noVtrText("\"ТЕМАКС ТЪРГОВСКИ ЦЕНТЪР ЗА ДОМА 2\" ЕООД"), noVtrText("\"ТЕМАКС ЮГ\" ЕООД"), noVtrText(null)],
     ["няма правилник (ВТР) за ТЦД 2", "няма правилник (ВТР) за ТЕМАКС ЮГ", "няма правилник (ВТР) за дружеството"], "текст");

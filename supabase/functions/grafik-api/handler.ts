@@ -91,7 +91,10 @@ export type DailySave = {
 // (до миграцията grafik_access_roles; чете се като edit, за да може деплоят да е преди нея).
 export type AccessList = "beta" | "view" | "trz" | "edit";
 export type GrafikRole = "view" | "trz" | "edit";
-export type AccessRow = { id: string; list: AccessList; email: string; note: string | null; can_reset_pin?: boolean; created_at?: string; created_by?: string | null };
+export type AccessRow = { id: string; list: AccessList; email: string; note: string | null; can_reset_pin?: boolean; created_at?: string; created_by?: string | null;
+  // 26.12.2026 (решение на Тенчо): права САМО в графика, по акаунт — ролята и assigned_stores в портала не се пипат.
+  as_manager?: boolean;            // „edit“ с друга роля в портала → управител на своя обект (общите акаунти на складовете)
+  skip_stores?: string[] | null }; // обекти от assigned_stores, за които НЕ е регионален в графика
 // Допълнителен получател на писмата за обекта (23.12.2026, grafik_notify_extra) — не дава право в графика.
 export type NotifyExtra = { id: string; email: string; store_name: string; created_at?: string; created_by?: string | null };
 export type Vtr = { id: string; name: string };
@@ -317,8 +320,19 @@ export function canResetPinOf(rows: AccessRow[], email: string): boolean {
   return rows.some((r) => String(r.email || "").trim().toLowerCase() === e && r.can_reset_pin === true);
 }
 
+const accessRowOf = (rows: AccessRow[], email: string) => {
+  const e = String(email || "").trim().toLowerCase();
+  return rows.filter((r) => !!e && String(r.email || "").trim().toLowerCase() === e);
+};
+export const asManagerOf = (rows: AccessRow[], email: string): boolean => accessRowOf(rows, email).some((r) => r.as_manager === true);
+export const skipStoresOf = (rows: AccessRow[], email: string): string[] =>
+  ([] as string[]).concat(...accessRowOf(rows, email).map((r) => Array.isArray(r.skip_stores) ? r.skip_stores : []));
+// Регионалните на обекта (за писмата) без тези, на които обектът е изключен в графика.
+const regionalFor = <T extends { email: string | null }>(rows: AccessRow[], people: T[], store: string): T[] =>
+  people.filter((u) => skipStoresOf(rows, String(u.email || "")).indexOf(store) < 0);
+
 // Ролята в графика има предимство пред ролята в портала: admin с „view“ не пише и не администрира.
-export function resolveAccess(u: User, grole: GrafikRole | null, canResetPin = false): Access | HttpError {
+export function resolveAccess(u: User, grole: GrafikRole | null, canResetPin = false, own_: { asManager?: boolean; skipStores?: string[] } = {}): Access | HttpError {
   const email = String(u.email || "").trim().toLowerCase();
   if (u.active === false) return new HttpError(403, "inactive", "Акаунтът е неактивен.");
   if (!email || !grole) return new HttpError(403, "not_beta", "Модулът „Работен график“ още не е отворен за този акаунт.");
@@ -327,14 +341,17 @@ export function resolveAccess(u: User, grole: GrafikRole | null, canResetPin = f
   if (grole === "view") return { ...base, kind: "view", readAll: true, read: [], edit: [], canAdmin: false, canReopen: false, canResetPin };
   // edit — по правата в портала, както досега.
   const assigned = Array.isArray(u.assigned_stores) ? u.assigned_stores.filter((s) => typeof s === "string" && s) : [];
+  // skip_stores стеснява само правото — видът се решава по пълния списък: регионален admin без останали обекти
+  // не бива да стане пълен admin.
+  const skip = own_.skipStores || [], mine = assigned.filter((s) => skip.indexOf(s) < 0);
   // Пакет 1, т.8 (решение на Тенчо 27.11.2026): регионален (is_regional + assigned_stores) пише само в своите
   // обекти, дори ролята му в портала да е admin; чужди — само четене. Не одобрява и не администрира графика
   // (иначе „✔ Одобри“ / картата биха писали и в чужди обекти). Admin без is_regional — всички, както досега.
-  if (u.role === "admin" && u.is_regional && assigned.length) return { ...base, kind: "regional", readAll: true, read: [], edit: assigned, canAdmin: false, canReopen: true, canResetPin };
+  if (u.role === "admin" && u.is_regional && assigned.length) return { ...base, kind: "regional", readAll: true, read: [], edit: mine, canAdmin: false, canReopen: true, canResetPin };
   if (u.role === "admin") return { ...base, kind: "admin", readAll: true, read: [], edit: "all", canAdmin: true, canReopen: true, canResetPin: true };
-  if (u.is_regional && assigned.length) return { ...base, kind: "regional", readAll: false, read: assigned, edit: assigned, canAdmin: false, canReopen: true, canResetPin };
+  if (u.is_regional && assigned.length) return { ...base, kind: "regional", readAll: false, read: mine, edit: mine, canAdmin: false, canReopen: true, canResetPin };
   const own = u.store_name ? [u.store_name] : [];
-  if (u.role === "manager") return { ...base, kind: "manager", readAll: false, read: own, edit: own, canAdmin: false, canReopen: false, canResetPin };
+  if (u.role === "manager" || own_.asManager === true) return { ...base, kind: "manager", readAll: false, read: own, edit: own, canAdmin: false, canReopen: false, canResetPin };
   return { ...base, kind: "viewer", readAll: false, read: own, edit: [], canAdmin: false, canReopen: false, canResetPin };
 }
 
@@ -1975,7 +1992,7 @@ export async function handleGrafik(req: Request, getRepo: () => Repo, now?: numb
     const [user, lists] = await Promise.all([repo.getUser(String(sess.uid)), repo.listAccess()]);
     if (!user) return json({ ok: false, reason: "forbidden", message: "Потребителят не е намерен." }, 403);
     // 4) Видът достъп.
-    const a = resolveAccess(user, roleOf(lists, user.email), canResetPinOf(lists, user.email));
+    const a = resolveAccess(user, roleOf(lists, user.email), canResetPinOf(lists, user.email), { asManager: asManagerOf(lists, user.email), skipStores: skipStoresOf(lists, user.email) });
     if (a instanceof HttpError) return json({ ok: false, reason: a.reason, message: a.message }, a.status);
     acc = a;
     // 5) ПИН за графика (етап Б): без отключен ПИН — само me (без данни) и pin_set / pin_unlock.
@@ -2074,7 +2091,7 @@ async function notifyReturned(repo: Repo, acc: Access, row: MailRow, start: stri
   const store = row.store;
   try {
     const [rows, own, regional] = await Promise.all([repo.listAccess(), repo.storeUsers(store), repo.regionalUsers(store)]);
-    const to = Array.from(new Set(own.concat(regional).filter((u) => u.active !== false && typeof u.email === "string" && u.email)
+    const to = Array.from(new Set(own.concat(regionalFor(rows, regional, store)).filter((u) => u.active !== false && typeof u.email === "string" && u.email)
       .map((u) => String(u.email).trim().toLowerCase())
       .filter((e) => e !== acc.email && !!roleOf(rows, e))));
     if (!to.length) { await gaudit(repo, acc, "grafik_return_mail", { store, month: start.slice(0, 7), to: 0 }, true); return { to: 0, ok: true }; }
@@ -2170,7 +2187,7 @@ async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: str
   const det = { store, month: start.slice(0, 7) };
   try {
     const [rows, regional, extra] = await Promise.all([repo.listAccess(), repo.regionalUsers(store), extraPeople(repo, [store])]);
-    const to = notifyTargets(regional.filter((u) => roleOf(rows, String(u.email || "")) === "edit").concat(extra[store]), acc.email, () => true);
+    const to = notifyTargets(regionalFor(rows, regional, store).filter((u) => roleOf(rows, String(u.email || "")) === "edit").concat(extra[store]), acc.email, () => true);
     if (!to.length) { await naudit(repo, acc, "grafik_submit_notify", store, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
     const r = await sendBoth(repo, to, submitMail(row, start, acc.name));
     const ok = r.mail && r.push;
@@ -2246,8 +2263,8 @@ async function notifyFinalApproved(repo: Repo, acc: Access, done: MailRow[], sta
     const [rows, extra, people] = await Promise.all([repo.listAccess(), extraPeople(repo, stores),
       Promise.all(stores.map((s) => Promise.all([repo.storeUsers(s), repo.regionalUsers(s)])))]);
     const groups = finalTargets(stores.map((store, i) => ({ store, people: ([] as Person[]).concat(
-      people[i][0].filter((u) => u.role === "manager" && !!roleOf(rows, String(u.email || ""))),
-      people[i][1].filter((u) => roleOf(rows, String(u.email || "")) === "edit"),
+      people[i][0].filter((u) => (u.role === "manager" || asManagerOf(rows, String(u.email || ""))) && !!roleOf(rows, String(u.email || ""))),
+      regionalFor(rows, people[i][1], store).filter((u) => roleOf(rows, String(u.email || "")) === "edit"),
       extra[store]) })), acc.email);
     const to = groups.reduce((n, g) => n + g.to.length, 0);
     if (!to) { await naudit(repo, acc, "grafik_approve_trz_notify", one, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
@@ -3935,6 +3952,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const names = await repo.storeNames();
       const lc = (t: unknown) => String(t ?? "").trim().replace(/\s+/g, " ").toLowerCase();
       const storeOf: Record<string, string> = {};
+      // Справката на ТРЗ (ОМЕКС) пише складовете съкратено: „ЛС Добрич“ = „Логистичен склад Добрич“ (26.12.2026).
+      names.forEach((n) => { storeOf[lc(n).replace(/^логистичен склад /, "лс ")] = n; });
       names.forEach((n) => { storeOf[lc(n)] = n; });
       const since = egnSince(nowS);
       const pool: Record<string, Staff[]> = {};

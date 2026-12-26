@@ -39,6 +39,7 @@ async function open(kind) {
     else if (a === 'staff_list') r = { ok: true, store: b.store, staff };
     else if (a === 'save_rows') { b.rows.forEach(x => { S.rows[x.staff_id] = x; }); r = { ok: true, derived: [], updated_at: '2027-01-05T08:00:00Z' }; }
     else if (a === 'egn_list') r = { ok: true, store: b.store, staff: staff.map(x => ({ id: x.id, full_name: x.full_name, contract_title: x.contract_title, egn: null })) };
+    if (a === 'me' && kind === 'manager') r.stores = r.stores.filter(x => x.name === SK);   // общият акаунт на склада (as_manager)
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(JSON.parse(JSON.stringify(r))) });
   };
   const mod = h.doc.getElementById('mod-grafik');
@@ -102,5 +103,17 @@ async function open(kind) {
   ok('ТРЗ: складът е в избора на „ЕГН“', Array.from(Z.d.querySelectorAll('#gr-store option')).some(o => o.value === SK));
   const V = await open('admin'); await V.pick('Враца');
   ok('обект с ВТР — без лентата', V.w.grStore === 'Враца' && !V.d.getElementById('gr-missing'));
+  section('Общият акаунт на склада — управител само в графика (as_manager, 26.12.2026)');
+  const M = await open('manager');
+  const mo = Array.from(M.d.querySelectorAll('#gr-store option')).map(o => o.value).filter(Boolean);
+  ok('отваря се направо складът, без друг обект', M.w.grStore === SK && mo.every(x => x === SK), M.w.grStore + ' / ' + mo.join('|'));
+  ok('хората се виждат и месецът е за редакция', /Служител 1/.test(M.mod.textContent) && M.w.grCanEdit() === true);
+  ok('„Подай“ е спрян с причината', M.mod.textContent.indexOf(NO) >= 0);
+  ok('без грешки в конзолата', M.errs.length === 0, M.errs.join(' | '));
+  const rd = f => require('fs').readFileSync(path.join(ROOT, f), 'utf8'), sql = rd('grafik-skladove-prava-schema.sql'), down = rd('grafik-skladove-prava-schema-down.sql');
+  const cols = /ACCESS_COLS = "([^"]+)"/.exec(rd('supabase/functions/grafik-api/repo.ts'))[1].split(',');
+  ok('функцията чете колоните от миграцията; rollback-ът ги маха', ['as_manager', 'skip_stores'].every(c => cols.indexOf(c) >= 0 && new RegExp('add column ' + c).test(sql) && new RegExp('drop column if exists ' + c).test(down)));
+  ok('миграцията не променя users', !/(update|alter table)\s+public\.users/i.test(sql + down));
+
   report();
 })();

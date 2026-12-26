@@ -9,7 +9,7 @@ import { inChunks } from "./chunk.ts";
 // Само безопасни колони — никога password_hash / history_pin_hash.
 const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_stores,active";
 // can_reset_pin — миграция grafik_zashtita (27.11.2026); прилага се ПРЕДИ деплоя.
-const ACCESS_COLS = "id,list,email,note,can_reset_pin,created_at,created_by";
+const ACCESS_COLS = "id,list,email,note,can_reset_pin,as_manager,skip_stores,created_at,created_by";
 // grafik_pin без хеша (той — само в pinReserve, през функцията grafik_pin_reserve).
 const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
 const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)

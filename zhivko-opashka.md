@@ -28,6 +28,10 @@
 
 ## Чака изпращане
 
+(grafik-skladove-prava-schema.sql — права само в графика, по акаунт; още НЕ е приложена; сесия grafik-skladove-prava. САМО ЗА СВЕДЕНИЕ — grafik_access не е в огледалото, без anon и без mirror_reader)
+- 26.12 · grafik_access.as_manager — boolean, NOT NULL, default false
+- 26.12 · grafik_access.skip_stores — text[], NOT NULL, default '{}'
+
 (grafik-dokumenti-2-schema.sql — статус на документа към отсъствие в графика; миграция grafik_dokumenti_2, версия 20261225215513, приложена 25.12.2026; сесия grafik-dokumenti-2. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото)
 - 25.12 · grafik_documents.apply_state — text, NULL, без default; стойности 'applied', 'pending_trz', 'accepted', 'rejected'
 - 25.12 · grafik_documents.applied_days — jsonb, NULL, без default
