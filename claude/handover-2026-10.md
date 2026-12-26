@@ -324,12 +324,12 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - **Отворени:** 09-10-task-bulletin-auto-report, 11-11-bul-window-untick-live, 19-11-deadline-window-unfinished, 26-10-bul-deadline-postponed-live; Code: 11-11-kozloduy-stale-tab, 14-10-bulletin-weekly-task-report-form, 26-10-recurring-periods-test-date.
 
 ### Вход, банери, UI (арх. 1637–1650, 2243–2266)
-- Лого 26.12: темакс-лого е файл `temax-logo.png` (прозрачен фон, векторно прерисуван от официалното, без слогана); иконки 192/512 — червено на черно, логото в 70% от ширината заради maskable изрязване в кръг на Android. Пътната книжка има свои иконки, не са сменени. SHA-256: лого `99f40986621c8d0f…`, 192 `e454e699f079001f…`, 512 `3a8941ad673a54f6…`.
+- Лого 26.12: темакс-лого е файл `temax-logo.png` (прозрачен фон, векторно прерисуван от официалното, без слогана); иконки 192/512 — червено на черно, логото в 70% от ширината заради maskable изрязване в кръг на Android. Пътната книжка има свои иконки, не са сменени. SHA-256: лого `99f40986621c8d0f…`, 192 `e454e699f079001f…`, 512 `3a8941ad673a54f6…`. Комит `c6ed1552`.
 - Пулсът спира в скрит таб (11.12). Лентата се превърта, без застъпване (09.12).
 - Бутоните за действие остават видими в реда; ✕ — само в страничния панел (01.10).
 - Видимост по роли: История без logistics; Днес — admin / controlling / регионални
   accounting; Чек лист без controlling (18.10).
-- **Отворени:** 03-11-nav-labels-overflow, 18-10-dash-empty-fields-live, 19-10-login-banner-dni-text, 19-10-role-visibility-live, 21-10-pazardzhik-active, 22-12-sbget-autopage-live, 26-12-logo-live, 27-10-store-cache-version; Code: 13-10-sbgetall-partial-error.
+- **Отворени:** 03-11-nav-labels-overflow, 18-10-dash-empty-fields-live, 19-10-login-banner-dni-text, 19-10-role-visibility-live, 21-10-pazardzhik-active, 22-12-sbget-autopage-live, 26-12-logo-live, 26-12-sw-js-neregistriran, 27-10-store-cache-version; Code: 13-10-sbgetall-partial-error.
 
 ### Инструкции (арх. 2615–2653)
 - Две нива папки; „Само за офиса“ крие само картата — прието, без лични данни (19.11).
