@@ -711,6 +711,7 @@ const TESTS = [
   'ref-karti-kachvane.test.js',
   'storage-files-index-readonly.test.js',
   'storage-files-index-no-anon.test.js',
+  'storage-files-index-buckets.test.js',
   'storage-buckets-no-list.test.js',
   'mirror-reader-key.test.js',
   'mirror-reader-audit-log.test.js',

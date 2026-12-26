@@ -40,6 +40,10 @@
 - 25.12 · grafik_documents.reject_reason — text, NULL, без default
 - 25.12 · grafik_documents.mismatch_note — text, NULL, без default
 
+## Потвърдено 26.12.2026
+
+Живко, имейл 26.12: home_city е в огледалото — 8 коли, една с град; grafik_documents не се тегли. Правило по молба на Живко: хранилището grafik-docs (болнични/отпуски) НИКОГА не влиза в storage_files_index — изгледът е с изричен списък kasa-docs, bulletin-files, docs, contacts (проверено в базата 26.12).
+
 (patna-vehicles-home-city-schema.sql — „Пътна книжка“, начален град; сесия patna-vid. миграция patna_vehicles_home_city, версия 20261225133018, приложена 25.12.2026; четене с mirror_reader)
 - 25.12 · patna_vehicles.home_city — text, NULL, без default
 
