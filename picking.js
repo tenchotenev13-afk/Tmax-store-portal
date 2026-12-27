@@ -56,7 +56,12 @@
    Обект: „Пристигащи" — „✓ Получен" (с артикулите: различно → коментар) /
    „⛔ Липсва" (коментар), „Приключи приемането" → received | partial;
    отклоненията се виждат и на склада. Автоматична Разлика — НЕ (решение в
-   log-а: иска сверка на формата на stock_differences). */
+   log-а: иска сверка на формата на stock_differences).
+
+   „📤 Файл за SAP" (27.12.2026): Excel по шаблона за ZSTR + колона ПАЛЕТ с
+   кода на единицата (pkUnitCode), само от затворените и нетръгнали единици,
+   които редът „Единици" показва. Нищо не се записва. RTYPE = 2 е
+   предположение; дали ZSTR приема шестата колона — непроверено. */
 
 var pkUsersOn = [];     /* app_settings.picking_users — малки букви */
 var pkUsersSeq = 0;
@@ -700,6 +705,19 @@ function pkInUnits(lineId){
 function pkRest(l){ return pkRound(pkTaken(l) - pkInUnits(l.id)); }
 function pkPalletById(id){ return pkPallets.filter(function(p){ return p.id === id; })[0] || null; }
 function pkUnitName(p){ var k = PK_KIND[p.kind] || PK_KIND.pallet; return k.icon + ' ' + k.label + ' №' + p.no; }
+/* Обект / склад → SAP номер (обратно на SR_SHEET_TO_STORE); непознат → ''. */
+function pkSapNo(name){
+  var map = (typeof SR_SHEET_TO_STORE !== 'undefined') ? SR_SHEET_TO_STORE : {};
+  return Object.keys(map).filter(function(k){ return map[k] === name; })[0] || '';
+}
+/* Код на единица, напр. 5-13-261209-P1: склад-обект-ггммдд-вид и №. Уникален
+   е заради picking_pallets_no_uq (склад, обект, вид, №, ден). Липсва част → ''. */
+function pkUnitCode(p){
+  var from = pkSapNo(p.warehouse), to = pkSapNo(p.store_name), letter = { pallet: 'P', bulk: 'B', carton: 'C' }[p.kind];
+  var d = String(p.created_on || '').match(/^\d\d(\d\d)-(\d\d)-(\d\d)/);
+  if(!from || !to || !letter || !d || !p.no) return '';
+  return from + '-' + to + '-' + d[1] + d[2] + d[3] + '-' + letter + p.no;
+}
 function pkUnitsOf(store){ return pkPallets.filter(function(p){ return p.store_name === store; }); }
 function pkUnitSum(pid){
   var s = 0;
@@ -906,6 +924,7 @@ function pkUnitsHtml(store){
   h += '<span style="margin-left:auto;display:flex;gap:6px;">';
   h += '<button id="pk-finish" class="btn btn-sm btn-primary" onclick="pkFinishCollect()">✅ Приключи събирането</button>';
   if(units.some(function(p){ return p.status === 'closed'; })) h += '<button id="pk-labels" class="btn btn-sm" onclick="pkLabels()">🏷 Етикети</button>';
+  h += '<button id="pk-sap-file" class="btn btn-sm" onclick="pkSapFile()">📤 Файл за SAP</button>';
   h += '</span>';
   var f = pkFinish[store];
   if(f && f.issues){
@@ -920,6 +939,77 @@ function pkUnitsHtml(store){
   return h + '</div>';
 }
 
+/* ─── Файл за SAP (ZSTR) ───────────────────────────────── */
+/* Единиците и транспортите се четат наново: друго устройство може вече да е
+   качило единица на камион и да го е пуснало, а „Събиране" не чете транспортите. */
+function pkSapFile(){
+  var wh = pkActiveWarehouse(), store = pkStore;
+  if(!wh || !store || !pkCanSee()) return Promise.resolve(false);
+  var sshop = pkSapNo(wh), rshop = pkSapNo(store);
+  if(!sshop || !rshop){ toast('Няма SAP номер за: ' + (sshop ? store : wh), '#dc2626'); return Promise.resolve(false); }
+  var issues = pkStoreCollected(store) ? [] : pkFinishIssues(store);
+  var fail = function(m){ toast('Файлът за SAP не е направен: ' + m, '#dc2626'); return false; };
+  return pkLoadUnits(wh, pkLines).then(function(u){
+    if(u.error) return fail(u.error);
+    var closed = u.pallets.filter(function(p){ return p.warehouse === wh && p.store_name === store && p.status === 'closed'; });
+    var sids = [];
+    closed.forEach(function(p){ if(p.shipment_id && sids.indexOf(p.shipment_id) < 0) sids.push(p.shipment_id); });
+    return pkGetIn('picking_shipments', 'id', sids, 'id,status', 'id.asc').then(function(ships){
+      if(ships.partial) return fail('транспортите не се заредиха изцяло');
+      var loading = {};
+      ships.forEach(function(s){ if(s.status === 'loading') loading[s.id] = 1; });
+      var units = closed.filter(function(p){
+        return (!p.shipment_id || loading[p.shipment_id]) && u.items.some(function(it){ return it.pallet_id === p.id && Number(it.qty) > 0; });
+      });
+      if(!units.length){ toast('Няма затворени единици за файл', '#d97706'); return false; }
+      if(issues.length && !confirm('Обектът не е събран докрай (' + issues.length + '). Файл само от затворените единици?')) return false;
+      var rows = pkSapRows(units, u.items, function(id){ return pkFind(id) || u.extra[id]; }, Number(rshop), Number(sshop));
+      if(rows.error) return fail(rows.error);
+      return new Promise(function(done){
+        pkWithXlsx(function(){
+          try {
+            var wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(pkSapHead().concat(rows)), 'Лист1');
+            XLSX.writeFile(wb, 'ZSTR-' + rshop + '-' + today().replace(/-/g, '') + '.xlsx');
+          } catch(e){ done(fail(e.message)); return; }
+          toast('Файл за SAP: ' + units.length + ' единици, ' + rows.length + ' реда', '#16a34a');
+          done(true);
+        });
+      });
+    });
+  });
+}
+/* Заглавните редове — буква по буква от „ТЕМПЛЕЙТ ЗА ТРАНСФЕР" (вкл.
+   „КЛИНТСКА" и интервала след „СТАТУС"). Не ги „поправяй". */
+function pkSapHead(){
+  return [
+    ['КАЧВА СЕ В ZSTR'],
+    ['1 КЛИНТСКА/ 2 ЦЕНТРАЛНО/3 НАЛИЧНОСТ/5 БРОШУРА', 'КОЙ ОБЕКТ ИСКА', 'КОЙ ДАВА', 'МАТЕРИАЛ', 'КОЛИЧЕСТВО', 'ПАЛЕТ'],
+    ['СТАТУС '],
+    ['RTYPE', 'RSHOP', 'SSHOP', 'MATNR', 'MENGE', 'PALLET']
+  ];
+}
+/* По един ред на артикул в единица; MENGE е броят В ЕДИНИЦАТА, не взетото
+   на реда. Еднакъв вид и № от различни дни — по ден. → [[…]] или {error} */
+function pkSapRows(units, items, lineOf, rshop, sshop){
+  var kinds = Object.keys(PK_KIND), out = [], err = '';
+  units.slice().sort(function(a, b){
+    return kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || a.no - b.no || String(a.created_on).localeCompare(String(b.created_on));
+  }).forEach(function(p){
+    var code = pkUnitCode(p);
+    if(!code) err = 'няма код за ' + pkUnitName(p);
+    items.filter(function(it){ return it.pallet_id === p.id && Number(it.qty) > 0; }).map(function(it){
+      var l = lineOf(it.line_id);
+      if(!l || !l.sap_code) err = 'артикул без SAP код в ' + pkUnitName(p);
+      return { l: l || {}, qty: Number(it.qty) };
+    }).sort(function(a, b){ return (a.l.line_no || 0) - (b.l.line_no || 0); }).forEach(function(x){
+      var m = String(x.l.sap_code || '');
+      out.push([2, rshop, sshop, /^\d+$/.test(m) ? Number(m) : m, x.qty, code]);
+    });
+  });
+  return err ? { error: err } : out;
+}
+
 /* ─── Етикети и опис (етап 2, част А) ──────────────────── */
 function pkUnitUrl(id){ return LL_PORTAL_URL + '#pk=' + encodeURIComponent(String(id)); }
 function pkLabelCss(){
@@ -930,6 +1020,7 @@ function pkLabelCss(){
     '.pk-lbl-wh{font-size:10pt;color:#333;}' +
     '.pk-lbl-store{font-size:26pt;font-weight:800;line-height:1.1;margin:1mm 0;}' +
     '.pk-lbl-unit{font-size:22pt;font-weight:800;line-height:1.1;}' +
+    '.pk-lbl-code{font-size:13pt;font-weight:700;line-height:1.15;white-space:nowrap;}' +
     '.pk-lbl-date{font-size:10pt;margin-top:1mm;}' +
     '.pk-lbl-mid{display:flex;gap:4mm;align-items:flex-start;margin:3mm 0;}' +
     '.pk-lbl-box{box-sizing:border-box;width:30mm;height:30mm;border:2px solid #000;font-size:8pt;padding:1mm;color:#555;}' +
@@ -961,6 +1052,7 @@ function pkRenderLabels(units){
       '<div class="pk-lbl-wh">' + esc(p.warehouse) + ' →</div>' +
       '<div class="pk-lbl-store">' + esc(String(p.store_name).toUpperCase()) + '</div>' +
       '<div class="pk-lbl-unit">' + k.icon + ' ' + esc(k.label) + ' № ' + esc(String(p.no)) + '</div>' +
+      '<div class="pk-lbl-code">' + pkE(pkUnitCode(p)) + '</div>' +
       '<div class="pk-lbl-date">' + esc(fmtDate(p.created_on)) + '</div>' +
       '<div class="pk-lbl-mid"><div class="pk-lbl-box">№ за маркер</div><div class="pk-lbl-qr">' + llQrSvg(url, 30) + '</div></div>' +
       '<div class="pk-lbl-rows">' + rows + '</div></div>';
@@ -1002,7 +1094,7 @@ function pkPrintUnit(id){
         '</div>' +
       '</div>' +
       '<div id="pk-opis" data-pk-opis="' + escAttr(p.id) + '">' +
-        '<div style="font-size:16px;font-weight:700;">Опис — ' + esc(pkUnitName(p)) + ' · ' + esc(p.store_name) + '</div>' +
+        '<div style="font-size:16px;font-weight:700;">Опис — ' + esc(pkUnitName(p)) + ' · ' + esc(p.store_name) + (pkUnitCode(p) ? ' · ' + esc(pkUnitCode(p)) : '') + '</div>' +
         '<div style="font-size:12px;color:#555;margin-bottom:6px;">' + esc(p.warehouse) + ' · ' + esc(fmtDate(p.created_on)) + ' · създал ' + pkE(p.created_by) +
           (p.status === 'closed' ? ' · затворен ' + esc(pkFmtTs(p.closed_at)) : ' · ОТВОРЕН') + '</div>' +
         '<table class="pk-tbl"><colgroup><col style="width:8mm;"><col style="width:20mm;"><col style="width:70mm;"><col style="width:16mm;"><col style="width:30mm;"><col style="width:26mm;"><col style="width:20mm;"></colgroup>' +

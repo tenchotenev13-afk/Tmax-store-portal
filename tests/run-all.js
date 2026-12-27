@@ -142,6 +142,7 @@ const TESTS = [
   'supply-rev-subtabs.test.js',
   'picking-pallets.test.js',
   'picking-ship.test.js',
+  'picking-sap-file.test.js',
   'stock-diff-null-payload.test.js',
   'stock-diff-status-labels.test.js',
   'catalog-lookup.test.js',
