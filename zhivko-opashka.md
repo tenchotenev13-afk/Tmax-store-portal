@@ -28,7 +28,7 @@
 
 ## Чака изпращане
 
-(supply-orders-transfer-schema.sql — Зареждане: направен трансфер от склада; миграция supply_orders_transfer — НЕПРИЛОЖЕНА, редът се праща след нея; сесия zarezhdane-sumator-2; чете се с mirror_reader)
+(supply-orders-transfer-schema.sql — Зареждане: направен трансфер от склада; миграция supply_orders_transfer, версия 20261227144908, приложена 27.12.2026; сесия zarezhdane-sumator-2; чете се с mirror_reader)
 - 27.12 · supply_orders.transfer_date — date, NULL, без default
 - 27.12 · supply_orders.transferred_at — timestamptz, NULL, без default
 - 27.12 · supply_orders.transferred_by — text, NULL, без default
