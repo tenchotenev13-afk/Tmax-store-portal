@@ -69,11 +69,12 @@ function repoOf(db) {
     rowStats: async () => ({}), changeStats: async () => ({}), staffDates: async () => [], monthLetters: async () => [], monthChanges: async () => [], listDocs: async () => [],
     egnGet: async ids => ids.filter(i => db.egn[i]).map(i => ({ staff_id: i, enc: db.egn[i] })), egnPut: async (i, e) => { db.egn[i] = e; }, egnDel: async i => { delete db.egn[i]; },
     salaryGet: async ids => db.sal.filter(r => ids.indexOf(r.staff_id) >= 0).map(r => Object.assign({}, r)),
+    bonusMonth: async () => [], bonusDay: async () => '6',   // бонусите — grafik-bonusi.test.js
     salaryAdd: async rows => { if (db.fail) throw new Error('базата'); const n = rows.map(r => Object.assign({ id: 'n' + (++seq) }, r)); db.sal.push(...n); return n; },
     audit: async e => { db.log.push(e); }, gAudit: async e => { db.audit.push(e); } };
 }
 async function open(who, db) {
-  const user = USERS[who], S = { calls: [], got: {}, hold: null };
+  const user = USERS[who], S = { calls: [], got: {}, hold: null, busy: 0 };
   const h = boot({ modules: ['grafik-engine.js', 'grafik.js'], user, data: {}, confirm: true, globals: { currentSession: 'x' } });
   h.w.localStorage.setItem('gr-official', '0');
   const session = await API.s.signSession({ uid: user.id, role: user.role, email: user.email });
@@ -81,11 +82,13 @@ async function open(who, db) {
   const orig = h.w.fetch;
   h.w.fetch = async function (u, init) {
     if (String(u).indexOf('/functions/v1/grafik-api') < 0) return orig.apply(this, arguments);
-    const b = JSON.parse(init.body); S.calls.push(b);
+    const b = JSON.parse(init.body); S.calls.push(b); S.busy++;
+    try {
     if (S.hold && S.hold[b.action]) await S.hold[b.action];
     const res = await API.h.handleGrafik(new Request('http://x/', { method: 'POST', body: JSON.stringify(Object.assign({}, b, { session, pin_token: pin })) }), () => repoOf(db));
     const body = await res.json(); S.got[b.action] = body;
     return { ok: res.ok, status: res.status, json: async () => body };
+    } finally { S.busy--; }
   };
   const T = { h, w: h.w, d: h.doc, S, db, $: x => h.doc.getElementById(x), toasts: [] };
   const t0 = h.w.toast; h.w.toast = (m, c) => { T.toasts.push(m); return t0(m, c); };
@@ -94,7 +97,7 @@ async function open(who, db) {
   await guard('loadGrafik()', () => h.w.loadGrafik());
   await T.wait(() => h.w.grMe && !h.w.grLocked() && (h.w.grData || h.w.grOverview));
   T.btn = t => Array.from(T.$('mod-grafik').querySelectorAll('button')).filter(x => x.textContent.indexOf(t) >= 0)[0];
-  T.ready = () => !!T.$('gr-staff') && !/⏳/.test(T.$('mod-grafik').textContent);
+  T.ready = () => !S.busy && !!T.$('gr-staff') &&   /* и заявките в движение — иначе под товар се гледа екранът преди отговора */ !/⏳/.test(T.$('mod-grafik').textContent);
   T.pers = async () => { realClick(T.w, T.btn('👥 Персонал')); await T.wait(T.ready); };
   T.td = (n, c) => T.$('gr-st-' + (typeof n === 'number' ? id(n) : n)).querySelector('.gr-st-' + c);
   T.head = () => Array.from(T.d.querySelectorAll('#gr-staff th')).map(x => x.textContent);
@@ -121,7 +124,7 @@ const SAL = ['Заплата (нето, €)', 'Мин. заплата', 'Кор
     ok(who + ': чужд обект не се вижда', !/7.?777/.test(T.$('mod-grafik').textContent));
     if (who === 'trz') {
       ok('ТРЗ: без подаден график, само четене, със сектора; без бележката', T.n('load_month') === 0 && !T.btn('Нов служител') && !T.d.querySelector('#gr-staff [onclick^="grStaffOpen"]') && /Каса/.test(T.$('gr-st-' + id(1)).textContent) && !/ТАЙНА/.test(JSON.stringify(T.S.got)));
-      const sel = T.$('gr-store'); ok('ТРЗ: в избора — и обект без подаден график; без месец', Array.from(sel.options).map(o => o.value).join() === A + ',' + B && !T.$('gr-month-label'));
+      const sel = T.$('gr-store'); ok('ТРЗ: в избора — и обект без подаден график; с месеца и ◀ ▶', Array.from(sel.options).map(o => o.value).join() === A + ',' + B && !!T.$('gr-month-label'));
       let go; T.S.hold = { salary_list: new Promise(r => { go = r; }) };
       sel.value = B; T.w.eval('(function(){' + sel.getAttribute('onchange') + '})').call(sel); await ticks(20);
       ok('ТРЗ: докато новият обект се зарежда — „⏳“, без хората и сумите на стария', T.w.grStore === B && /⏳/.test(T.$('mod-grafik').textContent) && !T.$('gr-st-' + id(1)) && !/1 234|933,40/.test(T.$('mod-grafik').textContent));
@@ -154,6 +157,22 @@ const SAL = ['Заплата (нето, €)', 'Мин. заплата', 'Кор
     ok('историята: и предложението, с кой', hr.join() === 'потвърдена/Теодор,предложение/Управител', hr.join());
     ok('audit_log (публичен) — нищо; grafik_audit — двата записа', !db.log.length && db.audit.filter(e => e.event === 'grafik_salary_set').length === 2);
     T.w.grPinLock(); ok('заключване по ПИН: сумите излизат от страницата', !/933|1 500|1 234/.test(T.d.body.textContent) && T.w.grStX === null && !Array.from(T.d.querySelectorAll('input')).some(i => /4321/.test(i.value)));
+  }
+
+  section('2б. Заплатата е за избрания месец (решение на Тенчо 27.12.2026)');
+  for (const who of ['admin', 'trz']) { const T = await open(who, DB()); await T.pers(); const lm = T.n('load_month');
+    const go = async (t, cond) => { realClick(T.w, T.btn(t)); await T.wait(() => T.ready() && cond()); };
+    let rel; T.S.hold = { salary_list: new Promise(r => { rel = r; }) }; realClick(T.w, T.btn('▶')); await T.wait(() => T.w.grMonth === NEXT.slice(0, 7) && !T.w.grLocked()); await ticks(20); T.w.grRender();   // ново рисуване, докато сумите още ги няма
+    ok(who + ': докато новият месец се зарежда — „⏳“, не сумата на стария', !/1 234,50|2 222,22/.test(T.$('mod-grafik').textContent) && /⏳/.test(T.$('mod-grafik').textContent));
+    rel(); T.S.hold = null; await T.wait(() => T.ready() && !!T.$('gr-st-' + id(1)));
+    ok(who + ': следващият месец — новата сума, без бъдеща под нея', T.td(1, 'sal').querySelector('.gr-sal-cur').textContent === '2 222,22' && !T.td(1, 'sal').querySelector('.gr-sal-next') && T.S.calls.filter(c => c.action === 'salary_list').pop().month === NEXT.slice(0, 7), T.td(1, 'sal').textContent);
+    await go('◀', () => T.w.grMonth === YM && /1 234,50/.test(T.td(1, 'sal').textContent));
+    ok(who + ': обратно — текущата, бъдещата под нея', T.td(1, 'sal').querySelector('.gr-sal-cur').textContent === '1 234,50' && T.td(1, 'sal').querySelector('.gr-sal-next').textContent === '2 222,22');
+    await go('◀', () => T.w.grMonth === shift(YM, -1) && !!T.$('gr-st-' + id(2)));
+    ok(who + ': предишният — предложението от този месец е бъдеще', T.td(2, 'sal').textContent.indexOf('—') === 0 && T.td(2, 'sal').querySelector('.gr-sal-next').textContent === '933,40 · предложение', T.td(2, 'sal').textContent);
+    if (who === 'admin') { T.db.sal.push(row(3, 900, OLD, { min_wage: true }), row(3, 1200, M1)); await T.w.grSalShow(); realClick(T.w, T.td(3, 'sal').querySelector('.gr-sal-edit'));
+      ok('admin на стар месец: „✏️“ се попълва от днешната заплата, не от тази на екрана', /^900,00/.test(T.td(3, 'sal').textContent) && T.$('gr-sal-amount').value === '1 200,00' && !T.$('gr-sal-min').checked && T.$('gr-sal-from').value === NEXT, T.$('gr-sal-amount').value); }
+    if (who === 'trz') ok('ТРЗ: смяната на месеца не отваря графика', T.n('load_month') === lm && T.w.grView === 'staff');
   }
 
   section('3. „➕ Нов служител“');

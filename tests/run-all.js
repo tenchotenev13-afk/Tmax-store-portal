@@ -706,6 +706,7 @@ const TESTS = [
   'grafik-dokumenti-2.test.js',
   'grafik-dokumenti-3.test.js',
   'grafik-zaplati.test.js',
+  'grafik-bonusi.test.js',
   'delete-tables-whitelist.test.js',
   'preocenka-buletin-vrazka.test.js',
   'preocenka-dovarshvane.test.js',

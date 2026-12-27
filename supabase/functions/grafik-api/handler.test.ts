@@ -10,7 +10,7 @@ import {
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type NotifyExtra, type ChangeRow,
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, DOC_MAX_BYTES,
-  type SalaryRow, salaryAt, salaryNext, salaryCorrections, salaryAmount, salaryDate, STAFF_FIELDS, SALARY_RETRY_SECONDS,
+  type SalaryRow, salaryAt, salaryNext, salaryCorrections, salaryAmount, salaryDate, STAFF_FIELDS, SALARY_RETRY_SECONDS, type BonusRow, type BonusStatus, bonusDay, bonusDeadline, bonusOpen, bonusTotals,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
   noVtrText, resolveAccess, type Access,
@@ -349,6 +349,16 @@ class MemRepo implements Repo {
   salaries: SalaryRow[] = []; salFail = false;
   async salaryGet(ids: string[]) { return this.salaries.filter((r) => ids.indexOf(r.staff_id) >= 0).map((r) => ({ ...r })); }
   async salaryAdd(rows: Omit<SalaryRow, "id">[]) { if (this.salFail) throw new Error("salary db"); const n = rows.map((r) => ({ id: nid(), ...r })); this.salaries.push(...n); return n.map((r) => ({ ...r })); }
+  // 27.12.2026: бонусите; bonusRace — друг е сменил статуса между четенето и записа.
+  bonuses: BonusRow[] = []; bonusDayV: string | null = "6"; bonusRace: BonusStatus | null = null;
+  async bonusMonth(m: string) { return this.bonuses.filter((x) => x.month === m).map((x) => ({ ...x })); }
+  async bonusById(id: string) { const x = this.bonuses.filter((y) => y.id === id)[0]; return x ? { ...x } : null; }
+  async bonusAdd(x: Omit<BonusRow, "id">) { const n = { id: nid(), ...x }; this.bonuses.push(n); return { ...n }; }
+  async bonusUpdate(id: string, expect: BonusStatus, f: Partial<BonusRow>) {
+    const x = this.bonuses.filter((y) => y.id === id)[0]; if (this.bonusRace && x) x.status = this.bonusRace;
+    if (!x || x.status !== expect) return null; Object.assign(x, f); return { ...x };
+  }
+  async bonusDay() { return this.bonusDayV; }
   async gAudit(e: GAuditEntry) { if (e.dedup_key && this.gaudits.some((x) => x.dedup_key === e.dedup_key)) return; this.gaudits.push({ ...e, at: new Date().toISOString() }); }
   async auditList(q: { since: string; email: string | null; store: string | null; limit: number }) {
     return this.gaudits.filter((e) => e.at >= q.since && (!q.email || e.user_email === q.email) && (!q.store || e.store_name === q.store))
@@ -5931,4 +5941,117 @@ Deno.test("заплата: ТРЗ — персоналът само за чет�
   eq(r.salaries.filter((x) => x.staff_id === a).length, 2, "старата остава");
   assert(!/4321|4999/.test(JSON.stringify(r.audits)), "audit_log — без суми");
   assert((STAFF_FIELDS as readonly string[]).every((f) => !/salary|amount/.test(f)), "не е поле на служителя");
+});
+Deno.test("заплата: salary_list — валидната за ИЗБРАНИЯ месец, бъдещата под нея; без month — текущият", async () => {
+  const r = new MemRepo(), a = kStaff(r)[0];
+  r.salaries.push(sr(a, 900, "2026-10-01"), sr(a, 950, "2026-11-30"), sr(a, 1100, "2027-01-01"));
+  const at = async (month?: string) => { const b = (await sal(r, U.admin, { action: "salary_list", store: "Кърджали", ...(month ? { month } : {}) })).body, x = b.staff.filter((z: { id: string }) => z.id === a)[0]; return [b.month, x.current?.amount ?? null, x.next?.amount ?? null, b.year, x.corrections]; };
+  eq(await at("2026-09"), ["2026-09-01", null, 900, "2026", 1], "преди първата");
+  eq(await at("2026-10"), ["2026-10-01", 900, 950, "2026", 1], "октомври");
+  eq(await at("2026-11"), ["2026-11-01", 950, 1100, "2026", 1], "ноември — и от последния ден");
+  eq(await at("2027-01"), ["2027-01-01", 1100, null, "2027", 1], "януари");
+  eq(await at(), ["2026-12-01", 950, 1100, "2026", 1], "без month — декември");
+  eq((await sal(r, U.admin, { action: "salary_list", store: "Кърджали", month: "2026-13" })).status, 400, "невалиден месец");
+});
+
+// ── Бонуси по месец (27.12.2026, сесия grafik-bonusi-etap-2; решения на Тенчо 24 и 27.12) ────────────────────
+const BMON = "2026-11-01", DEC5 = Date.parse("2026-12-05T10:00:00Z") / 1000;
+const LAST = Date.parse("2026-12-06T21:59:59Z") / 1000, LATE = LAST + 1;   // 06.12 23:59:59 / 07.12 00:00 по София (зимно, UTC+2)
+const br = (staff_id: string, amount: number, status: BonusStatus, o: Partial<BonusRow> = {}): BonusRow => ({ id: nid(), staff_id, month: BMON, amount, reason: "причина " + amount, status,
+  proposed_by: status === "granted" ? null : U.mgrK.email, proposed_at: status === "granted" ? null : "2026-12-01T08:00:00Z", decided_by: status === "proposed" ? null : U.admin.email,
+  decided_at: status === "proposed" ? null : "2026-12-02T08:00:00Z", decide_note: status === "rejected" ? "не" : null, ...o });
+const bprop = (staff_id: string, o: Record<string, unknown> = {}) => ({ action: "bonus_propose", staff_id, month: "2026-11", amount: 150.5, reason: " за инвентаризацията ", ...o });
+
+Deno.test("бонус: срокът — настройката, следващият месец (и през годината), границата 6-то 23:59 / 7-мо 00:00 по София, зима и лято", () => {
+  eq(["6", " 10 ", null, "", "0", "29", "6.5", "шест", "-1"].map(bonusDay), [6, 10, 6, 6, 6, 6, 6, 6, 6], "повредена настройка → 6");
+  eq([bonusDeadline("2026-11-01", 6), bonusDeadline("2026-12-01", 6), bonusDeadline("2026-08-01", 12)], ["2026-12-06", "2027-01-06", "2026-09-12"], "до кога");
+  const at = (iso: string) => Date.parse(iso) / 1000;
+  eq([bonusOpen(BMON, 6, LAST), bonusOpen(BMON, 6, LATE)], [true, false], "зима");
+  eq([bonusOpen("2026-06-01", 6, at("2026-07-06T20:59:59Z")), bonusOpen("2026-06-01", 6, at("2026-07-06T21:00:00Z"))], [true, false], "лято (UTC+3)");
+  eq([bonusOpen("2026-12-01", 6, at("2027-01-06T21:59:59Z")), bonusOpen("2026-12-01", 6, at("2027-01-06T22:00:00Z"))], [true, false], "декември → януари");
+});
+Deno.test("бонус: сборът — приети + начислени; чакащите отделно; отказани и оттеглени — никъде; без грешка от закръгляне", () => {
+  eq(bonusTotals([br("a", 0.1, "accepted"), br("a", 0.2, "granted"), br("a", 40, "proposed"), br("a", 500, "rejected"), br("a", 700, "withdrawn")]),
+    { sum: 0.3, pending: 40, reason: "причина 0.1; причина 0.2; чака: причина 40" }, "сборът");
+  eq(bonusTotals([]), { sum: 0, pending: 0, reason: "" }, "празно");
+});
+Deno.test("бонус: предлагат управителят и регионалният за своите обекти, до срока; ТРЗ, admin, склад и чужд обект — не", async () => {
+  const r = new MemRepo(), a = kStaff(r)[0], sh = kStaff(r, "Шумен")[0];
+  const go = async (u: User, id: string, now = DEC5, o = {}) => { const x = await sal(r, u, bprop(id, o), now); return x.status === 200 ? 200 : x.status + " " + x.body.reason; };
+  eq([await go(U.mgrK, a), await go(U.regSh, sh), await go(U.admReg, sh)], [200, 200, 200], "предлагат");
+  const n = r.bonuses[0];
+  eq([n.month, n.amount, n.reason, n.status, n.proposed_by, n.decided_by, n.decided_at], [BMON, 150.5, "за инвентаризацията", "proposed", U.mgrK.email, null, null], "редът");
+  eq([await go(U.mgrK, sh), await go(U.regSh, a), await go(U.admReg, a)], ["404 not_found", "404 not_found", "404 not_found"], "чужд обект — нищо");
+  eq([await go(U.trz, a), await go(U.sklK, a), await go(U.admin, a)], ["403 forbidden", "403 forbidden", "403 forbidden"], "ТРЗ, склад, admin (той начислява)");
+  eq(r.bonuses.length, 3, "отказаните не пишат");
+  eq([await go(U.mgrK, a, LAST), await go(U.mgrK, a, LATE)], [200, "403 bonus_late"], "6-то 23:59:59 — да; 7-мо 00:00 — не");
+  r.bonusDayV = "10"; eq(await go(U.mgrK, a, LATE), 200, "денят е настройка"); r.bonusDayV = "6";
+  eq([await go(U.mgrK, a, DEC5, { month: "2026-12" }), await go(U.mgrK, a, DEC5, { month: "2027-01" }), await go(U.mgrK, a, DEC5, { month: "2026-10" })], [200, "400 bonus_future", "403 bonus_late"], "текущ — да; бъдещ и стар — не");
+  for (const [o, why] of [[{ amount: 0 }, "bonus_amount"], [{ amount: 1.234 }, "bonus_amount"], [{ amount: "5" }, "bonus_amount"], [{ reason: "  " }, "bonus_reason"], [{ reason: undefined }, "bonus_reason"], [{ reason: "х".repeat(501) }, "bonus_reason"], [{ month: "2026-11-01" }, "bad_request"]] as [Record<string, unknown>, string][]) eq(await go(U.mgrK, a, DEC5, o), "400 " + why, JSON.stringify(o).slice(0, 40));
+  r.staff.filter((s) => s.id === a)[0].left_on = "2026-10-31"; eq(await go(U.mgrK, a), "400 bonus_not_in_month", "напуснал преди месеца");
+  r.staff.filter((s) => s.id === a)[0].left_on = "2026-11-01"; eq(await go(U.mgrK, a), 200, "напуснал в месеца");
+});
+Deno.test("бонус: admin решава и начислява, без срок; отказът — с причина; приет / начислен се отказва и се начислява верният", async () => {
+  const r = new MemRepo(), a = kStaff(r)[0], FAR = Date.parse("2027-03-01T10:00:00Z") / 1000;
+  r.bonuses.push(br(a, 100, "proposed"), br(a, 200, "proposed"));
+  const [p, q] = r.bonuses, dec = async (u: User, id: string, decision: string, note?: string) => { const x = await sal(r, u, { action: "bonus_decide", id, decision, note }, FAR); return x.status === 200 ? x.body.bonus.status : x.status + " " + x.body.reason; };
+  for (const u of [U.mgrK, U.regSh, U.admReg, U.trz, U.sklK]) {
+    eq([await dec(u, p.id, "accept"), await dec(u, p.id, "reject", "х")], ["403 forbidden", "403 forbidden"], "не решава: " + u.email);
+    eq((await sal(r, u, { ...bprop(a), action: "bonus_grant" })).status, 403, "не начислява: " + u.email);
+  }
+  eq([r.bonuses.length, p.status, q.status], [2, "proposed", "proposed"], "нищо не е сменено");
+  eq([await dec(U.admin, q.id, "reject"), await dec(U.admin, q.id, "reject", "  "), await dec(U.admin, q.id, "друго")], ["400 bonus_note", "400 bonus_note", "400 bad_request"], "без причина");
+  eq([await dec(U.admin, p.id, "accept"), await dec(U.admin, q.id, "reject", " извън бюджета ")], ["accepted", "rejected"], "решени");
+  eq([p.decided_by, p.decide_note, q.decide_note, q.proposed_by], [U.admin.email, null, "извън бюджета", U.mgrK.email], "кой и защо");
+  eq([await dec(U.admin, p.id, "accept"), await dec(U.admin, q.id, "accept"), await dec(U.admin, q.id, "reject", "пак")], ["409 bonus_changed", "409 bonus_changed", "409 bonus_changed"], "вече решени");
+  eq((await sal(r, U.admin, { ...bprop(a, { amount: 999 }), action: "bonus_grant" }, FAR)).body.bonus.status, "granted", "начислен, след срока");
+  const g = r.bonuses[2]; eq([g.proposed_by, g.proposed_at, g.decided_by], [null, null, U.admin.email], "без предложил");
+  eq([await dec(U.admin, g.id, "reject", "грешна сума"), await dec(U.admin, p.id, "reject", "грешна сума")], ["rejected", "rejected"], "корекция: и начислен, и приет");
+  await sal(r, U.admin, { ...bprop(a, { amount: 99 }), action: "bonus_grant" }, FAR);
+  eq([bonusTotals(r.bonuses).sum, r.bonuses.length], [99, 4], "остава верният; нищо не е изтрито");
+  eq(r.gaudits.filter((e) => /^grafik_bonus_/.test(e.event)).map((e) => [e.event, e.month, (e.details as { was?: string }).was ?? null]), [["grafik_bonus_accept", "2026-11", "proposed"], ["grafik_bonus_reject", "2026-11", "proposed"], ["grafik_bonus_grant", "2026-11", null],
+    ["grafik_bonus_reject", "2026-11", "granted"], ["grafik_bonus_reject", "2026-11", "accepted"], ["grafik_bonus_grant", "2026-11", null]], "grafik_audit");
+  assert(!/bonus|инвентаризацията/.test(JSON.stringify(r.audits)), "audit_log — нищо");
+  eq(await dec(U.admin, "00000000-0000-4000-8000-999999999999", "accept"), "404 not_found", "няма такъв");
+});
+Deno.test("бонус: оттегля само предложилият, докато чака и до срока; едновременно решение → 409", async () => {
+  const r = new MemRepo(), a = kStaff(r)[0], sh = kStaff(r, "Шумен")[0];
+  r.bonuses.push(br(a, 10, "proposed"), br(a, 20, "proposed", { proposed_by: "drug@temax.bg" }), br(a, 30, "accepted"), br(sh, 40, "proposed"), br(a, 50, "proposed"));
+  const go = async (u: User, i: number, now = DEC5) => { const x = await sal(r, u, { action: "bonus_withdraw", id: r.bonuses[i].id }, now); return x.status === 200 ? x.body.bonus.status : x.status + " " + x.body.reason; };
+  eq([await go(U.mgrK, 1), await go(U.mgrK, 2), await go(U.mgrK, 3), await go(U.admin, 0), await go(U.trz, 0), await go(U.mgrK, 0, LATE)], ["403 forbidden", "409 bonus_changed", "404 not_found", "403 forbidden", "404 not_found", "403 bonus_late"], "отказите");
+  eq([await go(U.mgrK, 0, LAST), r.bonuses[0].decided_by, r.bonuses.length], ["withdrawn", U.mgrK.email, 5], "оттеглено, без триене");
+  r.bonusRace = "accepted"; eq(await go(U.mgrK, 4), "409 bonus_changed", "admin е приел междувременно"); r.bonusRace = null;
+  eq(r.bonuses[4].status, "accepted", "приетият остава приет");
+});
+Deno.test("бонус: bonus_list — кой вижда; само своят обект и месец; флаговете; преместеният — на стария запис", async () => {
+  const r = new MemRepo(), [a, c] = kStaff(r), sh = kStaff(r, "Шумен")[0];
+  r.bonuses.push(br(a, 11.11, "proposed"), br(a, 22.22, "accepted"), br(a, 33.33, "rejected", { decide_note: "без основание" }), br(a, 44.44, "granted", { month: "2026-10-01" }), br(sh, 7654.09, "granted"));
+  const li = (u: User, store = "Кърджали", now = DEC5, month = "2026-11") => sal(r, u, { action: "bonus_list", store, month }, now);
+  const st = async (u: User, store: string) => { const x = await li(u, store); if (x.status !== 200) assert(!/22|7654/.test(JSON.stringify(x.body)), "отказът — без сума"); return x.status; };
+  eq([await st(U.admin, "Кърджали"), await st(U.trz, "Кърджали"), await st(U.mgrK, "Кърджали"), await st(U.regSh, "Шумен"), await st(U.admReg, "Шумен")], [200, 200, 200, 200, 200], "виждат");
+  eq([await st(U.mgrK, "Шумен"), await st(U.sklK, "Кърджали"), await st(U.regSh, "Кърджали"), await st(U.admReg, "Кърджали")], [403, 403, 403, 403], "не виждат");
+  const b = (await li(U.mgrK)).body, me = b.staff.filter((x: { id: string }) => x.id === a)[0];
+  eq([b.day, b.open, b.future, b.can_decide, b.can_propose, me.sum, me.pending, me.items.length], [6, true, false, false, true, 22.22, 11.11, 3], "за месеца");
+  eq(me.items.map((x: { status: string; can_withdraw: boolean; decide_note: string | null }) => [x.status, x.can_withdraw, x.decide_note]), [["proposed", true, null], ["accepted", false, null], ["rejected", false, "без основание"]], "статусите, с причината");
+  eq(b.staff.filter((x: { id: string }) => x.id === c)[0].items, [], "без бонуси");
+  assert(!/7654/.test(JSON.stringify(b)), "чуждият обект — не");
+  const late = (await li(U.mgrK, "Кърджали", LATE)).body; eq([late.open, late.staff.filter((x: { id: string }) => x.id === a)[0].items[0].can_withdraw], [false, false], "след срока");
+  const t = (await li(U.trz)).body, ad = (await li(U.admin)).body; eq([t.can_decide, t.can_propose, ad.can_decide, ad.can_propose], [false, false, true, false], "ТРЗ само вижда");
+  eq((await li(U.mgrK, "Кърджали", DEC5, "2027-01")).body.future, true, "бъдещ месец");
+  assert(r.gaudits.some((e) => e.event === "grafik_view_bonus" && e.user_email === U.mgrK.email), "четенето — в одита");
+  const mv = await sal(r, U.admin, { action: "staff_move", id: a, to_store: "Шумен", date: "2026-11-20" });
+  eq([mv.status, r.bonuses.filter((x) => x.staff_id === a).length, r.bonuses.filter((x) => x.staff_id === mv.body.staff.id).length], [200, 4, 0], "преместването не пипа бонусите");
+});
+Deno.test("бонус: отчетът по хора — приети + начислени, чакащи, основание; човек извън снимката — в bonus_extra; никъде другаде", async () => {
+  const r = new MemRepo(); await submittedK(r); const [a, c] = kStaff(r), cur = r.staff.filter((s) => s.id === a)[0];
+  const neu = { ...cur, id: nid(), short_name: "СЛЕД", full_name: "Добавен След Подаването", hired_on: "2026-11-10" }; r.staff.push(neu);
+  r.bonuses.push(br(a, 1111.11, "accepted"), br(a, 2222.22, "proposed"), br(c, 3333.33, "rejected"), br(c, 3334.33, "withdrawn"), br(neu.id, 4444.44, "granted"), br(a, 5555.55, "granted", { month: "2026-10-01" }));
+  r.salaries.push(sr(neu.id, 6666.66, "2026-11-10"));
+  const rep = (await sal(r, U.trz, { action: "report_people", month: "2026-11" }, DEC5)).body;
+  eq(rep.bonus, { [a]: { sum: 1111.11, pending: 2222.22, reason: "причина 1111.11; чака: причина 2222.22" }, [neu.id]: { sum: 4444.44, pending: 0, reason: "причина 4444.44" } }, "по хора");
+  eq([rep.bonus_extra.map((x: { staff_id: string; store: string; full_name: string }) => [x.staff_id, x.store, x.full_name]), rep.salary[neu.id].amount], [[[neu.id, "Кърджали", "Добавен След Подаването"]], 6666.66], "извън снимката — и със заплатата");
+  eq((await sal(r, U.mgrK, { action: "report_people", month: "2026-11" }, DEC5)).status, 403, "управителят — не");
+  for (const b of [{ action: "staff_list", store: "Кърджали" }, { action: "load_month", store: "Кърджали", month: "2026-11", prev: true }, { action: "overview", month: "2026-11" }, { action: "egn_list", store: "Кърджали" }, { action: "salary_list", store: "Кърджали", month: "2026-11" }, { action: "changes_list", store: "Кърджали", month: "2026-11" }]) {
+    const x = await sal(r, U.admin, b, DEC5); assert(!/1111|2222|3333|4444|bonus/.test(JSON.stringify(x.body)), b.action + " — без бонуси");
+  }
 });

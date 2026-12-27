@@ -28,6 +28,9 @@
 
 ## Чака изпращане
 
+(grafik-bonusi-schema.sql — Работен график: бонуси на служител по месец; миграция grafik_staff_bonus, версия 20261227181813, приложена 27.12.2026; сесия grafik-bonusi-etap-2. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_staff_salary)
+- 27.12 · нова таблица grafik_staff_bonus — id uuid NOT NULL default gen_random_uuid(), staff_id uuid NOT NULL, month date NOT NULL, amount numeric(10,2) NOT NULL, reason text NOT NULL, status text NOT NULL ('proposed' / 'accepted' / 'rejected' / 'withdrawn' / 'granted'), proposed_by text NULL, proposed_at timestamptz NULL, decided_by text NULL, decided_at timestamptz NULL, decide_note text NULL
+
 (grafik-zaplati-schema.sql — Работен график: заплата на служител; миграция grafik_staff_salary, версия 20261227150058, приложена 27.12.2026; сесия grafik-zaplati-etap-1. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_staff_egn)
 - 27.12 · нова таблица grafik_staff_salary — id uuid NOT NULL default gen_random_uuid(), staff_id uuid NOT NULL, amount numeric(10,2) NOT NULL, valid_from date NOT NULL, min_wage boolean NOT NULL default false, status text NOT NULL ('proposal' / 'confirmed'), set_by text NOT NULL, set_at timestamptz NOT NULL default now(), note text NULL
 

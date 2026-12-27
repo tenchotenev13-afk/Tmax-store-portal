@@ -245,6 +245,12 @@ export interface Repo {
   // 27.12.2026: заплатата (grafik_staff_salary, без права за anon / mirror_reader) — само четене и добавяне.
   salaryGet(staffIds: string[]): Promise<SalaryRow[]>;
   salaryAdd(rows: Omit<SalaryRow, "id">[]): Promise<SalaryRow[]>;
+  // 27.12.2026: бонусите (grafik_staff_bonus, същите права) — без триене; bonusUpdate сменя САМО ред, който още е в очаквания статус (null — вече не е).
+  bonusMonth(month: string): Promise<BonusRow[]>;
+  bonusById(id: string): Promise<BonusRow | null>;
+  bonusAdd(row: Omit<BonusRow, "id">): Promise<BonusRow>;
+  bonusUpdate(id: string, expect: BonusStatus, fields: Partial<BonusRow>): Promise<BonusRow | null>;
+  bonusDay(): Promise<string | null>;
   // 23.12.2026: корекциите в работния след подаването (grafik_work_fix) — от since насам, по реда на записа.
   workFixLog(store: string, ym: string, since: string): Promise<{ at: string; user_email: string | null; details: unknown }[]>;
   // 23.12.2026: последното grafik_official_fixes_auto_removed за обекта и месеца (null — няма).
@@ -288,6 +294,10 @@ export type DocRow = {
 // Заплата на служител — евро, НЕТО (27.12.2026, миграция grafik_staff_salary). Нова сума / потвърждаване = нов ред.
 export type SalaryRow = { id: string; staff_id: string; amount: number; valid_from: string; min_wage: boolean; status: "proposal" | "confirmed";
   set_by: string; set_at: string; note: string | null };
+// Бонус на служител за месец — евро, НЕТО (27.12.2026, миграция grafik_staff_bonus). granted — начислен от admin (proposed_* са null).
+export type BonusStatus = "proposed" | "accepted" | "rejected" | "withdrawn" | "granted";
+export type BonusRow = { id: string; staff_id: string; month: string; amount: number; reason: string; status: BonusStatus;
+  proposed_by: string | null; proposed_at: string | null; decided_by: string | null; decided_at: string | null; decide_note: string | null };
 export type DocCell = { staff_id: string; day: number; was: string; now: string };
 export type GAuditEntry = {
   event: string; user_email: string; user_role: string; grafik_kind: string; store_name: string | null;
@@ -2357,6 +2367,7 @@ export const READ_EVENTS: Record<string, string> = {
   daily_get: "grafik_view_daily", daily_range: "grafik_view_daily_range",
   egn_list: "grafik_view_egn",
   salary_list: "grafik_view_salary",
+  bonus_list: "grafik_view_bonus",
   doc_list: "grafik_view_docs",
 };
 // Печат и файлове — браузърът казва какво е направил (log), сървърът пише кой и за кой обект.
@@ -2543,6 +2554,39 @@ async function salaryWrite(repo: Repo, acc: Access, s: Staff, v: { amount: numbe
     { staff_id: s.id, ...v, status, was: was ? { amount: was.amount, valid_from: was.valid_from, status: was.status } : null });
   return row;
 }
+// ── Бонуси по месец (решения на Тенчо 24 и 27.12.2026, сесия grafik-bonusi-etap-2) ──────────────────────
+// Предлагат управителят и регионалният (обект с право на запис) — до срока; решава и начислява САМО admin, без срок. Виждат —
+// както заплатата (canSalaryRead). Сумите излизат само от bonus_list и report_people; одитът — само в grafik_audit.
+export const BONUS_DAY = 6;
+// app_settings.grafik_bonus_deadline_day: цяло число 1–28; липсва / повреден → 6.
+export function bonusDay(v: string | null): number {
+  const t = String(v ?? "").trim(), n = /^\d{1,2}$/.test(t) ? +t : 0;
+  return n >= 1 && n <= 28 ? n : BONUS_DAY;
+}
+// Последният ден за предложения за месеца (ГГГГ-ММ-01): числото от настройката на СЛЕДВАЩИЯ месец, включително.
+export function bonusDeadline(start: string, day: number): string {
+  const y = +start.slice(0, 4), m = +start.slice(5, 7), p = (n: number) => (n < 10 ? "0" : "") + n;
+  return (m === 12 ? y + 1 : y) + "-" + p(m === 12 ? 1 : m + 1) + "-" + p(day);
+}
+export function bonusOpen(start: string, day: number, nowS: number): boolean { return sofiaToday(nowS) <= bonusDeadline(start, day); }
+export function canBonusPropose(acc: Access, store: string): boolean {
+  return (acc.kind === "manager" || acc.kind === "regional") && canEdit(acc, store);
+}
+// Сборът — в центове, за да не се трупа грешка от закръгляне. Отказаните и оттеглените не влизат никъде.
+export function bonusTotals(rows: BonusRow[]): { sum: number; pending: number; reason: string } {
+  const add = (l: BonusRow[]) => l.reduce((t, r) => t + Math.round(+r.amount * 100), 0) / 100;
+  const paid = rows.filter((r) => r.status === "accepted" || r.status === "granted"), wait = rows.filter((r) => r.status === "proposed");
+  return { sum: add(paid), pending: add(wait), reason: paid.map((r) => r.reason).concat(wait.map((r) => "чака: " + r.reason)).join("; ") };
+}
+function bonusText(v: unknown, reason: string, msg: string): string {
+  const t = typeof v === "string" ? v.trim() : "";
+  if (!t || t.length > 500) throw new HttpError(400, reason, msg);
+  return t;
+}
+const lateMsg = (day: number) => "Срокът за предложения е до " + day + "-то число на следващия месец — вече е минал.";
+const bonusAudit = (repo: Repo, acc: Access, event: string, store: string, r: BonusRow, was?: BonusStatus) =>
+  repo.gAudit(gEntry(acc, event, store, r.month.slice(0, 7), true, { bonus_id: r.id, staff_id: r.staff_id, amount: +r.amount, reason: r.reason, status: r.status,
+    ...(was ? { was } : {}), ...(r.decide_note ? { note: r.decide_note } : {}) }, null)).catch(() => {});   // САМО grafik_audit
 async function needStore(repo: Repo, acc: Access, v: unknown, mode: "read" | "edit"): Promise<string> {
   if (typeof v !== "string" || !v) throw new HttpError(400, "bad_request", "Липсва обект.");
   const names = await repo.storeNames();
@@ -2808,15 +2852,16 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     case "salary_list": {
       const store = await needStore(repo, acc, b.store, "read");
       if (!canSalaryRead(acc, store)) throw new HttpError(403, "forbidden", "Заплатите виждат управителят и регионалният на обекта, ТРЗ и admin.");
-      const today = sofiaToday(nowS), m = needMonth(today.slice(0, 7));
+      // 27.12.2026 (решение на Тенчо): заплатата е валидната за ИЗБРАНИЯ месец; без month (отворен стар екран) — текущият.
+      const m = needMonth(b.month === undefined ? sofiaToday(nowS).slice(0, 7) : b.month), year = m.start.slice(0, 4);
       const staff = await repo.listStaff(store);
       const all = await repo.salaryGet(staff.map((x) => x.id));
       const who = all.length ? await repo.userNames(Array.from(new Set(all.map((r) => r.set_by.toLowerCase())))) : {};
       const slim = (r: SalaryRow | null) => r ? { amount: +r.amount, valid_from: r.valid_from, min_wage: r.min_wage, status: r.status, note: r.note,
         set_by: who[r.set_by.toLowerCase()] || r.set_by, set_at: r.set_at } : null;
-      return { store, year: today.slice(0, 4), can_set: acc.canAdmin, staff: staff.map((x) => {
+      return { store, month: m.start, year, can_set: acc.canAdmin, staff: staff.map((x) => {
         const rows = all.filter((r) => r.staff_id === x.id);
-        return { id: x.id, current: slim(salaryAt(rows, m.end)), next: slim(salaryNext(rows, m.end)), corrections: salaryCorrections(rows, today.slice(0, 4)),
+        return { id: x.id, current: slim(salaryAt(rows, m.end)), next: slim(salaryNext(rows, m.end)), corrections: salaryCorrections(rows, year),
           can_propose: canSalaryPropose(acc, x, rows, nowS), history: rows.map(slim).reverse() };
       }) };
     }
@@ -2838,6 +2883,77 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const valid_from = set ? salaryDate(b.valid_from) : cur.hired_on ? salaryDate(cur.hired_on) : sofiaMonthStart(nowS);
       const row = await salaryWrite(repo, acc, cur, { amount, min_wage, valid_from, note }, nowS, salaryLive(rows).pop() || null);
       return { salary: { amount: +row.amount, valid_from: row.valid_from, status: row.status } };
+    }
+
+    // ── Бонуси (27.12.2026): права — canSalaryRead / canBonusPropose / canAdmin; срокът — bonusOpen.
+    case "bonus_list": {
+      const store = await needStore(repo, acc, b.store, "read");
+      if (!canSalaryRead(acc, store)) throw new HttpError(403, "forbidden", "Бонусите виждат управителят и регионалният на обекта, ТРЗ и admin.");
+      const m = needMonth(b.month), staff = await repo.listStaff(store), here = new Set(staff.map((x) => x.id));
+      const [rows0, dv] = await Promise.all([repo.bonusMonth(m.start), repo.bonusDay()]);
+      const rows = rows0.filter((r) => here.has(r.staff_id)), day = bonusDay(dv), open = bonusOpen(m.start, day, nowS), future = m.start > sofiaMonthStart(nowS);
+      const mails = Array.from(new Set(rows.flatMap((r) => [r.proposed_by, r.decided_by]).filter(Boolean).map((e) => e!.toLowerCase())));
+      const who = mails.length ? await repo.userNames(mails) : {}, nm = (e: string | null) => e ? who[e.toLowerCase()] || e : null;
+      const mine = canBonusPropose(acc, store);
+      return { store, month: m.start, day, open, future, can_decide: acc.canAdmin, can_propose: mine, staff: staff.map((x) => {
+        const l = rows.filter((r) => r.staff_id === x.id), t = bonusTotals(l);
+        return { id: x.id, sum: t.sum, pending: t.pending, in_month: staffInMonth(x, m.start, m.end), items: l.map((r) => ({ id: r.id, amount: +r.amount, reason: r.reason, status: r.status,
+          proposed_by: nm(r.proposed_by), proposed_at: r.proposed_at, decided_by: nm(r.decided_by), decided_at: r.decided_at, decide_note: r.decide_note,
+          can_withdraw: mine && open && r.status === "proposed" && String(r.proposed_by || "").toLowerCase() === acc.email })) };
+      }) };
+    }
+
+    // bonus_propose — управител / регионален, до срока; bonus_grant — admin, направо начислен, без срок.
+    case "bonus_propose":
+    case "bonus_grant": {
+      const grant = b.action === "bonus_grant";
+      if (grant ? !acc.canAdmin : acc.kind !== "manager" && acc.kind !== "regional") {
+        throw new HttpError(403, "forbidden", grant ? "Бонус начислява само admin." : "Бонус предлагат управителят и регионалният на обекта.");
+      }
+      const cur = (await repo.getStaff([uuid(b.staff_id, "staff_id")]))[0];
+      if (!cur || !canEdit(acc, cur.store_name)) throw new HttpError(404, "not_found", "Няма такъв служител.");
+      const m = needMonth(b.month);
+      if (m.start > sofiaMonthStart(nowS)) throw new HttpError(400, "bonus_future", "Месецът още не е започнал.");
+      if (!grant) {
+        const day = bonusDay(await repo.bonusDay());
+        if (!bonusOpen(m.start, day, nowS)) throw new HttpError(403, "bonus_late", lateMsg(day));
+      }
+      if (!staffInMonth(cur, m.start, m.end)) throw new HttpError(400, "bonus_not_in_month", "Служителят не е в обекта през този месец.");
+      let amount: number;
+      try { amount = salaryAmount(b.amount); } catch (_) { throw new HttpError(400, "bonus_amount", "Бонусът е число над 0, с до 2 знака след запетаята."); }
+      const reason = bonusText(b.reason, "bonus_reason", "Основанието е задължително (до 500 знака).");
+      const at = new Date(nowS * 1000).toISOString(), none = { proposed_by: null, proposed_at: null, decided_by: null, decided_at: null, decide_note: null };
+      const row = await repo.bonusAdd({ staff_id: cur.id, month: m.start, amount, reason, ...none,
+        ...(grant ? { status: "granted" as const, decided_by: acc.email, decided_at: at } : { status: "proposed" as const, proposed_by: acc.email, proposed_at: at }) });
+      await bonusAudit(repo, acc, grant ? "grafik_bonus_grant" : "grafik_bonus_propose", cur.store_name, row);
+      return { bonus: { id: row.id, status: row.status } };
+    }
+
+    // bonus_withdraw — предложилият, докато чака и до срока; bonus_decide — admin: accept (чакащо) / reject (чакащо, прието или
+    // начислено — така се поправя грешна сума), с причина. Статусът се сменя само ако още е същият — иначе 409.
+    case "bonus_withdraw":
+    case "bonus_decide": {
+      const dec = b.action === "bonus_decide";
+      if (dec && !acc.canAdmin) throw new HttpError(403, "forbidden", "Бонусите приема и отказва само admin.");
+      const cur = await repo.bonusById(uuid(b.id, "id")), s = cur ? (await repo.getStaff([cur.staff_id]))[0] : null;
+      if (!cur || !s || !canEdit(acc, s.store_name)) throw new HttpError(404, "not_found", "Няма такъв бонус.");
+      const gone = () => new HttpError(409, "bonus_changed", "Бонусът вече е с друг статус — отвори списъка наново.");
+      let status: BonusStatus = "withdrawn", note: string | null = null;
+      if (dec) {
+        if (b.decision !== "accept" && b.decision !== "reject") throw new HttpError(400, "bad_request", "Решението е „приеми“ или „откажи“.");
+        status = b.decision === "accept" ? "accepted" : "rejected";
+        if (status === "rejected") note = bonusText(b.note, "bonus_note", "Причината за отказа е задължителна (до 500 знака).");
+        if (!(cur.status === "proposed" || (status === "rejected" && (cur.status === "accepted" || cur.status === "granted")))) throw gone();
+      } else {
+        if (String(cur.proposed_by || "").toLowerCase() !== acc.email) throw new HttpError(403, "forbidden", "Предложение оттегля само този, който го е дал.");
+        if (cur.status !== "proposed") throw gone();
+        const day = bonusDay(await repo.bonusDay());
+        if (!bonusOpen(cur.month, day, nowS)) throw new HttpError(403, "bonus_late", lateMsg(day));
+      }
+      const row = await repo.bonusUpdate(cur.id, cur.status, { status, decided_by: acc.email, decided_at: new Date(nowS * 1000).toISOString(), decide_note: note });
+      if (!row) throw gone();
+      await bonusAudit(repo, acc, !dec ? "grafik_bonus_withdraw" : status === "accepted" ? "grafik_bonus_accept" : "grafik_bonus_reject", s.store_name, row, cur.status);
+      return { bonus: { id: row.id, status: row.status } };
     }
 
     case "staff_save": {
@@ -4081,6 +4197,15 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const list = x.filed ? ((x as { snapshot: { rows: { staff_id?: unknown }[] } }).snapshot.rows) : ((x as { staff: { id?: unknown }[] }).staff);
         list.forEach((r) => { const id = (r as { staff_id?: unknown }).staff_id ?? (r as { id?: unknown }).id; if (typeof id === "string" && ids.indexOf(id) < 0) ids.push(id); });
       });
+      // 27.12.2026: бонусите за месеца — по staff_id. Човек с бонус, когото го няма в редовете (добавен след „Подай“), идва в
+      // bonus_extra — иначе бонусът му тихо липсва в отчета; ЕГН и заплатата му — както на останалите.
+      const bonus: Record<string, { sum: number; pending: number; reason: string }> = {}, byB: Record<string, BonusRow[]> = {};
+      (await repo.bonusMonth(m.start)).forEach((r) => { (byB[r.staff_id] = byB[r.staff_id] || []).push(r); });
+      Object.keys(byB).forEach((sid) => { const t = bonusTotals(byB[sid]); if (t.sum || t.pending) bonus[sid] = t; });
+      const missing = Object.keys(bonus).filter((sid) => ids.indexOf(sid) < 0);
+      const bonus_extra = (missing.length ? await repo.getStaff(missing) : []).map((x) => ({ staff_id: x.id, store: x.store_name, company: sc.company[x.store_name] || sc.noVtr[x.store_name] || "",
+        official_store: x.official_store || null, full_name: x.full_name, contract_title: x.contract_title || "", hours_per_day: x.hours_per_day }));
+      bonus_extra.forEach((x) => ids.push(x.staff_id));
       let egn: Record<string, string> | null = {};
       try {
         await egnKey();
@@ -4092,7 +4217,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       (await repo.salaryGet(ids)).forEach((r) => { (byStaff[r.staff_id] = byStaff[r.staff_id] || []).push(r); });
       Object.keys(byStaff).forEach((sid) => { const r = salaryAt(byStaff[sid], m.end); if (r) salary[sid] = { amount: +r.amount, min_wage: r.min_wage, status: r.status }; });
       await repo.gAudit(gEntry(acc, "grafik_report_people", null, m.start.slice(0, 7), true, { stores: stores.length, filed: stores.filter((x) => x.filed).length, egn: egn ? Object.keys(egn).length : null }, null)).catch(() => {});
-      return { month: m.start, stores, egn, salary };
+      return { month: m.start, stores, egn, salary, bonus, bonus_extra };
     }
 
     // ── Т.5 (09.12.2026): ЕГН — въвеждат и виждат САМО admin и ТРЗ; на екрана — маска; одит без стойността.

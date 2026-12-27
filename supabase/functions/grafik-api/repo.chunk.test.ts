@@ -95,6 +95,20 @@ Deno.test("salaryGet: 1000 и 2300 реда — всички, по страни�
   }
 });
 
+// 27.12.2026: бонусите — всички страници; смяната на статуса пита и за стария статус (двойно решение → null).
+Deno.test("bonusMonth: 1000 и 2300 реда — всички; bonusUpdate — само от очаквания статус", async () => {
+  for (const [n, pages] of [[1000, 2], [2300, 3]]) {
+    const all = Array.from({ length: n }, (_, i) => ({ id: id(i + 1), staff_id: "s", amount: 1, proposed_at: new Date(Date.UTC(2026, 0, 1, 0, 0, n - i)).toISOString() })); let calls = 0;
+    const q: Row = {}; for (const k of ["select", "eq", "order"]) q[k] = () => q;
+    q.range = (a: number, b: number) => { calls++; return Promise.resolve({ data: all.slice(a, Math.min(b + 1, a + 1000)), error: null }); };
+    const got = await makeRepo({ from: () => q }).bonusMonth("2026-11-01");
+    eq([got.length, got[0].id, calls], [n, id(n), pages], String(n) + " — по време");
+  }
+  const by: string[] = [], u: Row = {}; for (const k of ["update", "select"]) u[k] = () => u;
+  u.eq = (k: string, v: string) => { by.push(k + "=" + v); return u; }; u.maybeSingle = () => Promise.resolve({ data: null, error: null });
+  eq([await makeRepo({ from: () => u }).bonusUpdate("x", "proposed", { status: "accepted" }), by.join()], [null, "id=x,status=proposed"], "условието");
+});
+
 Deno.test("getStaff / monthLetters / monthChanges / rowStats / changeStats / userNames / pinStates — на части при 600", async () => {
   const staff = ids.map((s) => ({ id: s, store_name: "Кърджали", short_name: "Х" }));
   const rows = ids.map((s, i) => ({ month_id: s, staff_id: id(9000 + i), letters: ["1"], updated_at: "2026-12-0" + (1 + (i % 9)), updated_by: "u" + i + "@temax.bg" }));

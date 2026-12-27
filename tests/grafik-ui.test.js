@@ -3159,7 +3159,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('grEgnValid: както в egn.ts (контролна, дата, дължина)', [E1, E2, E3, '7552300010'].every(e => W.grEgnValid(e)) && !W.grEgnValid('7501020019') && !W.grEgnValid('7513020014') && !W.grEgnValid('7502300013') && !W.grEgnValid('750102001') && !W.grEgnValid('75O1020018'));
     // ТРЗ: в избора — всички обекти (не само подадените); импорт от Excel → преглед → запис.
     await pers(t);
-    ok('ТРЗ: „👥 Персонал“ се отваря, egn_list; без месец в лентата', t.w.grView === 'staff' && !t.doc.getElementById('gr-month-label') && t.S.calls.some(c => c.action === 'egn_list'));
+    ok('ТРЗ: „👥 Персонал“ се отваря, egn_list; с месеца в лентата (27.12.2026 — заплатата и бонусите са по месец)', t.w.grView === 'staff' && !!t.doc.getElementById('gr-month-label') && t.S.calls.some(c => c.action === 'egn_list'));
     const topt = Array.from(t.doc.querySelectorAll('#gr-store option')).map(o => o.value);
     ok('ТРЗ: в избора — всички обекти, не само подадените', topt.length > 1 && topt.length === t.w.grScopeStores().length, JSON.stringify(topt));
     const wbx = new ExcelJS.Workbook(), wsx = wbx.addWorksheet('ТРЗ');

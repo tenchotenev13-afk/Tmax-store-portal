@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type SalaryRow, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type BonusRow, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type SalaryRow, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -12,6 +12,7 @@ const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_st
 const ACCESS_COLS = "id,list,email,note,can_reset_pin,as_manager,skip_stores,created_at,created_by";
 // grafik_pin без хеша (той — само в pinReserve, през функцията grafik_pin_reserve).
 const SALARY_COLS = "id,staff_id,amount,valid_from,min_wage,status,set_by,set_at,note";   // grafik_staff_salary (27.12.2026)
+const BONUS_COLS = "id,staff_id,month,amount,reason,status,proposed_by,proposed_at,decided_by,decided_at,decide_note";   // grafik_staff_bonus (27.12.2026)
 const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
 const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
 // За month_stamp (23.12.2026) — без snapshot: пита се на всеки 60 сек.
@@ -469,6 +470,31 @@ export function makeRepo(client?: any): Repo {
     async salaryAdd(rows) {
       if (!rows.length) return [];
       return ok<SalaryRow[]>(await db.from("grafik_staff_salary").insert(rows).select(SALARY_COLS));
+    },
+    // ── 27.12.2026: grafik_staff_bonus — без триене; смяна само от очаквания статус (две едновременни решения → второто е null).
+    async bonusMonth(month) {
+      const out: BonusRow[] = [];
+      for (let from = 0; ; from += FIX_PAGE) {
+        const got = ok<BonusRow[]>(await db.from("grafik_staff_bonus").select(BONUS_COLS).eq("month", month)
+          .order("staff_id", { ascending: true }).order("id", { ascending: true }).range(from, from + FIX_PAGE - 1));
+        for (const x of got) out.push(x);
+        if (got.length < FIX_PAGE) break;
+      }
+      const at = (r: BonusRow) => Date.parse(String(r.proposed_at || r.decided_at || ""));
+      return out.sort((a, b) => at(a) - at(b));
+    },
+    async bonusById(id) {
+      return ok<BonusRow | null>(await db.from("grafik_staff_bonus").select(BONUS_COLS).eq("id", id).maybeSingle());
+    },
+    async bonusAdd(row) {
+      return ok<BonusRow>(await db.from("grafik_staff_bonus").insert(row).select(BONUS_COLS).single());
+    },
+    async bonusUpdate(id, expect, fields) {
+      return ok<BonusRow | null>(await db.from("grafik_staff_bonus").update(fields).eq("id", id).eq("status", expect).select(BONUS_COLS).maybeSingle());
+    },
+    async bonusDay() {
+      const r = ok<{ value: string } | null>(await db.from("app_settings").select("value").eq("key", "grafik_bonus_deadline_day").maybeSingle());
+      return r ? r.value : null;
     },
     // ── Етап В: grafik_audit (повторното четене в същите 10 мин — dedup_key, on conflict do nothing).
     async gAudit(e) {
