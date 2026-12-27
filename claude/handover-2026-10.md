@@ -63,9 +63,9 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   `soi_regional_extra`, профилът му не се пипа (19.11). Акаунт „Тест“ остава (16.11).
 - „Какво остава за днес“: 16:50, сб–нд 16:00, и в празник, до manager и sklad на
   ВСИЧКИ обекти — без незавършени идва с ред „✅ Няма незавършени…“; без „Вечерен
-  оборот“ и без стари просрочени (26.12).
+  оборот“ и без стари просрочени (26.12). Първото пращане до всички — 27.12, 18 писма.
 - Подател portal@temax.bg; пропуснати писма не се пращат повторно (19.10).
-- **Отворени:** 09-12-pallets-pickup-first-mail, 12-11-cors-preflight-pisma, 12-11-otcheti-gmail-dvoini-zadachi, 14-10-warehouse-report-arrives, 17-11-bulletin-notify-topic-isolation, 17-11-regional-without-scope, 26-12-vecherno-obekt-vsichki, 19-11-sutreshno-regionalni-live, 27-10-pallets-stefan-live; Code: 09-11-oborot-cron-comment, 13-10-is-regional-empty, 27-10-oborot-cron-comment; чат: 24-11-late-transport-always-live.
+- **Отворени:** 09-12-pallets-pickup-first-mail, 12-11-cors-preflight-pisma, 12-11-otcheti-gmail-dvoini-zadachi, 14-10-warehouse-report-arrives, 17-11-bulletin-notify-topic-isolation, 17-11-regional-without-scope, 19-11-sutreshno-regionalni-live, 27-10-pallets-stefan-live; Code: 09-11-oborot-cron-comment, 13-10-is-regional-empty, 27-10-oborot-cron-comment; чат: 24-11-late-transport-always-live.
 
 ### Зареждане (арх. 938–956, 2007–2024)
 - В „Ревизии и преоценка“ от 15.11; supply вижда в таба само него (16.11).
@@ -74,7 +74,9 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - „Поръчано“ — само „Подови“; „Очаквано“ спира при „✓ Пристигна“, отказ или след 4 седмици;
   не влиза в матрицата, писмото и Бюлетина (27.12).
 - „За трансфер“: сборът се нулира с отметка на Снабдяването, не по график; обектът вижда „Пътува“ и
-  4-те седмици текат от трансфера. Складът не го вижда в портала — получава Excel (27.12).
+  4-те седмици текат от трансфера. Складът не го вижда в портала — получава Excel
+  (27.12); листът „За трансфер“ липсва при празен сбор — нарочно. Пътят е проверен на живо 27.12;
+  остават листът с истински редове и видът на телефон.
 - `supply_orders`: „пише само Снабдяването“ е проверка само в портала, както при
   `supply_store_notes`; данните не са чувствителни (приет компромис, 27.12).
 - **Отворени:** 16-11-supply-col1-prefill-live, 27-12-zarezhdane-poracheno-mnogo-obekti, 27-12-zarezhdane-poracheno-polina, 27-12-zarezhdane-transfer-puskane, 28-10-bul-supply-banner, 28-10-bul-supply-view-all-live; Code: 11-10-loading-supply-comment-email, 14-10-loading-weekly-task-report.
