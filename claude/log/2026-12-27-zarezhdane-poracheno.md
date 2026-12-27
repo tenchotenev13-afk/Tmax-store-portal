@@ -6,4 +6,5 @@
 - „18“ в бележките на Полина = Логистичен склад Добрич; К2 и ЕМСА — доставчици.
 - Тест `supply-orders.test.js`; 35 мутации, всички убити. `supply-history` — вече две заявки при „4 седмици“; `mirror-reader-all` — новата таблица.
 - Прегледът в браузър хвана тире в празните полета (`escAttr` → `escAttrVal`).
-- Миграция, push и указанието в бланката — `claude/open/27-12-zarezhdane-poracheno-puskane.md`.
+- Код — `7e7c42ca` (преди push). Миграция `supply_orders`, версия 20261227100617, приложена 27.12 и сверена в живата база: колони, индекс, права (anon без DELETE), `mirror_reader` чете, REST с публичния ключ → 200.
+- Push и указанието в бланката — `claude/open/27-12-zarezhdane-poracheno-puskane.md`.
