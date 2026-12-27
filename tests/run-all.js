@@ -371,6 +371,7 @@ const TESTS = [
   'sr-diff-no-plant.test.js',
   'sr-diff-tab-columns.test.js',
   'sr-compact.test.js',
+  'sr-ppp.test.js',
   'today-wrong-receipt-row.test.js',
   'notifications-poll.test.js',
   'notif-hidden-tab.test.js',

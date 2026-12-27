@@ -177,17 +177,17 @@ const before = (a, b) => !!a && !!b && !!(a.compareDocumentPosition(b) & 4);   /
   {
     const h = await view(MANAGER);
     realClick(h.w, chip(h, 'all'));
-    ok('pending (магазин): „Взета" и ✏️', j(btns(rowOf(h, 'Стока a1'))) === j(['✅ Взета', '✏️'].sort()), j(btns(rowOf(h, 'Стока a1'))));
+    ok('pending (магазин): „Взета", ✏️ и ППП', j(btns(rowOf(h, 'Стока a1'))) === j(['✅ Взета', '✏️', '🖨 ППП'].sort()), j(btns(rowOf(h, 'Стока a1'))));
     const a2 = rowOf(h, 'Стока a2');
     ok('сменено решение: чипът „⚠ решението е сменено", без „Взета"', !!a2.querySelector('[data-decision-changed]') && btns(a2).indexOf('✅ Взета') < 0, j(btns(a2)));
-    ok('взета: без „Взета", с ✏️', j(btns(rowOf(h, 'Стока a3'))) === j(['✏️']), j(btns(rowOf(h, 'Стока a3'))));
-    ok('приключена: без „Взета", с ✏️', j(btns(rowOf(h, 'Стока a4'))) === j(['✏️']), j(btns(rowOf(h, 'Стока a4'))));
+    ok('взета: без „Взета", с ✏️ и ППП', j(btns(rowOf(h, 'Стока a3'))) === j(['✏️', '🖨 ППП'].sort()), j(btns(rowOf(h, 'Стока a3'))));
+    ok('приключена: без „Взета", с ✏️ и ППП', j(btns(rowOf(h, 'Стока a4'))) === j(['✏️', '🖨 ППП'].sort()), j(btns(rowOf(h, 'Стока a4'))));
     ok('лилав фон за ред от разлика (a2), не за a1', /background:#f5f3ff/.test(a2.getAttribute('style')) && !/background:#f5f3ff/.test(rowOf(h, 'Стока a1').getAttribute('style')));
     ok('легендата „Лилав фон" остава', /Лилав фон/.test(mod(h).textContent));
     const ha = await view(ADMIN);
     realClick(ha.w, chip(ha, 'all'));
-    ok('admin, приключена: ✏️ и ✕', j(btns(rowOf(ha, 'Стока a4'))) === j(['✏️', '✕'].sort()), j(btns(rowOf(ha, 'Стока a4'))));
-    ok('admin, pending: „Взета", ✏️, ✕', j(btns(rowOf(ha, 'Стока a1'))) === j(['✅ Взета', '✏️', '✕'].sort()), j(btns(rowOf(ha, 'Стока a1'))));
+    ok('admin, приключена: ✏️, ППП и ✕', j(btns(rowOf(ha, 'Стока a4'))) === j(['✏️', '🖨 ППП', '✕'].sort()), j(btns(rowOf(ha, 'Стока a4'))));
+    ok('admin, pending: „Взета", ✏️, ППП, ✕', j(btns(rowOf(ha, 'Стока a1'))) === j(['✅ Взета', '✏️', '🖨 ППП', '✕'].sort()), j(btns(rowOf(ha, 'Стока a1'))));
   }
   report();
 })().catch(e => { console.error(e); process.exit(1); });

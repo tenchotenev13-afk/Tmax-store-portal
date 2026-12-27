@@ -597,7 +597,7 @@ function renderSRTableDiff(list, canEdit, isAdmin) {
       srStoreSupplierCell(r)+
       srStatusCell(r)+
       srCommentsCell(r)+
-      '<td style="padding:7px 10px;">'+srRowActions(r,isTaken,canEdit,isAdmin)+'</td></tr>';
+      '<td style="padding:7px 10px;">'+srRowActions(r,isTaken,canEdit,isAdmin,true)+'</td></tr>';
   });
   h += '</tbody></table></div>';
   h += '<div style="font-size:11px;color:#94a3b8;margin-top:6px;">🟣 Лилав фон = автоматично наляно от разлика</div>';
@@ -641,8 +641,9 @@ function srStatusBadge(r){
   return h;
 }
 
-/* Общи бутони за действие на ред (взета/редактирай/изтрий) - споделени от двете таблици */
-function srRowActions(r,isTaken,canEdit,isAdmin){
+/* Общи бутони за действие на ред (взета/редактирай/изтрий) - споделени от двете таблици.
+   withPpp: „🖨 ППП“ - подава го само „По разлики“; не зависи от статуса и от canEdit. */
+function srRowActions(r,isTaken,canEdit,isAdmin,withPpp){
   var h='';
   /* Решението в "Разлики" вече не е "Връщане" (синхронът при смяната е
      пропаднал) - вместо "Взета" с товарителница, изрично предупреждение. */
@@ -654,10 +655,61 @@ function srRowActions(r,isTaken,canEdit,isAdmin){
   if (canEdit) {
     h += '<button data-id="'+r.id+'" onclick="openSRModal(this.dataset.id)" style="border:1px solid #bfdbfe;background:#eff6ff;color:#2563eb;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;margin-right:2px;">✏️</button>';
   }
+  if (withPpp) {
+    h += '<button data-id="'+r.id+'" onclick="srPrintPpp(this.dataset.id)" title="Приемо-предавателен протокол за доставчика" style="border:1px solid #e2e8f0;background:#fff;color:#334155;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;margin-right:2px;white-space:nowrap;">🖨 ППП</button>';
+  }
   if (isAdmin) {
     h += '<button data-id="'+r.id+'" onclick="srDelete(this.dataset.id)" style="border:1px solid #e2e8f0;background:#f8fafc;color:#94a3b8;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;">✕</button>';
   }
   return h;
+}
+
+/* ── ППП: приемо-предавателен протокол за връщане към доставчик (само „По разлики“) ──
+   escAttrVal, а не esc(): празното поле остава празно (esc дава „—“).
+   Без юридическо име на фирма - не е потвърдено кой обект към коя фирма е. */
+function srPppHtml(r) {
+  var line = '____________________________';
+  var sign = function(who) {
+    return '<div class="sign"><div>'+who+': ____________________</div><div class="hint">(име, подпис)</div></div>';
+  };
+  return '<!DOCTYPE html><html lang="bg"><head><meta charset="UTF-8">'+
+    '<title>ППП — '+escAttrVal(r.store_name)+'</title><style>'+
+    '@page{size:A4;margin:18mm 15mm;}'+
+    '*{box-sizing:border-box;}'+
+    'body{font-family:Arial,sans-serif;font-size:12pt;color:#000;background:#fff;max-width:180mm;margin:0 auto;padding:8mm 0;}'+
+    'h1{font-size:16pt;text-align:center;margin:0 0 2mm;}'+
+    '.sub{text-align:center;margin-bottom:8mm;}'+
+    '.row{margin-bottom:4mm;}'+
+    'table{width:100%;border-collapse:collapse;font-size:11pt;margin:6mm 0;}'+
+    'th,td{border:1px solid #000;padding:2mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;}'+
+    'th{white-space:nowrap;}'+
+    '.signs{display:flex;justify-content:space-between;margin-top:18mm;page-break-inside:avoid;}'+
+    '.hint{font-size:11pt;text-align:center;margin-top:1mm;}'+
+    '.noprint{text-align:center;margin-top:12mm;}'+
+    '.noprint button{border:none;background:#2563eb;color:#fff;padding:8pt 20pt;border-radius:5mm;font-size:12pt;cursor:pointer;}'+
+    '@media print{.noprint{display:none;}body{max-width:none;padding:0 1mm;}}'+
+    '</style></head><body>'+
+    '<h1>ПРИЕМО-ПРЕДАВАТЕЛЕН ПРОТОКОЛ</h1>'+
+    '<div class="sub">за връщане на стока към доставчик</div>'+
+    '<div class="row">Дата: ____________</div>'+
+    '<div class="row">Предал: <b>ТеМАХ — обект '+escAttrVal(r.store_name)+'</b></div>'+
+    '<div class="row">Приел: '+(r.supplier ? '<b>'+escAttrVal(r.supplier)+'</b>' : line)+'</div>'+
+    '<table><thead><tr><th>№</th><th>SAP код</th><th>Артикул</th><th>К-во</th><th>М.ед.</th><th>Поръчка</th></tr></thead>'+
+    '<tbody><tr><td>1</td><td>'+escAttrVal(r.sap_code)+'</td><td>'+escAttrVal(r.product_name)+'</td><td>'+escAttrVal(r.quantity)+'</td><td>бр.</td><td>'+escAttrVal(r.order_number)+'</td></tr></tbody></table>'+
+    (r.reason ? '<div class="row">Причина: '+escAttrVal(r.reason)+'</div>' : '')+
+    '<div class="signs">'+sign('Предал')+sign('Приел')+'</div>'+
+    '<div class="noprint"><button onclick="window.print()">🖨 Принтирай / Запази PDF</button></div>'+
+    '</body></html>';
+}
+
+function srPrintPpp(id) {
+  var r = srData.find(function(x){return x.id===id;});
+  if (!r) { toast('⚠️ Записът не е намерен — опресни списъка','#dc2626'); return; }
+  var win = window.open('','_blank','width=900,height=700');
+  if (!win) { toast('Браузърът блокира прозореца — разреши изскачащите прозорци за портала','#dc2626'); return; }
+  win.document.write(srPppHtml(r));
+  win.document.close();
+  setTimeout(function(){win.focus();},300);
 }
 
 function setSRFilter(f) { srFilter=f; renderStockReturns(); }
