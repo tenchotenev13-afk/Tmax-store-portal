@@ -5,3 +5,4 @@
 - `grafik-api`: `salary_list`, `salary_set`, `salary_propose`; `staff_list` и за ТРЗ (без бележката); `staff_save` приема заплата само при нов; `staff_move` пренася историята. Одит — само `grafik_audit`.
 - Схема: `grafik-zaplati-schema.sql`, миграция 20261227150058, приложена и проверена 27.12 (0 реда, RLS без политики, без права за anon / authenticated / mirror_reader). Масово триене: няма. Ред за Живко — в „Чака изпращане“.
 - Тест: `tests/grafik-zaplati.test.js` (нов, през истинския `handler.ts`), `handler.test.ts` (+9), `repo.chunk.test.ts` (+1). Мутации: 27, живи 0.
+- `grafik-api` v72 (в Supabase — 73) — деплой 27.12, 15:55 UTC, от `c40f8969` (SHA преди rebase), преди push-а; живата v71 = main 10/10, обратно четене 10/10, `ezbr_sha256` `793795751612d09aef6da4df2b3f8c0e39c9acd596f49fa15a36de916010d8d3`; без пропуск — 401; таблицата с публичния ключ — отказ. Старият екран с новата функция — 27 проверки, 5 роли.
