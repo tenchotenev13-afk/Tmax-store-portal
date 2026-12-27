@@ -6,6 +6,8 @@
    отказаните в сбора, ТРЗ пуснат да решава, одит в audit_log, двоен клик, ПИН без чистене, бутон скрит след срока. Само
    handler.test.ts хваща: ТРЗ да решава, чуждо / късно оттегляне, отказ без причина, извън снимката, складът да вижда; само
    grafik-zaplati.test.js — старите суми на новия месец (оцеля в първия кръг, тестът е допълнен).
+   Списъкът на бонусите (27.12, сесия grafik-bonus-spisak-butoni; само този файл): 2, живи 0 — без по-широкия прозорец; бутоните без
+   пренасяне. Видът (1600 и 375 px) е мерен в браузър, jsdom не смята лейаут.
    node tests/grafik-bonusi.test.js . */
 'use strict';
 const fs = require('fs'), os = require('os'), path = require('path'), url = require('url'), nodeModule = require('module');
@@ -164,6 +166,18 @@ const HEAD = 'Бонус · ноември';
     ok('одитът — grafik_audit; audit_log (публичен) — нищо', !db.log.length && db.audit.filter(x => /^grafik_bonus_/.test(x.event)).length === 4);
     db.bon.push(bon(3, 9, 'proposed')); await T.w.grBonShow(); db.bon[n + 1].status = 'withdrawn'; const c = await T.go(T.td(3, 'bon').querySelector('.gr-bon-ok')); ok('оттеглен междувременно → „с друг статус“, екранът се обновява', /друг статус/.test(c) && db.bon[n + 1].status === 'withdrawn' && !T.td(3, 'bon').querySelector('.gr-bon-ok'));
     realClick(T.w, T.td(1, 'bon').querySelector('.gr-bon-add')); T.$('gr-bon-amount').value = '4321'; T.w.grPinLock(); ok('заключване по ПИН: сумите излизат', !/182,10|130,10|верният/.test(T.d.body.textContent) && !Array.from(T.d.querySelectorAll('input')).some(i => /4321/.test(i.value)));
+  }
+
+  section('3б. Прозорецът със списъка: бутоните се виждат');
+  for (const who of ['admin', 'manager', 'trz']) { NOW = DEC5; const T = await open(who, DB()); await T.pers(); realClick(T.w, T.td(1, 'bon').querySelector('.gr-bon-sum'));
+    const m = T.d.querySelector('#gr-bon-list-modal .modal'), rows = Array.from(T.d.querySelectorAll('#gr-bon-list tbody tr'));
+    ok(who + ': прозорецът е 760 px, без да сменя max-width: 95vw', !!m && m.style.width === '760px' && !m.style.maxWidth);
+    ok(who + ': бутоните се пренасят, колоната им стои вдясно при скрол', rows.length === 5 && rows.every(r => { const c = r.cells[r.cells.length - 1], b = c.firstElementChild; return c.style.whiteSpace !== 'nowrap' && c.style.position === 'sticky' && c.style.right === '0px' && !!b && b.style.display === 'flex' && b.style.flexWrap === 'wrap' && c.querySelectorAll('button').length === b.children.length; }));
+    const got = rows.map(r => r.cells[2].textContent + ':' + Array.from(r.cells[5].querySelectorAll('button')).map(b => b.textContent).join('+')).join('|');
+    const E = { admin: ['✕ Откажи', '✕ Откажи', '', '', '✔ Приеми+✕ Откажи'], manager: ['', '', '', '', '↩ Оттегли'], trz: ['', '', '', '', ''] }[who];
+    ok(who + ': бутоните са по правилата', rows.map(r => Array.from(r.cells[5].querySelectorAll('button')).map(b => b.textContent).join('+')).join('|') === E.join('|'), got);
+    if (who === 'admin') { realClick(T.w, rows[4].querySelector('.gr-bon-no')); const o = T.d.querySelector('#gr-bon-rej-modal .modal'); ok('другите прозорци са с обичайната ширина', !!o && !o.getAttribute('style')); }
+    if (process.env.BON_HTML) fs.writeFileSync(process.env.BON_HTML + who + '.html', '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>' + (rd('index.html').match(/<style>[\s\S]*?<\/style>/g) || []).join('').replace(/<\/?style>/g, '') + '</style>' + T.$('gr-bon-list-modal').outerHTML);
   }
 
   section('4. Смяна на месеца');

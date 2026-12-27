@@ -1394,10 +1394,10 @@ function grSalTdsHtml(id){
     '<td class="gr-st-cor" style="white-space:nowrap;">' + (s && (s.history || []).length ? '<button class="btn-sm gr-sal-hist" onclick="grSalHistory(\'' + q + '\')" title="Историята на заплатата">' + (s.corrections ? s.corrections + ' през ' + escVal(X.year) : '0') + '</button>' : dash) + '</td>';
 }
 function grSalName(id){ var s = ((grStaffTrz() ? grStX && grStX.list : grData && grData.staff) || []).filter(function(x){ return x.id === id; })[0]; return s ? s.full_name || s.short_name || '' : ''; }
-function grSalModal(idx, inner){
+function grSalModal(idx, inner, style){
   var old = document.getElementById(idx);
   if(old) old.parentNode.removeChild(old);
-  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="' + idx + '"><div class="modal">' + inner + '</div></div>');
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="' + idx + '"><div class="modal"' + (style ? ' style="' + style + '"' : '') + '>' + inner + '</div></div>');
 }
 function grSalHistory(id){
   var s = grStX && grStX.sal && grStX.sal[id];
@@ -1492,14 +1492,15 @@ function grBonFind(bid){
   (((grStaffX().bon || {}).staff) || []).forEach(function(s){ s.items.forEach(function(b){ if(b.id === bid) out = { staff: s, b: b }; }); });
   return out;
 }
+/* Прозорецът е по-широк от другите; бутоните се пренасят, а колоната им стои вдясно и при скрол (телефон). */
 function grBonList(id){
   var X = grStaffX(), B = X.bon, s = B && B.by[id];
   if(!s) return;
   var who = function(b){ var t = []; if(b.proposed_by) t.push('предложи ' + b.proposed_by + ', ' + grFmtAt(b.proposed_at)); if(b.decided_by) t.push((b.status === 'withdrawn' ? 'оттегли ' : b.status === 'granted' ? 'начисли ' : b.status === 'accepted' ? 'прие ' : 'отказа ') + b.decided_by + ', ' + grFmtAt(b.decided_at)); return t; };
   grSalModal('gr-bon-list-modal', '<h3>💰 Бонус — ' + escVal(grSalName(id)) + ', ' + escVal(grMonthLabel(X.month)) + '</h3><div class="modal-sub" style="font-size:12px;">Евро, нето. Приети и начислени: ' + escVal(grEur(s.sum)) + (s.pending ? '; чакат: ' + escVal(grEur(s.pending)) : '') + '.</div>' +
     '<div class="tbl-wrap"><table id="gr-bon-list" data-staff="' + escAttrVal(id) + '"><thead><tr><th>Сума</th><th>Основание</th><th>Статус</th><th>Кой и кога</th><th>Причина за отказ</th><th></th></tr></thead><tbody>' +
-    s.items.map(function(b){ return '<tr><td>' + escVal(grEur(b.amount)) + '</td><td>' + escVal(b.reason) + '</td><td style="color:' + GR_BON_COLOR[b.status] + ';">' + GR_BON_ST[b.status] + '</td><td>' + who(b).map(escVal).join('<br>') + '</td><td>' + escVal(b.decide_note || '') + '</td><td style="white-space:nowrap;">' + grBonBtns(b, B) + '</td></tr>'; }).join('') +
-    '</tbody></table></div><div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-bon-list-modal\')">Затвори</button></div>');
+    s.items.map(function(b){ return '<tr><td>' + escVal(grEur(b.amount)) + '</td><td>' + escVal(b.reason) + '</td><td style="color:' + GR_BON_COLOR[b.status] + ';">' + GR_BON_ST[b.status] + '</td><td>' + who(b).map(escVal).join('<br>') + '</td><td>' + escVal(b.decide_note || '') + '</td><td class="gr-bon-act" style="position:sticky;right:0;background:#fff;"><div style="display:flex;flex-wrap:wrap;gap:4px;white-space:nowrap;">' + grBonBtns(b, B) + '</div></td></tr>'; }).join('') +
+    '</tbody></table></div><div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-bon-list-modal\')">Затвори</button></div>', 'width:760px;');
 }
 function grBonOpen(id){
   var X = grStaffX(), B = X.bon, s = B && B.by[id];
