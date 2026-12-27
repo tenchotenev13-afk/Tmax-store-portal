@@ -10,6 +10,7 @@ import {
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type NotifyExtra, type ChangeRow,
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, DOC_MAX_BYTES,
+  type SalaryRow, salaryAt, salaryNext, salaryCorrections, salaryAmount, salaryDate, STAFF_FIELDS, SALARY_RETRY_SECONDS,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
   noVtrText, resolveAccess, type Access,
@@ -344,6 +345,10 @@ class MemRepo implements Repo {
   async egnGet(ids: string[]) { return ids.filter((i) => this.egns[i]).map((i) => ({ staff_id: i, enc: this.egns[i].enc })); }
   async egnPut(id: string, enc: string, by: string) { this.egns[id] = { enc, by }; }
   async egnDel(id: string) { delete this.egns[id]; }
+  // 27.12.2026: заплатите — само добавяне; salFail — записът пада (както при прекъсната връзка).
+  salaries: SalaryRow[] = []; salFail = false;
+  async salaryGet(ids: string[]) { return this.salaries.filter((r) => ids.indexOf(r.staff_id) >= 0).map((r) => ({ ...r })); }
+  async salaryAdd(rows: Omit<SalaryRow, "id">[]) { if (this.salFail) throw new Error("salary db"); const n = rows.map((r) => ({ id: nid(), ...r })); this.salaries.push(...n); return n.map((r) => ({ ...r })); }
   async gAudit(e: GAuditEntry) { if (e.dedup_key && this.gaudits.some((x) => x.dedup_key === e.dedup_key)) return; this.gaudits.push({ ...e, at: new Date().toISOString() }); }
   async auditList(q: { since: string; email: string | null; store: string | null; limit: number }) {
     return this.gaudits.filter((e) => e.at >= q.since && (!q.email || e.user_email === q.email) && (!q.store || e.store_name === q.store))
@@ -788,7 +793,7 @@ Deno.test("submit: без данни за дружеството → 409, но �
   assert(String(x.body.message).indexOf("адрес на дружеството") >= 0, "казва какво липсва");
 });
 
-Deno.test("ТРЗ: само подадени месеци, без персонал, без запис", async () => {
+Deno.test("ТРЗ: само подадени месеци, без запис", async () => {
   const r = new MemRepo();
   const ids = await filled(r);
   await filled(r, "Шумен", U.regSh);
@@ -801,7 +806,9 @@ Deno.test("ТРЗ: само подадени месеци, без персона
   eq([l.status, l.body.status, l.body.can_edit, l.body.prev_rows], [200, "submitted", false, []], "подаден — да; без предходен месец");
   const o = (await call(r, U.trz, { action: "overview", month: "2026-11" })).body.stores;
   eq(o.filter((s: { status: string }) => s.status).map((s: { store: string; status: string }) => [s.store, s.status]), [["Кърджали", "submitted"], ["Шумен", "draft"]], "overview: подаденият и черновата (08.12)");
-  eq((await call(r, U.trz, { action: "staff_list", store: "Кърджали" })).status, 403, "staff_list — не");
+  // 27.12.2026 (решение на Тенчо): „👥 Персонал“ — и за ТРЗ, само за четене; записът остава отказан.
+  eq((await call(r, U.trz, { action: "staff_list", store: "Кърджали" })).status, 200, "staff_list — само четене");
+  eq((await call(r, U.trz, { action: "staff_save", store: "Кърджали", fields: { short_name: "Х", full_name: "Х Х" } })).status, 403, "staff_save — не");
   eq((await call(r, U.trz, { action: "reopen", store: "Кърджали", month: "2026-11" })).body.reason, "readonly", "reopen — не");
   eq((await call(r, U.trz, { action: "admin_get" })).status, 403, "админ — не");
 });
@@ -5806,4 +5813,122 @@ Deno.test("документи 3: doc_summary — обектите от „Обе
   eq(await names(U.admin, "doc_summary"), await names(U.admin, "overview"), "admin");
   eq(await names(U.trz, "doc_summary"), ["Кърджали"], "ТРЗ");
   eq([(await sum(U.mgrK)).status, JSON.stringify((await sum(U.admin)).body).indexOf("full_name")], [403, -1], "управител; без имена");
+});
+
+// ── Заплата (27.12.2026, сесия grafik-zaplati-etap-1; решения на Тенчо 24 и 27.12) ──────────────────────
+const SAL_NOW = Date.parse("2026-12-27T10:00:00Z") / 1000;
+const sr = (staff_id: string, amount: number, valid_from: string, o: Partial<SalaryRow> = {}): SalaryRow =>
+  ({ id: nid(), staff_id, amount, valid_from, min_wage: false, status: "confirmed", set_by: "ten.tenev@temax.bg", set_at: "2026-01-01T00:00:00Z", note: null, ...o });
+const sal = (r: MemRepo, u: User, body: Record<string, unknown>, now = SAL_NOW) => call(r, u, body, { now });
+const NEWP = { short_name: "НОВ", full_name: "Нов Служител Тестов", hired_on: "2026-12-15" };
+
+Deno.test("заплата: текущата за месеца — последният ред до последния ден ВКЛЮЧИТЕЛНО; следващата; при равна дата — по-късният", () => {
+  const rows = [sr("a", 900, "2026-01-01"), sr("a", 1000, "2026-11-30"), sr("a", 1200, "2027-01-01"), sr("a", 1300, "2027-01-01", { set_at: "2026-02-01T00:00:00Z" }), sr("a", 1500, "2027-06-01")];
+  eq(["2025-12-31", "2026-10-31", "2026-11-30", "2026-12-31", "2027-01-31"].map((e) => salaryAt(rows, e)?.amount ?? null), [null, 900, 1000, 1000, 1300], "по месеци");
+  eq([salaryNext(rows, "2026-12-31")?.amount, salaryNext(rows, "2027-01-31")?.amount, salaryNext(rows, "2027-06-30")], [1300, 1500, null], "следващата");
+  eq(salaryAt(rows.slice().reverse(), "2027-01-31")?.amount, 1300, "редът на входа не е от значение");
+});
+Deno.test("заплата: предложението важи, докато няма потвърден ред от същата или по-ранна дата", () => {
+  const p = sr("a", 800, "2026-12-15", { status: "proposal" });
+  eq(salaryAt([p], "2026-12-31")?.status, "proposal", "само предложение");
+  eq(salaryAt([p, sr("a", 850, "2026-12-15")], "2026-12-31")?.amount, 850, "потвърдено на същата дата");
+  eq(salaryAt([p, sr("a", 860, "2026-12-01")], "2026-12-31")?.amount, 860, "потвърдено от по-ранна дата");
+  eq([salaryAt([p, sr("a", 900, "2027-01-01")], "2026-12-31")?.status, salaryAt([p, sr("a", 900, "2027-01-01")], "2027-01-31")?.amount], ["proposal", 900], "нова сума от следващия месец");
+});
+Deno.test("заплата: корекции — различните дати на потвърдените в годината, без първата", () => {
+  const rows = [sr("a", 900, "2027-01-01"), sr("a", 950, "2027-03-01"), sr("a", 960, "2027-03-01"), sr("a", 990, "2027-05-01", { status: "proposal" }), sr("a", 1000, "2027-12-31"), sr("a", 1100, "2028-01-01")];
+  eq([salaryCorrections(rows, "2027"), salaryCorrections(rows, "2028"), salaryCorrections(rows, "2026"), salaryCorrections(rows.slice(0, 1), "2027"), salaryCorrections([], "2027")], [2, 1, 0, 0, 0], "броят");
+});
+Deno.test("заплата: сума > 0, до 2 знака; „от дата“ — валидна", () => {
+  eq([salaryAmount(1234.56), salaryAmount(0.1), salaryAmount(1019.99)], [1234.56, 0.1, 1019.99], "валидни");
+  for (const v of [0, -5, 10.123, NaN, Infinity, 1e8, "900", null, undefined]) { let e = ""; try { salaryAmount(v); } catch (x) { e = (x as HttpError).reason; } eq(e, "salary_amount", "отказ: " + v); }
+  eq(salaryDate("2028-02-29"), "2028-02-29", "високосна");
+  for (const v of ["2027-02-29", "2027-13-01", "01.01.2027", "0227-01-01", "", null, 5]) { let e = ""; try { salaryDate(v); } catch (x) { e = (x as HttpError).reason; } eq(e, "salary_date", "отказ: " + v); }
+});
+Deno.test("заплата: salary_list — кой вижда", async () => {
+  const r = new MemRepo(), a = kStaff(r)[0], sh = kStaff(r, "Шумен")[0];
+  r.salaries.push(sr(a, 4321.09, "2026-05-01", { note: "тайна" }), sr(sh, 7654.09, "2026-05-01"));
+  const st = async (u: User, store: string) => { const x = await sal(r, u, { action: "salary_list", store }); if (x.status !== 200) assert(!/4321|7654/.test(JSON.stringify(x.body)), "отказът — без сума"); return x.status; };
+  eq([await st(U.admin, "Кърджали"), await st(U.trz, "Кърджали"), await st(U.mgrK, "Кърджали"), await st(U.regSh, "Шумен"), await st(U.admReg, "Шумен")], [200, 200, 200, 200, 200], "виждат");
+  eq([await st(U.mgrK, "Шумен"), await st(U.sklK, "Кърджали"), await st(U.regSh, "Кърджали"), await st(U.admReg, "Кърджали")], [403, 403, 403, 403], "не виждат: чужд обект, обект без can_edit, регионален извън своите (и admin)");
+  r.access = r.access.map((x) => x.email === U.sklK.email ? { ...x, list: "view" as const } : x);
+  eq(await st(U.sklK, "Кърджали"), 403, "„преглед“ — не");
+  const l = (await sal(r, U.mgrK, { action: "salary_list", store: "Кърджали" })).body, me = l.staff.filter((x: { id: string }) => x.id === a)[0];
+  eq([me.current.amount, me.current.status, me.next, me.corrections, me.history.length, me.history[0].set_by, me.can_propose, l.can_set, l.year], [4321.09, "confirmed", null, 0, 1, "Тенчо Тенев", false, false, "2026"], "съдържанието");
+  assert(r.gaudits.some((e) => e.event === "grafik_view_salary" && e.user_email === U.mgrK.email), "четенето — в одита");
+});
+Deno.test("заплата: salary_set — само admin; нов ред, старият остава; одитът само в grafik_audit", async () => {
+  const r = new MemRepo(), a = kStaff(r)[0];
+  r.salaries.push(sr(a, 900, "2026-05-01"));
+  const body = { action: "salary_set", store: "Кърджали", staff_id: a, amount: 4321.09, valid_from: "2027-01-01", min_wage: true, note: " по заповед " };
+  for (const u of [U.mgrK, U.trz, U.sklK, U.regSh, U.admReg]) eq((await sal(r, u, body)).status, 403, "не сменя: " + u.email);
+  eq(r.salaries.length, 1, "нищо не е записано");
+  eq((await sal(r, U.admin, body)).status, 200, "admin");
+  eq([r.salaries.length, r.salaries[0].amount], [2, 900], "нов ред, старият непокътнат");
+  const n = r.salaries[1];
+  eq([n.amount, n.valid_from, n.min_wage, n.status, n.set_by, n.note], [4321.09, "2027-01-01", true, "confirmed", U.admin.email, "по заповед"], "редът");
+  const x = (await sal(r, U.admin, { action: "salary_list", store: "Кърджали" })).body.staff.filter((z: { id: string }) => z.id === a)[0];
+  eq([x.current.amount, x.next.amount], [900, 4321.09], "до 1-ви — старата, следващата се вижда");
+  assert(!/4321|salary/.test(JSON.stringify(r.audits)), "audit_log — нищо за заплатата");
+  eq((r.gaudits.filter((e) => e.event === "grafik_salary_set")[0].details as { was: { amount: number } }).was.amount, 900, "grafik_audit — с предишната");
+  for (const [k, v, why] of [["amount", 0, "salary_amount"], ["amount", 1.234, "salary_amount"], ["valid_from", "2027-02-30", "salary_date"]]) eq((await sal(r, U.admin, { ...body, [k as string]: v })).body.reason, why, "отказ " + k);
+  eq((await sal(r, U.admin, { ...body, staff_id: "00000000-0000-4000-8000-999999999999" })).status, 404, "няма такъв");
+  eq(r.salaries.length, 2, "отказаните не пишат");
+});
+Deno.test("заплата: „➕ Нов служител“ — управителят и регионалният предлагат, admin записва потвърдена; после отказ", async () => {
+  const r = new MemRepo();
+  const mk = (u: User, store: string, short: string, extra: Record<string, unknown> = {}) => sal(r, u, { action: "staff_save", store, fields: { ...NEWP, short_name: short }, salary: { amount: 933.5, min_wage: true }, ...extra });
+  const m = await mk(U.mgrK, "Кърджали", "М1"), g = await mk(U.regSh, "Шумен", "Р1"), ad = await mk(U.admin, "Кърджали", "А1");
+  eq([m.status, m.body.salary_error, g.status, ad.status], [200, false, 200, 200], "записани");
+  eq(r.salaries.map((x) => [x.status, x.amount, x.min_wage, x.valid_from]), [["proposal", 933.5, true, "2026-12-15"], ["proposal", 933.5, true, "2026-12-15"], ["confirmed", 933.5, true, "2026-12-15"]], "статус и „Назначен на“");
+  assert(!/933/.test(JSON.stringify(r.audits)) && !/933/.test(JSON.stringify(m.body)), "сумата не е в audit_log и в отговора");
+  const id = m.body.staff.id;
+  eq((await sal(r, U.mgrK, { action: "salary_set", staff_id: id, amount: 1, valid_from: "2027-01-01" })).status, 403, "управителят — после не сменя");
+  eq((await sal(r, U.mgrK, { action: "salary_propose", staff_id: id, amount: 1 })).status, 403, "…нито с второ предложение");
+  eq((await sal(r, U.mgrK, { action: "staff_save", store: "Кърджали", id, fields: { note: "х" }, salary: { amount: 1 } })).status, 403, "…нито през редакцията");
+  eq((await sal(r, U.mgrK, { action: "staff_save", store: "Кърджали", id, fields: { salary: 5 } })).status, 400, "…нито като поле на служителя");
+  eq(r.salaries.length, 3, "нищо ново");
+  await sal(r, U.admin, { action: "salary_set", staff_id: id, amount: 933.5, valid_from: "2026-12-15", min_wage: true });
+  const x = (await sal(r, U.mgrK, { action: "salary_list", store: "Кърджали" })).body.staff.filter((z: { id: string }) => z.id === id)[0];
+  eq([x.current.status, x.corrections, x.history.map((h: { status: string }) => h.status)], ["confirmed", 0, ["confirmed", "proposal"]], "потвърдено; предложението остава в историята");
+  const n0 = r.staff.length;
+  eq((await mk(U.mgrK, "Кърджали", "М2", { salary: { amount: 0 } })).body.reason, "salary_amount", "невалидна сума");
+  eq(r.staff.length, n0, "…и човекът не е записан");
+  const no = await sal(r, U.mgrK, { action: "staff_save", store: "Кърджали", fields: { short_name: "БЕЗ", full_name: "Без Дата Тестов" }, salary: { amount: 900 } });
+  eq([no.status, r.salaries[r.salaries.length - 1].valid_from], [200, "2026-12-01"], "без „Назначен на“ → 1-во число на текущия месец");
+});
+Deno.test("заплата: записът на предложението пада → salary_error; повторен опит — само създателят, до 24 ч., докато няма ред", async () => {
+  const r = new MemRepo(); r.salFail = true;
+  const m = await sal(r, U.mgrK, { action: "staff_save", store: "Кърджали", fields: NEWP, salary: { amount: 900 } });
+  eq([m.status, m.body.salary_error, r.salaries.length], [200, true, 0], "казва, че заплатата не е записана");
+  r.salFail = false;
+  const p = r.staff.filter((s) => s.id === m.body.staff.id)[0]; p.created_at = new Date(SAL_NOW * 1000).toISOString();
+  const tr = (u: User, at = SAL_NOW) => sal(r, u, { action: "salary_propose", staff_id: p.id, amount: 900 }, at);
+  const flag = async (at: number) => (await sal(r, U.mgrK, { action: "salary_list", store: "Кърджали" }, at)).body.staff.filter((z: { id: string }) => z.id === p.id)[0].can_propose;
+  eq([await flag(SAL_NOW), await flag(SAL_NOW + SALARY_RETRY_SECONDS + 1)], [true, false], "флагът за бутона");
+  eq((await tr(U.mgrK, SAL_NOW + SALARY_RETRY_SECONDS + 1)).status, 403, "след 24 ч. — не");
+  eq((await tr(U.trz)).status, 404, "ТРЗ — не");
+  p.created_by = "drug@temax.bg"; eq((await tr(U.mgrK)).status, 403, "чужд запис — не"); p.created_by = U.mgrK.email;
+  eq((await tr(U.mgrK, SAL_NOW + SALARY_RETRY_SECONDS)).status, 200, "създателят, на границата");
+  eq([r.salaries.length, r.salaries[0].status, r.salaries[0].valid_from], [1, "proposal", "2026-12-15"], "предложение");
+  eq((await tr(U.mgrK)).status, 403, "втори път — не");
+});
+Deno.test("заплата: ТРЗ — персоналът само за четене; преместването носи историята; отчетът — за месеца; никъде другаде", async () => {
+  const r = new MemRepo(), [a, c] = kStaff(r);
+  r.staff.filter((s) => s.id === a)[0].note = "лична бележка";
+  const t = (await sal(r, U.trz, { action: "staff_list", store: "Кърджали" })).body;
+  eq([t.staff.length, Array.isArray(t.sectors), /лична бележка/.test(JSON.stringify(t))], [2, true, false], "ТРЗ: хора и сектори, без бележката");
+  r.salaries.push(sr(a, 4321.09, "2026-01-01"), sr(a, 4999.09, "2026-12-31", { min_wage: true }), sr(c, 4555.09, "2026-12-01", { status: "proposal" }));
+  const rep = async (month: string) => (await sal(r, U.trz, { action: "report_people", month })).body.salary;
+  eq(await rep("2026-11"), { [a]: { amount: 4321.09, min_wage: false, status: "confirmed" } }, "ноември");
+  eq(await rep("2026-12"), { [a]: { amount: 4999.09, min_wage: true, status: "confirmed" }, [c]: { amount: 4555.09, min_wage: false, status: "proposal" } }, "декември: и от 31-ви");
+  eq([(await sal(r, U.mgrK, { action: "report_people", month: "2026-12" })).status, (await sal(r, U.regSh, { action: "report_people", month: "2026-12" })).status], [403, 403], "отчетът — само admin и ТРЗ");
+  for (const b of [{ action: "staff_list", store: "Кърджали" }, { action: "load_month", store: "Кърджали", month: "2026-12", prev: true }, { action: "overview", month: "2026-12" }, { action: "egn_list", store: "Кърджали" }]) {
+    const x = await sal(r, U.admin, b); eq([x.status, /4321|4999|4555|salary/.test(JSON.stringify(x.body))], [200, false], b.action + " — без заплата");
+  }
+  const mv = await sal(r, U.admin, { action: "staff_move", id: a, to_store: "Шумен", date: "2027-01-10" });
+  eq([mv.status, mv.body.salary_error, r.salaries.filter((x) => x.staff_id === mv.body.staff.id).map((x) => [x.amount, x.valid_from, x.set_at])], [200, false, [[4321.09, "2026-01-01", "2026-01-01T00:00:00Z"], [4999.09, "2026-12-31", "2026-01-01T00:00:00Z"]]], "историята е и на новия запис");
+  eq(r.salaries.filter((x) => x.staff_id === a).length, 2, "старата остава");
+  assert(!/4321|4999/.test(JSON.stringify(r.audits)), "audit_log — без суми");
+  assert((STAFF_FIELDS as readonly string[]).every((f) => !/salary|amount/.test(f)), "не е поле на служителя");
 });

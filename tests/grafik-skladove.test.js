@@ -85,8 +85,8 @@ async function open(kind) {
   await T.click('👥 Персонал');
   ok('Персонал: двамата с длъжността', /Служител 1/.test(T.mod.textContent) && /мотокарист/i.test(T.mod.textContent));
   await T.click('✅ Днес');
-  await T.click('🔐 ЕГН');
-  ok('ЕГН: двамата', /Служител 2/.test(T.mod.textContent));
+  await T.click('👥 Персонал');
+  ok('ЕГН — колона в „👥 Персонал“, за двамата (27.12.2026)', T.d.querySelectorAll('.gr-st-egn .gr-egn-edit').length === 2);
 
   section('4. „🏬 Обекти“');
   await T.click('🏬 Обекти');
@@ -99,8 +99,8 @@ async function open(kind) {
   section('5. ТРЗ и обект с ВТР');
   const Z = await open('trz');
   ok('ТРЗ: складът е в „Обекти“', !!Z.d.getElementById('gr-ov-1') && Z.d.getElementById('gr-ov-1').textContent.indexOf(SK) >= 0);
-  await Z.click('🔐 ЕГН');
-  ok('ТРЗ: складът е в избора на „ЕГН“', Array.from(Z.d.querySelectorAll('#gr-store option')).some(o => o.value === SK));
+  await Z.click('👥 Персонал');
+  ok('ТРЗ: складът е в избора на „👥 Персонал“', Array.from(Z.d.querySelectorAll('#gr-store option')).some(o => o.value === SK));
   const V = await open('admin'); await V.pick('Враца');
   ok('обект с ВТР — без лентата', V.w.grStore === 'Враца' && !V.d.getElementById('gr-missing'));
   section('Общият акаунт на склада — управител само в графика (as_manager, 26.12.2026)');

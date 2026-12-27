@@ -242,6 +242,9 @@ export interface Repo {
   egnGet(staffIds: string[]): Promise<{ staff_id: string; enc: string }[]>;
   egnPut(staffId: string, enc: string, by: string): Promise<void>;
   egnDel(staffId: string): Promise<void>;
+  // 27.12.2026: заплатата (grafik_staff_salary, без права за anon / mirror_reader) — само четене и добавяне.
+  salaryGet(staffIds: string[]): Promise<SalaryRow[]>;
+  salaryAdd(rows: Omit<SalaryRow, "id">[]): Promise<SalaryRow[]>;
   // 23.12.2026: корекциите в работния след подаването (grafik_work_fix) — от since насам, по реда на записа.
   workFixLog(store: string, ym: string, since: string): Promise<{ at: string; user_email: string | null; details: unknown }[]>;
   // 23.12.2026: последното grafik_official_fixes_auto_removed за обекта и месеца (null — няма).
@@ -282,6 +285,9 @@ export type DocRow = {
   reviewed_by?: string | null; reviewed_at?: string | null; reject_reason?: string | null; mismatch_note?: string | null;
   processed_by?: string | null; processed_at?: string | null;      // етап 3 (миграция grafik_dokumenti_3): NULL — необработен
 };
+// Заплата на служител — евро, НЕТО (27.12.2026, миграция grafik_staff_salary). Нова сума / потвърждаване = нов ред.
+export type SalaryRow = { id: string; staff_id: string; amount: number; valid_from: string; min_wage: boolean; status: "proposal" | "confirmed";
+  set_by: string; set_at: string; note: string | null };
 export type DocCell = { staff_id: string; day: number; was: string; now: string };
 export type GAuditEntry = {
   event: string; user_email: string; user_role: string; grafik_kind: string; store_name: string | null;
@@ -2350,6 +2356,7 @@ export const READ_EVENTS: Record<string, string> = {
   load_month: "grafik_view_month", overview: "grafik_view_overview", staff_list: "grafik_view_staff", changes_list: "grafik_view_changes",
   daily_get: "grafik_view_daily", daily_range: "grafik_view_daily_range",
   egn_list: "grafik_view_egn",
+  salary_list: "grafik_view_salary",
   doc_list: "grafik_view_docs",
 };
 // Печат и файлове — браузърът казва какво е направил (log), сървърът пише кой и за кой обект.
@@ -2478,6 +2485,63 @@ function egnSince(nowS: number): string { return new Date((nowS - 62 * 86400) * 
 // Двата договора на един човек (pair_id) — едно ЕГН и за двата реда.
 function egnMates(me: Staff, all: Staff[]): string[] {
   return isPaired(me) ? all.filter((x) => isPaired(x) && x.pair_id === me.pair_id).map((x) => x.id) : [me.id];
+}
+
+// ── Заплата (решения на Тенчо 24 и 27.12.2026, сесия grafik-zaplati-etap-1) ──────────────────
+// Сменя и потвърждава САМО admin. Управителят и регионалният (обект с право на запис) дават предложение при „➕ Нов
+// служител“; след това — отказ. Виждат: те за своите обекти, ТРЗ и admin. Сумата не минава през staff_list, load_month,
+// снимката и audit_log — само salary_list, report_people и grafik_audit.
+export function canSalaryRead(acc: Access, store: string): boolean {
+  return acc.canAdmin || acc.kind === "trz" || ((acc.kind === "manager" || acc.kind === "regional") && canEdit(acc, store));
+}
+export const SALARY_RETRY_SECONDS = 24 * 3600;
+export function salaryAmount(v: unknown): number {
+  if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || v >= 1e8 || Math.abs(v * 100 - Math.round(v * 100)) > 1e-6) {
+    throw new HttpError(400, "salary_amount", "Заплатата е число над 0, с до 2 знака след запетаята.");
+  }
+  return Math.round(v * 100) / 100;
+}
+export function salaryDate(v: unknown): string {
+  const d = typeof v === "string" && /^20\d{2}-\d{2}-\d{2}$/.test(v) ? new Date(v + "T00:00:00Z") : null;
+  if (!d || isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== v) throw new HttpError(400, "salary_date", "„От дата“ не е валидна дата.");
+  return v as string;
+}
+function salaryMin(v: unknown): boolean {
+  if (v !== undefined && typeof v !== "boolean") throw new HttpError(400, "bad_request", "„Мин. заплата“ е да / не.");
+  return v === true;
+}
+// Действащите редове: предложение, за което вече има потвърден ред от същата или по-ранна дата, отпада.
+function salaryLive(rows: SalaryRow[]): SalaryRow[] {
+  const conf = rows.filter((r) => r.status === "confirmed");
+  return rows.filter((r) => r.status === "confirmed" || !conf.some((c) => c.valid_from <= r.valid_from))
+    .sort((a, b) => a.valid_from === b.valid_from ? Date.parse(a.set_at) - Date.parse(b.set_at) : a.valid_from < b.valid_from ? -1 : 1);
+}
+// Текущата за месеца — последният ред с „от дата“ до последния ден на месеца (end) включително.
+export function salaryAt(rows: SalaryRow[], end: string): SalaryRow | null { return salaryLive(rows).filter((r) => r.valid_from <= end).pop() || null; }
+// Следващата — най-близката „от дата“ след месеца.
+export function salaryNext(rows: SalaryRow[], end: string): SalaryRow | null {
+  const l = salaryLive(rows).filter((r) => r.valid_from > end);
+  return l.length ? l.filter((r) => r.valid_from === l[0].valid_from).pop()! : null;
+}
+// „Корекции през годината“: РАЗЛИЧНИТЕ дати на потвърдените, без първата при назначаването (поправка със същата дата не се брои).
+export function salaryCorrections(rows: SalaryRow[], year: string): number {
+  const ds = Array.from(new Set(rows.filter((r) => r.status === "confirmed").map((r) => r.valid_from))).sort().slice(1);
+  return ds.filter((d) => d.slice(0, 4) === year).length;
+}
+// Повторен опит за предложението (решение 27.12): само който е създал човека, до 24 ч. и докато няма ред за заплата.
+export function canSalaryPropose(acc: Access, s: Staff, rows: SalaryRow[], nowS: number): boolean {
+  const at = Date.parse(String(s.created_at || "")) / 1000;
+  return (acc.kind === "manager" || acc.kind === "regional") && canEdit(acc, s.store_name) && !rows.length &&
+    String(s.created_by || "").toLowerCase() === acc.email && nowS - at <= SALARY_RETRY_SECONDS;
+}
+const saudit = (repo: Repo, acc: Access, event: string, store: string, details: unknown) =>
+  repo.gAudit(gEntry(acc, event, store, null, true, details, null)).catch(() => {});   // САМО grafik_audit — audit_log се чете с публичния ключ
+async function salaryWrite(repo: Repo, acc: Access, s: Staff, v: { amount: number; min_wage: boolean; valid_from: string; note: string | null }, nowS: number, was: SalaryRow | null): Promise<SalaryRow> {
+  const status = acc.canAdmin ? "confirmed" as const : "proposal" as const;
+  const row = (await repo.salaryAdd([{ staff_id: s.id, ...v, status, set_by: acc.email, set_at: new Date(nowS * 1000).toISOString() }]))[0];
+  await saudit(repo, acc, acc.canAdmin ? "grafik_salary_set" : "grafik_salary_propose", s.store_name,
+    { staff_id: s.id, ...v, status, was: was ? { amount: was.amount, valid_from: was.valid_from, status: was.status } : null });
+  return row;
 }
 async function needStore(repo: Repo, acc: Access, v: unknown, mode: "read" | "edit"): Promise<string> {
   if (typeof v !== "string" || !v) throw new HttpError(400, "bad_request", "Липсва обект.");
@@ -2730,14 +2794,63 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     }
 
     case "staff_list": {
-      if (acc.kind === "trz") throw new HttpError(403, "forbidden", "ТРЗ виждат персонала през подадените графици.");
       const store = await needStore(repo, acc, b.store, "read");
-      return { store, staff: await repo.listStaff(store) };
+      const staff = await repo.listStaff(store);
+      // 27.12.2026 (решение на Тенчо): ТРЗ — „👥 Персонал“ само за четене, за всеки обект (и без подаден график); без бележката.
+      if (acc.kind === "trz") {
+        const raw = await repo.setupRaw(store);
+        return { store, staff: staff.map(({ note: _n, ...x }) => x), sectors: storeSectors(raw.sectors || [], raw.sectorStore || []) };
+      }
+      return { store, staff };
+    }
+
+    // ── Заплата (27.12.2026): права — canSalaryRead; сменя и потвърждава само admin.
+    case "salary_list": {
+      const store = await needStore(repo, acc, b.store, "read");
+      if (!canSalaryRead(acc, store)) throw new HttpError(403, "forbidden", "Заплатите виждат управителят и регионалният на обекта, ТРЗ и admin.");
+      const today = sofiaToday(nowS), m = needMonth(today.slice(0, 7));
+      const staff = await repo.listStaff(store);
+      const all = await repo.salaryGet(staff.map((x) => x.id));
+      const who = all.length ? await repo.userNames(Array.from(new Set(all.map((r) => r.set_by.toLowerCase())))) : {};
+      const slim = (r: SalaryRow | null) => r ? { amount: +r.amount, valid_from: r.valid_from, min_wage: r.min_wage, status: r.status, note: r.note,
+        set_by: who[r.set_by.toLowerCase()] || r.set_by, set_at: r.set_at } : null;
+      return { store, year: today.slice(0, 4), can_set: acc.canAdmin, staff: staff.map((x) => {
+        const rows = all.filter((r) => r.staff_id === x.id);
+        return { id: x.id, current: slim(salaryAt(rows, m.end)), next: slim(salaryNext(rows, m.end)), corrections: salaryCorrections(rows, today.slice(0, 4)),
+          can_propose: canSalaryPropose(acc, x, rows, nowS), history: rows.map(slim).reverse() };
+      }) };
+    }
+
+    // salary_set — admin (нова сума или „✔ Потвърди“); salary_propose — повторен опит за предложението.
+    case "salary_set":
+    case "salary_propose": {
+      const set = b.action === "salary_set";
+      if (set && !acc.canAdmin) throw new HttpError(403, "forbidden", "Заплатата сменя и потвърждава само admin.");
+      const cur = (await repo.getStaff([uuid(b.staff_id, "staff_id")]))[0];
+      if (!cur || !canEdit(acc, cur.store_name)) throw new HttpError(404, "not_found", "Няма такъв служител.");
+      const rows = await repo.salaryGet([cur.id]);
+      if (!set && !canSalaryPropose(acc, cur, rows, nowS)) {
+        throw new HttpError(403, "forbidden", "Предложение за заплата се дава само при „➕ Нов служител“ — после я сменя само admin.");
+      }
+      const note = b.note === undefined || b.note === null ? null : typeof b.note === "string" ? b.note.trim().slice(0, 500) || null : "";
+      if (note === "") throw new HttpError(400, "bad_request", "Невалидна бележка.");
+      const amount = salaryAmount(b.amount), min_wage = salaryMin(b.min_wage);
+      const valid_from = set ? salaryDate(b.valid_from) : cur.hired_on ? salaryDate(cur.hired_on) : sofiaMonthStart(nowS);
+      const row = await salaryWrite(repo, acc, cur, { amount, min_wage, valid_from, note }, nowS, salaryLive(rows).pop() || null);
+      return { salary: { amount: +row.amount, valid_from: row.valid_from, status: row.status } };
     }
 
     case "staff_save": {
       const store = await needStore(repo, acc, b.store, "edit");
       const fields = pick(b.fields, STAFF_FIELDS);
+      // 27.12.2026: заплатата — само при „➕ Нов служител“; проверява се ПРЕДИ човекът да е записан.
+      let sal: { amount: number; min_wage: boolean; valid_from: string; note: null } | null = null;
+      if (b.salary !== undefined && b.salary !== null) {
+        if (b.id !== undefined && b.id !== null) throw new HttpError(403, "forbidden", "Заплатата не се сменя оттук — сменя я само admin (✏️ до сумата).");
+        if (!isObj(b.salary)) throw new HttpError(400, "bad_request", "Невалидна заплата.");
+        sal = { amount: salaryAmount(b.salary.amount), min_wage: salaryMin(b.salary.min_wage),
+          valid_from: fields.hired_on ? salaryDate(fields.hired_on) : sofiaMonthStart(nowS), note: null };
+      }
       if (fields.position !== undefined && fields.position !== null && fields.position !== "") {
         const cp = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
         await checkPosition(repo, fields.position, store, cp && typeof cp.position === "string" ? cp.position : null);
@@ -2786,7 +2899,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         }
         const s = await repo.insertStaff({ ...fields, store_name: store, created_by: acc.email, updated_by: acc.email });
         await audit(repo, acc, "grafik_staff_create", store, { id: s.id, fields });
-        return { staff: s };
+        if (!sal) return { staff: s };
+        // Човекът вече е записан: падне ли заплатата, екранът го казва и дава „опитай пак“ (salary_propose / salary_set).
+        try { await salaryWrite(repo, acc, s, sal, nowS, null); } catch (e) {
+          console.log(JSON.stringify({ grafik_api: "salary_on_create_failed", reason: e instanceof HttpError ? e.reason : "error" }));
+          return { staff: s, salary_error: true };
+        }
+        return { staff: s, salary_error: false };
       }
       const id = uuid(b.id, "id");
       const cur = (await repo.getStaff([id]))[0];
@@ -2915,6 +3034,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!cur) throw new HttpError(404, "not_found", "Служителят не е намерен.");
       if (isPaired(cur)) throw new HttpError(409, "paired", "Човек с 2 договора — първо раздели договорите (👥 Персонал → ✂), после премести.");
       if (cur.store_name === to) throw new HttpError(400, "bad_request", "Служителят вече е в този обект.");
+      const salRows = await repo.salaryGet([id]);   // преди промените — падне ли четенето, никой не е преместен
       const d = new Date(b.date + "T00:00:00Z");
       const leftOn = new Date(d.getTime() - 86400000).toISOString().slice(0, 10);
       await repo.updateStaff(id, { left_on: leftOn, updated_by: acc.email, updated_at: new Date().toISOString() });
@@ -2940,7 +3060,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           !(await officialCompanyError(repo, to, cur.official_store, b.date))) copy.official_store = cur.official_store;
       const s = await repo.insertStaff({ ...copy, store_name: to, hired_on: b.date, prev_staff_id: id, created_by: acc.email, updated_by: acc.email });
       await audit(repo, acc, "grafik_staff_move", to, { from_id: id, from_store: cur.store_name, to_id: s.id, date: b.date });
-      return { staff: s };
+      // Заплатата минава с човека — цялата история, както е записана (кой, кога, от дата); старите редове остават.
+      if (!salRows.length) return { staff: s };
+      try {
+        await repo.salaryAdd(salRows.map(({ id: _i, ...r }) => ({ ...r, staff_id: s.id })));
+        await saudit(repo, acc, "grafik_salary_move", to, { from_id: id, to_id: s.id, rows: salRows.length });
+      } catch (_) { return { staff: s, salary_error: true }; }
+      return { staff: s, salary_error: false };
     }
 
     case "save_rows": {
@@ -3960,8 +4086,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         await egnKey();
         for (const e of await repo.egnGet(ids)) { const v = await egnDecrypt(e.enc, e.staff_id); if (v) egn[e.staff_id] = v; }
       } catch (e) { if (e instanceof HttpError && e.reason === "egn_key_missing") egn = null; else throw e; }
+      // 27.12.2026: заплатата, действаща за месеца — по staff_id (на договор); само тук и в salary_list.
+      const salary: Record<string, { amount: number; min_wage: boolean; status: string }> = {};
+      const byStaff: Record<string, SalaryRow[]> = {};
+      (await repo.salaryGet(ids)).forEach((r) => { (byStaff[r.staff_id] = byStaff[r.staff_id] || []).push(r); });
+      Object.keys(byStaff).forEach((sid) => { const r = salaryAt(byStaff[sid], m.end); if (r) salary[sid] = { amount: +r.amount, min_wage: r.min_wage, status: r.status }; });
       await repo.gAudit(gEntry(acc, "grafik_report_people", null, m.start.slice(0, 7), true, { stores: stores.length, filed: stores.filter((x) => x.filed).length, egn: egn ? Object.keys(egn).length : null }, null)).catch(() => {});
-      return { month: m.start, stores, egn };
+      return { month: m.start, stores, egn, salary };
     }
 
     // ── Т.5 (09.12.2026): ЕГН — въвеждат и виждат САМО admin и ТРЗ; на екрана — маска; одит без стойността.

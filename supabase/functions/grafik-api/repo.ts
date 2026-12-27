@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type SalaryRow, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -11,6 +11,7 @@ const USER_COLS = "id,email,display_name,store_name,role,is_regional,assigned_st
 // can_reset_pin — миграция grafik_zashtita (27.11.2026); прилага се ПРЕДИ деплоя.
 const ACCESS_COLS = "id,list,email,note,can_reset_pin,as_manager,skip_stores,created_at,created_by";
 // grafik_pin без хеша (той — само в pinReserve, през функцията grafik_pin_reserve).
+const SALARY_COLS = "id,staff_id,amount,valid_from,min_wage,status,set_by,set_at,note";   // grafik_staff_salary (27.12.2026)
 const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
 const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
 // За month_stamp (23.12.2026) — без snapshot: пита се на всеки 60 сек.
@@ -450,6 +451,24 @@ export function makeRepo(client?: any): Repo {
     },
     async egnDel(staffId) {
       ok(await db.from("grafik_staff_egn").delete().eq("staff_id", staffId));
+    },
+    // ── 27.12.2026: grafik_staff_salary — само четене и добавяне (историята не се трие и не се сменя).
+    async salaryGet(ids) {
+      if (!ids.length) return [];
+      // На страници: PostgREST реже на 1000 реда без грешка, а историята само расте.
+      return await inChunks(ids, async (p) => {
+        const out: SalaryRow[] = [];
+        for (let from = 0; ; from += FIX_PAGE) {
+          const got = ok<SalaryRow[]>(await db.from("grafik_staff_salary").select(SALARY_COLS).in("staff_id", p)
+            .order("valid_from", { ascending: true }).order("set_at", { ascending: true }).order("id", { ascending: true }).range(from, from + FIX_PAGE - 1));
+          for (const x of got) out.push(x);
+          if (got.length < FIX_PAGE) return out;
+        }
+      });
+    },
+    async salaryAdd(rows) {
+      if (!rows.length) return [];
+      return ok<SalaryRow[]>(await db.from("grafik_staff_salary").insert(rows).select(SALARY_COLS));
     },
     // ── Етап В: grafik_audit (повторното четене в същите 10 мин — dedup_key, on conflict do nothing).
     async gAudit(e) {

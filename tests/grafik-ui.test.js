@@ -265,6 +265,9 @@ function makeServer(opt) {
         if (b.id) Object.assign(S.adm[b.table].filter(x => x.id === b.id)[0], b.fields); else S.adm[b.table].push(Object.assign({ id: 'n' + (++S.seq) }, b.fields));
         return { status: 200, body: { ok: true, row: b.fields } };
       }
+      // 27.12.2026: „👥 Персонал“ — ТРЗ (само четене) и заплатите; правата и сметките — handler.test.ts и grafik-zaplati.test.js.
+      case 'staff_list': return { status: 200, body: { ok: true, store: b.store, staff: S.staff.filter(x => x.store_name === b.store), sectors: [] } };
+      case 'egn_list': case 'salary_list': return { status: 200, body: { ok: true, store: b.store, year: '2026', staff: S.staff.filter(x => x.store_name === b.store).map(x => ({ id: x.id, egn: null, current: null, next: null, corrections: 0, history: [] })) } };
       case 'staff_save': {
         if (!canEdit(b.store)) return { status: 403, body: { ok: false, reason: 'readonly', message: 'Нямате права.' } };
         if (b.id) { const s = S.staff.filter(x => x.id === b.id)[0]; Object.assign(s, b.fields); return { status: 200, body: { ok: true, staff: s } }; }
@@ -1020,9 +1023,9 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('ТРЗ: колоните „Служители“ / „Активни“ — да; служителите на черновата — числото, не 0', Array.from(t.doc.querySelectorAll('#gr-ov-tbl th')).map(th => th.textContent).join('|').indexOf('Служители|Активни') >= 0 &&
       td.querySelector('.gr-ov-staff').textContent === String(S.staff.filter(x => x.store_name === 'Кърджали' && !x.left_on).length) && +td.querySelector('.gr-ov-staff').textContent > 0, td && td.querySelector('.gr-ov-staff') && td.querySelector('.gr-ov-staff').textContent);
     ok('ТРЗ: броят — „0 подадени от 2“, черновите се броят', /^0 подадени от 2$/.test(t.doc.getElementById('gr-ov-count').textContent) && /1 чернови/.test(t.doc.getElementById('gr-ov-sum').textContent), t.doc.getElementById('gr-ov-count').textContent + ' ' + t.doc.getElementById('gr-ov-sum').textContent);
-    ok('ТРЗ: без „👥 Персонал“', !btn(mod(t), 'Персонал'));
-    t.w.grSetView('staff'); await ticks(4);
-    ok('ТРЗ: grSetView(\'staff\') не прави нищо', t.w.grView === 'overview');
+    realClick(t.w, btn(mod(t), 'Персонал')); await ticks(8);
+    ok('ТРЗ: „👥 Персонал“ и без подаден график — само четене (27.12.2026)', t.w.grView === 'staff' && t.doc.querySelectorAll('#gr-staff tbody tr[id]').length > 0 && !btn(mod(t), 'Нов служител') && !t.doc.querySelector('#gr-staff [onclick^="grStaffOpen"]') && !S.calls.slice(n0).some(c => c.action === 'load_month'));
+    realClick(t.w, btn(mod(t), 'Обекти')); await ticks(8);
     // Подаваме Кърджали (със стар случай „извън нормата“ в снимката) → ТРЗ го вижда.
     const mk = S.months['Кърджали|2026-11-01'];
     Object.assign(mk, { status: 'submitted', submitted_by_name: 'Управител Кърджали', submitted_at: '2026-11-04T11:00:00Z', off_norm: ['Красимира Павлова: 40 ч. вместо 168 ч.'],
@@ -1041,7 +1044,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const tm = mod(t);
     ok('ТРЗ: отваря подадения график — заключен (без „Подай“, „Ритъмът“, „Заключи“)', t.w.grView === 'grid' && /Подаден/.test(t.doc.getElementById('gr-status').textContent) &&
       !btn(tm, 'Подай') && !btn(tm, 'Ритъмът') && !btn(tm, 'Заключи'));
-    ok('ТРЗ: „📥 Excel за ТРЗ“ и „🖨 Печат“ — да; „↩ Върни“ и „👥 Персонал“ — не', !!btn(tm, 'Excel за ТРЗ') && !!btn(tm, 'Печат') && !btn(tm, 'Върни с коментар') && !btn(tm, 'Персонал'));
+    ok('ТРЗ: „📥 Excel за ТРЗ“ и „🖨 Печат“ — да; „👥 Персонал“ — да (27.12.2026); „↩ Върни“ — не', !!btn(tm, 'Excel за ТРЗ') && !!btn(tm, 'Печат') && !btn(tm, 'Върни с коментар') && !!btn(tm, 'Персонал'));
     ok('ТРЗ: в лентата — само обектите с подаден график (Кърджали, без избор)', !t.doc.getElementById('gr-store') && /Кърджали/.test(t.doc.getElementById('gr-toolbar').textContent));
     const before = t.S.calls.filter(c => c.action === 'save_rows').length;
     t.w.grSelect(0, 4); typeIn(t, 'В'); key(t, 'Enter'); key(t, 'Delete');
@@ -3100,7 +3103,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('сървърна грешка → „Отчетът не се направи: грешка в данните“, без файл', !got2.length && a2.calls.toast.some(x => x === 'Отчетът не се направи: грешка в данните'), a2.calls.toast.slice(-2).join(' | '));
   }
 
-  section('28г. т.5 „🔐 ЕГН“ (09.12.2026): само admin и ТРЗ, маска, въвеждане, импорт от Excel с преглед');
+  section('28г. т.5 ЕГН (09.12.2026; от 27.12.2026 — колона в „👥 Персонал“): само admin и ТРЗ, маска, въвеждане, импорт от Excel с преглед');
   {
     const ExcelJS = require(path.join(ROOT, 'node_modules', 'exceljs'));
     // Измислени ЕГН с вярна контролна цифра.
@@ -3127,35 +3130,36 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     };
     const open = async (user) => { const S = mk(); const x = env(user, { server: S, beta: BETA_ALL }); await load(x); return x; };
     const a = await open(ADM), t = await open(TRZ), m = await open(MGR), g = await open(REG);
-    ok('табът „🔐 ЕГН“ — admin и ТРЗ да; управител и регионален — не', !!a.doc.getElementById('gr-egn-tab') && !!t.doc.getElementById('gr-egn-tab') && !m.doc.getElementById('gr-egn-tab') && !g.doc.getElementById('gr-egn-tab'));
-    const n0 = m.S.calls.length; await guard('grSetView(egn) — управител', () => m.w.grSetView('egn')); await ticks(4);
-    ok('управител: grSetView("egn") — нищо (без заявка)', m.w.grView !== 'egn' && !m.S.calls.slice(n0).some(c => c.action === 'egn_list'));
-    realClick(a.w, a.doc.getElementById('gr-egn-tab')); await ticks(8);
-    ok('admin: клик → egn_list за обекта; таблица с хората; „—“ без ЕГН', a.w.grView === 'egn' && a.S.calls.some(c => c.action === 'egn_list' && c.store === a.w.grStore) && a.doc.querySelectorAll('#gr-egn tbody tr').length === a.S.staff.filter(x => x.store_name === a.w.grStore).length, a.doc.getElementById('mod-grafik').textContent.slice(0, 200));
-    ok('без месеца в лентата (ЕГН не е по месеци)', !a.doc.getElementById('gr-month-label'));
+    const noTab = x => !Array.from(mod(x).querySelectorAll('button')).some(q => /ЕГН/.test(q.textContent));
+    ok('таб „🔐 ЕГН“ няма за никого', [a, t, m, g].every(noTab) && !a.doc.getElementById('gr-egn-tab'));
+    const pers = async x => { realClick(x.w, btn(mod(x), 'Персонал')); await ticks(10); };
+    const n0 = m.S.calls.length; await pers(m); await pers(g);
+    ok('управител и регионален: без колона ЕГН, без импорт, без заявка egn_list', [m, g].every(x => !x.doc.querySelector('.gr-st-egn') && !x.doc.getElementById('gr-egn-file') && !/ЕГН/.test(x.doc.getElementById('gr-staff').textContent) && !x.S.calls.some(c => /^egn_/.test(c.action))) && m.S.calls.length > n0);
+    await pers(a);
+    ok('admin: клик на „👥 Персонал“ → egn_list за обекта; клетка на всеки; „—“ без ЕГН', a.w.grView === 'staff' && a.S.calls.some(c => c.action === 'egn_list' && c.store === a.w.grStore) && a.doc.querySelectorAll('#gr-staff .gr-st-egn .gr-egn-edit').length === a.S.staff.filter(x => x.store_name === a.w.grStore).length && /—/.test(a.doc.querySelector('.gr-st-egn').textContent), a.doc.getElementById('mod-grafik').textContent.slice(0, 200));
     // Въвеждане: невалидно → отказ без заявка; валидно → egn_set → маска; полето се чисти.
-    const id1 = a.doc.querySelector('#gr-egn tbody tr').getAttribute('data-id');
-    realClick(a.w, a.doc.querySelector('#gr-egn tbody tr .gr-egn-edit')); await ticks(2);
+    const id1 = a.doc.querySelector('#gr-staff tbody tr').id.replace('gr-st-', '');
+    realClick(a.w, a.doc.querySelector('#gr-staff tbody tr .gr-egn-edit')); await ticks(2);
     a.doc.getElementById('gr-egn-in').value = '7501020019';
     const s0 = a.S.calls.length; realClick(a.w, a.doc.getElementById('gr-egn-save')); await ticks(4);
     ok('невалидно (контролна) → съобщение, без заявка', !a.S.calls.slice(s0).some(c => c.action === 'egn_set') && a.calls.toast.some(x => /не е валидно/.test(x)));
     ok('полето — изчистено и след отказа', !a.doc.getElementById('gr-egn-in') || a.doc.getElementById('gr-egn-in').value === '');
-    if (!a.doc.getElementById('gr-egn-in')) { realClick(a.w, a.doc.querySelector('#gr-egn tbody tr .gr-egn-edit')); await ticks(2); }
+    if (!a.doc.getElementById('gr-egn-in')) { realClick(a.w, a.doc.querySelector('#gr-staff tbody tr .gr-egn-edit')); await ticks(2); }
     a.doc.getElementById('gr-egn-in').value = ' 750 102 0018 ';
     realClick(a.w, a.doc.getElementById('gr-egn-save')); await ticks(8);
     const sc = a.S.calls.filter(c => c.action === 'egn_set').pop();
     ok('валидно (с интервали) → egn_set с чистите 10 цифри за човека', sc && sc.egn === E1 && sc.staff_id === id1 && sc.store === a.w.grStore, JSON.stringify(sc));
-    ok('на екрана — маската „••••••0018“, никъде пълното ЕГН', a.doc.querySelector('#gr-egn tbody tr .gr-egn-mask').textContent === '••••••0018' && a.doc.getElementById('mod-grafik').innerHTML.indexOf(E1) < 0);
+    ok('на екрана — маската „••••••0018“, никъде пълното ЕГН', a.doc.querySelector('#gr-staff tbody tr .gr-egn-mask').textContent === '••••••0018' && a.doc.getElementById('mod-grafik').innerHTML.indexOf(E1) < 0);
     // Изтриване (празно).
-    realClick(a.w, a.doc.querySelector('#gr-egn tbody tr .gr-egn-edit')); await ticks(2);
+    realClick(a.w, a.doc.querySelector('#gr-staff tbody tr .gr-egn-edit')); await ticks(2);
     realClick(a.w, a.doc.getElementById('gr-egn-save')); await ticks(8);
-    ok('празно → egn_set с празно (изтриване) → „—“', a.S.calls.filter(c => c.action === 'egn_set').pop().egn === '' && !a.doc.querySelector('#gr-egn tbody tr .gr-egn-mask'));
+    ok('празно → egn_set с празно (изтриване) → „—“', a.S.calls.filter(c => c.action === 'egn_set').pop().egn === '' && !a.doc.querySelector('#gr-staff tbody tr .gr-egn-mask'));
     // Клиентската проверка = сървърната (egn.ts) за същите случаи.
     const W = a.w;
     ok('grEgnValid: както в egn.ts (контролна, дата, дължина)', [E1, E2, E3, '7552300010'].every(e => W.grEgnValid(e)) && !W.grEgnValid('7501020019') && !W.grEgnValid('7513020014') && !W.grEgnValid('7502300013') && !W.grEgnValid('750102001') && !W.grEgnValid('75O1020018'));
     // ТРЗ: в избора — всички обекти (не само подадените); импорт от Excel → преглед → запис.
-    realClick(t.w, t.doc.getElementById('gr-egn-tab')); await ticks(8);
-    ok('ТРЗ: табът се отваря, egn_list', t.w.grView === 'egn' && t.S.calls.some(c => c.action === 'egn_list'));
+    await pers(t);
+    ok('ТРЗ: „👥 Персонал“ се отваря, egn_list; без месец в лентата', t.w.grView === 'staff' && !t.doc.getElementById('gr-month-label') && t.S.calls.some(c => c.action === 'egn_list'));
     const topt = Array.from(t.doc.querySelectorAll('#gr-store option')).map(o => o.value);
     ok('ТРЗ: в избора — всички обекти, не само подадените', topt.length > 1 && topt.length === t.w.grScopeStores().length, JSON.stringify(topt));
     const wbx = new ExcelJS.Workbook(), wsx = wbx.addWorksheet('ТРЗ');
@@ -3203,7 +3207,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     ok('ОМЕКС: номерът на реда е от файла', om.length === 1 && t.w.grEgnImp.rows.map(x => x.line).join() === '13,14,20,22');
     // Отказ от сървъра (напр. без ключ) → съобщението на екрана.
     const z = await open(ADM); const hz = z.S.handle; z.S.handle = (u, b) => b.action === 'egn_list' ? { status: 503, body: { ok: false, reason: 'egn_key_missing', message: 'ЕГН не е настроено (липсва ключът) — обади се на администратора.' } } : hz(u, b);
-    realClick(z.w, z.doc.getElementById('gr-egn-tab')); await ticks(8);
+    await pers(z);
     ok('без ключ → „ЕГН не е настроено…“ на екрана', z.doc.getElementById('gr-egn-err') && /не е настроено/.test(z.doc.getElementById('gr-egn-err').textContent));
   }
 

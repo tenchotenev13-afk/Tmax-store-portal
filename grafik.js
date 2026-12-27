@@ -274,6 +274,9 @@ function grPinLock(){
   grConf = {}; grUnsure = {}; grVer = {}; grStale = null; grSubmitting = false; grStampBusy = false;
   grUndoReset();
   grAtt = null; grAttEdit = {};
+  grStX = null; grEgnEditId = ''; grEgnImp = null; grSalFail = {}; grSalBusy = false; closeModal('gr-sal-modal'); closeModal('gr-sal-hist-modal');
+  ['gr-sal-modal', 'gr-sal-hist-modal'].forEach(function(k){ var e = document.getElementById(k); if(e) e.innerHTML = ''; });   // сумата не остава под екрана за ПИН
+  var sf = document.getElementById('gr-sf-sal'); if(sf) sf.value = '';   // и в отворения „➕ Нов служител“
   grDocs = null; grDocsList = []; grDocBusy = {}; grDocForm = null; grDocFree = {}; grDocRej = null; grOvDocs = null;
   /* Отговорът на текущия запис / зареждане вече няма да дойде (grApi) — без това след отключване не се записва нищо. */
   grSavePromise = null; grLoading = 0; grLeaving = false; grEdit = '';
@@ -1229,18 +1232,18 @@ function grExportSummary(){
    Един файл за всички обекти за месеца — admin и ТРЗ. Ред = човек (при 2 договора — ред на договор);
    „официално на обект“ — към официалния обект. Подаден / одобрен: снимката + „Промени“ (присъствената —
    GrafikEngine.presence); чернова: буквите → GrafikEngine.computeMonth → същото, без „Промени“, със статус
-   „ЧЕРНОВА“ и жълт ред. Данните — grafik-api report_people (одитът е там). ЕГН — след т.5. */
+   „ЧЕРНОВА“ и жълт ред. Данните — grafik-api report_people (одитът е там). ЕГН — след т.5; заплатата за месеца — 27.12.2026. */
 function grCanPeopleReport(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz'); }
 var GR_PEOPLE_ABS = [['Б', 'Б'], ['О', 'О'], ['Н', 'НО'], ['К', 'К'], ['М', 'Майч'], ['Д', 'Д'], ['А', 'А'], ['С', 'С']];
 var GR_PEOPLE_HEAD = ['№', 'Дружество', 'Обект', 'Три имена', 'ЕГН', 'Длъжност по договор', 'Часове по договор', 'Статус на месеца', 'Норма (ч.)', 'Отработени (ч.)', 'Вътрешни по план (ч.)', 'Вътрешни реално (ч.)', 'Вътрешна цел (ч.)', 'Разлика (норма минус отсъствията)']
   .concat([].concat.apply([], GR_PEOPLE_ABS.map(function(a){ return [a[1] + ' дни', a[1] + ' ч.']; })))
-  .concat(['К — в кой обект', 'Работа на празник (дни)', 'Работа на празник (ч.)', 'Бележка']);
+  .concat(['К — в кой обект', 'Работа на празник (дни)', 'Работа на празник (ч.)', 'Заплата (нето, €)', 'Мин. заплата', 'Статус на заплатата', 'Бележка']);
 /* Дните на хората в обекта, както ги брои отчетът по хора (кодовете + „Промени“ + поправките на ТРЗ). Ползва се и от
    „📎 Документи“ (grDocsAbs) — едно изчисление, за да съвпадат бройките. st — обектът от report_people. */
 function grPeoplePresence(st, ym){ return GrafikEngine.peoplePresence(st, ym); }
 /* data — отговорът на report_people; връща { rows: [[...клетки]], draft: [булеви], counts }. Без DOM — тестваемо. */
 function grPeopleModel(data, ym){
-  var stores = (data && data.stores) || [], company = {}, out = [], egnOf = data && data.egn;
+  var stores = (data && data.stores) || [], company = {}, out = [], egnOf = data && data.egn, salOf = (data && data.salary) || {};
   stores.forEach(function(st){ company[st.store] = st.company || ''; });
   stores.forEach(function(st){
     var q = grPeoplePresence(st, ym), setup = q.setup, P = GrafikEngine.prepare(setup), snapRows = q.snapRows, changes = q.changes, draft = q.draft, pr = q.pr, M = pr.month;
@@ -1264,6 +1267,7 @@ function grPeopleModel(data, ym){
       });
       var empty = !r.days && !(r['О'] || r['Б'] || r['Н'] || r['М']) && (+sr.norm || 0) > 0;
       var pt = GrafikEngine.officialTotals(P, M, sr.codes || [], hpd);   // 10.12.2026: часовете на плана — от кодовете (същата функция)
+      var sal = salOf[sr.staff_id];
       var note = empty ? 'няма ред в графика / празен ред' : (typeof sr.diff === 'number' && Math.abs(pt.hours - (+sr.target || 0)) > 1e-9 && !GrafikEngine.underTol(pt.hours, +sr.target || 0) ? grOffHrs(pt.hours, pt.holHours) + ' вместо ' + grHrsTxt(sr.target) + ' ч. — ' + (sr.under_norm && pt.hours < (+sr.target || 0) ? 'под нормата по разрешение: ' + sr.under_norm : 'извън нормата') : '');   // 16.12.2026: разрешено под нормата
       if(sr.not_in_store_hours === true) note = note ? note + '; ' + GR_OUT_TXT : GR_OUT_TXT;   // 10.12.2026 — снимка отпреди: без ключа
       out.push({ sort: [company[off] || '', off, r.name], part: part[sr.staff_id] || 0, idx: out.length, draft: draft,
@@ -1274,7 +1278,7 @@ function grPeopleModel(data, ym){
           // 24.12.2026 (решение на Тенчо, заменя 22.12): две колони — планът без реалните часове; „реално“ — и отсъствията от
           // „Днес“ / „Промени“ (0 ч.; платеният отпуск „О“ — договорът, като планирания), и числата, и сменените букви, а в ден без ред — отсъствието / почивката от поправка на ТРЗ, 25.12.2026 (GrafikEngine.realWorkDeltas). Чернова — реално = план.
           typeof sr.int_hours === 'number' ? grNum(sr.int_hours) : '', typeof sr.int_hours === 'number' ? grNum(sr.int_hours + (realD[sr.staff_id] || 0)) : '', typeof sr.int_target === 'number' ? grNum(sr.int_target) : '', typeof r.realDiff === 'number' ? r.realDiff : '']
-          .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), r.holDays, grNum(r.holHours), note]) });   // работата на празник — от присъствената; част от „Отработени“ (10.12.2026), за плащането
+          .concat(absCells).concat([Object.keys(trips[sr.staff_id] || {}).join(', '), r.holDays, grNum(r.holHours), sal ? sal.amount : '', sal && sal.min_wage ? 'да' : '', sal ? (sal.status === 'proposal' ? 'предложение' : 'потвърдена') : '', note]) });   // работата на празник — от присъствената; част от „Отработени“ (10.12.2026), за плащането
     });
   });
   out.sort(function(a, b){ for(var i = 0; i < 3; i++){ var c = String(a.sort[i]).localeCompare(String(b.sort[i]), 'bg'); if(c) return c; } return a.part - b.part || a.idx - b.idx; });
@@ -1282,13 +1286,20 @@ function grPeopleModel(data, ym){
   return { rows: out.map(function(x){ return x.cells; }), draft: out.map(function(x){ return x.draft; }),
     counts: { stores: stores.length, filed: stores.filter(function(x){ return x.filed; }).length, people: out.length }, egn: egnOf === null ? null : egnOf ? Object.keys(egnOf).length : 0 };
 }
-/* ─── „🔐 ЕГН“ (т.5, 09.12.2026; решение на Тенчо 07.12) ───────────────────────────────────────────────
-   Въвеждат и виждат САМО admin и ТРЗ. На екрана — маска „••••••1234“ (сървърът не връща друго);
-   пълното ЕГН — само в „📤 Месечен отчет по хора“. Шифрира и проверява grafik-api (egn.ts); тук
-   grEgnValid е само за бързия отказ преди заявката. Импорт от Excel на ТРЗ: три имена + обект + ЕГН →
-   преглед (кои съвпадат, кои не) → „💾 Запиши“. Въведеното се чисти от екрана веднага след заявката. */
+/* ─── ЕГН и заплата — колони в „👥 Персонал“ (решения на Тенчо 24 и 27.12.2026; дотогава ЕГН беше отделен таб) ──
+   ЕГН (т.5, 09.12.2026): въвеждат и виждат САМО admin и ТРЗ. На екрана — маска „••••••1234“ (сървърът не връща друго);
+   пълното ЕГН — само в „📤 Месечен отчет по хора“. Шифрира и проверява grafik-api (egn.ts); тук grEgnValid е само за
+   бързия отказ преди заявката. Импорт от Excel на ТРЗ: три имена + обект + ЕГН → преглед (кои съвпадат, кои не) →
+   „💾 Запиши“. Въведеното се чисти от екрана веднага след заявката.
+   ЗАПЛАТА (евро, нето): вижда я обектът с право на запис, регионалният му, ТРЗ и admin; сменя и потвърждава само admin;
+   управителят / регионалният — предложение при „➕ Нов служител“. Правата решава grafik-api (salary_list / salary_set).
+   Идва отделно от месеца — сумата я няма в grData, графика, Excel за ТРЗ и печата. */
 function grCanEgn(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz'); }
-var grEgn = null, grEgnErr = '', grEgnEditId = '', grEgnImp = null;
+function grCanSalary(){ return !!grMe && (grMe.kind === 'admin' || grMe.kind === 'trz' || ((grMe.kind === 'manager' || grMe.kind === 'regional') && grCanEditStaff())); }
+function grStaffTrz(){ return !!grMe && grMe.kind === 'trz'; }
+var grEgnEditId = '', grEgnImp = null;
+/* Данните на колоните: { store, data (grData, за който са), list / sectors (само ТРЗ), egn, sal: по id, egnErr, salErr, listErr }. */
+var grStX = null;
 function grEgnValid(v){
   if(!/^[0-9]{10}$/.test(v)) return false;
   var d = v.split('').map(Number), y = d[0] * 10 + d[1], m = d[2] * 10 + d[3], day = d[4] * 10 + d[5];
@@ -1299,40 +1310,130 @@ function grEgnValid(v){
   for(var i = 0; i < 9; i++) t += d[i] * W[i];
   return (t % 11) % 10 === d[9];
 }
-function grEgnShow(seq){
-  seq = seq || ++grLoadSeq;
-  grEgn = null; grEgnErr = ''; grEgnEditId = '';
+/* Тегли каквото липсва за показания обект; след ново зареждане на месеца (grData) — наново. Един рендер, когато всичко дойде. */
+function grStaffNeed(){
+  if(grView !== 'staff' || !grStore || (!grStaffTrz() && (!grData || grLoading))) return Promise.resolve();
+  if(grStX && grStX.store === grStore && grStX.data === grData) return Promise.resolve();
+  var was = grStX && grStX.store === grStore ? grStX : {};
+  var x = grStX = { store: grStore, data: grData, list: was.list || null, sectors: was.sectors || [], egn: was.egn || null, sal: was.sal || null, year: was.year || '' };
+  return Promise.all([grStaffTrz() ? grStaffGet(x, 'staff_list', 'listErr', function(d){ x.list = d.staff || []; x.sectors = d.sectors || []; }) : null, grStaffEgn(x), grStaffSal(x)]).then(function(){ grStaffDraw(x); });
+}
+/* Само данните на показания обект: докато новият се зарежда — „⏳“, не хората и сумите на стария. */
+function grStaffX(){ return grStX && grStX.store === grStore ? grStX : {}; }
+function grStaffDraw(x){
+  if(grStX !== x || grView !== 'staff' || grStore !== x.store) return;
+  var e = document.getElementById('gr-egn-in'), id = grEgnEditId, val = e ? e.value : '';   // започнатото ЕГН не се губи от закъснял отговор
   grRender();
-  return grApi('egn_list', { store: grStore }).then(function(res){
-    if(seq !== grLoadSeq || grView !== 'egn') return;
-    if(res.ok) grEgn = res.data;
-    else grEgnErr = (res.data && res.data.message) || grErrText(res);
-    grRender();
+  var n = id && id === grEgnEditId ? document.getElementById('gr-egn-in') : null;
+  if(e && n){ n.value = val; try{ n.focus(); }catch(err){} }
+}
+function grStaffGet(x, action, errKey, put){
+  return grApi(action, { store: x.store }).then(function(res){
+    x[errKey] = res.ok ? '' : (res.data && res.data.message) || grErrText(res);
+    if(res.ok) put(res.data);
   });
 }
-function grEgnHtml(){
-  var h = '<div class="card" id="gr-egn">' +
-    '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px;"><b>🔐 ЕГН — ' + escVal(grStore) + '</b><span style="flex:1"></span>' +
-    '<label class="btn-sm" style="cursor:pointer;" title="Справката на ОМЕКС с ЕГН или Excel с колони „Три имена“, „Обект“, „ЕГН“ — всички обекти наведнъж">📥 Импорт от Excel (ТРЗ)<input type="file" id="gr-egn-file" accept=".xlsx" style="display:none;" onchange="grEgnFile(this)"></label></div>' +
-    '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">Виждат и въвеждат само admin и ТРЗ. На екрана — само последните 4 цифри; пълното ЕГН излиза само в „📤 Месечен отчет по хора (Excel)“. Двата договора на един човек — едно ЕГН.</div>';
-  if(grEgnImp) h += grEgnImpHtml();
-  if(grEgnErr) return h + '<div id="gr-egn-err" style="color:#dc2626;">' + escVal(grEgnErr) + '</div></div>';
-  if(!grEgn) return h + '<div>⏳ Зареждане…</div></div>';
-  var rows = grEgn.staff || [];
-  if(!rows.length) return h + '<div>Няма служители в този обект.</div></div>';
-  h += '<table class="gr-egn-tbl" style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr><th>№</th><th style="text-align:left;">Три имена</th><th style="text-align:left;">Длъжност по договор</th><th>ЕГН</th><th></th></tr></thead><tbody>';
-  rows.forEach(function(x, i){
-    var tag = (x.pair_id ? ' <span style="color:#7c3aed;font-size:11px;">· 2 договора</span>' : '') +
-      (x.official_store ? ' <span style="color:#64748b;font-size:11px;">· официално в ' + escVal(x.official_store) + '</span>' : '') +
-      (x.left_on ? ' <span style="color:#94a3b8;font-size:11px;">· напуснал ' + escVal(fmtDate(x.left_on)) + '</span>' : '');
-    var val = x.egn_bad ? '<span style="color:#dc2626;" title="Шифърът не се отваря — въведи го наново">⚠ не се отваря</span>' : x.egn ? '<span class="gr-egn-mask" style="font-family:monospace;">' + escVal(x.egn) + '</span>' : '<span style="color:#94a3b8;">—</span>';
-    var act = grEgnEditId === x.id
-      ? '<input id="gr-egn-in" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="10 цифри; празно — изтрий" style="width:150px;" onkeydown="if(event.key===\'Enter\')grEgnSave(\'' + x.id + '\');if(event.key===\'Escape\')grEgnEdit(\'\')"> ' +
-        '<button class="btn-sm" id="gr-egn-save" onclick="grEgnSave(\'' + x.id + '\')">💾</button> <button class="btn-sm" onclick="grEgnEdit(\'\')">✕</button>'
-      : '<button class="btn-sm gr-egn-edit" onclick="grEgnEdit(\'' + x.id + '\')" title="Въведи / смени ЕГН">✏️</button>';
-    h += '<tr data-id="' + escAttrVal(x.id) + '"><td style="text-align:center;">' + (i + 1) + '</td><td>' + escVal(x.full_name || x.short_name || '') + tag + '</td><td>' + escVal(x.contract_title || '') + '</td><td style="text-align:center;">' + val + '</td><td style="white-space:nowrap;">' + act + '</td></tr>';
+function grStaffById2(l){ var o = {}; (l || []).forEach(function(s){ o[s.id] = s; }); return o; }
+function grStaffEgn(x){ return grCanEgn() ? grStaffGet(x, 'egn_list', 'egnErr', function(d){ x.egn = grStaffById2(d.staff); }) : Promise.resolve(); }
+function grStaffSal(x){ return grCanSalary() ? grStaffGet(x, 'salary_list', 'salErr', function(d){ x.sal = grStaffById2(d.staff); x.year = d.year || ''; }) : Promise.resolve(); }
+function grEgnShow(){
+  var x = grStX;
+  grEgnEditId = '';
+  return x ? grStaffEgn(x).then(function(){ grStaffDraw(x); }) : Promise.resolve();
+}
+function grSalShow(){ var x = grStX; return x ? grStaffSal(x).then(function(){ grStaffDraw(x); }) : Promise.resolve(); }
+function grEgnTdHtml(id){
+  var X = grStaffX(), x = X.egn && X.egn[id], td = '<td class="gr-st-egn" style="white-space:nowrap;">';
+  if(!X.egn) return td + (X.egnErr ? '<span style="color:#dc2626;" title="' + escAttrVal(X.egnErr) + '">⚠</span>' : '<span style="color:#94a3b8;">⏳</span>') + '</td>';
+  if(!x) return td + '<span style="color:#94a3b8;" title="Напуснал преди повече от 62 дни — ЕГН не се въвежда">—</span></td>';
+  var val = x.egn_bad ? '<span style="color:#dc2626;" title="Шифърът не се отваря — въведи го наново">⚠ не се отваря</span>' : x.egn ? '<span class="gr-egn-mask" style="font-family:monospace;">' + escVal(x.egn) + '</span>' : '<span style="color:#94a3b8;">—</span>';
+  id = escAttrVal(id);
+  return td + (grEgnEditId === x.id
+    ? '<input id="gr-egn-in" type="text" inputmode="numeric" autocomplete="off" maxlength="14" placeholder="10 цифри; празно — изтрий" style="width:150px;" onkeydown="if(event.key===\'Enter\')grEgnSave(\'' + id + '\');if(event.key===\'Escape\')grEgnEdit(\'\')"> ' +
+      '<button class="btn-sm" id="gr-egn-save" onclick="grEgnSave(\'' + id + '\')">💾</button> <button class="btn-sm" onclick="grEgnEdit(\'\')">✕</button>'
+    : val + ' <button class="btn-sm gr-egn-edit" onclick="grEgnEdit(\'' + id + '\')" title="Въведи / смени ЕГН">✏️</button>') + '</td>';
+}
+
+/* ─── Заплата (нето, €) ─── */
+var grSalFail = {}, grSalBusy = false;   // grSalFail: id → { amount, min_wage } — предложението не се е записало
+function grEur(n){ var p = Number(n).toFixed(2).split('.'); return p[0].replace(/\B(?=(\d{3})+$)/g, ' ') + ',' + p[1]; }
+/* „1 234,50“ / „1234.5“ → число; всичко друго (и 0) → null. */
+function grSalParse(t){
+  t = String(t || '').replace(/[\s\u00a0€]/g, '').replace(',', '.');
+  return /^\d{1,8}(\.\d{1,2})?$/.test(t) && +t > 0 ? +t : null;
+}
+var GR_SAL_BAD = 'Заплатата е число над 0, с до 2 знака след запетаята.';
+function grSalRowHtml(r, cls){
+  var prop = r.status === 'proposal';
+  return '<span class="' + cls + (prop ? ' gr-sal-prop' : '') + '" style="' + (prop ? 'background:#fef3c7;color:#92400e;border-radius:6px;padding:1px 6px;' : '') + '" title="' + escAttrVal('от ' + fmtDate(r.valid_from) + ' · ' + (prop ? 'предложи ' : 'записа ') + (r.set_by || '')) + '">' + escVal(grEur(r.amount)) + (prop ? ' · предложение' : '') + '</span>';
+}
+function grSalPending(s){ return s ? [s.current, s.next].filter(function(r){ return r && r.status === 'proposal'; })[0] || null : null; }
+function grSalTdsHtml(id){
+  var X = grStaffX(), s = X.sal && X.sal[id], c = s && s.current, n = s && s.next, dash = '<span style="color:#94a3b8;">—</span>', q = escAttrVal(id), adm = !!(grMe && grMe.can_admin), act = '';
+  if(!X.sal){
+    var w = X.salErr ? '<span class="gr-sal-err" style="color:#dc2626;" title="' + escAttrVal(X.salErr) + '">⚠</span>' : '<span style="color:#94a3b8;">⏳</span>';
+    return '<td class="gr-st-sal">' + w + '</td><td class="gr-st-min">' + w + '</td><td class="gr-st-cor">' + w + '</td>';
+  }
+  if(grSalFail[id] && (adm || (s && s.can_propose))) act = ' <button class="btn-sm gr-sal-fail" style="background:#fee2e2;color:#b91c1c;" onclick="grSalOpen(\'' + q + '\')">⚠ заплатата не е записана — опитай пак</button>';
+  else if(adm) act = ' <button class="btn-sm gr-sal-edit" onclick="grSalOpen(\'' + q + '\')" title="Нова заплата — от коя дата">✏️</button>' +
+    (grSalPending(s) ? ' <button class="btn-sm gr-sal-ok" style="background:#16a34a;color:#fff;" onclick="grSalConfirm(\'' + q + '\')" title="Потвърди предложението">✔ Потвърди</button>' : '');
+  else if(s && s.can_propose) act = ' <button class="btn-sm gr-sal-prop-btn" onclick="grSalOpen(\'' + q + '\')" title="Предложение за заплата — до 24 ч. след „➕ Нов служител“">＋ Предложи</button>';
+  return '<td class="gr-st-sal" style="white-space:nowrap;">' + (c ? grSalRowHtml(c, 'gr-sal-cur') : dash) + act + (n ? '<div style="font-size:11px;color:#475569;margin-top:2px;">от ' + escVal(fmtDate(n.valid_from)) + ': ' + grSalRowHtml(n, 'gr-sal-next') + '</div>' : '') + '</td>' +
+    '<td class="gr-st-min" style="text-align:center;">' + (c && c.min_wage ? '✓' : dash) + '</td>' +
+    '<td class="gr-st-cor" style="white-space:nowrap;">' + (s && (s.history || []).length ? '<button class="btn-sm gr-sal-hist" onclick="grSalHistory(\'' + q + '\')" title="Историята на заплатата">' + (s.corrections ? s.corrections + ' през ' + escVal(X.year) : '0') + '</button>' : dash) + '</td>';
+}
+function grSalName(id){ var s = ((grStaffTrz() ? grStX && grStX.list : grData && grData.staff) || []).filter(function(x){ return x.id === id; })[0]; return s ? s.full_name || s.short_name || '' : ''; }
+function grSalModal(idx, inner){
+  var old = document.getElementById(idx);
+  if(old) old.parentNode.removeChild(old);
+  document.body.insertAdjacentHTML('beforeend', '<div class="modal-bg open" id="' + idx + '"><div class="modal">' + inner + '</div></div>');
+}
+function grSalHistory(id){
+  var s = grStX && grStX.sal && grStX.sal[id];
+  if(!s) return;
+  grSalModal('gr-sal-hist-modal', '<h3>💶 Заплата — ' + escVal(grSalName(id)) + '</h3><div class="modal-sub" style="font-size:12px;">Евро, нето. Корекции през ' + escVal(grStX.year) + ': ' + (s.corrections || 0) + '.</div>' +
+    '<div class="tbl-wrap"><table id="gr-sal-hist"><thead><tr><th>Сума</th><th>От дата</th><th>Мин. заплата</th><th>Статус</th><th>Кой</th><th>Кога</th><th>Бележка</th></tr></thead><tbody>' +
+    (s.history || []).map(function(r){ return '<tr><td>' + escVal(grEur(r.amount)) + '</td><td>' + escVal(fmtDate(r.valid_from)) + '</td><td>' + (r.min_wage ? '✓' : '') + '</td><td>' + (r.status === 'proposal' ? 'предложение' : 'потвърдена') + '</td><td>' + escVal(r.set_by || '') + '</td><td>' + escVal(grFmtAt(r.set_at)) + '</td><td>' + escVal(r.note || '') + '</td></tr>'; }).join('') +
+    '</tbody></table></div><div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-sal-hist-modal\')">Затвори</button></div>');
+}
+/* Admin — нова сума; управителят / регионалният — само повторен опит за предложението (сървърът проверява същото). */
+function grSalOpen(id){
+  var s = grStX && grStX.sal && grStX.sal[id], adm = !!(grMe && grMe.can_admin);
+  if(!s || !(adm || s.can_propose)) return;
+  var f = grSalFail[id], c = f || s.current || s.next || {}, st = grStaffById(id) || {};
+  var from = f && st.hired_on ? st.hired_on : f ? today().slice(0, 8) + '01' : grShiftMonth(today().slice(0, 7), 1) + '-01';
+  grSalModal('gr-sal-modal', '<h3>💶 ' + (adm ? 'Заплата' : 'Предложение за заплата') + ' — ' + escVal(grSalName(id)) + '</h3>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">Сума (нето, €) *<br><input id="gr-sal-amount" type="text" inputmode="decimal" autocomplete="off" style="width:100%;" value="' + (c.amount ? escAttrVal(grEur(c.amount)) : '') + '"></label>' +
+    (adm ? '<label style="display:block;margin:6px 0;font-size:13px;">От дата *<br><input id="gr-sal-from" type="date" style="width:100%;" value="' + escAttrVal(from) + '"></label>' : '') +
+    '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-sal-min"' + (c.min_wage ? ' checked' : '') + '> Мин. заплата</label>' +
+    '<label style="display:block;margin:6px 0;font-size:13px;">Бележка<br><input id="gr-sal-note" type="text" maxlength="500" style="width:100%;"></label>' +
+    '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-sal-modal\')">Откажи</button><button class="btn btn-green" id="gr-sal-save" onclick="grSalSave(\'' + escAttrVal(id) + '\')">Запиши</button></div>');
+}
+function grSalSave(id){
+  var v = function(k){ var e = document.getElementById(k); return e ? String(e.value).trim() : ''; };
+  var adm = !!(grMe && grMe.can_admin), a = grSalParse(v('gr-sal-amount')), m = document.getElementById('gr-sal-min');
+  if(a === null){ toast(GR_SAL_BAD, '#dc2626'); return Promise.resolve(); }
+  var p = { store: grStore, staff_id: id, amount: a, min_wage: !!(m && m.checked), note: v('gr-sal-note') || null };
+  if(adm){ p.valid_from = v('gr-sal-from'); if(!p.valid_from){ toast('Избери от коя дата е заплатата.', '#dc2626'); return Promise.resolve(); } }
+  return grSalSend(id, p, adm ? '💶 Заплатата е записана' : '💶 Предложението е записано');
+}
+function grSalConfirm(id){
+  var r = grSalPending(grStX && grStX.sal && grStX.sal[id]);
+  if(!r || !(grMe && grMe.can_admin)) return Promise.resolve();
+  return grSalSend(id, { store: grStore, staff_id: id, amount: r.amount, min_wage: r.min_wage === true, valid_from: r.valid_from, note: r.note || null }, '✔ Заплатата е потвърдена');
+}
+/* Една заявка наведнъж: вторият клик, докато сървърът мълчи, би записал втори ред. */
+function grSalSend(id, p, okTxt){
+  if(grSalBusy) return Promise.resolve();
+  grSalBusy = true;
+  return grApi(grMe.can_admin ? 'salary_set' : 'salary_propose', p, function(){ grSalBusy = false; }).then(function(res){
+    grSalBusy = false;
+    if(!res.ok){ toast('Заплатата не е записана: ' + grErrText(res), '#dc2626'); return; }
+    delete grSalFail[id];
+    closeModal('gr-sal-modal');
+    toast(okTxt);
+    return grSalShow();
   });
-  return h + '</tbody></table></div>';
 }
 function grEgnEdit(id){
   grEgnEditId = id || ''; grRender();
@@ -1479,9 +1580,10 @@ function grExportPeople(){
           r.font = { size: 9 }; r.alignment = { vertical: 'top', wrapText: true };
           if(m.draft[i]) r.eachCell({ includeEmpty: true }, function(c){ c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } }; });
           r.getCell(GR_PEOPLE_HEAD.indexOf('ЕГН') + 1).numFmt = '@';   // текст — водещата нула остава
+          r.getCell(GR_PEOPLE_HEAD.indexOf('Заплата (нето, €)') + 1).numFmt = '#,##0.00';
         });
       });
-      var W = [5, 26, 16, 28, 12, 20, 8, 13, 8, 10, 9, 9, 9, 12].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 30]);
+      var W = [5, 26, 16, 28, 12, 20, 8, 13, 8, 10, 9, 9, 9, 12].concat(GR_PEOPLE_ABS.map(function(){ return [6, 6]; }).reduce(function(a, b){ return a.concat(b); }, [])).concat([16, 9, 9, 11, 9, 13, 30]);
       W.forEach(function(w, i){ ws.getColumn(i + 1).width = w; });
       ws.views = [{ state: 'frozen', ySplit: 3, xSplit: 4 }];
       ws.pageSetup = { paperSize: 9, orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '3:3' };
@@ -1733,8 +1835,8 @@ function grGroupCovHtml(sk){
 function grTitle(){ return '<div class="pg-title">📆 Работен график <span style="font-size:12px;color:#f59e0b;font-weight:600;">· в разработка</span></div>'; }
 function grToolbar(){
   var stores = grScopeStores(), trz = !!grMe && grMe.kind === 'trz';
-  /* ТРЗ: в избора — само обектите с подаден график за месеца (от обзора). */
-  if(trz && grOverview && grView !== 'egn') stores = grTrzFiled().map(function(s){ return { name: s.store }; });
+  /* ТРЗ: в избора — само обектите с подаден график за месеца (от обзора); в „👥 Персонал“ — всички. */
+  if(trz && grOverview && grView !== 'staff') stores = grTrzFiled().map(function(s){ return { name: s.store }; });
   var h = '<div class="card" id="gr-toolbar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">';
   if(grView === 'overview') h += '<b>Всички обекти</b>';
   else if(grView === 'shifts') h += '<b>Смени и букви</b>';
@@ -1743,7 +1845,7 @@ function grToolbar(){
       return '<option value="' + escAttrVal(s.name) + '"' + (s.name === grStore ? ' selected' : '') + '>' + escVal(s.name) + '</option>';
     }).join('') + '</select>';
   } else h += '<b>' + escVal(grStore) + '</b>';
-  if(grView !== 'shifts' && grView !== 'egn') h += '<button class="btn-sm" onclick="grGoMonth(-1)" title="Предходен месец">◀</button>' +
+  if(grView !== 'shifts' && !(trz && grView === 'staff')) h += '<button class="btn-sm" onclick="grGoMonth(-1)" title="Предходен месец">◀</button>' +
        '<b id="gr-month-label" style="min-width:150px;text-align:center;">' + escVal(grMonthLabel(grMonth)) + '</b>' +
        '<button class="btn-sm" onclick="grGoMonth(1)" title="Следващ месец">▶</button>';
   h += '<span style="flex:1"></span>';
@@ -1751,10 +1853,9 @@ function grToolbar(){
   h += '<button class="filter-btn' + (grView === 'att' ? ' active' : '') + '" id="gr-att-tab" onclick="grSetView(\'att\')">✅ Днес</button>';
   h += '<button class="filter-btn' + (grView === 'grid' ? ' active' : '') + '" onclick="grSetView(\'grid\')">📆 График</button>';
   h += '<button class="filter-btn' + (grView === 'changes' ? ' active' : '') + '" onclick="grSetView(\'changes\')">✎ Промени</button>';
-  if(!trz) h += '<button class="filter-btn' + (grView === 'staff' ? ' active' : '') + '" onclick="grSetView(\'staff\')">👥 Персонал</button>';
+  h += '<button class="filter-btn' + (grView === 'staff' ? ' active' : '') + '" onclick="grSetView(\'staff\')">👥 Персонал</button>';
   if(grCanShifts()) h += '<button class="filter-btn' + (grView === 'shifts' ? ' active' : '') + '" id="gr-shifts-tab" onclick="grSetView(\'shifts\')">🕐 Смени и букви</button>';
   if(grCanDocs()) h += '<button class="filter-btn' + (grView === 'docs' ? ' active' : '') + '" id="gr-docs-tab" onclick="grSetView(\'docs\')" title="Болнични и отпуски — документите към отсъствията за месеца">📎 Документи</button>';
-  if(grCanEgn()) h += '<button class="filter-btn' + (grView === 'egn' ? ' active' : '') + '" id="gr-egn-tab" onclick="grSetView(\'egn\')">🔐 ЕГН</button>';
   /* 03.12.2026: смяната на ПИН — за всеки с достъп до графика, не само в Администрация. */
   h += '<button class="btn-sm" id="gr-pin-btn" onclick="grPinChangeOpen()" title="Смени личния си ПИН за графика">🔑 Смени моя ПИН</button>';
   h += '</div>';
@@ -1953,7 +2054,7 @@ function grRender(){
   if(grView === 'overview'){ el.innerHTML = grTitle() + grToolbar() + grOverviewHtml(); return; }
   if(grView === 'att'){ el.innerHTML = grTitle() + grToolbar() + grAttHtml(); return; }   // пакет 2А — дневна присъствена
   if(grView === 'shifts'){ el.innerHTML = grTitle() + grToolbar() + grShiftsHtml(); return; }   // т.4 — смени и букви
-  if(grView === 'egn'){ el.innerHTML = grTitle() + grToolbar() + grEgnHtml(); return; }   // т.5 — ЕГН (admin и ТРЗ)
+  if(grView === 'staff' && grStaffTrz()){ el.innerHTML = grTitle() + grToolbar() + grStaffHtml(); grStaffNeed(); return; }   // 27.12.2026: ТРЗ — без месец, за всеки обект
   if(!grData){ el.innerHTML = grTitle() + grToolbar(); return; }
   var h = grTitle() + grToolbar();
   if(grView === 'staff') h += grStaffHtml();
@@ -1970,6 +2071,7 @@ function grRender(){
   grStaleShow();
   if(grView !== 'grid') grDrop = false;
   if(grView === 'docs') grDocsEnsure();
+  if(grView === 'staff') grStaffNeed();   // ЕГН и заплата — отделно от месеца
   if(grView === 'grid'){
     grStickyLeft();
     grFitBind(); grFitApply();
@@ -2866,7 +2968,7 @@ function grWarningsHtml(forceOpen){
 function grPickStore(v){
   if(!grAttLeaveOk()){ grRender(); return Promise.resolve(); }
   grSwitchStart();
-  return grFlushThen(function(){ grLeaving = false; grUndoReset(); grStore = v; grSel = { r: 0, d: 0 }; grAnc = null; grDrop = false; return grView === 'att' ? grAttShow() : grView === 'egn' ? grEgnShow() : grLoadMonth(); }, function(){ grLeaving = false; grRender(); });
+  return grFlushThen(function(){ grLeaving = false; grUndoReset(); grStore = v; grSel = { r: 0, d: 0 }; grAnc = null; grDrop = false; return grView === 'att' ? grAttShow() : grView === 'staff' && grStaffTrz() ? grRender() : grLoadMonth(); }, function(){ grLeaving = false; grRender(); });
 }
 function grGoMonth(n){
   if(!grAttLeaveOk()) return Promise.resolve();
@@ -2889,21 +2991,22 @@ function grSetView(v){
     if(!grCanOverview()) return;
     return grFlushThen(function(){ grView = 'overview'; grEdit = ''; return grLoadOverview(); });
   }
-  if(v === 'staff' && grMe && grMe.kind === 'trz') return;
   if(v === 'att' && !grStore) return;
   if(v === 'docs'){ if(!grCanDocs()) return; grDocs = null; }   // всяко отваряне — списъкът наново
   if(v === 'shifts'){
     if(!grCanShifts()) return;
     return grFlushThen(function(){ grView = 'shifts'; grEdit = ''; return grShiftsShow(); });
   }
-  if(v === 'egn'){
-    if(!grCanEgn() || !grStore) return;
-    return grFlushThen(function(){ grView = 'egn'; grEdit = ''; return grEgnShow(); });
+  if(v === 'staff'){ grStX = null; grEgnEditId = ''; grEgnImp = null; }   // всяко отваряне — наново
+  if(v === 'staff' && grStaffTrz()){
+    if(!grStore) grStore = (grScopeStores()[0] || {}).name || '';
+    if(!grStore) return;
+    return grFlushThen(function(){ grView = 'staff'; grEdit = ''; grData = null; ++grLoadSeq; grRender(); });
   }
   var from = grView;
   grView = v; grEdit = ''; grAnc = null; grDrop = false;
   if(v === 'att') return grAttShow();
-  if(from === 'overview' || from === 'shifts' || from === 'egn' || !grData) return grLoadMonthTrz();
+  if(from === 'overview' || from === 'shifts' || !grData) return grLoadMonthTrz();
   grRender();
 }
 function grSelect(r, d, ev){
@@ -5219,22 +5322,29 @@ function grRealWarnHtml(r, s){
 
 /* ─── Персонал ─────────────────────────────────────────── */
 function grStaffHtml(){
-  var list = (grData.staff || []).slice().sort(function(a, b){
+  var trz = grStaffTrz(), X = grStaffX();
+  if(trz && !X.list) return '<div class="card">' + (X.listErr ? '<div id="gr-error" style="color:#dc2626;">' + escVal(X.listErr) + '</div>' : '⏳ Зареждане…') + '</div>';
+  var list = ((trz ? X.list : grData.staff) || []).slice().sort(function(a, b){
     return (a.left_on ? 1 : 0) - (b.left_on ? 1 : 0) || (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name).localeCompare(String(b.short_name), 'bg');
   });
-  var edit = grCanEditStaff();
+  var edit = grCanEditStaff(), egn = grCanEgn(), sal = grCanSalary();
+  var secName = function(s){ if(!s.sector_id) return ''; if(!trz) return grSector(s); var q = (X.sectors || []).filter(function(k){ return k.id === s.sector_id; })[0]; return q ? q.name : ''; };
   var h = '<div class="card"><div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;"><b>Персонал — ' + escVal(grStore) + '</b><span style="color:#64748b;font-size:12px;">' + list.length + ' души</span><span style="flex:1"></span>' +
     (grCanAddSector() ? '<button class="btn-sm" onclick="grSectorOpen()" title="Нов сектор в списъка на магазина">➕ Сектор</button>' : '') +
-    (edit ? '<button class="btn btn-green" onclick="grStaffOpen(\'\')">➕ Нов служител</button>' : '') + '</div>' + grSectorTrackHtml(list);
+    (egn ? '<label class="btn-sm" id="gr-egn-import" style="cursor:pointer;" title="Справката на ОМЕКС с ЕГН или Excel с колони „Три имена“, „Обект“, „ЕГН“ — всички обекти наведнъж">📥 Импорт на ЕГН от Excel (ТРЗ)<input type="file" id="gr-egn-file" accept=".xlsx" style="display:none;" onchange="grEgnFile(this)"></label>' : '') +
+    (edit ? '<button class="btn btn-green" onclick="grStaffOpen(\'\')">➕ Нов служител</button>' : '') + '</div>' + grSectorTrackHtml(list) +
+    (egn ? '<div style="font-size:12px;color:#64748b;margin-bottom:8px;">ЕГН виждат и въвеждат само admin и ТРЗ; на екрана — последните 4 цифри, пълното излиза само в „📤 Месечен отчет по хора (Excel)“. Двата договора на един човек — едно ЕГН, но отделна заплата.</div>' + (grEgnImp ? grEgnImpHtml() : '') : '') +
+    (egn && X.egnErr ? '<div id="gr-egn-err" style="color:#dc2626;margin-bottom:6px;">ЕГН: ' + escVal(X.egnErr) + '</div>' : '') +
+    (sal && X.salErr ? '<div id="gr-sal-err" style="color:#dc2626;margin-bottom:6px;">Заплати: ' + escVal(X.salErr) + '</div>' : '');
   /* tbl-compact е на обвивката (както навсякъде в портала): от 1200px тя сваля скрола и
      заглавието залепва под лентата (index.html, .tbl-compact thead th). Върху самата <table>
      вътре в .tbl-wrap заглавието залепваше на --nav-h ВЪТРЕ в кутията — върху първите редове. */
-  h += '<div class="tbl-wrap tbl-compact tbl-auto" id="gr-staff-wrap"><table id="gr-staff"><thead><tr><th>Име в графика</th><th>Три имена</th><th>Длъжност</th><th>Позиция</th><th>Сектор</th><th>Ч./ден</th><th>Назначен</th><th>Напуснал</th>' + (edit ? '<th></th>' : '') + '</tr></thead><tbody>';
+  h += '<div class="tbl-wrap tbl-compact tbl-auto" id="gr-staff-wrap"><table id="gr-staff"><thead><tr><th>Име в графика</th><th>Три имена</th><th>Длъжност</th><th>Позиция</th><th>Сектор</th><th>Ч./ден</th><th>Назначен</th><th>Напуснал</th>' + (egn ? '<th>ЕГН</th>' : '') + (sal ? '<th>Заплата (нето, €)</th><th>Мин. заплата</th><th>Корекции</th>' : '') + (edit ? '<th></th>' : '') + '</tr></thead><tbody>';
   list.forEach(function(s){
-    h += '<tr id="gr-st-' + escAttrVal(s.id) + '" style="' + (s.left_on ? 'color:#94a3b8;' : '') + '"><td>' + escVal(s.short_name) + grStaffPairTag(s) + grOffTag(s) + '</td><td>' + escVal(s.full_name) + grUnormTag(s) + (!grInStoreHours(s) ? ' <span class="gr-st-out" style="color:#0369a1;font-size:11px;" title="Не влиза в човекочасовете на обекта">🧭 извън човекочасовете</span>' : '') + (s.maternity_from ? ' <span class="gr-st-mat" style="color:#7c3aed;font-size:11px;" title="Майчинство ' + escAttrVal(grMatPeriod(s)) + '">🍼 ' + escVal(grMatPeriod(s)) + '</span>' : '') + '</td><td>' + escVal(s.contract_title || '') + '</td><td>' + escVal(s.position || '') + '</td><td>' + escVal(s.sector_id ? grSector(s) : '') + '</td><td>' + escVal(String(+s.hours_per_day || 8)) + '</td><td>' + (s.hired_on ? escVal(fmtDate(s.hired_on)) : '') + '</td><td>' + (s.left_on ? escVal(fmtDate(s.left_on)) : '') + '</td>' +
+    h += '<tr id="gr-st-' + escAttrVal(s.id) + '" style="' + (s.left_on ? 'color:#94a3b8;' : '') + '"><td>' + escVal(s.short_name) + grStaffPairTag(s) + (trz && s.official_store ? ' <span class="gr-st-off" style="color:#0f766e;font-size:11px;">📄 официално: ' + escVal(s.official_store) + '</span>' : grOffTag(s)) + '</td><td>' + escVal(s.full_name) + grUnormTag(s) + (!grInStoreHours(s) ? ' <span class="gr-st-out" style="color:#0369a1;font-size:11px;" title="Не влиза в човекочасовете на обекта">🧭 извън човекочасовете</span>' : '') + (s.maternity_from ? ' <span class="gr-st-mat" style="color:#7c3aed;font-size:11px;" title="Майчинство ' + escAttrVal(grMatPeriod(s)) + '">🍼 ' + escVal(grMatPeriod(s)) + '</span>' : '') + '</td><td>' + escVal(s.contract_title || '') + '</td><td>' + escVal(s.position || '') + '</td><td>' + escVal(secName(s)) + '</td><td>' + escVal(String(+s.hours_per_day || 8)) + '</td><td>' + (s.hired_on ? escVal(fmtDate(s.hired_on)) : '') + '</td><td>' + (s.left_on ? escVal(fmtDate(s.left_on)) : '') + '</td>' + (egn ? grEgnTdHtml(s.id) : '') + (sal ? grSalTdsHtml(s.id) : '') +
       (edit ? '<td style="white-space:nowrap;"><button class="btn-sm" onclick="grStaffOpen(\'' + escAttrVal(s.id) + '\')">✏️</button>' + (grCanUnorm() && grPairPart(s) !== 2 ? ' ' + grUnormBtn(s.id) : '') + '</td>' : '') + '</tr>';
   });
-  if(!list.length) h += '<tr><td colspan="9" style="color:#64748b;padding:12px;">Няма въведен персонал.</td></tr>';
+  if(!list.length) h += '<tr><td colspan="13" style="color:#64748b;padding:12px;">Няма въведен персонал.</td></tr>';
   return h + '</tbody></table></div></div>';
 }
 /* Секторите на магазина с „следи покритието“ (24.11.2026): отметката сменят admin и регионалният
@@ -5862,7 +5972,7 @@ function grStaffOpen(id){
     }).join('') + '</select>' + (s.sector && !s.sector_id ? '<span style="font-size:11px;color:#64748b;">в бланката: ' + escVal(s.sector) + '</span>' : '')) +
     grStaffPairHtml(s, id) + grStaffOfficialHtml(s, id) +
     f('Часове по договор на ден' + (grPairPart(s) ? ' <span style="color:#64748b;font-size:11px;">(сборът с другия договор — до 8)</span>' : ''), '<select id="gr-sf-hpd" style="width:100%;">' + grStaffHourOpts(s).map(function(n){ return '<option value="' + n + '"' + (+s.hours_per_day === n ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select>') +
-    f('Назначен на', inp('gr-sf-hired', s.hired_on || '', 'date')) +
+    f('Назначен на', inp('gr-sf-hired', s.hired_on || '', 'date')) + (id ? '' : grStaffSalHtml()) +
     f('Напуснал на', inp('gr-sf-left', s.left_on || '', 'date')) +
     f('Майчинство от – до <span style="color:#64748b;font-size:11px;">(„до“ може да е празно)</span>', '<span style="display:flex;gap:6px;">' + inp('gr-sf-mat-from', s.maternity_from || '', 'date') + inp('gr-sf-mat-to', s.maternity_to || '', 'date') + '</span>') +
     '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-sf-out"' + (s.not_in_store_hours === true ? ' checked' : '') + (grMe && grMe.can_admin ? '' : ' disabled') + '> Не влиза в човекочасовете на обекта' +
@@ -5935,6 +6045,12 @@ function grStaffUnpair(id){
     return grLoadMonth();
   });
 }
+/* 27.12.2026: заплатата е само при „➕ Нов служител“ — после я сменя admin (✏️ до сумата в таблицата). */
+function grStaffSalHtml(){
+  if(!grCanSalary()) return '';
+  return '<label style="display:block;margin:6px 0;font-size:13px;">' + (grMe.can_admin ? 'Заплата (нето, €)' : 'Предложение за заплата (нето, €)') + ' <span style="color:#64748b;font-size:11px;">(' + (grMe.can_admin ? 'записва се като потвърдена' : 'по желание; потвърждава admin, после не се сменя оттук') + '; от „Назначен на“ или от 1-во число на месеца)</span><br><input id="gr-sf-sal" type="text" inputmode="decimal" autocomplete="off" style="width:100%;"></label>' +
+    '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-sf-sal-min"> Мин. заплата</label>';
+}
 function grStaffSave(id){
   var v = function(k){ var e = document.getElementById(k); return e ? String(e.value).trim() : ''; };
   var fields = {
@@ -5950,12 +6066,21 @@ function grStaffSave(id){
   /* т.6: отметката се праща само от admin — сървърът отказва промяна от другите. */
   var out = document.getElementById('gr-sf-out');
   if(out && grMe && grMe.can_admin) fields.not_in_store_hours = !!out.checked;
-  var payload = { store: grStore, fields: fields };
+  var payload = { store: grStore, fields: fields }, sm = document.getElementById('gr-sf-sal-min');
   if(id) payload.id = id;
+  else if(v('gr-sf-sal') || (sm && sm.checked)){
+    var am = grSalParse(v('gr-sf-sal'));
+    if(am === null){ toast(v('gr-sf-sal') ? GR_SAL_BAD : 'Отметната е „Мин. заплата“ — въведи и сумата.', '#dc2626'); return; }
+    payload.salary = { amount: am, min_wage: !!(sm && sm.checked) };
+  }
   return grApi('staff_save', payload).then(function(res){
     if(!res.ok){ toast('Не е записан: ' + grErrText(res), '#dc2626'); return; }
     closeModal('gr-staff-modal');
-    toast(id ? 'Служителят е обновен.' : 'Служителят е добавен.');
+    var nid = res.data.staff && res.data.staff.id;
+    if(payload.salary && nid && res.data.salary_error !== false){
+      grSalFail[nid] = payload.salary;
+      toast('⚠ Служителят е добавен, но ЗАПЛАТАТА НЕ Е ЗАПИСАНА — „опитай пак“ е на реда му в „👥 Персонал“.', '#dc2626');
+    } else toast(id ? 'Служителят е обновен.' : 'Служителят е добавен.');
     return grLoadMonth();
   });
 }
@@ -7000,6 +7125,7 @@ function grPinChange(pfx){
 var GR_AUDIT_LABEL = {
   grafik_staff_pair: '⚭ втори договор', grafik_staff_unpair: '✂ раздели договорите', grafik_staff_official: '📄 официално на обект',
   grafik_unlock: '🔓 отключи', grafik_view_month: '👁 график', grafik_view_overview: '👁 обзор', grafik_view_staff: '👁 персонал', grafik_view_changes: '👁 промени', grafik_view_egn: '👁 ЕГН (маски)', grafik_egn_set: '🔐 ЕГН сменено', grafik_egn_import: '🔐 ЕГН импорт',
+  grafik_view_salary: '👁 заплати', grafik_salary_set: '💶 заплата — записа / потвърди', grafik_salary_propose: '💶 предложи заплата', grafik_salary_move: '💶 заплатата мина с преместения',
   grafik_print: '🖨 печат', grafik_print_presence: '🖨 присъствена', grafik_print_changes: '🖨 промени', grafik_export_trz: '📥 файл за ТРЗ', grafik_export_presence: '📥 присъствена',
   grafik_pin_set: '🔑 зададе ПИН', grafik_pin_fail: '✕ грешен ПИН', grafik_pin_change: '🔑 смени ПИН', grafik_pin_change_fail: '✕ грешен ПИН (смяна)', grafik_pin_reset: '↺ нулира ПИН',
   // Пакет 2А — „✅ Днес“
