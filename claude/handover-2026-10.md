@@ -371,7 +371,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Бутоните за действие остават видими в реда; ✕ — само в страничния панел (01.10).
 - Видимост по роли: История без logistics; Днес — admin / controlling / регионални
   accounting; Чек лист без controlling (18.10).
-- Администрация — шест подтаба: Хора / Известия / Отчети / Обекти / Каталог и цени / График; „🔄 Обнови всички“ е до заглавието (27.12, admin-podtabove).
+- Администрация — шест подтаба: Хора / Известия / Отчети / Обекти / Каталог и цени / График; „🔄 Обнови всички“ е до заглавието (27.12, admin-podtabove, `9ff2e78f`).
 - **Отворени:** 03-11-nav-labels-overflow, 27-12-admin-podtabove-live, 18-10-dash-empty-fields-live, 19-10-login-banner-dni-text, 19-10-role-visibility-live, 21-10-pazardzhik-active, 22-12-sbget-autopage-live, 26-12-logo-live, 26-12-sw-js-neregistriran, 27-10-store-cache-version; Code: 13-10-sbgetall-partial-error.
 
 ### Инструкции (арх. 2615–2653)
