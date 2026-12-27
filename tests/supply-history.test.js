@@ -101,7 +101,8 @@ const rowOf = (h, itemId) => {
     realClick(h.w, btn(rowOf(h, 'f-1'), '4 седмици'));
     await ticks(6);
     const q = h.calls.get.slice(getsBefore).map(u => decodeURIComponent(u));
-    ok('точно една нова заявка', q.length === 1, q.join('\n'));
+    /* Втората е поръчаното от Снабдяването (supply_orders, 27.12.2026) — само за „Подови“. */
+    ok('две нови заявки: записите и поръчаното', q.length === 2 && /\/supply_entries\?/.test(q[0]) && /\/supply_orders\?/.test(q[1]), q.join('\n'));
     ok('по обекта, артикула и четирите предишни понеделника',
       !!q[0] && q[0].indexOf('store_name=eq.Кърджали') >= 0 && q[0].indexOf('item_id=eq.f-1') >= 0 &&
       q[0].indexOf('week_start=in.(' + [W(1), W(2), W(3), W(4)].join(',') + ')') >= 0, q[0]);

@@ -28,6 +28,9 @@
 
 ## Чака изпращане
 
+(supply-orders-schema.sql — Зареждане: поръчано от Снабдяването по обект и артикул; сесия zarezhdane-poracheno-1. ОЩЕ НЕ Е ПРИЛОЖЕНА — да се прати след миграцията supply_orders; чете се с mirror_reader; ключ id)
+- 27.12 · нова таблица supply_orders — id uuid NOT NULL default gen_random_uuid(), template_id uuid NOT NULL, item_id uuid NOT NULL, store_name text NOT NULL, week_start date NOT NULL, qty integer NOT NULL, source_kind text NOT NULL ('warehouse' / 'supplier'), source_name text NOT NULL, expected_date date, note text, created_by text, created_at timestamptz NOT NULL default now(), updated_by text, updated_at timestamptz NOT NULL default now(), arrived_at timestamptz, arrived_by text, closed_at timestamptz, closed_by text
+
 (grafik-dokumenti-3-schema.sql — документът е „обработен“ от ТРЗ; миграция grafik_dokumenti_3, версия 20261226212017, приложена 26.12.2026; сесия grafik-dokumenti-3. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото)
 - 26.12 · grafik_documents.processed_by — text, NULL, без default
 - 26.12 · grafik_documents.processed_at — timestamptz, NULL, без default

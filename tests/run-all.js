@@ -448,6 +448,7 @@ const TESTS = [
   'supply-note.test.js',
   'supply-history.test.js',
   'supply-co-note.test.js',
+  'supply-orders.test.js',
   'supply-no-need.test.js',
   'supply-col1-prefill.test.js',
   'supply-note-number.test.js',

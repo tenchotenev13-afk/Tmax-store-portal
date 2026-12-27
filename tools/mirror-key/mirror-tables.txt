@@ -75,6 +75,7 @@ storno_notes
 subtask_completions
 supply_entries
 supply_no_need
+supply_orders
 supply_store_notes
 supply_template_items
 supply_templates
