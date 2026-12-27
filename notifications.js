@@ -830,8 +830,10 @@ renderMetrics=function(){
 /* След 2+ рендера данните са готови — показваме банера. Докато
    rolesLoadRegional() чете co_fulfiller (supply в ЦО), _isFulfiller още не е
    верен — картите „над 7 / над 5 дни“ чакат; coFulfillerKnown() вика
-   функцията пак след отговора (02.12.2026). */
+   функцията пак след отговора (02.12.2026). Докато Транспорт още се чете
+   (trLoading, 27.12.2026), две клиентски зареждания не стигат. */
 function notifLoginBannerIfReady(){
+  if(typeof trLoading!=='undefined'&&trLoading)return;
   if(_metricsCount>=2 && !_notifShown && currentUser && !roleOnlyGrafik() && currentUser.co_fulfiller_pending!==true){
     _notifShown=true;
     showLoginBanner();

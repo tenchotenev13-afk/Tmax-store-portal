@@ -29,7 +29,7 @@ function env() {
   const h = boot({
     modules: ['transport.js', 'client-orders.js', 'notifications.js'],
     user: { email: 'a@temax.bg', display_name: 'Админ', role: 'admin', store_name: 'Централен офис' },
-    data: { transport_orders: ORDERS, client_orders: [], stores: [] }
+    data: { app_settings: [{ key: 'orders_api_transport', value: 'off' }], transport_orders: ORDERS, client_orders: [], stores: [] }
   });
   h.w.transportOrders = JSON.parse(JSON.stringify(ORDERS));
   h.w.transportOrders.forEach(o => { o._status = h.w.calcStatus(o.delivery, o.status); });

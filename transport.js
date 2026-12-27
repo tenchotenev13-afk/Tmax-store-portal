@@ -43,6 +43,23 @@ function trBuildMonthOptions(){
   if (sorted.indexOf(cur)>=0) sel.value=cur;
 }
 
+/* Списъкът през orders-api: масив като на sbGetAll (.partial при непълно
+   четене). Пълен провал → празен масив с .failed = причината; НЕ минава тихо
+   към стария път. */
+function trApiList(){
+  return ordersApiCall('transport_list').then(function(res){
+    var d=res.data||{},rows=Array.isArray(d.rows)?d.rows:null;
+    if(res.ok&&rows)return rows;
+    try{console.error('orders-api transport_list → '+(res.status||'мрежов срив')+': '+(d.message||''));}catch(e){}
+    if(d.partial&&rows&&rows.length){rows.partial=true;return rows;}
+    rows=[];rows.failed=d.message||('Грешка '+(res.status||''));
+    return rows;
+  });
+}
+var trLoadFailed=false; /* последното зареждане е паднало изцяло — празната таблица не е „няма заявки“ */
+/* Закъснял отговор (по-старо зареждане или предишен потребител) не пипа списъка.
+   trLoading: банерът при вход чака транспорта (notifLoginBannerIfReady). */
+var trLoadSeq=0,trLoading=false;
 function loadTransport(){
   var trBody=document.getElementById('tr-body');
   if(trBody)enableDragScroll(trBody.closest('.tbl-wrap'));
@@ -50,9 +67,16 @@ function loadTransport(){
      (26.10.2026), PostgREST реже на 1000 тихо. При .partial — червен ред и
      тоаст, таблицата показва прочетеното. */
   var q='order=created_at.desc,id.desc'+storeQ();
-  sbGetAll('transport_orders',q).then(function(data){
+  var me=currentUser,seq=++trLoadSeq;
+  trLoading=true;
+  ordersApiOn().then(function(on){
+    return on?trApiList():sbGetAll('transport_orders',q);
+  }).then(function(data){
+    if(seq!==trLoadSeq||currentUser!==me)return;
+    trLoading=false;
     transportOrders=Array.isArray(data)?data:[];
-    trShowPartial(!!(data&&data.partial));
+    trLoadFailed=!!(data&&data.failed);
+    trShowPartial(!!(data&&data.partial),data&&data.failed);
     transportOrders.forEach(function(o){
       var st=calcStatus(o.delivery,o.status);
       /* Транспорт, създаден от клиентска заявка, чиято стока още не е пристигнала:
@@ -69,11 +93,12 @@ function loadTransport(){
       }
     }).catch(function(){});
     renderTransport();renderMetrics();updateBadges();
-  }).catch(function(e){console.warn('transport:',e);});
+  }).catch(function(e){if(seq===trLoadSeq)trLoading=false;console.warn('transport:',e);});
 }
 
-/* Червеният ред над таблицата при непълно четене (виж loadTransport). */
-function trShowPartial(partial){
+/* Червеният ред над таблицата при непълно четене или при пълен провал на
+   orders-api — failed е причината (виж loadTransport). */
+function trShowPartial(partial,failed){
   var body=document.getElementById('tr-body');
   var wrap=body&&body.closest('.tbl-wrap');if(!wrap)return;
   var el=document.getElementById('tr-partial');
@@ -82,7 +107,12 @@ function trShowPartial(partial){
     el.style.cssText='color:#dc2626;font-weight:600;font-size:13px;margin-bottom:10px;';
     wrap.parentNode.insertBefore(el,wrap);
   }
-  el.style.display=partial?'':'none';
+  el.style.display=(partial||failed)?'':'none';
+  if(failed){
+    el.textContent='⚠️ Транспортните заявки не са заредени — '+failed.replace(/\.$/,'')+'. Списъкът и броячите не са верни.';
+    toast('Транспорт: заявките не са заредени — '+failed,'#dc2626');
+    return;
+  }
   el.textContent=partial?'⚠️ Непълни данни — транспорт: прочетени '+transportOrders.length+' реда, четенето прекъсна. Списъкът и броячите не са пълни.':'';
   if(partial)toast('Транспорт: заредени са само '+transportOrders.length+' — непълни данни','#dc2626');
 }
@@ -147,6 +177,7 @@ function renderTransport(){
   });
   list=list.filter(function(o){return trChipMatch(transportFilter,o);});
   var body=document.getElementById('tr-body');if(!body)return;
+  if(!list.length&&trLoadFailed){body.innerHTML='<tr><td colspan="6" style="text-align:center;padding:30px;color:#dc2626;">⚠️ Заявките не са заредени. Презареди страницата.</td></tr>';return;}
   if(!list.length){body.innerHTML='<tr><td colspan="6" style="text-align:center;padding:30px;color:#94a3b8;">Няма транспортни заявки.</td></tr>';return;}
   body.innerHTML=list.map(function(o){
     var bdrColor={overdue:'#dc2626',today:'#2563eb',tomorrow:'#d97706',awaiting:'#eab308'}[o._status]||'transparent';
@@ -317,7 +348,13 @@ function checkTransportConflict(storeName,date,hour,onResolved,delivery){
   var dayQ=delivery
     ? 'or=(delivery.eq.'+encodeURIComponent(day)+',and(delivery.is.null,date.eq.'+encodeURIComponent(day)+'))'
     : 'date=eq.'+encodeURIComponent(day);
-  sbGet('transport_orders','store_name=eq.'+encodeURIComponent(storeName)+'&'+dayQ).then(function(rows){
+  ordersApiOn().then(function(on){
+    if(!on)return sbGet('transport_orders','store_name=eq.'+encodeURIComponent(storeName)+'&'+dayQ);
+    /* Провал → не-масив, тоест предупреждението долу, не „няма конфликт“. */
+    return ordersApiCall('transport_day',{store:storeName,day:day,by:delivery?'delivery':'date'}).then(function(res){
+      return res.ok?res.data.rows:res;
+    });
+  }).then(function(rows){
     if(!Array.isArray(rows)){
       /* Заявката е върнала грешка (не масив) - PostgREST/мрежов проблем.
          НЕ третираме мълчаливо като "няма конфликт" (стар, скрит бъг) -

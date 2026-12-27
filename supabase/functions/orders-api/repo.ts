@@ -1,0 +1,35 @@
+// supabase/functions/orders-api/repo.ts
+// Repo на orders-api върху supabase-js със service ключа. Само ЧЕТЕНЕ, само
+// users и transport_orders — друга таблица тук няма.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
+import { PAGE, type Query, type Repo, type Row, type User } from "./handler.ts";
+
+// Само безопасни колони — никога password_hash / history_pin_hash.
+const USER_COLS = "email,role,store_name,assigned_stores,active";
+
+// Защита от грешка в handler-а: „всички“ е изрично ("all"), не липса на обхват.
+export function guardQuery(q: Query): void {
+  if (q.stores !== "all" && (!Array.isArray(q.stores) || !q.stores.length)) throw new Error("orders-api: заявка без обхват");
+}
+
+export function makeRepo(): Repo {
+  const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+  return {
+    async getUserByEmail(email) {
+      const r = await db.from("users").select(USER_COLS).eq("email", email).maybeSingle();
+      if (r.error) throw new Error(r.error.message);
+      return r.data as User | null;
+    },
+    async page(q, offset) {
+      guardQuery(q);
+      let x = db.from("transport_orders").select("*");
+      if (q.stores !== "all") x = x.in("store_name", q.stores);
+      // Денят е проверен в handler-а (само ГГГГ-ММ-ДД), затова влиза в or() буквално.
+      if (q.day && q.day.by === "delivery") x = x.or(`delivery.eq.${q.day.day},and(delivery.is.null,date.eq.${q.day.day})`);
+      if (q.day && q.day.by === "date") x = x.eq("date", q.day.day);
+      const r = await x.order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + PAGE - 1);
+      if (r.error) throw new Error(r.error.message);
+      return (r.data || []) as Row[];
+    },
+  };
+}

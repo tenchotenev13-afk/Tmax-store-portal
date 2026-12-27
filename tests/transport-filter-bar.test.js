@@ -42,7 +42,7 @@ const IDS = {
 function env() {
   const h = boot({
     modules: ['transport.js', 'client-orders.js', 'notifications.js'],
-    user: ADMIN, data: { transport_orders: ORDERS, client_orders: [], stores: [] }
+    user: ADMIN, data: { app_settings: [{ key: 'orders_api_transport', value: 'off' }], transport_orders: ORDERS, client_orders: [], stores: [] }
   });
   const w = h.w;
   w.clientOrders = [];

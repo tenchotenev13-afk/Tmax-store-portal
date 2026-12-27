@@ -984,6 +984,47 @@ function edgeWithReauth(send){
     return res;
   });
 }
+/* ─── orders-api: четенето на Транспорт (Д1, етап 1а, 27.12.2026) ───────────
+   transport_list (loadTransport) и transport_day (checkTransportConflict) през
+   едж функцията orders-api с пропуска; обхватът се смята там — огледало на
+   assignedStores(). Връща {ok, status, data}; 401 → повторен вход и пак. */
+function ordersApiCall(action,params){
+  return edgeWithReauth(function(){
+    var body={action:action,session:currentSession};
+    for(var k in (params||{})) if(Object.prototype.hasOwnProperty.call(params,k)) body[k]=params[k];
+    return fetch(SB_URL+'/functions/v1/orders-api',{
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer '+SB_KEY,'apikey':SB_KEY},
+      body:JSON.stringify(body)
+    }).then(function(r){
+      return r.json().catch(function(){return null;}).then(function(d){
+        return {ok:r.ok&&!!d&&d.ok===true,status:r.status,data:d||{}};
+      });
+    }).catch(function(){
+      return {ok:false,status:0,data:{reason:'network',message:'Няма връзка със сървъра.'}};
+    });
+  });
+}
+/* Обещание true/false: чете ли този потребител Транспорт през orders-api.
+   app_settings.orders_api_transport: 'on' → всички; имена на обекти със
+   запетая → само неглобалните потребители на тези обекти; 'off', липсващ ключ
+   или провалено четене → старият път. Стойността се пази до презареждане на
+   страницата (провалът — не), а потребителят се гледа при всяко извикване. */
+var ordersApiSetting=null;
+function ordersApiOn(){
+  if(!ordersApiSetting){
+    ordersApiSetting=sbGetOk('app_settings','key=eq.orders_api_transport&select=key,value').then(function(res){
+      if(!res.ok){ ordersApiSetting=null; return ''; }
+      var row=res.rows.filter(function(r){return r&&r.key==='orders_api_transport';})[0];
+      return String((row&&row.value)||'').trim();
+    });
+  }
+  return ordersApiSetting.then(function(val){
+    if(!currentUser||!val||val==='off') return false;
+    if(val==='on') return true;
+    return !isGlobal()&&val.split(',').map(function(s){return s.trim();}).indexOf(currentUser.store_name)>=0;
+  });
+}
 /* ─── notify-admin: таблиците „кой какво получава“ (27.11.2026) ─────────────
    report_recipients, notification_topics / matrix / overrides / schedules —
    публичният ключ НЯМА права върху тях. Четене и запис минават само през

@@ -37,7 +37,7 @@ function env() {
   const h = boot({
     modules: ['transport.js', 'client-orders.js', 'notifications.js'],
     user: USER,
-    data: { transport_orders: TRANSPORT_ORDERS, client_orders: [], stores: [] }
+    data: { app_settings: [{ key: 'orders_api_transport', value: 'off' }], transport_orders: TRANSPORT_ORDERS, client_orders: [], stores: [] }
   });
   h.w.transportOrders = JSON.parse(JSON.stringify(TRANSPORT_ORDERS));
   return h;

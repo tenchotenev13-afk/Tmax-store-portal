@@ -31,7 +31,7 @@ function env(role) {
     modules: MODULES,
     user: { email: 'x-' + role + '@temax.bg', display_name: 'Тест ' + role, role: role,
       store_name: (role === 'manager' || role === 'sklad') ? 'Троян' : 'Централен офис' },
-    data: {}
+    data: { app_settings: [{ key: 'orders_api_transport', value: 'off' }] }
   });
   return h;
 }

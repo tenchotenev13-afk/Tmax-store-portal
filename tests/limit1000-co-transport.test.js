@@ -65,7 +65,8 @@ const tr = (i, over) => Object.assign({
 function env(user, tables, failAt) {
   failAt = failAt || {};
   var urls = [];
-  var data = { transport_orders: [], client_orders: [], stores: [], kasa_storno: [], kasa_storno_items: [] };
+  var data = { app_settings: [{ key: 'orders_api_transport', value: 'off' }],
+    transport_orders: [], client_orders: [], stores: [], kasa_storno: [], kasa_storno_items: [] };
   Object.keys(tables).forEach(function (t) {
     data[t] = function (url) {
       urls.push(url);

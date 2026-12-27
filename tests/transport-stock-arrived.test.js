@@ -62,7 +62,7 @@ function env() {
   const h = boot({
     modules: ['transport.js', 'client-orders.js', 'kasa.js', 'kasa-docs.js', 'history.js', 'notifications.js'],
     user: ADMIN,
-    data: { transport_orders: TRANSPORT, client_orders: [], stores: [] }
+    data: { app_settings: [{ key: 'orders_api_transport', value: 'off' }], transport_orders: TRANSPORT, client_orders: [], stores: [] }
   });
   h.w.clientOrders = [];
   return h;

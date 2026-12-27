@@ -641,6 +641,7 @@ const TESTS = [
   'handover-structure.test.js',
   'claude-md-pravila.test.js',
   'limit1000-co-transport.test.js',
+  'orders-api-transport.test.js',
   'users-no-plain-password.test.js',
   'grafik-engine.test.js',
   'grafik-ui.test.js',

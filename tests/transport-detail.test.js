@@ -49,7 +49,7 @@ function env() {
   const h = boot({
     modules: ['transport.js', 'client-orders.js', 'notifications.js'],
     user: ADMIN,
-    data: { transport_orders: TRANSPORT, client_orders: CLIENT, stores: [] }
+    data: { app_settings: [{ key: 'orders_api_transport', value: 'off' }], transport_orders: TRANSPORT, client_orders: CLIENT, stores: [] }
   });
   const w = h.w;
   /* Брои активните keydown listener-и на document */

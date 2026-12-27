@@ -332,7 +332,8 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - „💬 Коментар“ от ЦО — без известие и без отчети (12.11). Два подписа един до друг в
   бланката; 4+ артикула на 2 листа — прието (11.11).
 - Банерът брои като баджа; admin, accounting и складовете — без него (09.11).
-- **Отворени:** 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
+- Четене на Транспорт през `orders-api` (27.12): `transport_list`, `transport_day`; обхватът — като `assignedStores()`; ключ `app_settings.orders_api_transport` = `off` / `on` / списък обекти.
+- **Отворени:** 27-12-orders-api-transport-vkliuchvane, 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 27-12-transport-dvoen-klik, 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
 
 ### Бюлетин (арх. 2268–2272, 2492–2501; 68–71)
 - „СРОК НА ГОДНОСТ/РЕКЛАМАЦИИ“ е ръчна (07.10).

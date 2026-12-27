@@ -155,6 +155,7 @@ function boot(opts) {
     notifyAdmin: [], /* телата към notify-admin (петте таблици „кой какво получава“) */
     kasaApi: [],     /* телата към kasa-api (касовите таблици — етап 3г, 02.12.2026) */
     onlineOborot: [], /* телата към online-oborot-api (03.12.2026) */
+    ordersApi: [],   /* телата към orders-api (Транспорт — четене, 27.12.2026) */
     spravochnici: [], /* телата към spravochnici-api (справочниците, С1 09.12.2026) */
     razliki: [],     /* телата към razliki-api (Разлики, Р1 14.12.2026) */
     storagePut: []   /* PUT към подписан адрес за качване (kasa-docs, етап 3б-2) */
@@ -1386,6 +1387,20 @@ function boot(opts) {
       const c = typeof opts.onlineOborot === 'function' ? opts.onlineOborot(parsed) : null;
       const st = c ? (c.status || 200) : 403;
       const body = c ? (c.body === undefined ? { ok: st < 400 } : c.body) : { ok: false, reason: 'forbidden' };
+      return Promise.resolve({ ok: st < 400, status: st, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
+    }
+
+    /* orders-api (27.12.2026): тялото → calls.ordersApi; отговор от
+       opts.ordersApi(body) → {status, body}; без него — 403 (ключът
+       orders_api_transport в тестовете е изключен, освен ако не е подаден). */
+    if (String(url).indexOf('/functions/v1/orders-api') >= 0) {
+      let parsed = null;
+      try { parsed = init.body ? JSON.parse(init.body) : null; } catch (e) { parsed = init.body; }
+      calls.ordersApi.push(parsed);
+      const c = typeof opts.ordersApi === 'function' ? opts.ordersApi(parsed) : null;
+      const st = c ? (c.status || 200) : 403;
+      const body = c ? c.body : { ok: false, reason: 'forbidden' };
+      if (st >= 400) calls.notOk.push({ method: 'POST', url: 'functions/v1/orders-api', status: st });
       return Promise.resolve({ ok: st < 400, status: st, json: () => Promise.resolve(body), text: () => Promise.resolve(JSON.stringify(body)) });
     }
 
