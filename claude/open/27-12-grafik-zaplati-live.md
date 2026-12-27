@@ -5,3 +5,14 @@
 - admin: ✏️ нова сума „от дата“, „✔ Потвърди“ на предложение, „Корекции“ → историята, ЕГН в колоната, „📤 Месечен отчет по хора“;
 - управител с право на запис: „➕ Нов служител“ с предложение → жълто; после няма ✏️; колона „ЕГН“ няма;
 - ТРЗ: „👥 Персонал“ само за четене, за обект без подаден график; регионален — само своите обекти.
+
+Тестов ред след пробата (от екрана триене няма): трие го сесията, не Тенчо — намира реда, показва го и трие само по `id`,
+след изричното „да“ на Тенчо (27.12):
+
+    select z.id, s.store_name, s.full_name, z.amount, z.valid_from, z.status, z.set_by, z.set_at, z.note
+      from public.grafik_staff_salary z join public.grafik_staff s on s.id = z.staff_id
+     where z.set_at > now() - interval '1 day' order by z.set_at desc;
+
+    delete from public.grafik_staff_salary where id = '<id от горното>' returning *;
+
+Трябва да върне точно 1 ред. Предишната заплата става пак текуща. Записът в `grafik_audit` остава — не се трие.
