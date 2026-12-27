@@ -1074,7 +1074,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const a = env(ADM, { server: S, beta: BETA_ALL });
     await a.w.grAdminLoad(); await ticks(6);
     const c = card(a);
-    ok('admin: картата „📆 График“ е в Администрация', !!c && c.parentNode === a.doc.getElementById('mod-admin') && /📆 График/.test(c.textContent));
+    ok('admin: картата „📆 График“ е в Администрация', !!c && c.parentNode === a.doc.getElementById('adm-sub-grafik') && a.doc.getElementById('mod-admin').contains(c) && /📆 График/.test(c.textContent));
     // Ролите (27.11.2026): една таблица, ролята — падащ списък; „beta“ се показва като „Редакция“.
     const accRows = (x) => Array.from(x.doc.querySelectorAll('#gr-adm-access tbody tr')).map(r => ({ email: r.cells[0].textContent, role: (r.querySelector('select') || {}).value || r.cells[1].textContent, tr: r }));
     const ar0 = accRows(a);
@@ -1156,14 +1156,15 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     realClick(a.w, btn(a.doc.querySelector('#gr-adm-extra tbody tr'), '✕')); await ticks(8);
     ok('✕ на деня → admin_delete', calls(a, 'admin_delete').length === 1 && /няма/.test(a.doc.querySelector('#gr-adm-extra tbody').textContent));
 
-    // Не-admin: картата изчезва; grafik-api дори не е питан за списъците.
+    // Без права: картата остава с текст (27.12.2026; дотогава изчезваше); grafik-api дори не е питан за списъците.
     const m = env(MGR, { server: S });
     const nList = calls(m, 'access_list').length;
     await m.w.grAdminLoad(); await ticks(6);
-    ok('manager: картата я няма; access_list не е поискан', !card(m) && calls(m, 'access_list').length === nList);
+    const NORIGHTS = c => !!c && /Нямаш права за администрация на графика\./.test(c.textContent) && !c.querySelector('table, input, select, button');
+    ok('manager: само текстът за правата; access_list не е поискан', NORIGHTS(card(m)) && calls(m, 'access_list').length === nList);
     const o = env(Object.assign({}, ADM, { email: 'drug.admin@temax.bg' }), { server: makeServer(), beta: 'ten.tenev@temax.bg' });
     await o.w.grAdminLoad(); await ticks(6);
-    ok('admin извън beta (403 not_beta) → без карта', !card(o));
+    ok('admin извън beta (403 not_beta) → само текстът за правата', NORIGHTS(card(o)));
   }
   {
     // Интеграция с admin.js в реалния ред: loadAdmin() вика картата.

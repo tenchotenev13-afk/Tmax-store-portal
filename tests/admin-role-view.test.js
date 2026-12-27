@@ -1,16 +1,9 @@
-/* Таб „Администрация" по роля.
-
-   От 15.09.2026 табът е за admin и accounting. Accounting вижда вътре САМО
-   картата „Известия" — матрицата и „📧 Общи отчети" без „📤 Изпрати сега";
-   потребители, магазини, забрани и каталог не се рисуват и заявките за тях
-   не тръгват. Магазинските роли не виждат таба.
+/* Таб „Администрация" по роля. От 18.10.2026 — само admin.
 
    Какво заковава тестът (истински клик по бутона на таба):
-     1. табът и разделителят: admin и accounting — да; manager, kasa, sklad,
+     1. табът и разделителят: admin — да; accounting, manager, kasa, sklad,
         info, logistics, user — не;
-     2. accounting: една видима карта (notif-admin-card); матрицата е там,
-        темите/изключенията/насрочените — не; „Общи отчети" с 4 × „Тест до
-        мен" и без „Изпрати сега"; нула заявки за users/stores/забрани/каталог;
+     2. accounting: табът е скрит, notifCanSee() === false;
      3. admin: всички карти, всички заявки, „Изпрати сега" на Дневен, Седмичен и Минуси;
      4. manager, стигнал до модула през конзолата: нито една карта, нула заявки.
 
@@ -99,7 +92,7 @@ async function openAdminTab(h) {
     if (await openAdminTab(h)) {
       ok('всички карти са видими', shown(h).length === cards(h).length && cards(h).length >= 5,
         shown(h).length + '/' + cards(h).length);
-      ok('подзаглавието е старото', h.doc.querySelector('#mod-admin .pg-sub').textContent === 'Управление на магазини и потребители.');
+      ok('подзаглавието', h.doc.querySelector('#mod-admin .pg-sub').textContent === 'Всеки подтаб е една тема.');
       ok('потребителите се теглят (с изричен select=)', h.calls.get.some(u => u.indexOf('order=role,email&select=id,') >= 0));
       ok('магазините се теглят', got(h, '/stores?order=name'));
       ok('забраните се теглят', got(h, 'order_restrictions'));

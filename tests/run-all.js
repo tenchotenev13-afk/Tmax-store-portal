@@ -732,6 +732,7 @@ const TESTS = [
   'online-oborot-rule-sync.test.js',
   'oborot-online-mail.test.js',
   'admin-notify-groups-keep.test.js',
+  'admin-podtabove.test.js',
   'portal-version-refresh.test.js',
   'portal-version-dirty-forms.test.js',
   'spravochnici-s1.test.js',

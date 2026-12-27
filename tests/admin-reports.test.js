@@ -90,13 +90,14 @@ const sendBtns = h => Array.prototype.filter.call(h.doc.querySelectorAll('#notif
   {
     const h = await env(ADMIN);
     const b = body(h);
-    ok('секцията е под матрицата в index.html',
-      !!b && b.previousElementSibling && b.previousElementSibling.id === 'notif-matrix-body');
+    /* От 27.12.2026 — в своя карта, подтаб „📧 Отчети“ (преди: под матрицата). */
+    ok('секцията е първа в картата „📧 Отчети“ в index.html',
+      !!b && b.parentNode.id === 'notif-reports-card' && b.previousElementSibling && b.previousElementSibling.className === 'card-title');
     ok('секцията е видима', !!b && b.style.display !== 'none');
     ok('заглавие „📧 Общи отчети"', b.textContent.indexOf('📧 Общи отчети') >= 0);
     const note = h.doc.getElementById('notif-reports-note');
     ok('сивият текст', !!note && note.textContent ===
-      'Кой получава известията за задачи — матрицата по-горе. Кой получава общите отчети — този списък.',
+      'Кой получава известията за задачи — матрицата в подтаб „Известия“. Кой получава общите отчети — този списък.',
       note && note.textContent);
     const expect = { daily: ['Дневен', 'всеки ден 21:00', '2'], weekly: ['Седмичен', 'неделя 21:00', '2'],
                      pallets: ['Палети', 'петък 18:00', '3'], warehouse: ['Склад', 'неделя 21:00', '3'] };

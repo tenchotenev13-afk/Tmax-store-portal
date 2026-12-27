@@ -7141,7 +7141,7 @@ function grShCodeSave(id){
 
 /* ─── Администрация → „📆 График“ (етап 1е-3, 04.11.2026) ────────────────
    Само admin (и то от списъка beta — иначе grafik-api не отговаря); картата се
-   вмъква от loadAdmin() (admin.js) и се маха, ако „me“ не е admin. Всичко минава през
+   вмъква от loadAdmin() (admin.js) в подтаб „График“; без права остава с текст. Всичко минава през
    grafik-api: списъците beta / ТРЗ (grafik_access — access_*), дружества, обект →
    дружество, ВТР и утвърдил, неработни дни (admin_*). Сървърът пази бял списък на
    полетата и одит; собственият имейл в списъците не се пипа (сървърът отказва). */
@@ -7160,14 +7160,19 @@ var GR_ADM_SPEC = {
     { k: 'day', l: 'Дата', t: 'date', req: 1 }, { k: 'store_name', l: 'Обект (празно = всички)', t: 'store_opt' }, { k: 'note', l: 'Бележка' }] }
 };
 function grAdminLoad(){
-  var mod = document.getElementById('mod-admin');
-  if(!mod) return Promise.resolve();
+  var box = document.getElementById('adm-sub-grafik');
+  if(!box) return Promise.resolve();
   var card = document.getElementById('gr-admin-card');
-  if(!card){ card = document.createElement('div'); card.className = 'card'; card.id = 'gr-admin-card'; mod.appendChild(card); }
+  if(!card){ card = document.createElement('div'); card.className = 'card'; card.id = 'gr-admin-card'; box.appendChild(card); }
   card.innerHTML = '<div class="card-title">📆 График</div><div style="padding:12px;color:#94a3b8;font-size:12px;">⏳ Зареждане...</div>';
   return grApi('me', {}).then(function(me){
     /* Картата — за admin (роля „редакция“); само частта „ПИН-ове“ — за упълномощения да нулира (Теодор). */
-    if(!me.ok || !me.data || !(me.data.can_admin || me.data.can_reset_pin)){ if(card.parentNode) card.parentNode.removeChild(card); return; }
+    /* 27.12.2026: без права картата остава с текст; изтекла сесия или мрежа — своята грешка, не „нямаш права“. */
+    if(!me.ok || !me.data || !(me.data.can_admin || me.data.can_reset_pin)){
+      card.innerHTML = '<div class="card-title">📆 График</div><div id="gr-adm-norights" style="font-size:13px;color:#64748b;">' +
+        (me.ok || me.status === 403 ? 'Нямаш права за администрация на графика.' : escVal(grErrText(me))) + '</div>';
+      return;
+    }
     grAdmEmail = String(me.data.email || '').toLowerCase();
     if(grNeedsPin(me.data)){ card.innerHTML = '<div class="card-title">📆 График</div>' + grPinFormHtml('adm', me.data.pin, '🔑 Въведи ПИН-а за графика, за да видиш тази карта.'); return; }
     var full = !!me.data.can_admin;

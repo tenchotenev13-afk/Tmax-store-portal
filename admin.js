@@ -1,29 +1,45 @@
-/* admin.js — Администрация (admin; accounting — само картата „Известия") */
+/* admin.js — Администрация (само admin) */
 
 function loadAdmin(){
   adminApplyRoleView();
-  if(!notifIsAdmin()){ loadNotificationsAdmin(); return; } /* accounting: само „Известия" */
+  if(!roleCanSeeAdmin()) return;
   loadStoresAdmin();
   loadUsersAdmin();
   loadRestrictionsAdmin();
   loadCatalogAdmin();
   loadNotificationsAdmin();
-  if(typeof grAdminLoad === 'function') grAdminLoad();   /* „📆 График“ (grafik.js) — само ако grafik-api го дава на admin */
+  if(typeof grAdminLoad === 'function') grAdminLoad();   /* „📆 График“ (grafik.js) — без права от grafik-api картата го казва */
 }
 
-/* Кои карти вижда ролята. Табът е за admin и accounting (setupTabsForRole в
-   shared.js); accounting вижда само картата „Известия", а заявките за
-   потребители, магазини, забрани и каталог изобщо не тръгват (loadAdmin
-   излиза преди тях). Друга роля, стигнала дотук през конзолата, не вижда
-   нито една карта. */
+/* Табът е само за admin (roleCanSeeAdmin в shared.js, от 18.10.2026). Друга
+   роля, стигнала дотук през конзолата, не вижда нищо, а loadAdmin не пуска
+   нито една заявка. */
 function adminApplyRoleView(){
   var mod = document.getElementById('mod-admin'); if(!mod) return;
-  var admin = notifIsAdmin(), canNotif = notifCanSee();
-  Array.prototype.forEach.call(mod.querySelectorAll('.card'), function(c){
-    c.style.display = (admin || (canNotif && c.id === 'notif-admin-card')) ? '' : 'none';
+  var show = roleCanSeeAdmin() ? '' : 'none';
+  var root = document.getElementById('adm-root'); if(root) root.style.display = show;
+  Array.prototype.forEach.call(mod.querySelectorAll('.card'), function(c){ c.style.display = show; });
+  if(!show) setAdminSubtab(adminSubtabGet());
+}
+
+/* Подтабове (27.12.2026) — по модела на setHistSubtab (history.js): #adm-sub-<ключ>
+   и бутон #adm-st-<ключ>. Всички карти се зареждат при отваряне (loadAdmin);
+   тук само се показва една тема. Изборът се помни в localStorage; достъпът е в
+   try/catch — блокиран localStorage не бива да чупи екрана. */
+var ADMIN_SUBTAB_KEY = 'temax_admin_subtab';
+var ADMIN_SUBTABS = ['people','notif','reports','stores','catalog','grafik'];
+function adminSubtabGet(){
+  try{ var v=localStorage.getItem(ADMIN_SUBTAB_KEY); if(ADMIN_SUBTABS.indexOf(v)>=0) return v; }catch(e){}
+  return 'people';
+}
+function setAdminSubtab(t){
+  if(ADMIN_SUBTABS.indexOf(t)<0) t='people';
+  try{ localStorage.setItem(ADMIN_SUBTAB_KEY,t); }catch(e){}
+  ADMIN_SUBTABS.forEach(function(k){
+    var on=(k===t), d=document.getElementById('adm-sub-'+k), b=document.getElementById('adm-st-'+k);
+    if(d) d.style.display=on?'':'none';
+    if(b){ b.style.background=on?'#2f2f2f':'#fff'; b.style.color=on?'#fff':'#64748b'; }
   });
-  var sub = mod.querySelector('.pg-sub');
-  if(sub) sub.textContent = admin ? 'Управление на магазини и потребители.' : 'Известия и общи отчети.';
 }
 
 /* ══════════════════════════════════════════
@@ -762,19 +778,25 @@ function renderCatalogAdmin(total){
     '<div style="display:flex;gap:8px;">'+
     '<button onclick="openAddCatalogItemModal()" style="border:1px solid #2563eb;background:#eff6ff;color:#2563eb;border-radius:8px;padding:6px 14px;font-size:12.5px;font-weight:600;cursor:pointer;">+ Добави артикул</button>'+
     '<button onclick="openCatalogImportModal()" style="border:none;background:#2563eb;color:#fff;border-radius:8px;padding:6px 14px;font-size:12.5px;font-weight:600;cursor:pointer;">📤 Импортирай CSV/TSV</button>'+
-    (vkpCanUpload()
-      ? '<button id="vkp-btn" onclick="document.getElementById(\'vkp-file\').click()" style="border:none;background:#0f766e;color:#fff;border-radius:8px;padding:6px 14px;font-size:12.5px;font-weight:600;cursor:pointer;">💶 Цени (VKP2)</button>'+
-        '<input type="file" id="vkp-file" accept=".xlsx,.xls" style="display:none;" onchange="vkpImportFile(this)">'
-      : '')+
     '</div></div>'+
-    '<div id="vkp-stat" style="font-size:12px;color:#475569;margin-bottom:6px;">'+vkpStatText()+'</div>'+
-    '<div id="vkp-progress" style="font-size:12px;color:#475569;margin-bottom:4px;"></div>'+
-    '<div id="vkp-report">'+(vkpLastReport?vkpReportHtml(vkpLastReport):'')+'</div>'+
     '<div style="display:flex;gap:8px;margin-bottom:8px;">'+
     '<input class="fi" id="catalog-search-inp" placeholder="Търси по SAP код или наименование..." style="flex:1;" onkeydown="if(event.key===\'Enter\')searchCatalog()">'+
     '<button onclick="searchCatalog()" style="border:1px solid #e2e8f0;background:#f8fafc;border-radius:8px;padding:6px 16px;font-size:12.5px;cursor:pointer;">Търси</button>'+
     '</div>'+
     '<div id="catalog-search-results" style="font-size:12px;color:#94a3b8;">Въведи SAP код или част от име за търсене.</div>';
+  renderVkpAdmin();
+}
+/* „💶 Цени VKP2“ — отделна карта в същия подтаб (27.12.2026); рисува се заедно с каталога. */
+function renderVkpAdmin(){
+  var body=document.getElementById('vkp-admin-body'); if(!body)return;
+  body.innerHTML=
+    (vkpCanUpload()
+      ? '<div style="margin-bottom:10px;"><button id="vkp-btn" onclick="document.getElementById(\'vkp-file\').click()" style="border:none;background:#0f766e;color:#fff;border-radius:8px;padding:6px 14px;font-size:12.5px;font-weight:600;cursor:pointer;">💶 Цени (VKP2)</button>'+
+        '<input type="file" id="vkp-file" accept=".xlsx,.xls" style="display:none;" onchange="vkpImportFile(this)"></div>'
+      : '')+
+    '<div id="vkp-stat" style="font-size:12px;color:#475569;margin-bottom:6px;">'+vkpStatText()+'</div>'+
+    '<div id="vkp-progress" style="font-size:12px;color:#475569;margin-bottom:4px;"></div>'+
+    '<div id="vkp-report">'+(vkpLastReport?vkpReportHtml(vkpLastReport):'')+'</div>';
 }
 function searchCatalog(){
   var q=(document.getElementById('catalog-search-inp').value||'').trim();
@@ -1345,7 +1367,6 @@ function notifTopicBuilderFn(key){
 function notifTopicHasBuilder(key){ return !!notifTopicBuilderFn(key); }
 
 function notifIsAdmin(){ return !!(currentUser && currentUser.role === 'admin'); }
-/* Картата „Известия" — admin и accounting (същият списък като таба в shared.js). */
 /* От 18.10.2026 само admin — табът Администрация е само негов (shared.js). */
 function notifCanSee(){ return !!(currentUser && currentUser.role === 'admin'); }
 
@@ -1415,29 +1436,14 @@ function notifTopicLabel(key){
 
 function loadNotificationsAdmin(){
   var card = document.getElementById('notif-admin-card');
-  /* Картата е за admin и accounting. Accounting вижда матрицата и „📧 Общи
-     отчети" (без „Изпрати сега"); темите, изключенията и насрочените са само
-     за admin и за тях базата не се пита. Друга роля — нищо, без заявки. */
-  if (!notifCanSee()) { if (card) card.style.display = 'none'; return; }
-  if (card) card.style.display = '';
-  var admin = notifIsAdmin();
-  ['notif-topics-body','notif-overrides-body','notif-schedules-body'].forEach(function(id){
-    var el = document.getElementById(id); if (el) el.style.display = admin ? '' : 'none';
-  });
+  var repCard = document.getElementById('notif-reports-card');
+  /* „🔔 Известия" и „📧 Отчети" са само за admin. Друга роля — нищо, без заявки. */
+  var show = notifCanSee() ? '' : 'none';
+  if (card) card.style.display = show;
+  if (repCard) repCard.style.display = show;
+  if (show) return;
   loadReportsAdmin();
-  renderWhoGetsShell();   /* „📋 Кой какво получава" — само бутон; данните при „Зареди" */
-  if (!admin) {
-    /* Темите трябват само за редовете на матрицата — таблицата им не се рисува. */
-    Promise.all([
-      naList('notification_topics'),
-      naList('notification_matrix')
-    ]).then(function(res){
-      adminNotifTopics = Array.isArray(res[0]) ? res[0] : [];
-      adminNotifMatrix = Array.isArray(res[1]) ? res[1] : [];
-      renderNotifMatrix();
-    });
-    return;
-  }
+  renderWhoGetsShell();   /* „📋 Справка: кой какво получава" — само бутон; данните при „Зареди" */
   Promise.all([
     /* Петте таблици „кой какво получава“ — само през notify-admin (ред и
        филтри се решават там: темите по sort_order,key; матрицата по
@@ -1616,7 +1622,7 @@ function renderReportsAdmin(){
   var body = document.getElementById('notif-reports-body'); if (!body) return;
   if (!adminReportsCanSee()) { body.innerHTML = ''; body.style.display = 'none'; return; }
   var h = '<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;font-weight:700;margin:16px 0 6px;">📧 Общи отчети</div>';
-  h += '<div id="notif-reports-note" style="font-size:12px;color:#94a3b8;margin-bottom:8px;">Кой получава известията за задачи — матрицата по-горе. Кой получава общите отчети — този списък.</div>';
+  h += '<div id="notif-reports-note" style="font-size:12px;color:#94a3b8;margin-bottom:8px;">Кой получава известията за задачи — матрицата в подтаб „Известия“. Кой получава общите отчети — този списък.</div>';
 
   var admin = notifIsAdmin();
   h += '<div class="tbl-wrap tbl-compact tbl-auto"><table><thead><tr><th>Отчет</th><th>Разписание</th><th>Получатели</th><th></th></tr></thead><tbody>';
@@ -2723,7 +2729,7 @@ function submitNotifyGroups(){
 
 /* ══════════════════════════════════════════
    📋 КОЙ КАКВО ПОЛУЧАВА (Теодор 11.11, етап 2б, 12.11.2026)
-   Таблица човек × писмо в картата „Известия" (същото право като картата —
+   Таблица човек × писмо в подтаб „📧 Отчети" (същото право като картата —
    notifCanSee). Правилата НЕ се смятат тук: всяка колона е отговорът на
    функцията, която праща писмото, в режим {"recipients_only":true} — нищо не
    се праща. Едно извикване на функция при бутона „Зареди", не при всяко
@@ -2801,7 +2807,7 @@ var whoBusy = false;
 function whoCanSee(){ return notifCanSee(); }
 
 function whoShellHtml(){
-  return '<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;font-weight:700;margin:16px 0 6px;">📋 Кой какво получава</div>' +
+  return '<div style="font-size:11px;color:#94a3b8;text-transform:uppercase;font-weight:700;margin:16px 0 6px;">📋 Справка: кой какво получава</div>' +
     '<div style="font-size:11.5px;color:#64748b;margin-bottom:8px;">Кой човек какви автоматични писма получава — по правилата на самите функции, без да се праща нищо.</div>' +
     '<button type="button" class="btn btn-sm" id="who-load-btn" onclick="whoLoad(this)">📋 Зареди</button>' +
     '<div id="who-out" style="margin-top:10px;"></div>';

@@ -280,9 +280,9 @@ function fire(w, el, type) { el.dispatchEvent(new w.Event(type, { bubbles: true 
     w.currentUser = Object.assign({}, ADMIN_USER); w.currentSession = token(ADMIN_USER, 3600);
     w.initApp(); await ticks(8);
     w.adminApplyRoleView();
-    const card = doc.getElementById('portal-version-card');
-    ok('admin вижда картата', card && card.style.display !== 'none');
-    ok('картата показва заредената версия', doc.getElementById('portal-version-loaded').textContent === 'v1');
+    const row = doc.getElementById('portal-version-row');   /* от 27.12.2026 — ред до заглавието, не карта */
+    ok('admin вижда реда', !!row && !row.closest('#adm-root [style*="display: none"], #adm-root[style*="display: none"]'));
+    ok('редът показва заредената версия', doc.getElementById('portal-version-loaded').textContent === 'v1');
     realClick(w, doc.getElementById('portal-version-bump-btn'), 'Обнови всички');
     await ticks(8);
     const b = st.adminUsers.filter(x => x.action === 'portal_version_bump');
@@ -298,7 +298,7 @@ function fire(w, el, type) { el.dispatchEvent(new w.Event(type, { bubbles: true 
     const { w, doc, st } = h;
     w.currentUser = Object.assign({}, ACC_USER);
     w.adminApplyRoleView();
-    ok('accounting НЕ вижда картата', doc.getElementById('portal-version-card').style.display === 'none');
+    ok('accounting НЕ вижда реда', !!doc.getElementById('portal-version-row').closest('#adm-root[style*="display: none"]'));
     w.adminPortalVersionBump();
     await ticks(4);
     ok('accounting: заявка не тръгва', st.adminUsers.length === 0);
