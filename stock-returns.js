@@ -666,8 +666,9 @@ function srRowActions(r,isTaken,canEdit,isAdmin,withPpp){
 
 /* ── ППП: приемо-предавателен протокол за връщане към доставчик (само „По разлики“) ──
    escAttrVal, а не esc(): празното поле остава празно (esc дава „—“).
-   Без юридическо име на фирма - не е потвърдено кой обект към коя фирма е. */
-function srPppHtml(r) {
+   Без юридическо име на фирма - не е потвърдено кой обект към коя фирма е.
+   logoUrl: АБСОЛЮТЕН адрес - прозорецът е about:blank, относителен път там не се зарежда. */
+function srPppHtml(r, logoUrl) {
   var line = '____________________________';
   var sign = function(who) {
     return '<div class="sign"><div>'+who+': ____________________</div><div class="hint">(име, подпис)</div></div>';
@@ -677,8 +678,10 @@ function srPppHtml(r) {
     '@page{size:A4;margin:18mm 15mm;}'+
     '*{box-sizing:border-box;}'+
     'body{font-family:Arial,sans-serif;font-size:12pt;color:#000;background:#fff;max-width:180mm;margin:0 auto;padding:8mm 0;}'+
+    '.head{position:relative;min-height:14mm;margin-bottom:8mm;}'+
+    '.logo{position:absolute;left:0;top:0;height:14mm;}'+
     'h1{font-size:16pt;text-align:center;margin:0 0 2mm;}'+
-    '.sub{text-align:center;margin-bottom:8mm;}'+
+    '.sub{text-align:center;}'+
     '.row{margin-bottom:4mm;}'+
     'table{width:100%;border-collapse:collapse;font-size:11pt;margin:6mm 0;}'+
     'th,td{border:1px solid #000;padding:2mm;text-align:left;vertical-align:top;overflow-wrap:anywhere;}'+
@@ -689,8 +692,9 @@ function srPppHtml(r) {
     '.noprint button{border:none;background:#2563eb;color:#fff;padding:8pt 20pt;border-radius:5mm;font-size:12pt;cursor:pointer;}'+
     '@media print{.noprint{display:none;}body{max-width:none;padding:0 1mm;}}'+
     '</style></head><body>'+
+    '<div class="head"><img class="logo" src="'+escAttrVal(logoUrl)+'" alt="ТеМАХ">'+
     '<h1>ПРИЕМО-ПРЕДАВАТЕЛЕН ПРОТОКОЛ</h1>'+
-    '<div class="sub">за връщане на стока към доставчик</div>'+
+    '<div class="sub">за връщане на стока към доставчик</div></div>'+
     '<div class="row">Дата: ____________</div>'+
     '<div class="row">Предал: <b>ТеМАХ — обект '+escAttrVal(r.store_name)+'</b></div>'+
     '<div class="row">Приел: '+(r.supplier ? '<b>'+escAttrVal(r.supplier)+'</b>' : line)+'</div>'+
@@ -707,7 +711,7 @@ function srPrintPpp(id) {
   if (!r) { toast('⚠️ Записът не е намерен — опресни списъка','#dc2626'); return; }
   var win = window.open('','_blank','width=900,height=700');
   if (!win) { toast('Браузърът блокира прозореца — разреши изскачащите прозорци за портала','#dc2626'); return; }
-  win.document.write(srPppHtml(r));
+  win.document.write(srPppHtml(r, new URL('temax-logo.png', location.href).href));
   win.document.close();
   setTimeout(function(){win.focus();},300);
 }
