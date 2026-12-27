@@ -28,6 +28,11 @@
 
 ## Чака изпращане
 
+(supply-orders-transfer-schema.sql — Зареждане: направен трансфер от склада; миграция supply_orders_transfer — НЕПРИЛОЖЕНА, редът се праща след нея; сесия zarezhdane-sumator-2; чете се с mirror_reader)
+- 27.12 · supply_orders.transfer_date — date, NULL, без default
+- 27.12 · supply_orders.transferred_at — timestamptz, NULL, без default
+- 27.12 · supply_orders.transferred_by — text, NULL, без default
+
 (supply-orders-schema.sql — Зареждане: поръчано от Снабдяването по обект и артикул; миграция supply_orders, версия 20261227100617, приложена 27.12.2026 — таблицата е в базата, празна; сесия zarezhdane-poracheno-1; чете се с mirror_reader; ключ id)
 - 27.12 · нова таблица supply_orders — id uuid NOT NULL default gen_random_uuid(), template_id uuid NOT NULL, item_id uuid NOT NULL, store_name text NOT NULL, week_start date NOT NULL, qty integer NOT NULL, source_kind text NOT NULL ('warehouse' / 'supplier'), source_name text NOT NULL, expected_date date, note text, created_by text, created_at timestamptz NOT NULL default now(), updated_by text, updated_at timestamptz NOT NULL default now(), arrived_at timestamptz, arrived_by text, closed_at timestamptz, closed_by text
 

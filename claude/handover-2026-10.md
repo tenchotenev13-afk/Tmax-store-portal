@@ -73,9 +73,11 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   „Запази“ иска поне една стойност в колона 2 (16.11).
 - „Поръчано“ — само „Подови“; „Очаквано“ спира при „✓ Пристигна“, отказ или след 4 седмици;
   не влиза в матрицата, писмото и Бюлетина (27.12).
+- „За трансфер“: сборът се нулира с отметка на Снабдяването, не по график; обектът вижда „Пътува“ и
+  4-те седмици текат от трансфера. Складът не го вижда в портала — получава Excel (27.12).
 - `supply_orders`: „пише само Снабдяването“ е проверка само в портала, както при
   `supply_store_notes`; данните не са чувствителни (приет компромис, 27.12).
-- **Отворени:** 16-11-supply-col1-prefill-live, 27-12-zarezhdane-poracheno-etap2, 27-12-zarezhdane-poracheno-polina, 27-12-zarezhdane-poracheno-puskane, 28-10-bul-supply-banner, 28-10-bul-supply-view-all-live; Code: 11-10-loading-supply-comment-email, 14-10-loading-weekly-task-report.
+- **Отворени:** 16-11-supply-col1-prefill-live, 27-12-zarezhdane-poracheno-mnogo-obekti, 27-12-zarezhdane-poracheno-polina, 27-12-zarezhdane-transfer-puskane, 28-10-bul-supply-banner, 28-10-bul-supply-view-all-live; Code: 11-10-loading-supply-comment-email, 14-10-loading-weekly-task-report.
 
 ### Товарни листи (арх. 958–1171)
 - Листът е мястото на склада: чакащите от Трансфери се добавят в чернова; при

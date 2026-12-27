@@ -1,7 +1,7 @@
 /* Зареждане — „поръчано“ от Снабдяването (supply_orders, 27.12.2026).
 
-   Двата екрана (ЦО и обект) работят върху ЕДНА таблица в паметта — store()
-   долу повтаря филтрите на PostgREST, частичния уникален индекс и колонните
+   Двата екрана (ЦО и обект) работят върху ЕДНА таблица в паметта — store() в
+   fixtures/supply-orders-db.js повтаря филтрите на PostgREST, частичния уникален индекс и колонните
    права за UPDATE от supply-orders-schema.sql. Кликовете са истински.
 
    Мутации (27.12.2026, всяка поотделно върху копие; чистият код минава с
@@ -17,6 +17,7 @@ const fs = require('fs');
 const path = require('path');
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
 const { boot, ok, section, report, ticks, realClick, btn } = H;
+const { store, UPDATABLE } = require('./fixtures/supply-orders-db');
 const ROOT = path.resolve(process.argv[2] || '.');
 
 const STORE = { email: 'sl@temax.bg', display_name: 'Иван Сливен', role: 'store', store_name: 'Сливен' };
@@ -29,50 +30,8 @@ const ITEMS = [
   { id: 'i2', template_id: 'tf', name: 'Балатум 1.83м.', active: true, sort_order: 2 },
   { id: 'ic', template_id: 'tc', sap_code: '23237', name: 'ПВВ-МБ1 2X1', active: true, sort_order: 1 }
 ];
-const UPDATABLE = ['qty', 'expected_date', 'note', 'updated_by', 'updated_at', 'arrived_at', 'arrived_by', 'closed_at', 'closed_by'];
 const WH = 'Логистичен склад Добрич';
 
-/* supply_orders в паметта. */
-function store(seed) {
-  const db = { rows: (seed || []).map((r, n) => Object.assign({ id: 'o' + (n + 1), note: null, expected_date: null, arrived_at: null, closed_at: null, created_by: 'Полина', created_at: '2026-12-01T08:00:00Z' }, r)), seq: 100, log: [], failGet: false, failWrite: false };
-  const key = r => [r.item_id, r.store_name, r.week_start, r.source_kind, String(r.source_name).toLowerCase()].join('|');
-  const isOpen = r => !r.arrived_at && !r.closed_at;
-  function match(url) {
-    const qs = decodeURIComponent(url.split('?')[1] || '').split('&');
-    return r => qs.every(p => {
-      const m = p.match(/^(\w+)=(eq|gte|lte|in|is)\.(.*)$/);
-      if (!m) return true;
-      const v = r[m[1]];
-      if (m[2] === 'eq') return String(v) === m[3];
-      if (m[2] === 'gte') return v >= m[3];
-      if (m[2] === 'lte') return v <= m[3];
-      if (m[2] === 'in') return m[3].replace(/^\(|\)$/g, '').split(',').indexOf(String(v)) >= 0;
-      return v === null || v === undefined;
-    });
-  }
-  db.handle = function (method, url, body, headers) {
-    db.log.push({ method, url: decodeURIComponent(url), body, prefer: (headers || {}).Prefer || '' });
-    const res = (st, b) => ({ ok: st < 400, status: st, json: () => Promise.resolve(JSON.parse(JSON.stringify(b))), text: () => Promise.resolve(JSON.stringify(b)) });
-    if (method === 'GET') return db.failGet ? res(500, { message: 'boom' }) : res(200, db.rows.filter(match(url)));
-    if (db.failWrite) return res(500, { message: 'boom' });
-    const min = !/return=representation/.test((headers || {}).Prefer || '');
-    if (method === 'POST') {
-      const add = [].concat(body).map(b => Object.assign({ id: 'o' + (++db.seq), arrived_at: null, closed_at: null, created_at: new Date().toISOString() }, b));
-      const seen = db.rows.filter(isOpen).map(key);
-      for (const a of add) { if (seen.indexOf(key(a)) >= 0) return res(409, { code: '23505', message: 'duplicate key' }); seen.push(key(a)); }
-      db.rows = db.rows.concat(add);
-      return res(201, min ? null : add);
-    }
-    if (method === 'PATCH') {
-      const bad = Object.keys(body).filter(k => UPDATABLE.indexOf(k) < 0);
-      if (bad.length) return res(403, { code: '42501', message: 'permission denied: ' + bad.join(',') });
-      const hit = db.rows.filter(match(url)); hit.forEach(r => Object.assign(r, body));
-      return res(200, min ? null : hit);
-    }
-    return res(403, { code: '42501', message: 'permission denied' });
-  };
-  return db;
-}
 function env(user, db, entries, extra) {
   const h = boot(Object.assign({ modules: ['pallets.js', 'supply.js'], user,
     data: { supply_templates: [TPL, TPL2], supply_template_items: ITEMS, supply_entries: entries || [], users: [{ store_name: 'Сливен' }, { store_name: 'Петрич' }] } }, extra || {}));
@@ -285,23 +244,25 @@ const exp = h => Array.from(h.mod.querySelectorAll('.sup-exp'));
       x.toast = last(h); return x;
     }
     const a = await xls([O({ note: 'кит.' }), O({ item_id: 'i2', closed_at: '2026-12-20T10:00:00Z' }), O({ week_start: wk(-1), qty: 8 })]);
-    ok('лист „Поръчано“', a.sheets.join('|') === 'Подови настилки|Поръчано', a.sheets.join('|'));
+    ok('листове „Поръчано“ и „За трансфер“', a.sheets.join('|') === 'Подови настилки|Поръчано|За трансфер', a.sheets.join('|'));
     const t = a.aoas[1] || [];
     ok('само тази седмица, без отказаното', t.length === 2 && t[1].slice(0, 4).join('|') === 'Сливен|Балатум 4м.|3|Склад Добрич' && t[1][5] === 'кит.', JSON.stringify(t));
     ok('главният лист няма колона „Поръчано“', a.aoas[0][0].join('|').indexOf('Поръчано') < 0);
     ok('без поръчки листът го няма', (await xls([])).sheets.join('|') === 'Подови настилки');
-    ok('незаредено поръчано се казва', /без лист „Поръчано“/.test((await xls([], true)).toast));
+    ok('незаредено поръчано се казва', /без листовете „Поръчано“ и „За трансфер“/.test((await xls([], true)).toast));
   }
 
   section('8. Схемата');
   {
-    const sql = fs.readFileSync(path.join(ROOT, 'supply-orders-schema.sql'), 'utf8').split(/\r?\n/).filter(l => !/^\s*--/.test(l)).join('\n').toLowerCase().replace(/\s+/g, ' ');
-    const upd = (sql.match(/grant update \(([^)]*)\) on public\.supply_orders to anon/) || [, ''])[1].split(',').map(x => x.trim()).sort();
+    const rd = f => fs.readFileSync(path.join(ROOT, f), 'utf8').split(/\r?\n/).filter(l => !/^\s*--/.test(l)).join('\n').toLowerCase().replace(/\s+/g, ' ');
+    const sql = rd('supply-orders-schema.sql'); /* етап 2 — в supply-orders-transfer.test.js */
+    const updOf = s => (s.match(/grant update \(([^)]*)\) on public\.supply_orders to anon/) || [, ''])[1].split(',').map(x => x.trim());
+    const upd = updOf(sql).concat(updOf(rd('supply-orders-transfer-schema.sql'))).sort();
     ok('UPDATE за anon — точно колоните от този тест', JSON.stringify(upd) === JSON.stringify(UPDATABLE.slice().sort()), upd.join());
     ok('revoke all преди grant; без DELETE', sql.indexOf('revoke all on public.supply_orders from anon, authenticated') >= 0 && sql.indexOf('revoke all') < sql.indexOf('grant ') && !/delete/.test(sql));
     ok('частичен уникален индекс върху неприключените', /create unique index supply_orders_open_uq on public\.supply_orders \(item_id, store_name, week_start, source_kind, lower\(source_name\)\) where arrived_at is null and closed_at is null/.test(sql));
     const h = boot({ modules: ['supply.js'], user: STORE });
-    const cols = h.w.SUPPLY_ORD_COLS.split(',');
+    const cols = h.w.SUPPLY_ORD_COLS.split(',').filter(c => !/^transfer/.test(c));
     ok('всяка четена колона я има в таблицата', cols.every(c => new RegExp('[(,] ?' + c + ' (uuid|text|date|integer|timestamptz)').test(sql)), cols.join());
     ok('rollback файл', /^drop table public\.supply_orders;$/m.test(fs.readFileSync(path.join(ROOT, 'supply-orders-schema-down.sql'), 'utf8')));
   }

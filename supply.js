@@ -417,7 +417,9 @@ function supplyShowHistory(itemId){
     function ordHtml(w){
       return orders.filter(function(o){ return o.store_name === store && o.item_id === itemId && o.week_start === w && !o.closed_at; }).map(function(o){
         return '<div class="sup-hist-ord" style="font-size:13px;color:#1d4ed8;margin-top:2px;">📦 Поръчано: <b>' + esc(o.qty) + '</b> (' + esc(supplyOrdSrcText(o)) + ')' +
-          (o.note ? ' · ' + esc(o.note) : '') + (o.arrived_at ? ' · ✓ пристигна ' + supplyFmtDM(o.arrived_at) : '') + '</div>';
+          (o.note ? ' · ' + esc(o.note) : '') +
+          (o.transfer_date ? (o.arrived_at ? ' · 🚚 трансфер ' + supplyWeekDM(o.transfer_date) : ' · 🚚 пътува (трансфер ' + supplyWeekDM(o.transfer_date) + ')') : '') +
+          (o.arrived_at ? ' · ✓ пристигна ' + supplyFmtDM(o.arrived_at) : '') + '</div>';
       }).join('');
     }
     var byWeek = {};
@@ -651,7 +653,7 @@ function supplyLoadOverview(tpls){
       coNotesErr: Array.isArray(res[3]) ? null : ((res[3] && res[3].error) || 'неизвестна грешка'),
       noNeed: Array.isArray(res[4]) ? res[4].filter(function(n){ return n.week_start === week; }) : [],
       noNeedErr: Array.isArray(res[4]) ? null : ((res[4] && res[4].error) || 'неизвестна грешка'),
-      orders: Array.isArray(res[5]) ? res[5].filter(function(o){ return o.week_start <= week && o.week_start >= supplyOrdSince(week); }) : [],
+      orders: Array.isArray(res[5]) ? res[5] : [], /* седмицата — в supplyOrdRows; сборът за трансфера е от всички */
       ordersErr: Array.isArray(res[5]) ? null : ((res[5] && res[5].error) || 'неизвестна грешка')
     };
     renderSupplyOverview();
@@ -861,6 +863,7 @@ function renderSupplyOverview(){
       '</tbody></table></div>' +
       supplyOvNotesHtml(visible) +
       supplyOvOrdersHtml(t) +
+      supplyOvTransferHtml(t) +
       supplyOvCoNotesHtml(t) +
     '</div>';
   });
@@ -1001,10 +1004,13 @@ function supplyOvSetHideEmpty(templateId, on){
    „✓ Пристигна“, докато редът не бъде отказан или докато минат
    SUPPLY_ORD_WEEKS седмици от week_start. Не влиза в матрицата, „Общо“,
    писмото и автоматичната отметка в Бюлетина: поръчано ≠ заявено.
+   Етап 2 (supply-orders-transfer-schema.sql): „🚚 За трансфер“ — сборът за склада
+   и отметката, че трансферът е направен. Тогава редът излиза от сбора, а обектът
+   вижда „🚚 Пътува“; седмиците текат от седмицата на трансфера.
 ══════════════════════════════════════════════════════════════ */
 var SUPPLY_ORDER_SLUGS = ['floor-lm']; /* само „Подови настилки“ (решение 27.12.2026) */
 var SUPPLY_ORD_WEEKS = 4;
-var SUPPLY_ORD_COLS = 'id,template_id,item_id,store_name,week_start,qty,source_kind,source_name,expected_date,note,created_by,created_at,updated_by,updated_at,arrived_at,arrived_by,closed_at,closed_by';
+var SUPPLY_ORD_COLS = 'id,template_id,item_id,store_name,week_start,qty,source_kind,source_name,expected_date,note,created_by,created_at,updated_by,updated_at,arrived_at,arrived_by,closed_at,closed_by,transfer_date,transferred_at,transferred_by';
 var SUPPLY_ORD_SUPPLIERS = ['К2', 'ЕМСА'];
 var supplyExpected = [];     /* неприключените поръчки на обекта в прозореца */
 var supplyExpectedErr = null;
@@ -1016,6 +1022,9 @@ function supplyHasOrders(t){ return !!t && SUPPLY_ORDER_SLUGS.indexOf(t.slug) >=
 function supplyOrdOpen(o){ return !o.arrived_at && !o.closed_at; }
 /* Най-старата седмица, чиито поръчки още се показват в седмицата week. */
 function supplyOrdSince(week){ return supplyAddDays(week, -7 * (SUPPLY_ORD_WEEKS - 1)); }
+/* В срока от 4 седмици: по седмицата на поръчката или, след трансфер, по неговата.
+   since е понеделник, затова датата на трансфера се сравнява направо. */
+function supplyOrdInWindow(o, since){ return o.week_start >= since || (!!o.transfer_date && o.transfer_date >= since); }
 function supplyOrdSrcText(o){
   return o.source_kind === 'warehouse' ? String(o.source_name || '').replace(/^Логистичен склад /, 'Склад ') : String(o.source_name || '');
 }
@@ -1042,13 +1051,13 @@ function supplyLoadExpected(tpls, store, week){
   var ids = tpls.filter(supplyHasOrders).map(function(t){ return t.id; });
   if(!ids.length) return Promise.resolve([]);
   return supplyGetAll('supply_orders', 'store_name=eq.' + encodeURIComponent(store) + '&template_id=in.(' + ids.join(',') + ')' +
-    '&week_start=gte.' + supplyOrdSince(week) + '&arrived_at=is.null&closed_at=is.null&select=' + SUPPLY_ORD_COLS)
+    '&or=(week_start.gte.' + supplyOrdSince(week) + ',transfer_date.gte.' + supplyOrdSince(week) + ')&arrived_at=is.null&closed_at=is.null&select=' + SUPPLY_ORD_COLS)
     .catch(function(e){ return { error: String((e && e.message) || e) }; });
 }
 function supplySetExpected(res, store, week){
   supplyExpectedErr = Array.isArray(res) ? null : ((res && res.error) || 'неизвестна грешка');
   supplyExpected = (Array.isArray(res) ? res : []).filter(function(o){
-    return o.store_name === store && supplyOrdOpen(o) && o.week_start >= supplyOrdSince(week);
+    return o.store_name === store && supplyOrdOpen(o) && supplyOrdInWindow(o, supplyOrdSince(week));
   }).sort(function(a, b){ return a.week_start < b.week_start ? -1 : (a.week_start > b.week_start ? 1 : 0); });
 }
 function supplyExpectedErrHtml(t){
@@ -1058,7 +1067,7 @@ function supplyExpectedErrHtml(t){
 function supplyExpectedHtml(itemId){
   return supplyExpected.filter(function(o){ return o.item_id === itemId; }).map(function(o){
     return '<div class="sup-exp" id="sup-exp-' + escAttr(o.id) + '" style="font-size:12px;color:#1d4ed8;margin-top:4px;">' +
-      '📦 Очаквано: <b>' + esc(o.qty) + '</b> (' + esc(supplyOrdSrcText(o)) + ', седмица ' + supplyWeekDM(o.week_start) + ')' +
+      (supplyOrdTransferred(o) ? '🚚 Пътува (трансфер ' + supplyWeekDM(o.transfer_date) + '): <b>' : '📦 Очаквано: <b>') + esc(o.qty) + '</b> (' + esc(supplyOrdSrcText(o)) + ', седмица ' + supplyWeekDM(o.week_start) + ')' +
       (o.expected_date ? ' · доставка ' + supplyWeekDM(o.expected_date) : '') +
       (o.note ? ' · ' + esc(o.note) : '') +
       ' <button type="button" class="btn sup-exp-ok" style="background:#dcfce7;color:#166534;font-size:12px;padding:3px 8px;white-space:nowrap;" onclick="supplyMarkArrived(\'' + escAttr(o.id) + '\')">✓ Пристигна</button></div>';
@@ -1085,11 +1094,13 @@ function supplyMarkArrived(id){
 }
 
 /* ─── Снабдяването: въвеждане под матрицата ─────────────────── */
+/* Прозорецът на избраната седмица + всичко неприключено „от склад“ без ограничение
+   назад: иначе сборът за трансфера би изпуснал по-старите редове. */
 function supplyLoadOrders(tpls, week){
   var ids = tpls.filter(supplyHasOrders).map(function(t){ return t.id; });
   if(!ids.length) return Promise.resolve([]);
-  return supplyGetAll('supply_orders', 'template_id=in.(' + ids.join(',') + ')&week_start=gte.' + supplyOrdSince(week) +
-    '&week_start=lte.' + week + '&select=' + SUPPLY_ORD_COLS)
+  return supplyGetAll('supply_orders', 'template_id=in.(' + ids.join(',') + ')&or=(and(week_start.gte.' + supplyOrdSince(week) +
+    ',week_start.lte.' + week + '),and(source_kind.eq.warehouse,arrived_at.is.null,closed_at.is.null))&select=' + SUPPLY_ORD_COLS)
     .catch(function(e){ return { error: String((e && e.message) || e) }; });
 }
 function supplyOrdKey(templateId, store){ return supplyOvWeek + '|' + templateId + '|' + store; }
@@ -1108,7 +1119,8 @@ function supplyOrdItemName(id){
 /* Поръчките на обекта: тази седмица — всички; от по-стари — само неприключените. */
 function supplyOrdRows(templateId, store){
   return ((supplyOvData && supplyOvData.orders) || []).filter(function(o){
-    return o.template_id === templateId && o.store_name === store && (o.week_start === supplyOvWeek || supplyOrdOpen(o));
+    return o.template_id === templateId && o.store_name === store && (o.week_start === supplyOvWeek ||
+      (supplyOrdOpen(o) && o.week_start < supplyOvWeek && supplyOrdInWindow(o, supplyOrdSince(supplyOvWeek))));
   }).sort(function(a, b){
     if(a.week_start !== b.week_start) return a.week_start < b.week_start ? 1 : -1;
     return String(a.created_at || '') < String(b.created_at || '') ? -1 : 1;
@@ -1131,9 +1143,9 @@ function supplyOrdStoreHtml(t, store, idx){
   var canWrite = supplyCanWriteCoNote(), args = '\'' + escAttr(t.id) + '\',' + idx;
   var drafts = supplyOrdDrafts[supplyOrdKey(t.id, store)] || [], rows = supplyOrdRows(t.id, store);
   var bs = 'background:#f1f5f9;font-size:12px;padding:4px 8px;', fs = 'padding:4px 6px;font-size:13px;';
-  var dirty = drafts.length > 0 || rows.some(function(o){ return supplyOrdEdits[o.id]; });
+  var dirty = drafts.length > 0 || rows.some(function(o){ return supplyOrdOpen(o) && !supplyOrdTransferred(o) && supplyOrdEdits[o.id]; });
   function lineHtml(o){
-    var ed = canWrite && supplyOrdOpen(o) ? supplyOrdEdits[o.id] : null, oa = args + ',\'' + escAttr(o.id) + '\'';
+    var tr = supplyOrdOpen(o) && supplyOrdTransferred(o), ed = canWrite && supplyOrdOpen(o) && !tr ? supplyOrdEdits[o.id] : null, oa = args + ',\'' + escAttr(o.id) + '\'';
     var h = '<div class="sup-ord-line" data-order="' + escAttr(o.id) + '" style="display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:3px 0;' + (o.closed_at ? 'color:#94a3b8;' : '') + '">';
     if(ed){
       return h + '<span>' + esc(supplyOrdItemName(o.item_id)) + ' — ' + esc(supplyOrdSrcText(o)) + '</span>' +
@@ -1148,9 +1160,11 @@ function supplyOrdStoreHtml(t, store, idx){
       (o.expected_date ? ' · доставка ' + supplyWeekDM(o.expected_date) : '') + (o.note ? ' · ' + esc(o.note) : '');
     var state = o.closed_at ? '✕ отказано ' + supplyFmtDM(o.closed_at) + (o.closed_by ? ', ' + esc(o.closed_by) : '')
       : o.arrived_at ? '✓ пристигна ' + supplyFmtDM(o.arrived_at) + (o.arrived_by ? ', ' + esc(o.arrived_by) : '') : '';
+    if(o.transfer_date) txt += tr ? ' · 🚚 пътува (трансфер ' + supplyWeekDM(o.transfer_date) + ', ' + esc(o.transferred_by) + ')' : ' · 🚚 трансфер ' + supplyWeekDM(o.transfer_date);
     return h + '<span class="sup-ord-text"' + (o.closed_at ? ' style="text-decoration:line-through;"' : '') + '>' + txt + '</span>' +
       (state ? '<span class="sup-ord-state" style="font-size:12px;color:' + (o.arrived_at ? '#16a34a' : '#94a3b8') + ';">' + state + '</span>' :
-        (canWrite ? '<button type="button" class="btn sup-ord-edit" title="Поправи" style="' + bs + '" onclick="supplyOrdEditStart(' + oa + ')">✏️</button>' +
+        (canWrite ? (tr ? '<button type="button" class="btn sup-ord-untr" title="Връща реда в „За трансфер“" style="' + bs + '" onclick="supplyTrUndoRow(' + oa + ')">↩ Отмени трансфера</button>' :
+          '<button type="button" class="btn sup-ord-edit" title="Поправи" style="' + bs + '" onclick="supplyOrdEditStart(' + oa + ')">✏️</button>') +
           '<button type="button" class="btn sup-ord-close" style="' + bs + '" onclick="supplyOrdClose(' + oa + ')">✕ Откажи</button>' : '')) + '</div>';
   }
   function draftHtml(d, n){
@@ -1182,6 +1196,7 @@ function supplyOrdPaint(templateId, store){
   if(!t || !supplyOvData) return;
   var idx = supplyOvRoster(t).indexOf(store), el = document.getElementById('sup-ord-' + templateId + '-' + idx);
   if(el) el.innerHTML = supplyOrdStoreHtml(t, store, idx);
+  supplyTrPaint(templateId);
 }
 function supplyOrdNew(itemId, qty){ return { item_id: itemId || '', qty: qty || '', src: '', other: '', date: '', note: '' }; }
 function supplyOrdAdd(templateId, idx){
@@ -1240,7 +1255,7 @@ function supplyOrdSave(templateId, idx){
   if(supplyOvData.ordersErr){ toast('Поръчаното не е заредено — презаредете', '#dc2626'); return; }
   var who = supplyOrdWho(), week = supplyOvWeek, seen = {}, err = '';
   supplyOrdRows(templateId, c.store).forEach(function(o){
-    if(o.week_start === week && supplyOrdOpen(o)) seen[supplyOrdDupKey(o.item_id, o.source_kind, o.source_name)] = true;
+    if(o.week_start === week && supplyOrdOpen(o) && !supplyOrdTransferred(o)) seen[supplyOrdDupKey(o.item_id, o.source_kind, o.source_name)] = true;
   });
   var body = c.drafts.map(function(d, n){
     var src = supplyOrdSource(d), qty = supplyOrdQty(d.qty), line = 'Ред ' + (n + 1);
@@ -1282,15 +1297,15 @@ function supplyOrdEditCancel(templateId, idx, id){
   var o = supplyOrdFind(id); delete supplyOrdEdits[id];
   if(o) supplyOrdPaint(templateId, o.store_name);
 }
-function supplyOrdUpdate(id, body, okText){
+function supplyOrdUpdate(id, body, okText, extra){
   var o = supplyOrdFind(id);
   if(!supplyCanWriteCoNote() || !o || supplyOrdBusy[id]) return;
   body.updated_at = new Date().toISOString(); body.updated_by = supplyOrdWho();
   supplyOrdBusy[id] = true;
-  supplyOrdPatchOpen(id, '', body).then(function(res){
+  supplyOrdPatchOpen(id, extra || '', body).then(function(res){
     delete supplyOrdBusy[id];
     if(!res.ok){ toast('Грешка при запис: ' + res.error, '#dc2626'); return; }
-    if(!res.rows.length){ toast('Редът вече е приключен (пристигнал или отказан) — презаредете', '#d97706'); return; }
+    if(!res.rows.length){ toast('Редът вече е приключен (пристигнал или отказан) или е тръгнал — презаредете', '#d97706'); return; }
     delete supplyOrdEdits[id];
     Object.assign(o, body);
     toast(okText);
@@ -1301,12 +1316,206 @@ function supplyOrdEditSave(templateId, idx, id){
   var ed = supplyOrdEdits[id]; if(!ed) return;
   var qty = supplyOrdQty(ed.qty);
   if(!qty){ toast('Въведете брой (цяло число над 0)', '#dc2626'); return; }
-  supplyOrdUpdate(id, { qty: qty, expected_date: ed.date || null, note: String(ed.note || '').trim() || null }, '💾 Поправено');
+  supplyOrdUpdate(id, { qty: qty, expected_date: ed.date || null, note: String(ed.note || '').trim() || null }, '💾 Поправено', '&transferred_at=is.null');
 }
 function supplyOrdClose(templateId, idx, id){
   var o = supplyOrdFind(id); if(!o) return;
   if(!confirm('Отказвате ли: ' + supplyOrdItemName(o.item_id) + ' — ' + o.qty + ' (' + supplyOrdSrcText(o) + ') за ' + o.store_name + '? Обектът спира да го вижда.')) return;
   supplyOrdUpdate(id, { closed_at: new Date().toISOString(), closed_by: supplyOrdWho() }, 'Отказано');
+}
+
+/* ─── „🚚 За трансфер“ (етап 2, 27.12.2026) ─────────────────────
+   Сборът за склада: всички неприключени редове „от склад“, които не са в
+   направен трансфер — от всички седмици, не само от избраната. Отметката
+   обхваща САМО редовете на екрана (по id): добавеният междувременно от колега
+   остава за следващия трансфер. */
+var supplyTrState = {}; /* 'templateId|склад' -> {date, off:{обект:true}} — махнатите обекти; date null = днес */
+
+function supplyOrdTransferred(o){ return !!o.transferred_at; }
+function supplyOrdWaiting(o){ return supplyOrdOpen(o) && !supplyOrdTransferred(o) && o.source_kind === 'warehouse'; }
+function supplyTrSt(templateId, wh){
+  var k = templateId + '|' + wh;
+  return supplyTrState[k] || (supplyTrState[k] = { date: null, off: {} });
+}
+function supplyTrDay(st){ return st.date === null ? today() : st.date; }
+function supplyTrRows(templateId, wh){
+  return ((supplyOvData && supplyOvData.orders) || []).filter(function(o){
+    return o.template_id === templateId && o.source_name === wh && supplyOrdWaiting(o);
+  });
+}
+/* Последният трансфер на склада, от който още пътува нещо, докато обектът вижда редовете му; пристигналите не се връщат. */
+function supplyTrLast(templateId, wh){
+  var since = supplyOrdSince(supplyWeekStart()), last = '', rows;
+  rows = ((supplyOvData && supplyOvData.orders) || []).filter(function(o){
+    return o.template_id === templateId && o.source_name === wh && supplyOrdOpen(o) && supplyOrdTransferred(o) && supplyOrdInWindow(o, since);
+  });
+  rows.forEach(function(o){ if(o.transferred_at > last) last = o.transferred_at; });
+  return rows.filter(function(o){ return o.transferred_at === last; });
+}
+/* Общ източник за екрана и Excel: артикул × обект + „Общо“ и редовете за проверка. */
+function supplyTrMatrix(t, wh){
+  var rows = supplyTrRows(t.id, wh), stores = [], ids = [], sum = {}, since = supplyOrdSince(supplyWeekStart()), notes = [];
+  rows.forEach(function(o){
+    if(stores.indexOf(o.store_name) < 0) stores.push(o.store_name);
+    if(ids.indexOf(o.item_id) < 0) ids.push(o.item_id);
+    var k = o.item_id + '|' + o.store_name;
+    sum[k] = (sum[k] || 0) + Number(o.qty);
+  });
+  stores.sort(function(a, b){ return a.localeCompare(b, 'bg'); });
+  var order = supplyOrdItems(t).map(function(i){ return i.id; });
+  function pos(id){ var p = order.indexOf(id); return p < 0 ? order.length : p; }
+  ids.sort(function(a, b){ return pos(a) - pos(b); });
+  rows.slice().sort(function(a, b){
+    return pos(a.item_id) - pos(b.item_id) || a.store_name.localeCompare(b.store_name, 'bg') || (a.week_start < b.week_start ? -1 : 1);
+  }).forEach(function(o){
+    var old = !supplyOrdInWindow(o, since), note = String(o.note || '').trim();
+    if(!old && !note) return;
+    notes.push({ old: old, text: supplyOrdItemName(o.item_id) + ' — ' + o.store_name + ', ' + o.qty + ' бр.' + (note ? ': ' + note : '') +
+      (old ? ' · от седмица ' + supplyWeekDM(o.week_start) + ', обектът вече не го вижда' : '') });
+  });
+  return { rows: rows, stores: stores, notes: notes, lines: ids.map(function(id){
+    var total = 0, cells = stores.map(function(s){
+      var v = sum[id + '|' + s]; if(v === undefined) return null;
+      total += v; return v;
+    });
+    return { id: id, name: supplyOrdItemName(id), cells: cells, total: total };
+  }) };
+}
+function supplyTrPicked(templateId, wh){
+  var off = supplyTrSt(templateId, wh).off;
+  return supplyTrRows(templateId, wh).filter(function(o){ return !off[o.store_name]; });
+}
+function supplyTrCount(rows){
+  var q = 0; rows.forEach(function(o){ q += Number(o.qty); });
+  return rows.length + (rows.length === 1 ? ' ред' : ' реда') + ', ' + q + ' бр.';
+}
+function supplyOvTransferHtml(t){
+  if(!supplyHasOrders(t) || !supplyOvData || supplyOvData.ordersErr) return '';
+  return '<div id="sup-tr-' + escAttr(t.id) + '">' + supplyTrInnerHtml(t) + '</div>';
+}
+function supplyTrInnerHtml(t){
+  var parts = LOGISTICS_WAREHOUSES.map(function(wh, wi){ return supplyTrWhHtml(t, wh, wi); }).join('');
+  return parts ? '<div class="sup-tr" style="margin-top:12px;font-size:13px;"><div style="font-weight:600;">🚚 За трансфер</div>' +
+    '<div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Всичко поръчано „от склад“, което още не е тръгнало — от всички седмици.</div>' + parts + '</div>' : '';
+}
+function supplyTrWhHtml(t, wh, wi){
+  var m = supplyTrMatrix(t, wh), last = supplyTrLast(t.id, wh), canWrite = supplyCanWriteCoNote();
+  if(!m.rows.length && !last.length) return '';
+  var st = supplyTrSt(t.id, wh), args = '\'' + escAttr(t.id) + '\',' + wi;
+  var tdNum = 'text-align:center;font-family:DM Mono,monospace;';
+  function dim(s){ return st.off[s] ? 'opacity:.4;' : ''; }
+  /* Махнат обект или сменена дата = незаписана работа: нова версия не бива да ги върне. */
+  var dirty = canWrite && m.rows.length > 0 && (st.date !== null || m.stores.some(function(s){ return st.off[s]; }));
+  var h = '<div class="sup-tr-wh" data-wh="' + escAttr(wh) + '" data-dirty-track="1"' + (dirty ? ' data-portal-dirty="1"' : '') + ' style="padding:6px 0 10px;border-bottom:1px solid #f1f5f9;">' +
+    '<b>' + esc(supplyOrdSrcText({ source_kind: 'warehouse', source_name: wh })) + '</b>';
+  if(m.rows.length){
+    var picked = supplyTrPicked(t.id, wh);
+    h += '<div style="overflow-x:auto;margin:4px 0;"><table class="sup-tr-table" style="width:auto;"><thead><tr><th>Име</th>' +
+      m.stores.map(function(s, si){
+        return '<th style="text-align:center;' + dim(s) + '">' + (canWrite ? '<label style="cursor:pointer;white-space:nowrap;"><input type="checkbox" class="sup-tr-store"' + (st.off[s] ? '' : ' checked') +
+          ' onchange="supplyTrToggle(' + args + ',' + si + ',this.checked)"> ' + esc(s) + '</label>' : esc(s)) + '</th>';
+      }).join('') + '<th style="text-align:center;">Общо</th></tr></thead><tbody>' +
+      m.lines.map(function(l){
+        return '<tr data-item="' + escAttr(l.id) + '"><td style="white-space:nowrap;">' + esc(l.name) + '</td>' +
+          l.cells.map(function(v, si){ return '<td style="' + tdNum + dim(m.stores[si]) + '">' + (v === null ? '' : v) + '</td>'; }).join('') +
+          '<td class="sup-tr-total" style="' + tdNum + 'font-weight:700;">' + l.total + '</td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      m.notes.map(function(n){
+        return '<div class="sup-tr-note" style="font-size:12px;color:' + (n.old ? '#b45309' : 'var(--muted)') + ';">' + (n.old ? '⚠ ' : '💬 ') + esc(n.text) + '</div>';
+      }).join('') +
+      (canWrite ? '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:6px;">' +
+        '<label style="font-size:12px;">Дата на трансфера <input type="date" class="fi sup-tr-date" style="padding:4px 6px;font-size:13px;width:140px;" value="' + escAttrVal(supplyTrDay(st)) + '" oninput="supplyTrDate(' + args + ',this.value)"></label>' +
+        '<button type="button" class="btn btn-green sup-tr-done" style="font-size:12px;padding:5px 10px;"' + (picked.length ? '' : ' disabled') +
+        ' onclick="supplyTrMark(' + args + ')">🚚 Трансферът е направен (' + supplyTrCount(picked) + ')</button></div>' : '');
+  } else {
+    h += '<div class="sup-tr-none" style="color:#94a3b8;">Няма нищо за следващия трансфер.</div>';
+  }
+  if(last.length){
+    h += '<div class="sup-tr-last" style="font-size:12px;color:var(--muted);margin-top:6px;">Още пътуват от трансфера на ' + supplyWeekDM(last[0].transfer_date) + ' (' + esc(last[0].transferred_by) + '): ' + supplyTrCount(last) +
+      (canWrite ? ' <button type="button" class="btn sup-tr-undo" style="background:#f1f5f9;font-size:12px;padding:3px 8px;" onclick="supplyTrUndoLast(' + args + ')">↩ Отмени трансфера</button>' : '') + '</div>';
+  }
+  return h + '</div>';
+}
+function supplyTrPaint(templateId){
+  var t = supplyTemplates.find(function(x){ return x.id === templateId; }), el = document.getElementById('sup-tr-' + templateId);
+  if(t && el && supplyOvData) el.innerHTML = supplyTrInnerHtml(t);
+}
+function supplyTrToggle(templateId, wi, si, on){
+  var t = supplyTemplates.find(function(x){ return x.id === templateId; }), wh = LOGISTICS_WAREHOUSES[wi]; if(!t) return;
+  var s = supplyTrMatrix(t, wh).stores[si]; if(!s) return;
+  if(on) delete supplyTrSt(templateId, wh).off[s]; else supplyTrSt(templateId, wh).off[s] = true;
+  supplyTrPaint(templateId);
+}
+function supplyTrDate(templateId, wi, v){ supplyTrSt(templateId, LOGISTICS_WAREHOUSES[wi]).date = v; }
+/* Общ запис за отметката и отмяната; върнатите редове са истината за екрана. */
+function supplyTrSend(templateId, key, rows, extra, body, done, onOk){
+  body.updated_at = new Date().toISOString(); body.updated_by = supplyOrdWho();
+  supplyOrdBusy[key] = true;
+  supplyOrdSend('PATCH', 'id=in.(' + rows.map(function(o){ return o.id; }).join(',') + ')&arrived_at=is.null&closed_at=is.null' + extra, body).then(function(res){
+    delete supplyOrdBusy[key];
+    if(!res.ok){
+      toast(res.dup ? 'Не е отменено: някой от редовете вече е поръчан отново — първо откажете новия ред' : 'Грешка при запис: ' + res.error, '#dc2626');
+      return;
+    }
+    if(onOk && res.rows.length === rows.length) onOk();
+    if(!supplyOvData) return;
+    var stores = {}, changed = [];
+    res.rows.forEach(function(r){
+      var o = supplyOrdFind(r.id); if(!o) return;
+      if(Number(o.qty) !== Number(r.qty)) changed.push(supplyOrdItemName(o.item_id) + ' — ' + o.store_name + ': ' + r.qty + ' бр.');
+      Object.assign(o, r);
+      stores[o.store_name] = true;
+    });
+    Object.keys(stores).forEach(function(s){ supplyOrdPaint(templateId, s); });
+    if(res.rows.length < rows.length) toast('Записани са ' + res.rows.length + ' от ' + rows.length + ' реда — останалите са променени от друг, презаредете', '#d97706');
+    else if(changed.length) toast('Записано, но колега е променил броя: ' + changed.join('; '), '#d97706');
+    else toast(done);
+  });
+}
+function supplyTrMark(templateId, wi){
+  var wh = LOGISTICS_WAREHOUSES[wi], key = 'tr|' + templateId + '|' + wh;
+  if(!supplyCanWriteCoNote() || supplyOrdBusy[key]) return;
+  var st = supplyTrSt(templateId, wh), day = supplyTrDay(st), rows = supplyTrPicked(templateId, wh); if(!rows.length) return;
+  if(!/^\d{4}-\d\d-\d\d$/.test(day) || day < supplyOrdSince(supplyWeekStart()) || day > supplyAddDays(today(), 7)){
+    /* по-стара дата е извън 4-те седмици: обектът не би видял „Пътува“ */
+    toast('Проверете датата на трансфера: от ' + supplyWeekDM(supplyOrdSince(supplyWeekStart())) + ' до ' + supplyWeekDM(supplyAddDays(today(), 7)), '#dc2626'); return;
+  }
+  var ed = rows.find(function(o){ return supplyOrdEdits[o.id]; });
+  if(ed){ toast('Има незаписана поправка: ' + supplyOrdItemName(ed.item_id) + ' — ' + ed.store_name + ' (седмица ' + supplyWeekDM(ed.week_start) + '). Запишете я или я откажете.', '#dc2626'); return; }
+  var left = [];
+  supplyTrRows(templateId, wh).forEach(function(o){ if(st.off[o.store_name] && left.indexOf(o.store_name) < 0) left.push(o.store_name); });
+  if(!confirm('Трансферът от ' + supplyOrdSrcText(rows[0]) + ' на ' + supplyWeekDM(day) + ' е направен: ' + supplyTrCount(rows) + '?' +
+    (left.length ? ' Остават за следващия: ' + left.join(', ') + '.' : ''))) return;
+  supplyTrSend(templateId, key, rows, '&transferred_at=is.null',
+    { transfer_date: day, transferred_at: new Date().toISOString(), transferred_by: supplyOrdWho() }, '🚚 Отбелязано: трансферът е направен',
+    function(){ delete supplyTrState[templateId + '|' + wh]; }); /* само при пълен успех — иначе махнатите обекти биха се върнали отметнати */
+}
+function supplyTrUndo(templateId, rows, key){
+  if(!supplyCanWriteCoNote() || !rows.length || supplyOrdBusy[key]) return;
+  if(!confirm('Отменяте ли трансфера от ' + supplyWeekDM(rows[0].transfer_date) + ' за ' + supplyTrCount(rows) + '? Връщат се в „За трансфер“. Пристигналите не се променят.')) return;
+  supplyTrSend(templateId, key, rows, '&transferred_at=eq.' + encodeURIComponent(rows[0].transferred_at),
+    { transfer_date: null, transferred_at: null, transferred_by: null }, '↩ Отменено — върнато в „За трансфер“');
+}
+function supplyTrUndoLast(templateId, wi){
+  var wh = LOGISTICS_WAREHOUSES[wi];
+  supplyTrUndo(templateId, supplyTrLast(templateId, wh), 'tr|' + templateId + '|' + wh);
+}
+function supplyTrUndoRow(templateId, idx, id){
+  var o = supplyOrdFind(id);
+  if(o && supplyOrdTransferred(o)) supplyTrUndo(templateId, [o], id);
+}
+/* Листът „За трансфер“: складовете един под друг; null, ако няма нищо. */
+function supplyTrSheet(t){
+  var out = [];
+  LOGISTICS_WAREHOUSES.forEach(function(wh){
+    var m = supplyTrMatrix(t, wh); if(!m.rows.length) return;
+    if(out.length) out.push([]);
+    out.push([supplyOrdSrcText({ source_kind: 'warehouse', source_name: wh }) + ' — към ' + fmtDate(today())]);
+    out.push(['Име'].concat(m.stores, ['Общо']));
+    m.lines.forEach(function(l){ out.push([l.name].concat(l.cells, [l.total])); });
+    m.notes.forEach(function(n){ out.push([(n.old ? '⚠ ' : '') + n.text]); });
+  });
+  return out.length ? out : null;
 }
 
 /* ─── EXCEL ─────────────────────────────────────────────────── */
@@ -1360,21 +1569,28 @@ function supplyExportExcel(templateId){
         XLSX.utils.book_append_sheet(wb, wc, supplySheetName(t.name) === 'Снабдяване' ? 'Снабдяване (2)' : 'Снабдяване');
       }
       /* Поръчаното за седмицата — свой лист, без отказаното; матрицата остава само заявеното. */
-      var od = [['Обект', 'Име', 'Поръчано', 'Източник', 'Доставка', 'Бележка', 'Пристигна', 'От', 'Кога']];
+      var od = [['Обект', 'Име', 'Поръчано', 'Източник', 'Доставка', 'Бележка', 'Трансфер', 'Пристигна', 'От', 'Кога']];
       supplyOvRoster(t).forEach(function(s){
         supplyOrdRows(t.id, s).forEach(function(o){
           if(o.week_start !== week || o.closed_at) return;
           od.push([s, supplyOrdItemName(o.item_id), Number(o.qty), supplyOrdSrcText(o), o.expected_date ? fmtDate(o.expected_date) : '', o.note || '',
-            o.arrived_at ? supplyFmtStamp(o.arrived_at) : '', o.created_by || '', supplyFmtStamp(o.created_at)]);
+            o.transfer_date ? fmtDate(o.transfer_date) : '', o.arrived_at ? supplyFmtStamp(o.arrived_at) : '', o.created_by || '', supplyFmtStamp(o.created_at)]);
         });
       });
       if(od.length > 1){
         var wo = XLSX.utils.aoa_to_sheet(od);
-        wo['!cols'] = [{wch:18},{wch:26},{wch:10},{wch:18},{wch:12},{wch:30},{wch:18},{wch:18},{wch:18}];
+        wo['!cols'] = [{wch:18},{wch:26},{wch:10},{wch:18},{wch:12},{wch:30},{wch:12},{wch:18},{wch:18},{wch:18}];
         XLSX.utils.book_append_sheet(wb, wo, supplySheetName(t.name) === 'Поръчано' ? 'Поръчано (2)' : 'Поръчано');
       }
+      /* Сборът за склада — към момента, не за избраната седмица; Снабдяването го праща на склада. */
+      var tr = supplyHasOrders(t) && !supplyOvData.ordersErr ? supplyTrSheet(t) : null;
+      if(tr){
+        var wt = XLSX.utils.aoa_to_sheet(tr);
+        wt['!cols'] = [{wch:26}].concat(tr.reduce(function(a, x){ return x.length > a.length ? x : a; }, []).slice(1).map(function(){ return {wch:14}; }));
+        XLSX.utils.book_append_sheet(wb, wt, supplySheetName(t.name) === 'За трансфер' ? 'За трансфер (2)' : 'За трансфер');
+      }
       XLSX.writeFile(wb, 'zarezhdane_' + (t.slug || t.id) + '_' + week + '.xlsx');
-      if(supplyOvData.ordersErr) toast('Excel е без лист „Поръчано“ — поръчаното не се зареди', '#d97706');
+      if(supplyOvData.ordersErr) toast('Excel е без листовете „Поръчано“ и „За трансфер“ — поръчаното не се зареди', '#d97706');
       else toast('✅ Excel изтеглен');
     } catch(e){
       console.error('supply Excel:', e);
