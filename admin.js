@@ -38,7 +38,7 @@ function setAdminSubtab(t){
   ADMIN_SUBTABS.forEach(function(k){
     var on=(k===t), d=document.getElementById('adm-sub-'+k), b=document.getElementById('adm-st-'+k);
     if(d) d.style.display=on?'':'none';
-    if(b){ b.style.background=on?'#2f2f2f':'#fff'; b.style.color=on?'#fff':'#64748b'; }
+    if(b){ b.style.background=on?'#ede9fe':''; b.style.border=on?'2px solid #7c3aed':''; b.style.color=on?'#5b21b6':''; }
   });
 }
 

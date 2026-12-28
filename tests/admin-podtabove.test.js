@@ -19,8 +19,14 @@
      M8 #adm-root не се крие за друга роля; M9 мрежова грешка = „Нямаш права“;
      M10 справката остава в „Известия“.
 
-   jsdom не смята лейаут: видът (един ред, превъртане на лентата на телефон) не
-   е закован тук.
+   Плочки (28.12.2026, сесия admin-plochki) — още 7 мутанта, всички убити:
+     M11 без интервал между двата <span>; M12 лентата е flex с overflow-x:auto;
+     M13 само overflow-x:auto върху grid; M14 иконката без <span>; M15 активната
+     плочка остава без лилавия фон; M16 без рамката 2px; M17 рамката не се маха
+     от предишната.
+
+   jsdom не смята лейаут: броят плочки на ред се гледа в браузър, тук е
+   закован само CSS-ът.
    Пускане: node tests/admin-podtabove.test.js . */
 'use strict';
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
@@ -72,6 +78,13 @@ const cardsIn = (h, k) => Array.from($(h, 'adm-sub-' + k).querySelectorAll('.car
   const bar = Array.from($(h, 'adm-subtabs').children);
   ok('шест бутона, всички <button>', bar.length === 6 && bar.every(b => b.tagName === 'BUTTON'), bar.map(b => b.tagName).join());
   ok('редът и надписите', bar.map(b => b.textContent).join('|') === TABS.map(t => t[1]).join('|'), bar.map(b => b.textContent).join('|'));
+  ok('всяка плочка: два <span> — иконка и име', bar.every((b, i) => { const s = b.children, w = TABS[i][1]; return s.length === 2 && s[0].tagName === 'SPAN' && s[1].tagName === 'SPAN' && s[0].textContent === w.split(' ')[0] && s[1].textContent === w.slice(w.indexOf(' ') + 1); }));
+  const css = h.w.getComputedStyle($(h, 'adm-subtabs'));
+  ok('лентата е grid', css.display === 'grid', css.display);
+  ok('лентата не се превърта настрани', !/auto|scroll/.test(css.overflowX + ' ' + css.overflow), css.overflowX + ' / ' + css.overflow);
+  const paint = b => { const c = h.w.getComputedStyle(b); return [c.backgroundColor, c.color, c.borderTopWidth, c.borderTopColor].join(' '); };
+  const ON = 'rgb(237, 233, 254) rgb(91, 33, 182) 2px rgb(124, 58, 237)', OFF = 'rgb(255, 255, 255) rgb(71, 85, 105) 1px rgb(203, 213, 225)';
+  ok('избраната е лилава с рамка 2px, другите — бели с #475569 и рамка 1px', bar.every((b, i) => paint(b) === (i ? OFF : ON)), bar.map(paint).join(' | '));
   ok('по подразбиране — само „Хора“', only(h, 'people'), shownSubs(h).join());
   ok('подзаглавието', h.doc.querySelector('#mod-admin .pg-sub').textContent === 'Всеки подтаб е една тема.');
 
@@ -92,8 +105,9 @@ const cardsIn = (h, k) => Array.from($(h, 'adm-sub-' + k).querySelectorAll('.car
   section('3. Превключване');
   for (const [k, label] of TABS) {
     realClick(h.w, $(h, 'adm-st-' + k), label);
-    const on = bar.filter(b => /47, ?47, ?47|2f2f2f/i.test(b.style.background)).map(b => b.id).join();
+    const on = bar.filter(b => paint(b) === ON).map(b => b.id).join();
     ok(label + ' → само той се вижда и само неговият бутон е активен', only(h, k) && on === 'adm-st-' + k, shownSubs(h).join() + ' / ' + on);
+    ok(label + ' → другите пет са неизбрани', bar.filter(b => paint(b) === OFF).length === 5, bar.map(paint).join(' | '));
   }
   realClick(h.w, $(h, 'adm-st-stores'), 'Обекти');
   h.w.loadAdmin(); await settle();
