@@ -241,7 +241,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   (24.12, миграция `audit_d4a2_buckets_no_list`, 20261224185145; проверено в базата и с публичния ключ).
 - MAINTAIN — махнат от anon (09.12). Етап 2 (кой чете с публичния ключ) — нерешен;
   при преминаване към `authenticated` `app_settings` иска нова политика.
-- **Отворени:** 06-11-catalog-unit-garbage, 09-12-spravochnici-s1-live, 11-11-history-pin-decision, 15-11-onesignal-rest-key-rotate, 16-12-d2-backup-next, 27-11-regression-anon-reads, 27-11-rls-ostanali-15, 27-11-stores-pass-drop, 28-11-notify-admin-accounting-live, 28-11-warranty-cards-delete, 22-12-povikvasht-stapka-2, 22-12-povikvasht-stapka-3, 22-12-povikvasht-ostanali-5, 24-12-d4a2-ekrani-proverka, 24-12-docs-iztrivane-fail; Code: 09-12-spravochnici-faza0-reshenia, 11-12-product-catalog-bavni, 14-12-catalog-import-timeouts, 16-12-audit-o7-nightly-backup, 28-11-product-catalog-500; чат: 24-11-reklamacii-sektori.
+- **Отворени:** 06-11-catalog-unit-garbage, 09-12-spravochnici-s1-live, 11-11-history-pin-decision, 15-11-onesignal-rest-key-rotate, 16-12-d2-backup-next, 27-11-regression-anon-reads, 27-11-rls-ostanali-15, 27-11-stores-pass-drop, 28-11-notify-admin-accounting-live, 28-11-warranty-cards-delete, 22-12-povikvasht-stapka-2, 22-12-povikvasht-stapka-3, 22-12-povikvasht-ostanali-5, 24-12-docs-iztrivane-fail; Code: 09-12-spravochnici-faza0-reshenia, 11-12-product-catalog-bavni, 14-12-catalog-import-timeouts, 16-12-audit-o7-nightly-backup, 28-11-product-catalog-500; чат: 24-11-reklamacii-sektori.
 
 ### Работен график (арх. 2043–2241)
 - Заплати (24 и 27.12): сумите са в евро, нето (и в стария Excel заплатата е нето). При назначаване управителят /
@@ -357,8 +357,8 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - „💬 Коментар“ от ЦО — без известие и без отчети (12.11). Два подписа един до друг в
   бланката; 4+ артикула на 2 листа — прието (11.11).
 - Банерът брои като баджа; admin, accounting и складовете — без него (09.11).
-- Четене на Транспорт през `orders-api` (27.12): `transport_list`, `transport_day`; обхватът — като `assignedStores()`; ключ `app_settings.orders_api_transport` = `off` / `on` / списък обекти.
-- **Отворени:** 27-12-orders-api-transport-vkliuchvane, 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 27-12-transport-dvoen-klik, 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
+- Четене на Транспорт през `orders-api` (27.12): `transport_list`, `transport_day`; обхватът — като `assignedStores()`; ключ `app_settings.orders_api_transport` (`off` / `on` / списък обекти) = `on` за всички (28.12).
+- **Отворени:** 28-12-transport-blizak-chas-live, 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 27-12-transport-dvoen-klik, 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
 
 ### Бюлетин (арх. 2268–2272, 2492–2501; 68–71)
 - „СРОК НА ГОДНОСТ/РЕКЛАМАЦИИ“ е ръчна (07.10).
