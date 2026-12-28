@@ -1305,7 +1305,7 @@ function srFindCol(headers,aliases){
   return null;
 }
 function srImportModalHtml(){
-  var hint = 'Приема 2 формата: (1) Многолистов Excel (1 лист на магазин), формат "Обобщен списък - стока за връщане" — колони НОВА ПВ-ЕВРО, НОВА ИД-ЕВРО, Доставчик, Завод, статус ВЗЕТА/НЕВЗЕТА/ПРИКЛЮЧЕНА и т.н.; или (2) единичен лист с колони за продукт, SAP, количество, магазин, срок на годност, причина. Разпознава автоматично кой от двата е. Импортът само ДОБАВЯ нови редове: ред с ПВ-ЕВР, който вече е в портала, се пропуска и нищо по него не се променя — статусите, датите, куриерът и коментарите се поддържат в портала. Редове без ПВ-ЕВР и повторени ПВ-ЕВР във файла също се пропускат. Единичният лист няма ПВ-ЕВР — там ред се пропуска, ако същият магазин + SAP + срок на годност вече е в портала или се повтаря във файла.';
+  var hint = 'Приема 3 формата: (1) Многолистов Excel (1 лист на магазин), формат "Обобщен списък - стока за връщане" — колони НОВА ПВ-ЕВРО, НОВА ИД-ЕВРО, Доставчик, Завод, статус ВЗЕТА/НЕВЗЕТА/ПРИКЛЮЧЕНА и т.н.; или (2) единичен лист с колони за продукт, SAP, количество, магазин, срок на годност, причина; или (3) седмичният работен файл „СТОКА ЗА ВРЪЩАНЕ - СЕДМИЦА NN“ с колони ПВ и СТОКОВА — един запис на поръчка, с днешна дата на документа, а редовете без поръчка не влизат. Разпознава автоматично кой от трите е. Импортът само ДОБАВЯ нови редове: ред с ПВ-ЕВР, който вече е в портала, се пропуска и нищо по него не се променя — статусите, датите, куриерът и коментарите се поддържат в портала. Редове без ПВ-ЕВР и повторени ПВ-ЕВР във файла също се пропускат. Единичният лист няма ПВ-ЕВР — там ред се пропуска, ако същият магазин + SAP + срок на годност вече е в портала или се повтаря във файла.';
   /* „По разлики" има свой формат - „Стока за изтегляне по разлики". */
   if(srTab==='diff') hint = 'Файлът „Стока за изтегляне по разлики": 1 лист на магазин (номерата като в многолистовия), колони ДОСТАВЧИК, МАТЕРИАЛ, НАИМЕНОВАНИЕ, КОЛИЧЕСТВО, ПОРЪЧКА, ДАТА НА ПОТВЪРДЕНА АКТУАЛИЗАЦИЯ, КОМЕНТАР. Импортът само ДОБАВЯ нови редове: ред, който вече е в портала (магазин + поръчка + SAP, или без поръчка: магазин + SAP + наименование), се пропуска и нищо по него не се променя — статусите, датите и коментарите се поддържат в портала. Повторен във файла ред влиза веднъж; редове, които ги няма във файла, остават. Коментарът от файла отива в „Коментар обект".';
   return '<div class="bov" id="sr-import-ov"><div class="bmod" style="width:460px;">'+
@@ -1372,15 +1372,19 @@ function startReturnsImport(){
          формат (по познати номера на листове); ако не намери нищо разпознаваемо,
          прехвърляме към единичния гъвкав лист. И в двата случая резултатът е
          за подтаб "Рекламации/срок на годност" - маркираме source изрично. */
-      var mapped = parseDiffReturnsWorkbook(wb);
-      var isWorkbook = mapped.length > 0;
-      if(!mapped.length){
+      /* Работният файл се проверява ПРЪВ: листовете му са със същите номера и
+         позиционният парсър би взел „Магазин" за ПВ-ЕВР. */
+      var work = srIsWorkFile(wb) ? srParseWorkFileWorkbook(wb,today()) : null;
+      var mapped = work ? work.rows : parseDiffReturnsWorkbook(wb);
+      var isWorkbook = !!work || mapped.length > 0;
+      if(!work && !mapped.length){
         mapped = parseComplaintReturnsSheet(wb,progEl);
         if(mapped===null) return; /* грешката вече е показана вътре в парсъра */
       }
       mapped.forEach(function(row){ row.source='complaint'; });
       if(!mapped.length){
-        progEl.innerHTML='<span style="color:#dc2626;">Няма разпознати редове за импорт.</span>';
+        progEl.innerHTML='<span style="color:#dc2626;">Няма разпознати редове за импорт.</span>'+
+          (work?'<div style="color:#d97706;">'+srWorkSummaryHtml(work,0,0,0)+'</div>':'');
         return;
       }
       /* Импортът САМО ДОБАВЯ НОВИ редове (Цвети, 02.10.2026): тя качва
@@ -1467,7 +1471,9 @@ function startReturnsImport(){
           toInsert.push(r);
         });
 
-        var summary=function(color, prefix){
+        var summary=function(color, prefix, failedRows){
+          if(work) return '<div style="color:'+color+';">'+prefix+
+            srWorkSummaryHtml(work,toInsert.length-(failedRows||0),skippedExisting,repeatedInFile)+'</div>';
           var h='<span style="color:'+color+';">'+prefix+'Нови: '+toInsert.length+
                 ' · Пропуснати (вече в портала): '+skippedExisting+
                 ' · Пропуснати (без ПВ-ЕВР): '+noPoNames.length+
@@ -1487,9 +1493,10 @@ function startReturnsImport(){
         progEl.textContent='⏳ Качване на 0 / '+toInsert.length+'...';
         srBatchImport(toInsert,function(done,total){
           progEl.textContent='⏳ Качване на '+done+' / '+total+'...';
-        },function(insertErrors){
-          var h=summary('#16a34a','✅ ');
+        },function(insertErrors,failedRows){
+          var h=work&&insertErrors ? summary('#d97706','',failedRows) : summary('#16a34a','✅ ');
           if(insertErrors>0){
+            toast('Импортът не мина изцяло: '+failedRows+' записа не са качени','#dc2626');
             h+='<div style="color:#dc2626;">⚠️ '+insertErrors+' партиди с нови записи не минаха. Виж конзолата (F12).</div>';
           }
           progEl.innerHTML=h;
@@ -1498,6 +1505,7 @@ function startReturnsImport(){
           srImportFinish();
         });
       }).catch(function(err){
+        toast('Импортът спря: грешка при проверката за дублирани','#dc2626');
         progEl.innerHTML='<span style="color:#dc2626;">Грешка при проверка за дублирани: '+esc(err.message||String(err))+'</span>';
       });
     }catch(err){
@@ -1513,6 +1521,83 @@ function startReturnsImport(){
 function srSingleSheetKey(r){
   var sap=String(r.sap_code||'').trim();
   return 's|'+String(r.store_name||'').trim()+'|'+(sap?sap:'n:'+String(r.product_name||'').trim().toUpperCase())+'|'+String(r.expiry_date||'').slice(0,10);
+}
+/* ТРЕТИ ФОРМАТ - работният файл на Цветелина („СТОКА ЗА ВРЪЩАНЕ - СЕДМИЦА NN",
+   писма от 14.11 и 17.12.2026). Един лист на обект (номерата от
+   SR_SHEET_TO_STORE), „Sheet1" е общият списък и се прескача. Познава се по
+   заглавията „ПВ" и „СТОКОВА" на ред 1. Сравнението е ТОЧНО, не като в
+   srFindCol: там „пв" хваща всяко заглавие, което го съдържа. */
+function srWorkCol(header,name){
+  for(var i=0;i<(header||[]).length;i++){
+    if(String(header[i]==null?'':header[i]).trim().toLowerCase()===name) return i;
+  }
+  return -1;
+}
+function srWorkSheetAoa(wb,sheetName){
+  return window.XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{header:1,defval:''});
+}
+function srIsWorkHeader(header){
+  return srWorkCol(header,'пв')>=0 && srWorkCol(header,'стокова')>=0;
+}
+function srIsWorkFile(wb){
+  return wb.SheetNames.some(function(n){
+    return !!SR_SHEET_TO_STORE[n.trim()] && srIsWorkHeader(srWorkSheetAoa(wb,n)[0]);
+  });
+}
+/* Един ред в портала на ПВ, не на артикул. ПВ и СТОКОВА са само на първия ред
+   от групата; следващите редове със същия доставчик са към същия документ.
+   ПВ е само 10-цифрен номер: в листовете има и секция „ПРЕОЦЕНКА", където в
+   същата колона стои преоцененият код (8061672), а в СТОКОВА - цената му.
+   Връща { rows, noOrder, noOrderByStore, badPo, skippedSheets }. */
+function srParseWorkFileWorkbook(wb,todayISO){
+  var out={rows:[],noOrder:0,noOrderByStore:{},badPo:[],skippedSheets:[]};
+  var txt=function(v){ return String(v==null?'':v).trim(); };
+  var num=function(v){ return txt(v).replace(/\.0+$/,''); };
+  wb.SheetNames.forEach(function(sheetName){
+    var no=sheetName.trim();
+    if(no.toLowerCase()==='sheet1') return;
+    var aoa=srWorkSheetAoa(wb,sheetName);
+    if(!aoa.length) return;
+    var storeName=SR_SHEET_TO_STORE[no], head=aoa[0];
+    if(!storeName || !srIsWorkHeader(head)){ out.skippedSheets.push(no); return; }
+    var cPo=srWorkCol(head,'пв'), cId=srWorkCol(head,'стокова'), cSup=srWorkCol(head,'име на доставчик'),
+        cMat=srWorkCol(head,'материал'), cName=srWorkCol(head,'описание на материала');
+    /* 5 и 18 са складове - без завод. Празното се праща изрично: колоната има
+       default '5521' в базата. */
+    var plant=(no==='5'||no==='18') ? '' : '55'+no.padStart(2,'0');
+    var openSup='', seen={};
+    for(var i=1;i<aoa.length;i++){
+      var row=aoa[i], po=num(row[cPo]), sup=txt(row[cSup]);
+      if(/^\d{10}$/.test(po)){
+        openSup=sup;
+        if(seen[po]) continue; /* ПВ, повторен на всеки ред от групата */
+        seen[po]=1;
+        out.rows.push({
+          store_name:storeName, purchase_order:po, id_euro:num(row[cId]), supplier:sup,
+          doc_date:todayISO, plant:plant, status:'pending', source:'complaint',
+          created_by:currentUser.display_name||currentUser.email
+        });
+        continue;
+      }
+      if(po) openSup='';
+      if(!sup && !txt(row[cMat]) && !txt(row[cName])) continue; /* празен ред или надпис */
+      if(!po && sup && sup===openSup) continue; /* към отворения документ */
+      out.noOrder++;
+      out.noOrderByStore[storeName]=(out.noOrderByStore[storeName]||0)+1;
+      if(po) out.badPo.push(storeName+', ред '+(i+1)+': '+po);
+    }
+  });
+  return out;
+}
+/* Обобщението за работния файл. added = реално записаните. */
+function srWorkSummaryHtml(work,added,skippedExisting,repeatedInFile){
+  var by=Object.keys(work.noOrderByStore).map(function(s){ return s+' '+work.noOrderByStore[s]; }).join(', ');
+  var h='Добавени: '+added+' · Пропуснати (вече в портала): '+skippedExisting+
+        ' · Редове без поръчка: '+work.noOrder+(by?' ('+esc(by)+')':'')+
+        ' · Повторени във файла: '+repeatedInFile;
+  if(work.badPo.length) h+='<div style="color:#d97706;">⚠️ В колона ПВ не е номер на поръчка (не са качени): '+esc(work.badPo.join('; '))+'</div>';
+  if(work.skippedSheets.length) h+='<div style="color:#d97706;">⚠️ Прескочени листове (непознат номер или без колони ПВ/СТОКОВА): '+esc(work.skippedSheets.join(', '))+'</div>';
+  return h;
 }
 /* Парсва единичен лист "рекламации/срок на годност" с гъвкаво разпознати колони.
    Връща null (не []), ако вече е показал грешка в progEl - за да спре потока. */
@@ -1725,16 +1810,16 @@ function exportSRExcel(oneSheet){
 function srBatchImport(rows,onProgress,onDone){
   var BATCH=300;
   var i=0;
-  var errorCount=0;
+  var errorCount=0, failedRows=0;
   function next(){
-    if(i>=rows.length){onDone(errorCount);return;}
+    if(i>=rows.length){onDone(errorCount,failedRows);return;}
     var batch=rows.slice(i,i+BATCH);
     sbPost('stock_returns',batch).then(function(res){
-      if(!res.ok) errorCount++;
+      if(!res.ok){ errorCount++; failedRows+=batch.length; }
       i+=BATCH;
       onProgress(Math.min(i,rows.length),rows.length);
       next();
-    }).catch(function(){errorCount++;i+=BATCH;next();});
+    }).catch(function(){errorCount++;failedRows+=batch.length;i+=BATCH;next();});
   }
   next();
 }
