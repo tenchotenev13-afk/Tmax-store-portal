@@ -72,7 +72,7 @@ function waitWd(w, n) {
   for (let k = -n + 1; k <= 0; k++) if (w.isBgWorkday(dayShift(k))) c++;
   return c;
 }
-const wdWord = function (n) { return n === 1 ? ' ден' : ' дни'; };
+const wdWord = function (n) { return n === 1 ? ' работен ден' : ' работни дни'; };
 
 /* ВСИЧКИТЕ носят created_at = вчера. Точно това е капанът в живите данни:
    един и същ SAP импорт слага една и съща дата на позиции на всякаква

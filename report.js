@@ -2702,7 +2702,7 @@ function reportLateSectionHtml(cross, scoped){
   var byStore = cross.lateOrdersByStore || [];
   var transport = cross.lateTransport || [];
 
-  var dayWord = function(d){ return d === 1 ? ' ден' : ' дни'; };
+  var dayWord = function(d){ return d === 1 ? ' работен ден' : ' работни дни'; };
   var box = function(inner){
     return '<div style="background:#FFFFFF;border:1px solid #FECACA;border-radius:8px;overflow:hidden;">'+inner+'</div>';
   };
@@ -2799,7 +2799,7 @@ function reportWarehousePendingHtml(cross, scoped){
   var items = cross.warehousePending || [];
   if (!items.length) return '';
   var byStore = cross.warehousePendingByStore || [];
-  var dayWord = function(d){ return d === 1 ? ' ден' : ' дни'; };
+  var dayWord = function(d){ return d === 1 ? ' работен ден' : ' работни дни'; };
   var row = function(inner){
     return '<div style="padding:7px 10px;border-bottom:1px solid #FDE68A;font-size:12px;">'+inner+'</div>';
   };
@@ -4122,7 +4122,7 @@ function reportWarehouseSubject(data){
 }
 
 function reportWarehouseHtml(data){
-  var dayWord = function(n){ return n === 1 ? ' ден' : ' дни'; };
+  var dayWord = function(n){ return n === 1 ? ' работен ден' : ' работни дни'; };
   var total = (data && data.total) || 0;
   var body;
   if (!total) {

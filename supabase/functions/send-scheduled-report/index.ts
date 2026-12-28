@@ -1,6 +1,14 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v86 (28.12.2026) — ЕДНО нещо, само текст (първите три — копие от
+      report.js, сесия rabotni-dni-tekst, решение на Тенчо 28.12): „ден/дни“ →
+      „работен ден/работни дни“, където числото е от reportLateDays /
+      reportWaitDays — „Закъснели клиентски заявки“ и „Закъснял транспорт“,
+      „Необработени от логистичен склад“, складовият отчет и писмото за ЦО.
+      Календарните броения и числата не са пипани.
+      Тест: tests/rabotni-dni-tekst.test.js, report-edge-sync.
+
    v85 (22.12.2026) — ЕДНО нещо (копие от report.js, сесия
       transfers-final-receive): товар с точка на прехвърляне, получен
       направо от крайния получател (всички единици „Получен“ в
@@ -3843,7 +3851,7 @@ function reportLateSectionHtml(cross, scoped){
   var byStore = cross.lateOrdersByStore || [];
   var transport = cross.lateTransport || [];
 
-  var dayWord = function(d){ return d === 1 ? ' ден' : ' дни'; };
+  var dayWord = function(d){ return d === 1 ? ' работен ден' : ' работни дни'; };
   var box = function(inner){
     return '<div style="background:#FFFFFF;border:1px solid #FECACA;border-radius:8px;overflow:hidden;">'+inner+'</div>';
   };
@@ -3940,7 +3948,7 @@ function reportWarehousePendingHtml(cross, scoped){
   var items = cross.warehousePending || [];
   if (!items.length) return '';
   var byStore = cross.warehousePendingByStore || [];
-  var dayWord = function(d){ return d === 1 ? ' ден' : ' дни'; };
+  var dayWord = function(d){ return d === 1 ? ' работен ден' : ' работни дни'; };
   var row = function(inner){
     return '<div style="padding:7px 10px;border-bottom:1px solid #FDE68A;font-size:12px;">'+inner+'</div>';
   };
@@ -5211,7 +5219,7 @@ function reportWarehouseSubject(data){
 }
 
 function reportWarehouseHtml(data){
-  var dayWord = function(n){ return n === 1 ? ' ден' : ' дни'; };
+  var dayWord = function(n){ return n === 1 ? ' работен ден' : ' работни дни'; };
   var total = (data && data.total) || 0;
   var body;
   if (!total) {
@@ -5416,8 +5424,8 @@ function reportCoOverdueHtml(data){
         '<td style="' + TD + '">' + esc(x.in_num) + '</td><td style="' + TD + '">' + (x.customer ? esc(x.customer) : 'без клиент') + '</td>' +
         '<td style="' + TD + '">' + fd(x.delivery) + '</td>' +
         (withEta ? '<td style="' + TD + '">' + (x.co_eta ? fd(x.co_eta) : '<i style="color:#C0392B;">без дата от ЦО</i>') + '</td>' : '') +
-        '<td style="' + TD + 'color:#C0392B;font-weight:700;">' + x.lateDays + (x.lateDays === 1 ? ' ден' : ' дни') + '</td>' +
-        '<td style="' + TD + '">' + x.waitDays + (x.waitDays === 1 ? ' ден' : ' дни') + '</td></tr>';
+        '<td style="' + TD + 'color:#C0392B;font-weight:700;">' + x.lateDays + (x.lateDays === 1 ? ' работен ден' : ' работни дни') + '</td>' +
+        '<td style="' + TD + '">' + x.waitDays + (x.waitDays === 1 ? ' работен ден' : ' работни дни') + '</td></tr>';
       (x.itemLines || []).forEach(function(line){
         r += '<tr><td colspan="' + cols + '" style="' + TD + 'color:#64748b;font-size:10.5px;">' + esc(line) + '</td></tr>';
       });

@@ -315,7 +315,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
        три карти: и двете са „над 7 дни" (C) — доставката им е в бъдещето,
        затова isLate() е false и карта A („изтекла дата на доставка") няма. */
     const titles = Array.from(doc.querySelectorAll('#notif-banner .notif-title')).map(t => t.textContent.trim());
-    ok('карта C брои 2 заявки, не 3', titles.indexOf('2 заявки над 7 дни без приключване') >= 0, titles.join(' | ') || txt.slice(0, 160));
+    ok('карта C брои 2 заявки, не 3', titles.indexOf('2 заявки над 7 работни дни без приключване') >= 0, titles.join(' | ') || txt.slice(0, 160));
     ok('няма карта A (доставките не са изтекли)', !titles.some(t => /с изтекла дата на доставка/.test(t)), titles.join(' | '));
   }
   {
@@ -325,7 +325,7 @@ const tick = () => new Promise(r => setTimeout(r, 0));
     const txt = (doc.getElementById('notif-banner') || {}).textContent || '';
     const titles = Array.from(doc.querySelectorAll('#notif-banner .notif-title')).map(t => t.textContent.trim());
     ok('само обработена заявка → нито карта A, нито C',
-      !titles.some(t => /с изтекла дата на доставка|над 7 дни без приключване/.test(t)), titles.join(' | '));
+      !titles.some(t => /с изтекла дата на доставка|над 7 работни дни без приключване/.test(t)), titles.join(' | '));
     ok('вместо това показва "Всичко е наред"', /Всичко е наред/.test(txt), txt.slice(0, 160));
   }
 

@@ -431,6 +431,7 @@ const TESTS = [
   'co-overdue-report.test.js',
   'co-overdue-items.test.js',
   'report-workdays.test.js',
+  'rabotni-dni-tekst.test.js',
   'report-returns-list.test.js',
   'report-late-section.test.js',
   'report-transit-warehouse.test.js',

@@ -353,7 +353,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 
 ### Клиентски заявки и Транспорт (арх. 2551–2613; 48–53)
 - Дата = +10 работни дни; по-късна — с коментар, по-ранна — не (06.10). „Пристигнала“
-  не е закъсняла. Просрочието — в работни дни (15–18.10).
+  не е закъсняла. Просрочието — в работни дни (15–18.10), и текстът казва „работни дни“ (28.12).
 - „💬 Коментар“ от ЦО — без известие и без отчети (12.11). Два подписа един до друг в
   бланката; 4+ артикула на 2 листа — прието (11.11).
 - Банерът брои като баджа; admin, accounting и складовете — без него (09.11).
@@ -374,7 +374,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Видимост по роли: История без logistics; Днес — admin / controlling / регионални
   accounting; Чек лист без controlling (18.10).
 - Администрация — шест подтаба: Хора / Известия / Отчети / Обекти / Каталог и цени / График; „🔄 Обнови всички“ е до заглавието (27.12, admin-podtabove, `9ff2e78f`); подтабовете са квадратни плочки, на тесен екран минават на нов ред (28.12, admin-plochki, `85b67065`).
-- **Отворени:** 03-11-nav-labels-overflow, 27-12-admin-podtabove-live, 18-10-dash-empty-fields-live, 19-10-login-banner-dni-text, 19-10-role-visibility-live, 21-10-pazardzhik-active, 22-12-sbget-autopage-live, 26-12-logo-live, 26-12-sw-js-neregistriran, 27-10-store-cache-version; Code: 13-10-sbgetall-partial-error.
+- **Отворени:** 03-11-nav-labels-overflow, 27-12-admin-podtabove-live, 18-10-dash-empty-fields-live, 28-12-rabotni-dni-deploy, 19-10-role-visibility-live, 21-10-pazardzhik-active, 22-12-sbget-autopage-live, 26-12-logo-live, 26-12-sw-js-neregistriran, 27-10-store-cache-version; Code: 13-10-sbgetall-partial-error.
 
 ### Инструкции (арх. 2615–2653)
 - Две нива папки; „Само за офиса“ крие само картата — прието, без лични данни (19.11).

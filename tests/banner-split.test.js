@@ -86,7 +86,7 @@ function cards(h) {
 const find = (cs, re) => cs.find(c => re.test(c.title));
 const A_RE = /клиентск\S* заявк\S* с изтекла дата на доставка/;
 const B_RE = /транспортн\S* заявк\S* с изтекла дата/;
-const C_RE = /над 7 дни без приключване/;
+const C_RE = /над 7 работни дни без приключване/;
 const dump = cs => cs.map(c => c.title).join(' | ');
 
 (async function run() {
@@ -116,8 +116,8 @@ const dump = cs => cs.map(c => c.title).join(' | ');
     const cs = cards(env([co({ id: 'c2', status: 'sent', delivery: dayOffset(1),
       date: dayOffset(-13), created_at: tsOffset(-13) })]));
     ok('няма A', !find(cs, A_RE), dump(cs));
-    ok('C: „1 заявка над 7 дни без приключване"',
-      !!find(cs, /^1 заявка над 7 дни без приключване$/), dump(cs));
+    ok('C: „1 заявка над 7 работни дни без приключване"',
+      !!find(cs, /^1 заявка над 7 работни дни без приключване$/), dump(cs));
     ok('C е warning, не urgent', (find(cs, C_RE) || {}).cls === 'notif-card warning',
       (find(cs, C_RE) || {}).cls);
   }
@@ -130,7 +130,7 @@ const dump = cs => cs.map(c => c.title).join(' | ');
     /* Границата на прага в РАБОТНИ дни: нд 11.10 → 20.10 = точно 7 → C. */
     const cs = cards(env([co({ id: 'c2b', status: 'sent', delivery: dayOffset(1),
       date: dayOffset(-9), created_at: tsOffset(-9) })]));
-    ok('точно 7 раб. дни (9 календарни) → C', !!find(cs, /^1 заявка над 7 дни без приключване$/), dump(cs));
+    ok('точно 7 раб. дни (9 календарни) → C', !!find(cs, /^1 заявка над 7 работни дни без приключване$/), dump(cs));
   }
   {
     /* пон 12.10 → 20.10 = 6 раб. дни при 8 календарни → под прага, без C
@@ -169,7 +169,7 @@ const dump = cs => cs.map(c => c.title).join(' | ');
     ]));
     ok('A: „2 клиентски заявки с изтекла дата на доставка"',
       !!find(cs, /^2 клиентски заявки с изтекла дата на доставка$/), dump(cs));
-    ok('C: „1 заявка над 7 дни без приключване"', !!find(cs, /^1 заявка над 7 дни/), dump(cs));
+    ok('C: „1 заявка над 7 работни дни без приключване"', !!find(cs, /^1 заявка над 7 работни дни/), dump(cs));
   }
 
   section('5. processed, co_eta в бъдещето, 9 раб. дни → никаква карта');
