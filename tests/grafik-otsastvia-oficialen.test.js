@@ -164,7 +164,7 @@ const fix = (staff_id, day, code) => ({ id: 'f' + staff_id + day, month_id: 'm-1
   ok('списъкът „Промени“ казва „в официалния — почивка“ за 1.01 и „само в работния“ за 9.01', h.w.grChOffDay(C4[0]) === 'празник' && h.w.grChOffDay(C4[1]) === 'без код' && h.w.grChOffDay(C4[3]) === '');
   /* Гостът — от своята снимка и своите промени. */
   const gR = h.w.grOffGuestRows, gC = h.w.grOffGuestChanges, gG = h.w.grOffGuests, gr = Object.assign(clone(snap.rows.filter(q => q.staff_id === 's4')[0]), { staff_id: 'g1', full_name: 'Гост Тест' });
-  h.w.grOffGuestRows = () => [gr]; h.w.grOffGuestChanges = () => [chg('g1', 1, 'Б', 'П')]; h.w.grOffGuests = () => [{ store: 'Враца', rows: [gr], changes: [], fixes: [] }];
+  h.w.grOffGuestRows = () => [gr]; h.w.grOffGuestChanges = () => [chg('g1', 1, 'Б', 'П')]; h.w.grOffGuests = () => [{ store: 'Враца', rows: [gr], changes: [chg('g1', 1, 'Б', 'П')], fixes: [] }];
   ok('гост: 1.01 без часове и редът е в „Промени за подпис“', h.w.grExportModel().rows.filter(q => q.name === 'Гост Тест')[0].codes[0] === '' && h.w.grPrintChangesList().some(i => i.c.staff_id === 'g1'));
   ok('…и в кутията на гостите — часовете от Excel', h.w.grGuestHrs(gr) === String(h.w.grExportModel().rows.filter(q => q.name === 'Гост Тест')[0].hours), h.w.grGuestHrs(gr));
   h.w.grOffGuestRows = gR; h.w.grOffGuestChanges = gC; h.w.grOffGuests = gG;

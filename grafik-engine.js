@@ -2044,12 +2044,103 @@
       return o;
     });
   };
-  /* Дните на хората в обекта (кодовете + „Промени“ + поправките на ТРЗ). st: { setup, filed, snapshot, changes, fixes, staff, rows }. */
+  /* ── Напуснал / назначен в ПОДАДЕН месец (решение на Тенчо 29.12.2026) ─────────────────────────────────────────────
+     Датата от „👥 Персонал“ важи веднага и след подаването: дните преди hired_on и след left_on не се броят — кодовете, нормата,
+     вътрешните часове и цел, отсъствията, „Промени“ и поправките на ТРЗ. ЕДНО място за официалния изглед, Excel за ТРЗ, печата,
+     присъствената, „Промени за подпис“, отчета по хора и броячите на документите. Снимката и поправките не се пипат — връщат се копия.
+     o: { rows (редовете на снимката), changes, fixes, dates: {staff_id: {hired_on, left_on, …}}, letters / locked: {staff_id: буквите при
+     подаването} (по избор — за вътрешните часове), pairs, hours_fill }. Ред без ден извън датите — същият обект.
+     Засегнатият ред носи emp: { hired_on, left_on, days — дните със смяна извън датите (с поправките на ТРЗ), out — нито един ден
+     на работа в месеца }. Вътрешните часове без букви не се знаят → полето отпада (празно, не грешно число). */
+  E.empOutDay = function (dt, iso) { return !!dt && ((!!dt.hired_on && iso < String(dt.hired_on).slice(0, 10)) || (!!dt.left_on && iso > String(dt.left_on).slice(0, 10))); };
+  E.empCut = function (setup, ym, o) {
+    var P = E.prepare(setup || {}), M = E.monthInfo(ym, (setup || {}).extra_days), dates = o.dates || {}, hit = {}, first = {}, byId = {};
+    var out = function (id, d) { return E.empOutDay(dates[id], M.dates[d - 1]); };
+    (o.pairs || []).forEach(function (p) { first[p.second] = p.first; });
+    (o.rows || []).forEach(function (r) { byId[r.staff_id] = r; });
+    var letOf = function (id) { var l = (o.letters || {})[id], f = first[id] && (o.letters || {})[first[id]]; return l || (f ? E.pairLetters(f, P) : undefined); };   // вторият следва първия
+    var rows = (o.rows || []).map(function (r) {
+      var id = r.staff_id, dt = dates[id], hpd = +r.hours_per_day || 8, any = false, days = 0, coded = false, segCode = { h: false, l: false }, i;
+      if (!dt || !(E.empOutDay(dt, M.start) || E.empOutDay(dt, M.end))) return r;
+      var wd = 0, wdAll = 0, abs = 0, absAll = 0, L = letOf(id), codes = (r.codes || []).slice(), fx = {};
+      (o.fixes || []).forEach(function (f) { if (f.staff_id === id) fx[f.day] = f.code || ''; });
+      for (i = 0; i < M.days; i++) {
+        var c = codes[i] || '';
+        if (out(id, i + 1)) {
+          var now = fx[i + 1] === undefined ? c : fx[i + 1], k = now ? P.codes[now] : null;
+          if (k && k.kind !== 'absence') days++;
+          if (c || now) coded = true;
+          if (c) segCode[dt.hired_on && M.dates[i] < String(dt.hired_on).slice(0, 10) ? 'h' : 'l'] = true;
+          if (L && L[i]) any = true;
+          if (codes.length > i) codes[i] = '';
+          continue;
+        }
+        if (c === E.MATERNITY || M.dow[i] > 5) continue;
+        var a = c && E.isAbsence(P, c);
+        if (!M.holiday[i]) { wd++; if (a) abs++; }
+        if (!(M.extra && M.extra[i])) { wdAll++; if (a) absAll++; }
+      }
+      var was = typeof r.norm === 'number' ? r.norm : M.workDays * hpd, norm = Math.min(was, wd * hpd);
+      /* Вътрешните часове до датата: буквите (и на първия договор — от тях се дели денят) без дните извън датите. */
+      var fid = first[id], sib = fid || Object.keys(first).filter(function (q) { return first[q] === id; })[0], pr = !!(sib && byId[sib]);
+      var me = { hours_per_day: hpd, maternity_from: dt.maternity_from, maternity_to: dt.maternity_to }, mate = null, L1 = fid && pr ? letOf(fid) || [] : null, lk = (o.locked || {})[id] || {};
+      if (pr) { me.pair_id = 'p'; me.pair_part = fid ? 2 : 1; mate = { hours_per_day: +byId[sib].hours_per_day || 8, pair_id: 'p', pair_part: fid ? 1 : 2 }; }
+      var intOf = function (skip) {
+        var a = [], b = L1 ? [] : null, k = {}, s = 0;
+        for (var j = 0; j < M.days; j++) {
+          var no = skip(M.dates[j]);
+          a.push(no ? '' : L[j] || ''); if (b) b.push(no ? '' : L1[j] || ''); if (!no && lk[j + 1]) k[j + 1] = lk[j + 1];
+          if (!o.hours_fill) s += E.rowDayInternal(P, me, mate, a[j], k[j + 1], M.dow[j], b ? b[j] : '');
+        }
+        return o.hours_fill ? E.computeRow(P, M, me, a, k, mate, b).intHours : s;   // както в мрежата, вкл. отпуска, който попълва празник
+      };
+      var hasInt = !!L && typeof r.int_hours === 'number', same = function (n) { return Math.abs(n - r.int_hours) < 0.01; };
+      var inside = hasInt ? intOf(function (iso) { return E.empOutDay(dt, iso); }) : 0;
+      /* Подаден вече с тези дати → същият ред. Вторият договор: буквите са огледало за целия месец — самите те не значат нищо. */
+      if (!coded && was <= norm && (!any || fid || (hasInt && same(inside)))) return r;
+      var x = {}, T = E.officialTotals(P, M, codes, hpd);
+      for (var key in r) if (Object.prototype.hasOwnProperty.call(r, key)) x[key] = r[key];
+      x.codes = codes; x.norm = norm; x.target = Math.max(0, norm - hpd * abs);
+      x.official = T.hours; x.holiday_hours = T.holHours; x.holiday_days = T.holDays; x.man_days = T.days;
+      x.diff = Math.round((T.hours - x.target) * 2) / 2;
+      x.notes = (r.notes || []).filter(function (n) { return !out(id, n.day); });
+      if (r.abs_off) { x.abs_off = {}; Object.keys(r.abs_off).forEach(function (d) { if (!out(id, +d)) x.abs_off[d] = r.abs_off[d]; }); }
+      if (typeof r.norm_internal === 'number') x.norm_internal = Math.min(r.norm_internal, wdAll * hpd);
+      if (typeof r.int_target === 'number') x.int_target = Math.min(r.int_target, hpd * (wdAll - (o.hours_fill ? 0 : absAll)));   // преди 22.12.2026 отсъствието сваля и вътрешната цел
+      if (typeof r.int_hours === 'number') {
+        if (!L) delete x.int_hours; else {
+          /* Какво е било вътре при подаването: целият месец или вече без дните на една от двете дати (вторият, назначен по-късно). */
+          var bare = codes.length && (r.codes || []).some(function (c) { return !!c; }), hOnly = { hired_on: dt.hired_on }, lOnly = { left_on: dt.left_on };
+          var base = [null, hOnly, lOnly].map(function (q) { return intOf(function (iso) { return E.empOutDay(q, iso); }); }), hit0 = base.filter(same);
+          var from = hit0.length ? hit0[0] : bare && dt.hired_on && !segCode.h ? base[1] : bare && dt.left_on && !segCode.l ? base[2] : base[0], minus = Math.max(0, from - inside);
+          x.int_hours = Math.max(0, Math.round((r.int_hours - minus) * 100) / 100);
+        }
+      }
+      x.emp = { hired_on: dt.hired_on || null, left_on: dt.left_on || null, days: days, out: !norm && !codes.some(function (c) { return !!c; }) };
+      hit[id] = true;
+      return x;
+    });
+    var keep = function (c) { return !hit[c.staff_id] || !out(c.staff_id, c.day); }, some = Object.keys(hit).length > 0;
+    return { rows: some ? rows : o.rows || [], changes: some && o.changes ? o.changes.filter(keep) : o.changes, fixes: some && o.fixes ? o.fixes.filter(keep) : o.fixes, hit: hit };
+  };
+  // „напуснал на 15.01“ / „назначен на 05.01“ (другата година — изписана) — в лентата, бележките и отчета.
+  E.empTxt = function (emp, ym) {
+    var M = E.monthInfo(ym), f = function (d) { d = String(d).slice(0, 10); return d.slice(8, 10) + '.' + d.slice(5, 7) + (d.slice(0, 4) === ym.slice(0, 4) ? '' : '.' + d.slice(0, 4)); }, t = [];
+    if (!emp) return '';
+    if (emp.hired_on && emp.hired_on > M.start) t.push('назначен на ' + f(emp.hired_on));
+    if (emp.left_on && emp.left_on < M.end) t.push('напуснал на ' + f(emp.left_on));
+    return t.join(', ');
+  };
+  E.empDates = function (staff) { var o = {}; (staff || []).forEach(function (s) { o[s.id] = s; }); return o; };
+  /* Дните на хората в обекта (кодовете + „Промени“ + поправките на ТРЗ). st: { setup, filed, snapshot, changes, fixes, staff, rows };
+     подаден — и emp ({staff_id: дати}; без него — от staff), letters / locked / pairs за вътрешните часове (E.empCut). */
   E.peoplePresence = function (st, ym) {
-    var setup = E.setupFor(st.setup, st.filed, (st.snapshot && st.snapshot.rows) || []), snapRows, changes = [], draft = !st.filed;
+    var setup = E.setupFor(st.setup, st.filed, (st.snapshot && st.snapshot.rows) || []), snapRows, changes = [], draft = !st.filed, cut = null;
     if(st.filed){
-      snapRows = E.fixApply((st.snapshot && st.snapshot.rows) || [], st.fixes || []);   // 18.12.2026: поправките на ТРЗ
-      changes = st.changes || [];
+      cut = E.empCut(setup, ym, { rows: (st.snapshot && st.snapshot.rows) || [], changes: st.changes || [], fixes: st.fixes || [], dates: st.emp || E.empDates(st.staff),
+        letters: st.letters, locked: st.locked, pairs: st.pairs, hours_fill: !!(st.snapshot && st.snapshot.hours_fill) });   // 29.12.2026
+      snapRows = E.fixApply(cut.rows, cut.fixes);                   // 18.12.2026: поправките на ТРЗ
+      changes = cut.changes;
     } else {
       var staff = (st.staff || []).slice().sort(function(a, b){ return (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name || '').localeCompare(String(b.short_name || ''), 'bg'); });
       var lr = {}; (st.rows || []).forEach(function(r){ lr[r.staff_id] = r; });
@@ -2070,7 +2161,7 @@
           under_norm: x.under_norm || '', trz_rules: true, trz_days: true, abs_off: x.absOff || {} };
       });
     }
-    return { setup: setup, snapRows: snapRows, changes: changes, draft: draft, pr: E.presence(setup, ym, snapRows, changes, 0) };
+    return { setup: setup, snapRows: snapRows, changes: changes, draft: draft, planRows: cut ? cut.rows : snapRows, fixes: cut ? cut.fixes : [], pr: E.presence(setup, ym, snapRows, changes, 0) };
   };
   E.DOC_KIND = { 'Б': 'bolnichen', 'О': 'otpusk', 'Н': 'drugo' };
   /* q — E.peoplePresence; staff — персоналът (за двата договора: един човек, документът е към първия). → { key, staff_id, ids, name,

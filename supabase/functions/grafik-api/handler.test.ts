@@ -6055,3 +6055,52 @@ Deno.test("бонус: отчетът по хора — приети + начи�
     const x = await sal(r, U.admin, b, DEC5); assert(!/1111|2222|3333|4444|bonus/.test(JSON.stringify(x.body)), b.action + " — без бонуси");
   }
 });
+
+// ── Напуснал / назначен в подаден месец (решение на Тенчо 29.12.2026, сесия grafik-napuskane-popravka) ──
+Deno.test("напускане: ТРЗ слага / маха само left_on; всичко друго — 403; одит; двата договора", async () => {
+  const r = new MemRepo();
+  const [a, b] = await submittedK(r), S = (id: string) => r.staff.filter((s) => s.id === id)[0];
+  const save = (u: unknown, fields: Record<string, unknown>, x: Record<string, unknown> = {}) => call(r, u as typeof U.trz, { action: "staff_save", store: "Кърджали", id: a, fields, ...x });
+  const snap = JSON.stringify(r.months[0].snapshot), st = r.months[0].status;
+  const ok1 = await save(U.trz, { left_on: "2026-11-15" });
+  eq([ok1.status, S(a).left_on, S(a).updated_by], [200, "2026-11-15", U.trz.email.toLowerCase()], "ТРЗ — датата, и в подаден месец");
+  eq([JSON.stringify(r.months[0].snapshot) === snap, r.months[0].status], [true, st], "снимката и статусът не са пипнати");
+  eq(r.gaudits.filter((e) => e.event === "grafik_staff_update").length, 1, "одит");
+  const was = JSON.stringify(S(a));
+  for (const f of [{ hired_on: "2026-11-02" }, { full_name: "Друг" }, { left_on: "2026-11-16", note: "x" }, { hours_per_day: 4 }, { left_on: "2026-11-16", hired_on: null }, { not_in_store_hours: false }]) {
+    const x = await save(U.trz, f); eq([x.status, x.body.reason], [403, "readonly"], "ТРЗ — не: " + JSON.stringify(f));
+  }
+  eq((await save(U.trz, { left_on: "2026-11-16" }, { id: undefined })).status, 403, "ТРЗ — не нов служител");
+  eq((await save(U.trz, { left_on: "2026-11-16" }, { salary: { amount: 1000 } })).status, 403, "ТРЗ — не заплата");
+  for (const d of ["2026-13-01", "2026-02-30", "15.11.2026", 5]) eq((await save(U.trz, { left_on: d })).status, 400, "невалидна дата: " + d);
+  eq(JSON.stringify(S(a)), was, "нито един отказ не е записал нищо");
+  S(a).hired_on = "2026-11-10"; eq((await save(U.trz, { left_on: "2026-11-05" })).status, 400, "преди назначаването"); S(a).hired_on = null;
+  eq((await call(r, U.trz, { action: "staff_save", store: "Шумен", id: a, fields: { left_on: "2026-11-05" } })).status, 404, "през друг обект");
+  eq([(await save(U.trz, { left_on: "" })).status, S(a).left_on], [200, null], "празно — маха датата");
+  const pid = nid(); Object.assign(S(a), { pair_id: pid, pair_part: 1 }); Object.assign(S(b), { pair_id: pid, pair_part: 2 });
+  await save(U.trz, { left_on: "2026-11-15" }); eq([S(a).left_on, S(b).left_on], ["2026-11-15", "2026-11-15"], "и за втория договор");
+  eq((await save(U.mgrK, { left_on: null, note: "x" })).status, 200, "управителят — както досега");
+  eq((await save(U.sklK, { left_on: "2026-11-15" })).body.reason, "readonly", "роля view — не");
+});
+
+Deno.test("напускане: report_people носи датите и буквите; върнат месец и „Днес“ — с днешната дата", async () => {
+  const r = new MemRepo();
+  const [a] = await submittedK(r), S = r.staff.filter((s) => s.id === a)[0];
+  const rep = async (u = U.admin) => (await call(r, u, { action: "report_people", month: "2026-11" })).body.stores.filter((x: { store: string }) => x.store === "Кърджали")[0];
+  let k = await rep(); eq([k.emp, k.letters], [{}, {}], "без дати — празно, както досега");
+  S.left_on = "2026-11-30"; eq((await rep()).emp, {}, "последният ден на месеца — не");
+  S.left_on = "2026-11-15"; k = await rep();
+  eq([Object.keys(k.emp), k.emp[a].left_on, (k.letters[a] || []).length > 0], [[a], "2026-11-15", true], "датата и буквите");
+  const day = await call(r, U.mgrK, { action: "daily_get", store: "Кърджали", month: "2026-11", date: "2026-11-04" });
+  eq(day.status, 200, "„Днес“ се отваря");
+  {
+    const row = day.body.norm_ctx.rows.filter((x: { staff_id: string }) => x.staff_id === a)[0];
+    eq([(row.codes as string[]).slice(15).every((c) => !c), (row.codes as string[]).slice(0, 15).some((c) => !!c)], [true, true], "„Днес“: след датата — без кодове, преди нея — както е");
+  }
+  S.left_on = null;
+  await call(r, U.admin, { action: "approve_regional", store: "Кърджали", month: "2026-11" });
+  eq((await call(r, U.trz, { action: "return", store: "Кърджали", month: "2026-11", comment: "моля" })).status, 200, "върнат");
+  S.left_on = "2026-11-15"; S.full_name = "Сменен След Връщането";
+  const lm = (await call(r, U.trz, { action: "load_month", store: "Кърджали", month: "2026-11" })).body.staff.filter((x: { id: string }) => x.id === a)[0];
+  eq([lm.left_on, lm.full_name !== "Сменен След Връщането"], ["2026-11-15", true], "ТРЗ: датата — днешната, другото — както е подадено");
+});

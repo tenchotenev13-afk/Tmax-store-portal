@@ -550,7 +550,8 @@ export async function officialOf(repo: Repo, acc: Access, store: string, m: { st
     const ch = (await repo.listChanges(mo.id)).filter((c) => ids.indexOf(c.staff_id) >= 0);
     // Поправките на ТРЗ (18.12.2026) — пазят се в месеца на работния обект (решение В), идват с госта.
     const fx = (await repo.listFixes([mo.id])).filter((f) => ids.indexOf(f.staff_id) >= 0);
-    guests.push({ store: mo.store_name, status: mo.status, submitted_by_name: mo.submitted_by_name ?? null, rows, changes: ch, fixes: fx });
+    const emp = empOf(await repo.getStaff(ids), m);                // 29.12.2026: напуснал / назначен в месеца — без дните извън датите
+    guests.push({ store: mo.store_name, status: mo.status, submitted_by_name: mo.submitted_by_name ?? null, rows, changes: ch, fixes: fx, emp });
   }
   const filedStores = filed.map((x) => x.store_name);
   live.filter((g) => g.store_name !== store && staffInMonth(g, m.start, m.end) && filedStores.indexOf(g.store_name) < 0)
@@ -562,6 +563,16 @@ export async function officialOf(repo: Repo, acc: Access, store: string, m: { st
     choices = names.filter((s) => s !== store && !companyMismatch(links, store, s, day));
   }
   return { elsewhere, guests, missing, choices };
+}
+// 29.12.2026: датите на хората, чийто период на работа не покрива целия месец — за GrafikEngine.empCut (само дати, по staff_id).
+export function empOf(staff: Staff[], m: { start: string; end: string }) {
+  const o: Record<string, Record<string, unknown>> = {};
+  staff.forEach((s) => {
+    if ((typeof s.hired_on === "string" && s.hired_on > m.start) || (typeof s.left_on === "string" && s.left_on < m.end)) {
+      o[s.id] = { hired_on: s.hired_on ?? null, left_on: s.left_on ?? null, maternity_from: s.maternity_from ?? null, maternity_to: s.maternity_to ?? null };
+    }
+  });
+  return o;
 }
 function snapRows(mo: MonthRow): Record<string, unknown>[] | null {
   const s = isObj(mo.snapshot) ? mo.snapshot as Record<string, unknown> : null;
@@ -1107,6 +1118,7 @@ const DE = GrafikEngine as unknown as {
   prepare: (s: unknown) => unknown; docWork: (P: unknown, v: string, filed: boolean) => boolean; docPlan: (o: Record<string, unknown>) => DocPlan;
   docItems: (p: DocPlan, chosen: DocCell[]) => DocCell[]; docKey: (p: DocPlan | DocCell[]) => string; docNote: (l: string, a: DocCellD[], b: DocCellD[], c: DocCellD[], ym: string, none: boolean) => string;
   inMaternity: (s: Staff, date: string) => boolean;
+  empCut: (setup: unknown, ym: string, o: Record<string, unknown>) => { rows: Record<string, unknown>[]; changes: ChangeRow[] };
   peoplePresence: (st: Record<string, unknown>, ym: string) => unknown; docsAbs: (q: unknown, staff: Staff[], ym: string) => unknown[];
   docSummary: (abs: unknown[], docs: DocRow[]) => { abs: number; no: number; open: number; done: number };
 };
@@ -1299,7 +1311,7 @@ async function docSummaryAll(repo: Repo, acc: Access, b: Record<string, unknown>
       const view = acc.kind === "trz" ? lastSubmittedView(mo!) : null, seen = view ? view.month_row : mo, filed = isFiled(seen);
       const [raw, staff, docs, rows, changes, fixes] = await Promise.all([repo.setupRaw(n), repo.listStaff(n), repo.listDocs(n, m.start),
         !filed && mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[]), filed ? repo.listChanges(mo!.id) : Promise.resolve([] as ChangeRow[]), filed ? repo.listFixes([mo!.id]) : Promise.resolve([] as FixRow[])]);
-      const who = view && view.staff ? view.staff : staff;
+      const who = view && view.staff ? liveDates(view.staff, staff) : staff;
       const q = DE.peoplePresence({ setup: resolveSetup(raw, m.start, m.end, seasonPin(seen)), filed, snapshot: filed ? seen!.snapshot : null, changes, fixes, staff: who, rows }, ym);
       const s = DE.docSummary(DE.docsAbs(q, who, ym), docs);
       return sc.noVtr[n] && !s.abs && !docs.length ? null : { store: n, no: s.no, open: s.open, done: s.done, can_open };
@@ -1366,6 +1378,11 @@ export function reopenedOf(month: MonthRow | null | undefined): Reopened | null 
 export function hasSubmission(month: MonthRow | null | undefined): boolean { return isFiled(month) || !!reopenedOf(month); }
 // Върнатият месец, както изглеждаше подаден: статус, кой и кога, снимката (без letters / staff),
 // редовете от letters и персоналът към връщането (null — няма го в снимката).
+// 29.12.2026: датите „Назначен на“ / „Напуснал на“ важат веднага — и върху пазения персонал на върнат месец (ТРЗ).
+export function liveDates(kept: Staff[], live: Staff[]): Staff[] {
+  const by: Record<string, Staff> = {}; live.forEach((s) => { by[s.id] = s; });
+  return kept.map((s) => by[s.id] ? { ...s, hired_on: by[s.id].hired_on ?? null, left_on: by[s.id].left_on ?? null } : s);
+}
 export function lastSubmittedView(month: MonthRow): { month_row: MonthRow; rows: RowRec[]; staff: Staff[] | null } | null {
   const r = reopenedOf(month);
   if (!r) return null;
@@ -1903,13 +1920,14 @@ function dayPeople(base: DailyBase, date: string, daily: DailyRow | null, marks:
   // (същото като „Проверка — реално“) — кодовете за месеца от снимката, нормата, промените за месеца.
   // Само за хората на екрана; без имена (те са в people).
   const shown: Record<string, boolean> = {}; people.forEach((p) => { shown[p.staff_id] = true; });
+  const cut = DE.empCut(setup, date.slice(0, 7), { rows: snap, changes, dates: byStaff });   // 29.12.2026: напускащ в месеца — сигналът до датата
   const norm_ctx = {
     setup: { season: setup.season, codes: setup.codes, letter_map: setup.letter_map, extra_days: setup.extra_days, day_codes: setup.day_codes, hours_codes: setup.hours_codes },
-    rows: snap.filter((sr) => shown[String(sr.staff_id)]).map((sr) => ({
+    rows: cut.rows.filter((sr) => shown[String(sr.staff_id)]).map((sr) => ({
       staff_id: String(sr.staff_id), hours_per_day: typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : 8,
       codes: Array.isArray(sr.codes) ? sr.codes : [], norm: typeof sr.norm === "number" ? sr.norm : null,
     })),
-    changes: changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, planned_letter: c.planned_letter })),   // 22.12.2026: planned_letter — за реалните часове (GrafikEngine.realHoursDelta)
+    changes: cut.changes.filter((c) => shown[c.staff_id]).map((c) => ({ staff_id: c.staff_id, day: c.day, actual: c.actual, planned_letter: c.planned_letter })),   // 22.12.2026: planned_letter — за реалните часове (GrafikEngine.realHoursDelta)
   };
   return { day, daily, people, missing, norm_ctx, shown: pairPeople(people, staff), extra, setup };
 }
@@ -2805,7 +2823,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         can_approve_regional: canApproveRegionalMonth(acc, store, month),
         can_approve: canApproveMonth(acc, month),
         can_return: canReturn(acc, store, month),
-        status: view ? "submitted" : month ? month.status : "draft", month_row: monthRow, staff: view && view.staff ? view.staff : staff, rows, setup,
+        status: view ? "submitted" : month ? month.status : "draft", month_row: monthRow, staff: view && view.staff ? liveDates(view.staff, staff) : staff, rows, setup,
         reopened: reo ? { at: reo.at, by_name: reo.by_name, comment: reo.comment || null } : null,
         // Ритъмът от предходния месец — както досега: само за тези, които редактират (не ТРЗ).
         prev_rows: wantPrev && acc.kind !== "trz" ? pRows : [],
@@ -2957,8 +2975,19 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     }
 
     case "staff_save": {
-      const store = await needStore(repo, acc, b.store, "edit");
+      // 29.12.2026 (решение на Тенчо): ТРЗ слага / маха САМО „Напуснал на“ на съществуващ служител; всичко друго — 403.
+      const trzLeft = acc.kind === "trz";
+      const store = await needStore(repo, acc, b.store, trzLeft ? "read" : "edit");
       const fields = pick(b.fields, STAFF_FIELDS);
+      if (trzLeft) {
+        if (b.id === undefined || b.id === null || (b.salary !== undefined && b.salary !== null) || Object.keys(fields).join() !== "left_on") {
+          throw new HttpError(403, "readonly", "ТРЗ сменя само „Напуснал на“ — другите полета са за обекта, регионалния и admin.");
+        }
+        if (fields.left_on === "") fields.left_on = null;
+        if (fields.left_on !== null && !(typeof fields.left_on === "string" && /^\d{4}-\d{2}-\d{2}$/.test(fields.left_on) && !Number.isNaN(Date.parse(fields.left_on)) && shiftDate(fields.left_on, 0) === fields.left_on)) {
+          throw new HttpError(400, "bad_request", "Невалидна дата „Напуснал на“.");
+        }
+      }
       // 27.12.2026: заплатата — само при „➕ Нов служител“; проверява се ПРЕДИ човекът да е записан.
       let sal: { amount: number; min_wage: boolean; valid_from: string; note: null } | null = null;
       if (b.salary !== undefined && b.salary !== null) {
@@ -3026,6 +3055,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const id = uuid(b.id, "id");
       const cur = (await repo.getStaff([id]))[0];
       if (!cur || cur.store_name !== store) throw new HttpError(404, "not_found", "Служителят не е от този обект.");
+      if (trzLeft && fields.left_on && typeof cur.hired_on === "string" && (fields.left_on as string) < cur.hired_on) throw new HttpError(400, "bad_request", "Напуснал е преди назначаването.");
       // Т.5: при човек с 2 договора — сборът до 8 ч.; трите имена и „напуснал на“ важат и за другия ред.
       const mate = isPaired(cur) ? (await repo.listStaff(store)).filter((x) => x.id !== id && x.pair_id === cur.pair_id)[0] || null : null;
       if (mate && "hours_per_day" in fields) {
@@ -4176,16 +4206,18 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           const cur = view ? view.rows : await repo.listRows(mo!.id);
           const work_was = (await workFixList(repo, snapRow!, cur)).map((c) => ({ staff_id: c.staff_id, day: c.day, was: c.was }));
           const letters: Record<string, string[]> = {};
-          if (fixes.length) {
+          const all = await repo.listStaff(n), emp = empOf(all, m), locked: Record<string, unknown> = {};
+          const need = snapRow ? (snapRows(snapRow) || []).some((x) => !!emp[String(x.staff_id)]) : false;   // 29.12.2026: буквите — и за вътрешните часове до датата
+          if (need) cur.forEach((x) => { if (emp[x.staff_id] && x.locked) locked[x.staff_id] = x.locked; });
+          if (fixes.length || need) {
             cur.forEach((x) => { letters[x.staff_id] = (x.letters || []).slice(); });
             work_was.forEach((c) => { if (letters[c.staff_id]) letters[c.staff_id][c.day - 1] = c.was; });
           }
           // 24.12.2026: двойките (човек с 2 договора) — „Вътрешни реално“ дели деня между двата реда (GrafikEngine.realWorkDeltas).
-          const all = await repo.listStaff(n);
           const pairs = all.filter((x) => isPaired(x) && pairPart(x) === 1).flatMap((a) => all.filter((x) => x.id !== a.id && x.pair_id === a.pair_id && isPaired(x))
             .map((s) => ({ first: a.id, second: s.id, from: s.hired_on || "", to: s.left_on || "" })));
           return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
-            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs, letters, work_was };
+            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs, letters, work_was, emp, locked };
         }
         const [staff, rows] = await Promise.all([repo.listStaff(n), mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[])]);
         return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,
