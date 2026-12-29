@@ -270,7 +270,7 @@ function patnaRenderShell(){
   var rep=!patnaAll?'':'<div id="pk-report" hidden>'+patnaReportHtml()+'</div>';
   var repBtn=!patnaAll?'':patnaNavBtn('report','Справка','<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 17v-3M12 17v-6M15 17v-2"/>');
   if(PATNA_EMBED){
-    if(!patnaAll){patnaEmbedNote('Нямате право да виждате справката.');return;}
+    if(!patnaAll){patnaEmbedNote('Нямате достъп до справката за пътните книжки.');return;}
     patnaEl('pk-main').innerHTML=rep;
     patnaShowTab('report');
     return;

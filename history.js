@@ -33,8 +33,8 @@ function setHistSubtab(t){
 }
 
 /* ─── ПЪТНИ КНИЖКИ (26.12.2026) ─────────────────────────────────
-   Бутонът се вижда само при can_view_all от patna-api (списъкът там или
-   admin) — ролята не стига. Панелът е patna/?embed=spravka: същият таб, затова
+   Бутонът се вижда само при can_view_all от patna-api (само списъкът
+   там) — ролята не стига, дори admin. Панелът е patna/?embed=spravka: същият таб, затова
    вграденият екран сам чете пропуска на портала. */
 var histPatnaSeq = 0;
 function histPatnaCheck(){

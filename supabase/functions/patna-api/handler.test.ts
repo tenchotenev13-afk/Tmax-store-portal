@@ -1,6 +1,6 @@
 // deno test supabase/functions/patna-api/handler.test.ts --allow-env
 //
-// Пропуск, права (собственик / patna_viewers / admin; accounting без запис — не),
+// Пропуск, права (собственик / patna_viewers; admin и accounting без запис — не),
 // save_day (затваря предишния ден, подаден месец, км назад), edit / delete /
 // submit / reopen, ocr_km (Gemini е фалшив fetch — истинският не се вика), fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
 // can_view_all в my; report — driver_name, без неактивни без записи, с активни без записи.
@@ -24,6 +24,7 @@ const USERS: Record<string, User> = {
   other: { id: "other", email: "other@t.bg", role: "accounting", active: true },   // регионален, НЕ е в patna_viewers
   viewer: { id: "viewer", email: "viewer@t.bg", role: "accounting", active: true },
   admin: { id: "admin", email: "admin@t.bg", role: "admin", active: true },
+  boss: { id: "boss", email: "boss@t.bg", role: "admin", active: true },   // admin И в patna_viewers
   gone: { id: "gone", email: "own@t.bg", role: "admin", active: false },
 };
 type E = Partial<Entry> & { day: string; start_km: number };
@@ -47,7 +48,7 @@ function world(seed: Seed = {}) {
     st.entries.filter((e) => e.vehicle_id === id && (day === null || e.day < day)).sort(byDay).pop() || null;
   const repo: Repo = {
     getUser: (id) => P(USERS[id] || null),
-    isViewer: (email) => P(email === "viewer@t.bg"),
+    isViewer: (email) => P(["viewer@t.bg", "boss@t.bg"].includes(email)),
     names: (emails) => P([{ email: "own@t.bg", display_name: "Иван Собственик" }, { email: "viewer@t.bg", display_name: "Друг" }].filter((x) => emails.includes(x.email))),
     vehicles: (email) => P(vehicles.filter((v) => email === null || v.user_email === email)),
     vehicle: (id) => P(vehicles.find((v) => v.id === id) || null),
@@ -129,7 +130,7 @@ Deno.test("my: само моите коли, неактивната — с activ
 Deno.test("auto_closed: само месецът, заключен от patna-monthly; заключен → без промени; reopen_month (admin) го отваря", async () => {
   const w = world({ entries: [{ day: "2026-12-01", start_km: 100, end_km: 150 }], months: [[1, "2026-12-01"], [2, "2026-12-01"]] });
   w.st.months[0].submitted_by = AUTO_BY;
-  const flags = async () => (await call(w, "admin", { action: "report", month: "2026-12" })).d.vehicles.map((v: Record<string, unknown>) => [v.submitted, v.auto_closed]);
+  const flags = async () => (await call(w, "viewer", { action: "report", month: "2026-12" })).d.vehicles.map((v: Record<string, unknown>) => [v.submitted, v.auto_closed]);
   eq(await flags(), [[true, true], [true, false]], "report");
   eq((await call(w, "own", { action: "list", vehicle_id: 1, month: "2026-12" })).d.auto_closed, true, "list");
   refused(await call(w, "own", { action: "edit_day", id: 1, note: "x" }), 409, "month_submitted", "редакция");
@@ -173,34 +174,36 @@ Deno.test("чужда кола → отказ за всяко действие, 
     { action: "edit_day", id: 1, end_km: 160 }, { action: "delete_day", id: 1 }, { action: "submit_month", ...car }, { action: "reopen_month", ...car }]) {
     refused(await call(w, "other", b), 403, "forbidden", b.action);
   }
-  // viewer и admin четат, но не пишат в чужда книжка
-  for (const who of ["viewer", "admin"]) {
-    eq((await call(w, who, { action: "list", ...car })).status, 200, who + " list");
+  // viewer чете, но не пише в чужда книжка — и когато е admin; admin без запис в списъка и не чете
+  refused(await call(w, "admin", { action: "list", ...car }), 403, "forbidden", "admin list");
+  for (const who of ["viewer", "boss", "admin"]) {
+    if (who !== "admin") eq((await call(w, who, { action: "list", ...car })).status, 200, who + " list");
     refused(await call(w, who, { action: "save_day", vehicle_id: 1, day: "2026-12-02", start_km: 200 }), 403, "forbidden", who + " save_day");
     refused(await call(w, who, { action: "edit_day", id: 1, end_km: 160 }), 403, "forbidden", who + " edit_day");
   }
   eq([w.st.saves, w.st.writes, w.st.months.length], [0, 0, 0], "нещо е записано");
 });
 
-Deno.test("report: viewer и admin — да; регионален accounting без запис в patna_viewers — не", async () => {
+Deno.test("report: viewer — да, и admin от списъка; admin и accounting без запис в patna_viewers — не", async () => {
   const w = world({ entries: [{ day: "2026-12-01", start_km: 100, end_km: 150 }, { day: "2026-12-02", start_km: 150, end_km: 180 },
     { vehicle_id: 2, day: "2026-12-01", start_km: 10, end_km: 15 }, { day: "2027-01-01", start_km: 180, end_km: 999 }], months: [[2, "2026-12-01"]] });
-  for (const who of ["viewer", "admin"]) {
+  for (const who of ["viewer", "boss"]) {
     const r = await call(w, who, { action: "report", month: "2026-12" });
     eq(r.d.vehicles.map((v: { vehicle: Vehicle; rows: unknown[]; total_km: number; submitted: boolean }) => [v.vehicle.id, v.rows.length, v.total_km, v.submitted]),
       [[1, 2, 80, false], [2, 1, 5, true]], who);
   }
   refused(await call(w, "other", { action: "report", month: "2026-12" }), 403, "forbidden", "accounting без запис");
+  refused(await call(w, "admin", { action: "report", month: "2026-12" }), 403, "forbidden", "admin без запис");
   refused(await call(w, "own", { action: "report", month: "2026-12" }), 403, "forbidden", "собственик");
 });
 
-Deno.test("my: can_view_all — viewer и admin да, и без кола; собственик и регионален accounting не", async () => {
+Deno.test("my: can_view_all — viewer да, и без кола; admin без запис, собственик и accounting не", async () => {
   const got = [];
-  for (const who of ["viewer", "admin", "own", "other"]) {
+  for (const who of ["viewer", "boss", "admin", "own", "other"]) {
     const { d } = await call(world(), who, { action: "my" });
     got.push([who, d.can_view_all, d.vehicles.length]);
   }
-  eq(got, [["viewer", true, 0], ["admin", true, 0], ["own", false, 2], ["other", false, 1]], "право");
+  eq(got, [["viewer", true, 0], ["boss", true, 0], ["admin", false, 0], ["own", false, 2], ["other", false, 1]], "право");
 });
 
 Deno.test("report: driver_name; активна без записи — с 0 км; неактивна — само в месец със записи", async () => {

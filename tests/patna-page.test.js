@@ -573,8 +573,8 @@ const dump = st => { const o = {}; for (let i = 0; i < st.length; i++) o[st.key(
     p = await page({ session: true, cars: [], all: true, now: Date.parse(iso) });
     ok('месецът по подразбиране на ' + iso + ' → ' + m, p.last('report').month === m, p.last('report').month);
   }
-  p = await page({ session: true, cars: [], all: true, api: { report: (b, n) => n === 1 ? { status: 403, d: { ok: false, error: 'Нямате достъп до отчета.' } } : null } });
-  ok('отказ → текстът на сървъра, без плочки', /Нямате достъп до отчета/.test(p.txt('pk-r-body')) && !rb().querySelector('.pk-tile') && !p.el('pk-r-xls'));
+  p = await page({ session: true, cars: [], all: true, api: { report: (b, n) => n === 1 ? { status: 403, d: { ok: false, error: 'Нямате достъп до справката за пътните книжки.' } } : null } });
+  ok('отказ → текстът на сървъра, без плочки', /Нямате достъп до справката за пътните книжки\./.test(p.txt('pk-r-body')) && !rb().querySelector('.pk-tile') && !p.el('pk-r-xls'));
   p.click(p.btns(rb(), 'Опитай пак')[0]); await settle();
   ok('„Опитай пак“ зарежда', cards().length === 3);
   let relR; const gateR = new Promise(r => { relR = r; });

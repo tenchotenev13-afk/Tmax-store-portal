@@ -83,7 +83,7 @@ async function page({ q = '?embed=spravka', ss = {}, all = true, cars = [CAR], b
   p.bad.push('PORTAL-tok'); p.el('pk-r-prev').click(); await settle();
   ok('изтече ли при смяна на месеца → същото, данните ги няма', asks(p) && !/31 км/.test(p.el('pk-main').textContent));
   p = await page({ ss: { [KEY]: portal() }, all: false });
-  ok('без право → съобщение, без справка и без „Днес“', /Нямате право/.test(p.note()) && !p.el('pk-report') && !p.el('pk-day') && !p.calls.some(c => c.action === 'report'));
+  ok('без право → съобщение, без справка и без „Днес“', p.note() === 'Нямате достъп до справката за пътните книжки.' && !p.el('pk-report') && !p.el('pk-day') && !p.calls.some(c => c.action === 'report'));
 
   section('4. patna_session в същия таб');
   p = await page({ ss: { patna_session: own('OWN', 'me@t.bg'), [KEY]: portal() } });

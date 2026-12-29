@@ -764,6 +764,7 @@ const TESTS = [
   'patna-shell.test.js',
   'patna-embed.test.js',
   'patna-monthly-sync.test.js',
+  'patna-spravka-spisak.test.js',
   'history-patna-buton.test.js',
   'logo-assets.test.js',
   'print-logo.test.js',

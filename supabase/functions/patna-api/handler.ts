@@ -9,8 +9,9 @@
 // пропуск няма чия книжка да се отвори.
 //
 // Права: пише само собственикът на колата (patna_vehicles.user_email); чете
-// собственикът, имейл от patna_viewers или admin. Ролята accounting НЕ дава
-// достъп — регионалните са с нея. Отваря подаден месец само admin.
+// собственикът или имейл от patna_viewers. Никоя роля НЕ дава достъп до чужда
+// книжка — нито admin (29.12.2026), нито accounting: регионалните са с тях.
+// Отваря подаден месец само admin.
 //
 // Действия: my (всички мои коли; неактивните — с active:false; home_city и top_destinations —
 // до 4 най-чести „Б“ от „А - Б - А“ за 90 дни; can_view_all — има ли екран „Справка“) · set_home_city {vehicle_id, city} (1–80 знака) · list {vehicle_id, month} · save_day {vehicle_id, day,
@@ -180,7 +181,7 @@ const addDays = (iso: string, n: number) => new Date(Date.parse(iso + "T00:00:00
 const NO_VIEW = "Нямате достъп до тази пътна книжка.";
 const NOT_OWNER = "Само човекът, на когото е колата, може да променя книжката ѝ.";
 async function canViewAll(repo: Repo, u: User): Promise<boolean> {
-  return u.role === "admin" || await repo.isViewer(u.email);
+  return await repo.isViewer(u.email);
 }
 async function needVehicle(repo: Repo, id: unknown): Promise<Vehicle> {
   const v = await repo.vehicle(needId(id, "кола"));
@@ -293,7 +294,7 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
     }
 
     case "report": {
-      if (!(await canViewAll(repo, u))) throw forbidden("Нямате достъп до отчета за пътните книжки.");
+      if (!(await canViewAll(repo, u))) throw forbidden("Нямате достъп до справката за пътните книжки.");
       return { ...await buildReport(repo, b.month as string) };
     }
 
