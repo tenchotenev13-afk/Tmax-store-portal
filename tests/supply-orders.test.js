@@ -74,7 +74,7 @@ const exp = h => Array.from(h.mod.querySelectorAll('.sup-exp'));
     ok('блок „📦 Поръчано“ само за „Подови“, с двата обекта', p.mod.querySelectorAll('.sup-ord').length === 1 && p.mod.querySelectorAll('.sup-ord-store').length === 2);
     const co = p.mod.querySelector('.sup-co-input'); co.value = 'незаписан коментар';
     const matrix = p.mod.querySelector('.sup-matrix').textContent;
-    realClick(p.w, btn(box(p, 'Сливен'), 'Попълни от заявеното'));
+    realClick(p.w, btn(box(p, 'Сливен'), 'Попълни: балатум, мокет, трева, пътеки'));
     let d = box(p, 'Сливен').querySelectorAll('.sup-ord-draft');
     ok('само артикулът с qty2 > 0, с броя му', d.length === 1 && d[0].querySelector('.sup-ord-item').value === 'i4' && d[0].querySelector('.sup-ord-qty').value === '3');
     ok('празните полета са наистина празни, не „—“', d[0].querySelector('.sup-ord-note').value === '' && d[0].querySelector('.sup-ord-date').getAttribute('value') === '' && d[0].querySelector('.sup-ord-src').value === '');

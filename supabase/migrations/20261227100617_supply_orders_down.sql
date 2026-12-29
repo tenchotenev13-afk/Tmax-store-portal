@@ -1,4 +1,5 @@
 -- Rollback на supply-orders-schema.sql. ТРИЕ въведените поръчки: има ли редове — първо износ.
 -- Преди него supply.js трябва да е върнат, иначе табът показва червен ред „поръчаното не се зареди“.
--- След него: supply_orders се маха от tools/mirror-key/mirror-tables.txt и се казва на Живко.
+-- Уведоми Живко ПРЕДИ триенето и изчакай „изпратих“ от Тенчо: и един изчезнал ред спира огледалото (имейл 27.12.2026).
+-- След него: supply_orders се маха от tools/mirror-key/mirror-tables.txt.
 drop table public.supply_orders;

@@ -16,7 +16,7 @@
 редове в един цикъл, огледалото НЕ ги трие, а праща имейл на Живко и чака;
 новите и променените редове продължават. Прагове: общо — 50+ реда, или поне
 10, ако са 30%+ от таблицата; `transfer_cargo`, `loading_list_items`,
-`goods_transit` — 100 реда; `audit_log` — и 1 ред. Нарочно триене над праг →
+`goods_transit` — 100 реда; `audit_log` и `supply_orders` (имейл 27.12.2026) — и 1 ред. Нарочно триене над праг →
 ред в „Предупреждение за масово триене“, формат
 `дата · таблица — ~N реда, причина, кога`, и Тенчо го праща ПРЕДИ триенето.
 За таблици без `id` (`product_catalog`, `app_settings`) редът също се пише,
@@ -34,14 +34,6 @@
 (grafik-zaplati-schema.sql — Работен график: заплата на служител; миграция grafik_staff_salary, версия 20261227150058, приложена 27.12.2026; сесия grafik-zaplati-etap-1. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_staff_egn)
 - 27.12 · нова таблица grafik_staff_salary — id uuid NOT NULL default gen_random_uuid(), staff_id uuid NOT NULL, amount numeric(10,2) NOT NULL, valid_from date NOT NULL, min_wage boolean NOT NULL default false, status text NOT NULL ('proposal' / 'confirmed'), set_by text NOT NULL, set_at timestamptz NOT NULL default now(), note text NULL
 
-(supply-orders-transfer-schema.sql — Зареждане: направен трансфер от склада; миграция supply_orders_transfer, версия 20261227144908, приложена 27.12.2026; сесия zarezhdane-sumator-2; чете се с mirror_reader)
-- 27.12 · supply_orders.transfer_date — date, NULL, без default
-- 27.12 · supply_orders.transferred_at — timestamptz, NULL, без default
-- 27.12 · supply_orders.transferred_by — text, NULL, без default
-
-(supply-orders-schema.sql — Зареждане: поръчано от Снабдяването по обект и артикул; миграция supply_orders, версия 20261227100617, приложена 27.12.2026 — таблицата е в базата, празна; сесия zarezhdane-poracheno-1; чете се с mirror_reader; ключ id)
-- 27.12 · нова таблица supply_orders — id uuid NOT NULL default gen_random_uuid(), template_id uuid NOT NULL, item_id uuid NOT NULL, store_name text NOT NULL, week_start date NOT NULL, qty integer NOT NULL, source_kind text NOT NULL ('warehouse' / 'supplier'), source_name text NOT NULL, expected_date date, note text, created_by text, created_at timestamptz NOT NULL default now(), updated_by text, updated_at timestamptz NOT NULL default now(), arrived_at timestamptz, arrived_by text, closed_at timestamptz, closed_by text
-
 (grafik-dokumenti-3-schema.sql — документът е „обработен“ от ТРЗ; миграция grafik_dokumenti_3, версия 20261226212017, приложена 26.12.2026; сесия grafik-dokumenti-3. САМО ЗА СВЕДЕНИЕ — grafik_documents не е в огледалото)
 - 26.12 · grafik_documents.processed_by — text, NULL, без default
 - 26.12 · grafik_documents.processed_at — timestamptz, NULL, без default
@@ -57,6 +49,18 @@
 - 25.12 · grafik_documents.reviewed_at — timestamptz, NULL, без default
 - 25.12 · grafik_documents.reject_reason — text, NULL, без default
 - 25.12 · grafik_documents.mismatch_note — text, NULL, без default
+
+## Потвърдено 27.12.2026
+
+Живко, имейл 27.12: supply_orders и трите колони за трансфера са в огледалото. Таблицата е затегната като audit_log: и един изчезнал ред спира синхрона ѝ и праща известие. Пробните редове („проверка 27.12“) остават; всяко триене — само след предупреждение до него.
+
+(supply-orders-transfer-schema.sql — Зареждане: направен трансфер от склада; миграция supply_orders_transfer, версия 20261227144908, приложена 27.12.2026; сесия zarezhdane-sumator-2; чете се с mirror_reader)
+- 27.12 · supply_orders.transfer_date — date, NULL, без default
+- 27.12 · supply_orders.transferred_at — timestamptz, NULL, без default
+- 27.12 · supply_orders.transferred_by — text, NULL, без default
+
+(supply-orders-schema.sql — Зареждане: поръчано от Снабдяването по обект и артикул; миграция supply_orders, версия 20261227100617, приложена 27.12.2026 — таблицата е в базата, празна; сесия zarezhdane-poracheno-1; чете се с mirror_reader; ключ id)
+- 27.12 · нова таблица supply_orders — id uuid NOT NULL default gen_random_uuid(), template_id uuid NOT NULL, item_id uuid NOT NULL, store_name text NOT NULL, week_start date NOT NULL, qty integer NOT NULL, source_kind text NOT NULL ('warehouse' / 'supplier'), source_name text NOT NULL, expected_date date, note text, created_by text, created_at timestamptz NOT NULL default now(), updated_by text, updated_at timestamptz NOT NULL default now(), arrived_at timestamptz, arrived_by text, closed_at timestamptz, closed_by text
 
 ## Потвърдено 26.12.2026
 

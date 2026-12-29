@@ -77,9 +77,14 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   4-те седмици текат от трансфера. Складът не го вижда в портала — получава Excel
   (27.12); листът „За трансфер“ липсва при празен сбор — нарочно. Пътят е проверен на живо 27.12;
   остават листът с истински редове и видът на телефон.
+- „Поръчано“ се попълва и записва по групи: балатум, мокет, трева, пътеки (Полина) и мушама, протектор,
+  постелка (Силвия); бутоните са по стоката, не по човека; списъкът е `SUPPLY_ORD_GROUPS` в
+  `supply.js`, нов артикул — в първата група (29.12).
+- От `supply_orders` не се трие нищо, и пробните редове „проверка 27.12“, без предупреждение до Живко:
+  и един изчезнал ред спира огледалото (имейл 27.12).
 - `supply_orders`: „пише само Снабдяването“ е проверка само в портала, както при
   `supply_store_notes`; данните не са чувствителни (приет компромис, 27.12).
-- **Отворени:** 16-11-supply-col1-prefill-live, 27-12-zarezhdane-poracheno-mnogo-obekti, 27-12-zarezhdane-poracheno-polina, 27-12-zarezhdane-transfer-puskane, 28-10-bul-supply-banner, 28-10-bul-supply-view-all-live; Code: 11-10-loading-supply-comment-email, 14-10-loading-weekly-task-report.
+- **Отворени:** 16-11-supply-col1-prefill-live, 27-12-zarezhdane-poracheno-mnogo-obekti, 27-12-zarezhdane-transfer-puskane, 28-10-bul-supply-banner, 28-10-bul-supply-view-all-live, 29-12-zarezhdane-grupi-live; Code: 11-10-loading-supply-comment-email, 14-10-loading-weekly-task-report.
 
 ### Товарни листи (арх. 958–1171)
 - Листът е мястото на склада: чакащите от Трансфери се добавят в чернова; при

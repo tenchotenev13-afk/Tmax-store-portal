@@ -1012,6 +1012,12 @@ var SUPPLY_ORDER_SLUGS = ['floor-lm']; /* само „Подови настил�
 var SUPPLY_ORD_WEEKS = 4;
 var SUPPLY_ORD_COLS = 'id,template_id,item_id,store_name,week_start,qty,source_kind,source_name,expected_date,note,created_by,created_at,updated_by,updated_at,arrived_at,arrived_by,closed_at,closed_by,transfer_date,transferred_at,transferred_by';
 var SUPPLY_ORD_SUPPLIERS = ['К2', 'ЕМСА'];
+/* Артикулите се поръчват от двама души — всяка група се попълва и записва отделно
+   (29.12.2026). names = начало на името; ненамерен (нов) артикул е в първата група. */
+var SUPPLY_ORD_GROUPS = [
+  { label: 'балатум, мокет, трева, пътеки', names: ['Балатум', 'Мокет', 'Изкуствена трева', 'Пътеки'] },
+  { label: 'мушама, протектор, постелка', names: ['Мушама', 'Протектор за маса', 'Постелка за баня'] }
+];
 var supplyExpected = [];     /* неприключените поръчки на обекта в прозореца */
 var supplyExpectedErr = null;
 var supplyOrdDrafts = {};    /* 'седмица|templateId|обект' -> [{item_id,qty,src,other,date,note}] */
@@ -1116,6 +1122,15 @@ function supplyOrdItemName(id){
   var it = ((supplyOvData && supplyOvData.items) || []).find(function(i){ return i.id === id; });
   return it ? it.name : '(спрян артикул)';
 }
+/* Номер на групата в SUPPLY_ORD_GROUPS; -1 = редът още е без артикул. */
+function supplyOrdGroup(itemId){
+  if(!itemId) return -1;
+  var name = supplyOrdItemName(itemId).toLowerCase();
+  for(var g = 0; g < SUPPLY_ORD_GROUPS.length; g++){
+    if(SUPPLY_ORD_GROUPS[g].names.some(function(n){ return name.indexOf(n.toLowerCase()) === 0; })) return g;
+  }
+  return 0;
+}
 /* Поръчките на обекта: тази седмица — всички; от по-стари — само неприключените. */
 function supplyOrdRows(templateId, store){
   return ((supplyOvData && supplyOvData.orders) || []).filter(function(o){
@@ -1184,7 +1199,9 @@ function supplyOrdStoreHtml(t, store, idx){
   }
   return '<div class="sup-ord-store" data-dirty-track="1"' + (dirty ? ' data-portal-dirty="1"' : '') + ' style="padding:5px 0;border-bottom:1px solid #f1f5f9;">' +
     '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;"><b style="min-width:140px;">' + esc(store) + '</b>' +
-    (canWrite ? '<button type="button" class="btn sup-ord-fill" style="' + bs + '" onclick="supplyOrdFill(' + args + ')">Попълни от заявеното</button>' +
+    (canWrite ? SUPPLY_ORD_GROUPS.map(function(g, gi){
+        return '<button type="button" class="btn sup-ord-fill" title="Попълва заявеното от обекта" style="' + bs + '" onclick="supplyOrdFill(' + args + ',' + gi + ')">Попълни: ' + esc(g.label) + '</button>';
+      }).join('') +
       '<button type="button" class="btn sup-ord-add" style="' + bs + '" onclick="supplyOrdAdd(' + args + ')">+ ред</button>' : '') + '</div>' +
     rows.map(lineHtml).join('') + drafts.map(draftHtml).join('') +
     (canWrite && drafts.length ? '<button type="button" class="btn btn-green sup-ord-save" style="font-size:12px;padding:5px 10px;margin-top:4px;" onclick="supplyOrdSave(' + args + ')">💾 Запиши поръчаното</button>' : '') +
@@ -1204,32 +1221,33 @@ function supplyOrdAdd(templateId, idx){
   c.drafts.push(supplyOrdNew());
   supplyOrdPaint(templateId, c.store);
 }
-/* Заявеното от обекта за седмицата, без артикулите, които вече са в черновата
+/* Заявеното от обекта за седмицата в едната група, без артикулите, които вече са в черновата
    или са поръчани тази седмица. */
-function supplyOrdFill(templateId, idx){
+function supplyOrdFill(templateId, idx, group){
   var c = supplyOrdCtx(templateId, idx); if(!c || supplyOrdBusy[c.key]) return;
   var have = {}, added = 0;
   c.drafts.forEach(function(d){ have[d.item_id] = true; });
   supplyOrdRows(templateId, c.store).forEach(function(o){ if(o.week_start === supplyOvWeek && !o.closed_at) have[o.item_id] = true; });
   supplyOrdItems(c.t).forEach(function(i){
-    if(have[i.id]) return;
+    if(have[i.id] || supplyOrdGroup(i.id) !== group) return;
     var e = supplyOvData.entries.find(function(x){ return x.item_id === i.id && x.store_name === c.store; });
     if(!e || !(Number(e.qty2) > 0)) return;
     c.drafts.push(supplyOrdNew(i.id, String(e.qty2)));
     added++;
   });
-  if(!added){ toast('Няма заявени количества за попълване', '#d97706'); return; }
+  if(!added){ toast('Няма заявени количества за попълване: ' + SUPPLY_ORD_GROUPS[group].label, '#d97706'); return; }
   supplyOrdPaint(templateId, c.store);
 }
 function supplyOrdSet(templateId, idx, n, field, value){
   var c = supplyOrdCtx(templateId, idx);
   if(c && c.drafts[n]) c.drafts[n][field] = value;
 }
-/* Първият избран източник се слага и на редовете без източник — после се сменя поотделно. */
+/* Първият избран източник се слага и на редовете без източник от СЪЩАТА група — после се сменя поотделно. */
 function supplyOrdSetSrc(templateId, idx, n, value){
   var c = supplyOrdCtx(templateId, idx); if(!c || !c.drafts[n]) return;
   c.drafts[n].src = value;
-  if(value && value !== 'other') c.drafts.forEach(function(d){ if(!d.src) d.src = value; });
+  var g = supplyOrdGroup(c.drafts[n].item_id);
+  if(value && value !== 'other') c.drafts.forEach(function(d){ if(!d.src && supplyOrdGroup(d.item_id) === g) d.src = value; });
   supplyOrdPaint(templateId, c.store);
 }
 function supplyOrdDel(templateId, idx, n){
@@ -1249,6 +1267,14 @@ function supplyOrdSource(d){
 }
 function supplyOrdQty(v){ v = String(v || '').trim(); return /^\d{1,6}$/.test(v) && Number(v) > 0 ? Number(v) : null; }
 function supplyOrdDupKey(itemId, kind, name){ return itemId + '|' + kind + '|' + String(name).toLowerCase(); }
+/* Кои редове влизат в записа: група без нито един избран източник се оставя на
+   екрана, щом другата е започната. Ред без артикул се проверява винаги. */
+function supplyOrdToSave(drafts){
+  var started = {};
+  drafts.forEach(function(d){ if(d.src) started[supplyOrdGroup(d.item_id)] = true; });
+  if(!Object.keys(started).length) return drafts.slice();
+  return drafts.filter(function(d){ return !d.item_id || started[supplyOrdGroup(d.item_id)]; });
+}
 function supplyOrdSave(templateId, idx){
   if(!supplyCanWriteCoNote()) return;
   var c = supplyOrdCtx(templateId, idx); if(!c || !c.drafts.length || supplyOrdBusy[c.key]) return;
@@ -1257,8 +1283,9 @@ function supplyOrdSave(templateId, idx){
   supplyOrdRows(templateId, c.store).forEach(function(o){
     if(o.week_start === week && supplyOrdOpen(o) && !supplyOrdTransferred(o)) seen[supplyOrdDupKey(o.item_id, o.source_kind, o.source_name)] = true;
   });
-  var body = c.drafts.map(function(d, n){
-    var src = supplyOrdSource(d), qty = supplyOrdQty(d.qty), line = 'Ред ' + (n + 1);
+  var sent = supplyOrdToSave(c.drafts);
+  var body = sent.map(function(d){
+    var src = supplyOrdSource(d), qty = supplyOrdQty(d.qty), line = 'Ред ' + (c.drafts.indexOf(d) + 1);
     if(err) return null;
     if(!d.item_id){ err = line + ': изберете артикул'; return null; }
     line = supplyOrdItemName(d.item_id);
@@ -1272,6 +1299,9 @@ function supplyOrdSave(templateId, idx){
       created_by: who, updated_by: who };
   });
   if(err){ toast(err, '#dc2626'); return; }
+  /* Смята се преди заявката: докато тя тече, артикулът на чакащ ред може да се смени. */
+  var left = c.drafts.filter(function(d){ return sent.indexOf(d) < 0; });
+  var leftText = left.length ? '. Без източник, незаписани: ' + left.length + ' (' + SUPPLY_ORD_GROUPS[supplyOrdGroup(left[0].item_id)].label + ')' : '';
   supplyOrdBusy[c.key] = true;
   supplyOrdSend('POST', '', body).then(function(res){
     delete supplyOrdBusy[c.key];
@@ -1279,8 +1309,8 @@ function supplyOrdSave(templateId, idx){
       toast(res.dup ? 'Нищо не е записано: колега вече е въвел някой от редовете — презаредете' : 'Грешка при запис на поръчаното: ' + res.error, '#dc2626');
       return;
     }
-    delete supplyOrdDrafts[c.key];
-    toast('💾 Записано: ' + body.length + (body.length === 1 ? ' ред' : ' реда'));
+    if(left.length) supplyOrdDrafts[c.key] = left; else delete supplyOrdDrafts[c.key];
+    toast('💾 Записано: ' + body.length + (body.length === 1 ? ' ред' : ' реда') + leftText);
     if(week !== supplyOvWeek || !supplyOvData) return; /* междувременно е избрана друга седмица */
     supplyOvData.orders = (supplyOvData.orders || []).concat(res.rows);
     supplyOrdPaint(templateId, c.store);
