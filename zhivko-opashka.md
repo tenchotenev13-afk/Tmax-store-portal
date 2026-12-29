@@ -32,6 +32,10 @@
 - 29.12 · grafik_months.correction_state — text, NULL, без default; стойности 'draft', 'submitted', 'returned'
 - 29.12 · grafik_months.correction — jsonb, NULL, без default
 
+(patna-vehicles-temporary-schema.sql — „Пътна книжка“: временна кола; сесия 29-12-patna-druga-kola. миграция patna_vehicles_temporary, версия 20261229130848, приложена 29.12.2026; четене с mirror_reader)
+- 29.12 · patna_vehicles.temporary — boolean, NOT NULL, default false
+- 29.12 · patna_vehicles — махни уникалността по plate, ако я имаш: един номер вече може да е при двама души. Новата уникалност е (lower(user_email), plate).
+
 (grafik-bonusi-schema.sql — Работен график: бонуси на служител по месец; миграция grafik_staff_bonus, версия 20261227181813, приложена 27.12.2026; сесия grafik-bonusi-etap-2. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_staff_salary)
 - 27.12 · нова таблица grafik_staff_bonus — id uuid NOT NULL default gen_random_uuid(), staff_id uuid NOT NULL, month date NOT NULL, amount numeric(10,2) NOT NULL, reason text NOT NULL, status text NOT NULL ('proposed' / 'accepted' / 'rejected' / 'withdrawn' / 'granted'), proposed_by text NULL, proposed_at timestamptz NULL, decided_by text NULL, decided_at timestamptz NULL, decide_note text NULL
 

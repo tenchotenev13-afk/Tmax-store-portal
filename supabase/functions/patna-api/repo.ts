@@ -4,7 +4,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import type { Entry, FillResult, Month, Repo, SaveResult, User, Vehicle } from "./handler.ts";
 
-const VEHICLE = "id,plate,make,user_email,active,home_city";
+const VEHICLE = "id,plate,make,user_email,active,home_city,temporary";
 const ENTRY = "id,vehicle_id,user_email,day,start_km,end_km,route,note,created_at,updated_at";
 const MONTH = "vehicle_id,month,submitted_at,submitted_by";
 const PAGE = 1000;   // PostgREST реже на 1000 реда без грешка
@@ -77,6 +77,15 @@ export function makeRepo(): Repo {
     },
     async setHomeCity(vehicleId, city) {
       return ok<unknown[]>(await db.from("patna_vehicles").update({ home_city: city }).eq("id", vehicleId).select("id")).length > 0;
+    },
+    // Уникалният индекс (lower(user_email), plate) пази от втори ред при двойно натискане.
+    async addVehicle(email, plate, make) {
+      const r = await db.from("patna_vehicles").insert({ user_email: email.toLowerCase(), plate, make, active: true, temporary: true }).select(VEHICLE).maybeSingle();
+      if (r.error && r.error.code === "23505") return null;
+      return ok<Vehicle>(r);
+    },
+    async setVehicle(id, patch) {
+      return ok<Vehicle | null>(await db.from("patna_vehicles").update(patch).eq("id", id).select(VEHICLE).maybeSingle());
     },
     async updateEntry(id, patch) {
       return ok<Entry | null>(await db.from("patna_entries")

@@ -22,6 +22,12 @@
 // 10-о число, не е подаден; reopen_month отваря и него) · report {month} (всички коли, с driver_name;
 // неактивна без записи в месеца се пропуска, активна без записи — не) · ocr_km {vehicle_id, image} (само активна моя кола; чете
 // километража от снимка през Gemini — ocr.ts, с повтор и резервен модел; нищо не записва, без дневен лимит). month — "ГГГГ-ММ".
+// add_vehicle {plate, make?} — временна кола (29.12.2026): само за човек, който вече има кола; най-много
+// MAX_TEMP активни временни; номерът се нормализира (normPlate) и може да е и при друг човек; моя
+// неактивна кола със същия номер се активира като временна, нов ред не се прави ·
+// stop_vehicle {vehicle_id, end_km?} — само своя временна; отворен последен ден иска краен км
+// (попълва се само той, и в заключен месец, както при save_day). Спряна временна кола се редактира и
+// подава до заключването.
 // Грешките — { ok:false, reason, error }. patna_import_raw не се чете оттук.
 import { callerAllowed, DENIED, identifyCaller } from "../_shared/caller.ts";
 import { readOdometer } from "./ocr.ts";
@@ -29,7 +35,7 @@ import { readOdometer } from "./ocr.ts";
 // ── Типове ────────────────────────────────────────────────────────────────
 export type Row = Record<string, unknown>;
 export type User = { id: string; email: string; role: string; active: boolean | null };
-export type Vehicle = { id: number; plate: string; make: string | null; user_email: string | null; active: boolean; home_city: string | null };
+export type Vehicle = { id: number; plate: string; make: string | null; user_email: string | null; active: boolean; home_city: string | null; temporary: boolean };
 export type Entry = {
   id: number; vehicle_id: number; user_email: string; day: string;
   start_km: number; end_km: number | null; route: string | null; note: string | null;
@@ -57,6 +63,8 @@ export interface Repo {
   saveDay(d: SaveDay): Promise<SaveResult>;                     // rpc patna_save_day — една транзакция
   fillGap(d: FillGap): Promise<FillResult>;                     // rpc patna_fill_gap — една транзакция
   setHomeCity(vehicleId: number, city: string): Promise<boolean>;
+  addVehicle(email: string, plate: string, make: string | null): Promise<Vehicle | null>;   // null = човекът вече има този номер
+  setVehicle(id: number, patch: Partial<Pick<Vehicle, "active" | "temporary" | "make">>): Promise<Vehicle | null>;
   updateEntry(id: number, patch: EntryPatch): Promise<Entry | null>;
   deleteEntry(id: number): Promise<boolean>;
   submitMonth(vehicleId: number, month: string, by: string): Promise<Month | null>;  // null = вече е подаден
@@ -75,6 +83,8 @@ export const MAX_TEXT = 500;
 export const MAX_IMAGE = 1.5 * 1024 * 1024;      // знака base64
 export const KM_JUMP = 2000;
 export const MAX_CITY = 80;
+export const MAX_MAKE = 60;
+export const MAX_TEMP = 2;                       // активни временни коли на човек
 export const TOP_DAYS = 90;
 export const TOP_LIMIT = 4;
 
@@ -109,6 +119,15 @@ function optText(v: unknown, what: string): string | null {
   const s = v.trim();
   if (s.length > MAX_TEXT) throw bad(what + " — най-много " + MAX_TEXT + " знака.");
   return s || null;
+}
+// Главни букви, без интервали и тирета, кирилските двойници → латиница (номерата в базата са на латиница).
+const CYR = "АВЕКМНОРСТУХ", LAT = "ABEKMHOPCTYX";
+export const normPlate = (s: string) => s.toUpperCase().replace(/[\s\-–—]/g, "").replace(/[АВЕКМНОРСТУХ]/g, (c) => LAT[CYR.indexOf(c)]);
+function needPlate(v: unknown): string {
+  const p = typeof v === "string" ? normPlate(v) : "";
+  if (!p) throw bad("Напиши номера на колата.");
+  if (!/^(?=.*\d)[A-Z0-9]{4,10}$/.test(p)) throw bad("Невалиден номер — от 4 до 10 букви и цифри, напр. CB1234AB.");
+  return p;
 }
 // JPEG в base64, без „data:“ префикс.
 function needImage(v: unknown): string {
@@ -251,13 +270,25 @@ export async function buildReport(repo: Pick<Repo, "vehicles" | "entries" | "mon
   const m = needMonth(month);
   const [all, entries, months] = await Promise.all([
     repo.vehicles(null), repo.entries(null, m.first, m.next), repo.months(m.first)]);
-  const cars = all.filter((v) => v.active || entries.some((e) => e.vehicle_id === v.id));
+  // Колите на един човек са една след друга; редът на хората — по първата им кола.
+  const owner = (v: Vehicle) => v.user_email ? v.user_email.toLowerCase() : "#" + v.id;
+  const rank = (v: Vehicle) => all.findIndex((x) => owner(x) === owner(v));
+  const cars = all.filter((v) => v.active || entries.some((e) => e.vehicle_id === v.id)).sort((a, b) => rank(a) - rank(b));
   const emails = [...new Set(cars.flatMap((v) => v.user_email ? [v.user_email.toLowerCase()] : []))];
   const [prev, users] = await Promise.all([
     Promise.all(cars.map((v) => repo.lastBefore(v.id, m.first))), repo.names(emails)]);
-  return { month, vehicles: cars.map((v, i) => ({
+  const views: Row[] = cars.map((v, i) => ({
     ...monthView(v, entries.filter((e) => e.vehicle_id === v.id), prev[i], months.find((x) => x.vehicle_id === v.id) || null),
-    driver_name: users.find((x) => same(v.user_email, x.email))?.display_name || null })) };
+    driver_name: users.find((x) => same(v.user_email, x.email))?.display_name || null }));
+  // Временна кола без нито един запис до края на месеца „още не е започнала“.
+  return { month, vehicles: views.filter((x, i) => !cars[i].temporary || prev[i] || (x.rows as Row[]).length) };
+}
+
+// Колата, както я вижда собственикът ѝ. open_day — последният ден, ако е без краен км.
+async function myCar(repo: Repo, v: Vehicle, today: string): Promise<Row> {
+  const [e, recent] = await Promise.all([repo.lastBefore(v.id, null), repo.entries(v.id, addDays(today, -TOP_DAYS), addDays(today, 1))]);
+  return { ...v, last_km: e ? lastKm(e) : null, last_day: e ? e.day : null,
+    open_day: e && e.end_km === null && !isSwap(e) ? e.day : null, top_destinations: topDestinations(recent) };
 }
 
 // ── Действия ──────────────────────────────────────────────────────────────
@@ -266,14 +297,41 @@ export async function dispatch(repo: Repo, u: User, b: Row, nowMs: number): Prom
     case "my": {
       const cars = await repo.vehicles(u.email);
       const today = sofiaToday(nowMs);
-      const [last, recent, can_view_all] = await Promise.all([
-        Promise.all(cars.map((v) => repo.lastBefore(v.id, null))),
-        Promise.all(cars.map((v) => repo.entries(v.id, addDays(today, -TOP_DAYS), addDays(today, 1)))),
-        canViewAll(repo, u)]);
-      return { can_view_all, vehicles: cars.map((v, i) => {
-        const e = last[i];
-        return { ...v, last_km: e ? lastKm(e) : null, last_day: e ? e.day : null, top_destinations: topDestinations(recent[i]) };
-      }) };
+      const [vehicles, can_view_all] = await Promise.all([Promise.all(cars.map((v) => myCar(repo, v, today))), canViewAll(repo, u)]);
+      return { can_view_all, vehicles };
+    }
+
+    case "add_vehicle": {
+      const cars = await repo.vehicles(u.email);
+      if (!cars.length) throw forbidden("Друга кола добавя само човек, който вече има кола в Пътна книжка.");
+      const plate = needPlate(b.plate), make = optText(b.make, "Марка");
+      if (make && make.length > MAX_MAKE) throw bad("Марка — най-много " + MAX_MAKE + " знака.");
+      const mine = new HttpError(409, "exists", "Колата " + plate + " вече е при теб — избери я от списъка.");
+      const old = cars.find((v) => v.plate === plate);
+      if (old?.active) throw mine;
+      const temp = cars.filter((v) => v.active && v.temporary);
+      if (temp.length >= MAX_TEMP) {
+        throw new HttpError(409, "temp_limit", "Вече имаш " + temp.length + " временни коли (" + temp.map((v) => v.plate).join(", ") + ") — приключи с едната, за да добавиш друга.");
+      }
+      const v = old ? await repo.setVehicle(old.id, { active: true, temporary: true, ...(make ? { make } : {}) }) : await repo.addVehicle(u.email, plate, make);
+      if (!v) throw mine;
+      return { vehicle: await myCar(repo, v, sofiaToday(nowMs)), reactivated: !!old };
+    }
+
+    case "stop_vehicle": {
+      const v = await needOwn(repo, u, b.vehicle_id);
+      if (!v.temporary) throw forbidden("Постоянната кола не се спира оттук — пиши на администратора.");
+      if (!v.active) throw new HttpError(409, "stopped", "С тази кола вече е приключено.");
+      const last = await repo.lastBefore(v.id, null);
+      if (last && last.end_km === null && !isSwap(last)) {
+        if (b.end_km === undefined || b.end_km === null) throw new HttpError(409, "open_day", "Попълни крайния км за " + ddmm(last.day));
+        const end_km = needKm(b.end_km, "Крайният км");
+        if (end_km < last.start_km) throw bad("Крайният км (" + end_km + ") е по-малък от началния (" + last.start_km + ").");
+        if (!(await repo.updateEntry(last.id, { end_km }))) throw new HttpError(404, "not_found", "Няма такъв запис.");
+      }
+      const r = await repo.setVehicle(v.id, { active: false });
+      if (!r) throw new HttpError(404, "not_found", "Няма такава кола.");
+      return { vehicle: await myCar(repo, r, sofiaToday(nowMs)) };
     }
 
     case "set_home_city": {

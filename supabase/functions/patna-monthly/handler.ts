@@ -9,7 +9,8 @@
 //   Excel до изключенията „включва“ на тема patna_monthly (notification_overrides;
 //   Администрация → Известия). Няма получател → грешка и нищо не се заключва.
 // {mode:"remind"} — 1-во и 5-о число, 09:00: писмо до собственика на активна
-//   кола с неподаден минал месец. Изключение „изключва“ на тема patna_remind го спира.
+//   кола с неподаден минал месец; и на спряна временна кола със записи в него
+//   (29.12.2026). Изключение „изключва“ на тема patna_remind го спира.
 // Кола без нито един запис до края на месеца „още не е започнала“ — без напомняне,
 //   без заключване и извън отчета (startedOnly).
 // {mode, test:true, month?} — само admin с пропуск, който е и в patna_viewers
@@ -28,7 +29,7 @@
 //   час по София. Отговорът носи само бройки, без имена и адреси.
 import { type Caller, DENIED, identifyCaller } from "../_shared/caller.ts";
 import { AUTO_BY, buildReport, type Entry, HttpError, isSwap, type Month, needMonth, type Repo, type Report, type Row, sofiaToday, type User } from "../patna-api/handler.ts";
-import { patnaDM, patnaMonthName, patnaRepSum, patnaXlBook } from "./xlsx-book.js";
+import { patnaDM, patnaMonthName, patnaPlate, patnaRepSum, patnaXlBook } from "./xlsx-book.js";
 
 export const TOPIC_REPORT = "patna_monthly";
 export const TOPIC_REMIND = "patna_remind";
@@ -74,7 +75,7 @@ export function cronWindow(body: Row, nowMs: number): boolean {
 }
 
 // ── Писмата ───────────────────────────────────────────────────────────────
-type Car = Row & { vehicle: { id: number; plate: string; make: string | null; user_email: string | null; active: boolean }; driver_name: string | null; submitted: boolean };
+type Car = Row & { vehicle: { id: number; plate: string; make: string | null; user_email: string | null; active: boolean; temporary: boolean }; driver_name: string | null; submitted: boolean };
 type Sum = { rows: Entry[]; warn: { km: number; from_day: string; to_day: string }[]; km: number; gap: number; sent: string; auto: boolean };
 const sumOf = (v: Car) => patnaRepSum(v) as Sum;
 const openDays = (s: Sum) => s.rows.filter((e) => e.end_km === null && !isSwap(e)).map((e) => patnaDM(e.day));
@@ -101,10 +102,10 @@ export function reportMail(rep: Report, to: string, content: string, banner: str
   for (const v of cars) {
     const s = sumOf(v), open = openDays(s);
     km += s.km; days += s.rows.length; gap += s.gap;
-    rows += "<tr>" + cell("<b>" + esc(v.vehicle.plate) + "</b>") + cell(esc(v.driver_name || "—")) + cell(String(s.km), true) +
+    rows += "<tr>" + cell("<b>" + esc(patnaPlate(v.vehicle)) + "</b>") + cell(esc(v.driver_name || "—")) + cell(String(s.km), true) +
       cell(String(s.rows.length), true) + cell(String(s.gap), true) +
       cell(s.auto ? "Заключен автоматично" : s.sent ? "Подаден " + patnaDM(s.sent) : "Неподаден") + "</tr>";
-    if (open.length) notes += "<li>" + esc(v.vehicle.plate) + ": без краен км за " + open.join(", ") + " — тези дни не влизат в сбора.</li>";
+    if (open.length) notes += "<li>" + esc(patnaPlate(v.vehicle)) + ": без краен км за " + open.join(", ") + " — тези дни не влизат в сбора.</li>";
   }
   const total = (n: number) => '<td style="' + TD + 'text-align:right;font-weight:700;">' + n + "</td>";
   const body = '<div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;"><thead><tr>' + head("Кола") + head("Шофьор") + head("Км", true) + head("Дни", true) +
@@ -123,7 +124,7 @@ export function remindMail(month: string, cars: Car[], to: string, banner: strin
   for (const v of cars) {
     const s = sumOf(v), open = openDays(s);
     body += '<div style="border:1px solid #e5e7eb;border-radius:8px;padding:10px 14px;margin:0 0 12px;"><b>' +
-      esc([v.vehicle.plate, v.vehicle.make].filter(Boolean).join(" · ")) + "</b><br>" + s.km + " км · " + s.rows.length + (s.rows.length === 1 ? " ден" : " дни") +
+      esc([patnaPlate(v.vehicle), v.vehicle.make].filter(Boolean).join(" · ")) + "</b><br>" + s.km + " км · " + s.rows.length + (s.rows.length === 1 ? " ден" : " дни") +
       (s.rows.length ? "" : "<br>Няма записи за месеца.") +
       s.warn.map((w) => "<br>Дупка: " + w.km + " км между " + patnaDM(w.from_day) + " и " + patnaDM(w.to_day)).join("") +
       (open.length ? "<br>Без краен км: " + open.join(", ") + " — попълни го, иначе месецът не се подава." : "") + "</div>";
@@ -221,7 +222,8 @@ async function runRemind(repo: MonthlyRepo, month: string, day: number, testTo: 
   const rep = await buildReport(repo, month), by = new Map<string, Car[]>();
   for (const v of rep.vehicles as Car[]) {
     const owner = (v.vehicle.user_email || "").toLowerCase();
-    if (!v.vehicle.active || v.submitted || !owner) continue;
+    // Спряна временна кола е тук само ако има записи в месеца (buildReport).
+    if ((!v.vehicle.active && !v.vehicle.temporary) || v.submitted || !owner) continue;
     by.set(owner, [...(by.get(owner) || []), v]);
   }
   if (!by.size) return r;

@@ -29,7 +29,7 @@ const T10 = Date.parse("2027-01-10T07:00:05Z"), T1 = Date.parse("2027-01-01T07:0
 const LID = "lidia@t.bg";
 
 function world() {
-  const car = (id: number, plate: string, user_email: string | null, active = true): Vehicle => ({ id, plate, make: "Марка", user_email, active, home_city: null });
+  const car = (id: number, plate: string, user_email: string | null, active = true, temporary = false): Vehicle => ({ id, plate, make: "Марка", user_email, active, home_city: null, temporary });
   const e = (id: number, vehicle_id: number, day: string, start_km: number, end_km: number | null, route: string | null = "А - Б - А"): Entry =>
     ({ id, vehicle_id, user_email: "x", day, start_km, end_km, route, note: null });
   const st = {
@@ -125,8 +125,8 @@ Deno.test("report: темата и таблицата в писмото = сум
   const w = world(); await call(w, REPORT, T10);
   const m = w.st.mails[0], rows = [...m.html.matchAll(/<tr>(.*?)<\/tr>/g)].map((x) => [...x[1].matchAll(/<td[^>]*>(.*?)<\/td>/g)].map((c) => c[1].replace(/<\/?b>/g, "")).join("|")).filter(Boolean);
   eq(m.subject, "Пътни книжки — декември 2026", "тема");
-  eq(rows, ["CB0001AA|Ани &lt;А&gt;|150|2|0|Подаден 03.01", "CB0002AA|Борис|60|2|40|Заключен автоматично", "CB0003AA|—|0|0|0|Заключен автоматично",
-    "CB0004AA|Борис|7|1|0|Заключен автоматично", "CB0006AA|—|0|0|0|Заключен автоматично", "ОБЩО|217|5|40|"], "редове");
+  eq(rows, ["CB0001AA|Ани &lt;А&gt;|150|2|0|Подаден 03.01", "CB0002AA|Борис|60|2|40|Заключен автоматично", "CB0004AA|Борис|7|1|0|Заключен автоматично",
+    "CB0003AA|—|0|0|0|Заключен автоматично", "CB0006AA|—|0|0|0|Заключен автоматично", "ОБЩО|217|5|40|"], "редове");
   has(m.html, "CB0002AA: без краен км за 30.12", "отворен ден");
 });
 
@@ -134,11 +134,11 @@ Deno.test("report: Excel — листовете, колоните и ОБЩО с
   const w = world(); await call(w, REPORT, T10);
   const m = w.st.mails[0], wb = book(m);
   eq(m.attachments!.map((a) => a.filename), ["Пътни книжки 12.2026.xlsx"], "файл");
-  eq(wb.SheetNames, ["Обобщение", "CB0001AA", "CB0002AA", "CB0003AA", "CB0004AA", "CB0006AA"], "листове");
+  eq(wb.SheetNames, ["Обобщение", "CB0001AA", "CB0002AA", "CB0004AA", "CB0003AA", "CB0006AA"], "листове");
   const s = aoa(wb, "Обобщение");
   eq(s[0], ["Кола", "Марка", "Шофьор", "Км", "Дни", "Дупки (км)", "Подаден"], "колони на обобщението");
   eq(s[2], ["CB0002AA", "Марка", "Борис", 60, 2, 40, "Заключен автоматично на 10.01.2027"], "заключена кола");
-  eq(s[4][6], "Заключен автоматично на 10.01.2027", "неактивна със записи");
+  eq(s[3][6], "Заключен автоматично на 10.01.2027", "неактивна със записи");
   eq(s[6].slice(0, 6), ["ОБЩО", "", "", 217, 5, 40], "ОБЩО");
   eq(["D7", "E7", "F7"].map((c) => wb.Sheets["Обобщение"][c].f), ["SUM(D2:D6)", "SUM(E2:E6)", "SUM(F2:F6)"], "формулите на ОБЩО");
   const c = aoa(wb, "CB0001AA");
@@ -289,4 +289,20 @@ Deno.test("извън дните: отчет преди 10-о и напомня�
   eq([w.st.locks, w.st.mails.length], [0, 0], "нищо");
   eq((await call(w, REPORT, T10 + 2 * 864e5, { who: "admin" })).d.sent, 1, "admin на 12-о след провал");
   eq([prevMonth("2027-01-10"), prevMonth("2027-10-01")], ["2026-12", "2027-09"], "минал месец");
+});
+
+Deno.test("временна кола: „(временна)“ в писмото, бележката, Excel и напомнянето; спряна със записи се напомня, без записи — не", async () => {
+  const go = async (day: string | null, active: boolean, body: Record<string, unknown>, at: number) => {
+    const w = world(); w.st.cars.push({ ...w.st.cars[0], id: 8, plate: "CB0002AA", user_email: "ani@t.bg", active, temporary: true });
+    if (day) w.st.entries.push({ ...w.st.entries[4], id: 40, vehicle_id: 8, day, start_km: 500, end_km: null });
+    await call(w, body, at); return w;
+  };
+  const w = await go("2026-12-10", false, REPORT, T10), m = w.st.mails[0], wb = book(m);
+  has(m.html, "<b>CB0002AA (временна)</b>", "таблицата"); has(m.html, "<li>CB0002AA (временна): без краен км", "бележката"); has(m.html, "<b>CB0002AA</b>", "постоянната със същия номер");
+  eq(wb.SheetNames.slice(1, 4), ["CB0001AA", "CB0002AA", "CB0002AA 2"], "листове: временната е до колата на човека");
+  eq([aoa(wb, "Обобщение")[2][0], String(aoa(wb, "CB0002AA")[0][0]).split(" · ")[0]], ["CB0002AA (временна)", "CB0002AA (временна)"], "Excel");
+  if (!w.st.tries.includes(8)) throw new Error("не е заключена");
+  const got = async (day: string | null, active: boolean) => (await go(day, active, REMIND, T1)).st.mails.filter((x) => x.to === "ani@t.bg" && x.html.includes("CB0002AA (временна)")).length;
+  eq([await got("2026-12-10", false), await got("2026-12-10", true), await got("2026-11-10", false), await got(null, true)], [1, 1, 0, 0], "напомняне");
+  eq((await go(null, true, REPORT, T10)).st.tries.includes(8), false, "незапочнала не се заключва");
 });

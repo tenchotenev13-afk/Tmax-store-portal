@@ -5,9 +5,10 @@
 // submit / reopen, ocr_km (Gemini е фалшив fetch — истинският не се вика), fill_gap (точните км, ден в дупката), застъпване при edit_day, дупки между записите, сборове, бележката.
 // can_view_all в my; report — driver_name, без неактивни без записи, с активни без записи.
 // set_home_city (собственик, дължина), top_destinations (ред, лимит, 90 дни, друг формат), повторите на ocr_km.
+// add_vehicle / stop_vehicle (29.12.2026): право, чужд номер, повторно добавяне, лимит, нормализация, краен км, постоянна кола.
 // Базата е в паметта (fakeRepo); saveDay в нея повтаря само ЗАПИСА на rpc
 // patna_save_day; fillGap — записа на patna_fill_gap. Самият SQL не се проверява тук.
-import { AUTO_BY, destination, type Entry, handlePatna, type Month, needMonth, type Repo, type User, type Vehicle } from "./handler.ts";
+import { AUTO_BY, destination, type Entry, handlePatna, type Month, needMonth, normPlate, type Repo, type User, type Vehicle } from "./handler.ts";
 import { signSession } from "../_shared/session.ts";
 import { OCR_BACKUP, OCR_MODEL, ocrUrl, parseKm, readOdometer } from "./ocr.ts";
 
@@ -33,9 +34,9 @@ type Seed = { entries?: E[]; months?: [number, string][] };
 function world(seed: Seed = {}) {
   let seq = 100;
   const vehicles: Vehicle[] = [
-    { id: 1, plate: "CB0001AA", make: "Тест", user_email: "own@t.bg", active: true, home_city: "Хасково" },
-    { id: 2, plate: "CB0002AA", make: null, user_email: "other@t.bg", active: true, home_city: null },
-    { id: 3, plate: "ВРЕМЕННА", make: null, user_email: "own@t.bg", active: false, home_city: null },
+    { id: 1, plate: "CB0001AA", make: "Тест", user_email: "own@t.bg", active: true, home_city: "Хасково", temporary: false },
+    { id: 2, plate: "CB0002AA", make: null, user_email: "other@t.bg", active: true, home_city: null, temporary: false },
+    { id: 3, plate: "ВРЕМЕННА", make: null, user_email: "own@t.bg", active: false, home_city: null, temporary: false },
   ];
   const st = {
     entries: (seed.entries || []).map((e, i): Entry => ({ id: i + 1, vehicle_id: 1, user_email: "own@t.bg", end_km: null, route: null, note: null, ...e })),
@@ -76,6 +77,12 @@ function world(seed: Seed = {}) {
       return P({ entry });
     },
     setHomeCity: (id, city) => { st.writes++; const v = vehicles.find((x) => x.id === id); if (v) v.home_city = city; return P(!!v); },
+    addVehicle: (user_email, plate, make) => {
+      if (vehicles.some((v) => v.plate === plate && v.user_email === user_email)) return P(null);
+      st.writes++; const v: Vehicle = { id: ++seq, plate, make, user_email, active: true, home_city: null, temporary: true };
+      vehicles.push(v); return P(v);
+    },
+    setVehicle: (id, patch) => { st.writes++; const v = vehicles.find((x) => x.id === id); return P(v ? Object.assign(v, patch) : null); },
     updateEntry: (id, patch) => { st.writes++; const e = st.entries.find((x) => x.id === id); return P(e ? Object.assign(e, patch) : null); },
     deleteEntry: (id) => { st.writes++; const n = st.entries.length; st.entries = st.entries.filter((e) => e.id !== id); return P(st.entries.length < n); },
     submitMonth: (vehicle_id, month, submitted_by) => {
@@ -84,7 +91,7 @@ function world(seed: Seed = {}) {
     },
     reopenMonth: (id, m) => { const n = st.months.length; st.months = st.months.filter((x) => !(x.vehicle_id === id && x.month === m)); return P(st.months.length < n); },
   };
-  return { st, repo };
+  return { st, repo, vehicles };
 }
 type W = ReturnType<typeof world>;
 // deno-lint-ignore no-explicit-any
@@ -212,7 +219,7 @@ Deno.test("report: driver_name; активна без записи — с 0 км
     (v: { vehicle: Vehicle; driver_name: string | null; rows: unknown[]; total_km: number; warnings: unknown[] }) =>
       [v.vehicle.id, v.driver_name, v.rows.length, v.total_km, v.warnings.length]);
   eq(await rep("2026-12"), [[1, "Иван Собственик", 0, 0, 0], [2, null, 0, 0, 0]], "без записи");
-  eq(await rep("2026-11"), [[1, "Иван Собственик", 1, 40, 0], [2, null, 0, 0, 0], [3, "Иван Собственик", 1, 20, 0]], "неактивна със записи");
+  eq(await rep("2026-11"), [[1, "Иван Собственик", 1, 40, 0], [3, "Иван Собственик", 1, 20, 0], [2, null, 0, 0, 0]], "неактивна със записи; колите на един човек са една до друга");
 });
 
 Deno.test("list: km_driven по ред, общо = сумата, отворен ден = null", async () => {
@@ -527,4 +534,88 @@ Deno.test("ocr_km: отрязан отговор (MAX_TOKENS) → „Не усп
 Deno.test("parseKm: едно число, с разделители; два реда или изречение → null", () => {
   eq(["123456", "123 456 km", "123,456", "123.456 км", "123456.7", "123,456.7"].map(parseKm), [123456, 123456, 123456, 123456, 123456, 123456], "приема");
   eq(["", "km", "12 34", "123456\n789", "The reading is 123456", "-5", "0"].map(parseKm), [null, null, null, null, null, null, null], "отказва");
+});
+
+Deno.test("normPlate: кирилица, малки букви, интервали и тирета", () => {
+  eq(["св 1234 ах", "CB-1234-AX", "авекмнорстух1", " cb–1234 ax "].map(normPlate), ["CB1234AX", "CB1234AX", "ABEKMHOPCTYX1", "CB1234AX"], "номер");
+});
+
+Deno.test("add_vehicle: временна, моя, активна; невалиден номер и човек без кола → отказ без запис", async () => {
+  const w = world(), r = await call(w, "own", { action: "add_vehicle", plate: "св 1234-ах", make: " Опел " });
+  eq([r.status, r.d.reactivated, r.d.vehicle.plate, r.d.vehicle.make, r.d.vehicle.user_email, r.d.vehicle.active, r.d.vehicle.temporary, r.d.vehicle.last_km, r.d.vehicle.open_day],
+    [200, false, "CB1234AX", "Опел", "own@t.bg", true, true, null, null], "нова");
+  eq((await call(w, "own", { action: "save_day", vehicle_id: r.d.vehicle.id, day: "2026-12-24", start_km: 500 })).status, 200, "записва се");
+  const n = w.st.writes;
+  for (const plate of [undefined, "", " - ", "ЖЩ1234", "CB12345678AB", "ABCD", "C1", 5]) refused(await call(w, "own", { action: "add_vehicle", plate }), 400, "bad_request", "номер " + plate);
+  refused(await call(w, "own", { action: "add_vehicle", plate: "CB7777AA", make: "м".repeat(61) }), 400, "bad_request", "марка");
+  refused(await call(w, "viewer", { action: "add_vehicle", plate: "CB7777AA" }), 403, "forbidden", "без кола");
+  eq(w.st.writes, n, "без запис");
+});
+
+Deno.test("add_vehicle: чужд номер → отделен ред и отделна верига; моят ред на другия не се пипа", async () => {
+  const w = world({ entries: [{ vehicle_id: 2, day: "2026-12-20", start_km: 9000, end_km: 9100 }] }), other = structuredClone(w.vehicles[1]);
+  const r = await call(w, "own", { action: "add_vehicle", plate: "CB0002AA" });
+  eq([r.status, r.d.vehicle.id !== 2, r.d.vehicle.last_km, w.vehicles[1]], [200, true, null, other], "нов ред");
+  eq((await call(w, "own", { action: "save_day", vehicle_id: r.d.vehicle.id, day: "2026-12-21", start_km: 50 })).status, 200, "своя верига");
+  refused(await call(w, "other", { action: "stop_vehicle", vehicle_id: r.d.vehicle.id }), 403, "forbidden", "другият не я спира");
+});
+
+Deno.test("add_vehicle: същият номер — активна → отказ; спряна → старият ред; стара постоянна → временна", async () => {
+  const w = world();
+  refused(await call(w, "own", { action: "add_vehicle", plate: "СВ0001АА" }), 409, "exists", "своята постоянна");
+  const id = (await call(w, "own", { action: "add_vehicle", plate: "CB1234AX", make: "Опел" })).d.vehicle.id;
+  refused(await call(w, "own", { action: "add_vehicle", plate: "CB1234AX" }), 409, "exists", "вече активна");
+  eq((await call(w, "own", { action: "stop_vehicle", vehicle_id: id })).d.vehicle.active, false, "спряна");
+  const n = w.vehicles.length, r = await call(w, "own", { action: "add_vehicle", plate: "cb 1234 ax" });
+  eq([r.d.reactivated, r.d.vehicle.id, r.d.vehicle.active, r.d.vehicle.make, w.vehicles.length], [true, id, true, "Опел", n], "същият ред, марката остава");
+  w.vehicles[2].plate = "CB0003AA";
+  const o = await call(w, "own", { action: "add_vehicle", plate: "CB0003AA" });
+  eq([o.d.vehicle.id, o.d.vehicle.active, o.d.vehicle.temporary, w.vehicles.length], [3, true, true, n], "стара постоянна");
+  w.repo.addVehicle = () => Promise.resolve(null);
+  await call(w, "own", { action: "stop_vehicle", vehicle_id: 3 });
+  refused(await call(w, "own", { action: "add_vehicle", plate: "CB8888AA" }), 409, "exists", "индексът е отказал");
+});
+
+Deno.test("add_vehicle: трета активна временна → отказ с двата номера, и при активиране на стара; след спиране — може", async () => {
+  const w = world(), add = (plate: string) => call(w, "own", { action: "add_vehicle", plate });
+  const a = (await add("CB1111AA")).d.vehicle.id; await add("CB2222AA");
+  const r = await add("CB3333AA"); refused(r, 409, "temp_limit", "трета");
+  if (!/CB1111AA, CB2222AA/.test(r.d.error)) throw new Error("няма номерата: " + r.d.error);
+  w.vehicles[2].plate = "CB0003AA"; refused(await add("CB0003AA"), 409, "temp_limit", "стара");
+  eq((await call(w, "other", { action: "add_vehicle", plate: "CB3333AA" })).status, 200, "лимитът е на човек");
+  await call(w, "own", { action: "stop_vehicle", vehicle_id: a });
+  eq((await add("CB3333AA")).status, 200, "след спиране");
+});
+
+Deno.test("stop_vehicle: постоянна, чужда и вече спряна → отказ; отворен последен ден иска краен км", async () => {
+  const w = world();
+  refused(await call(w, "own", { action: "stop_vehicle", vehicle_id: 1 }), 403, "forbidden", "постоянна");
+  refused(await call(w, "admin", { action: "stop_vehicle", vehicle_id: 1 }), 403, "forbidden", "чужда");
+  const id = (await call(w, "own", { action: "add_vehicle", plate: "CB1234AX" })).d.vehicle.id, stop = (end_km?: unknown) => call(w, "own", { action: "stop_vehicle", vehicle_id: id, end_km });
+  await call(w, "own", { action: "save_day", vehicle_id: id, day: "2026-12-20", start_km: 100 });
+  await call(w, "own", { action: "save_day", vehicle_id: id, day: "2026-12-21", start_km: 180 });
+  eq((await call(w, "own", { action: "my" })).d.vehicles.find((v: Vehicle) => v.id === id).open_day, "2026-12-21", "open_day");
+  refused(await stop(), 409, "open_day", "без краен км"); refused(await stop(170), 400, "bad_request", "назад"); refused(await stop("190"), 400, "bad_request", "текст");
+  eq([w.vehicles.find((v) => v.id === id)!.active, w.st.entries[1].end_km], [true, null], "нищо не е записано");
+  w.st.months.push({ vehicle_id: id, month: "2026-12-01", submitted_at: "x", submitted_by: AUTO_BY });   // и в заключен месец
+  const r = await stop(230);
+  eq([r.status, r.d.vehicle.active, r.d.vehicle.last_km, r.d.vehicle.open_day, w.st.entries.map((e) => [e.start_km, e.end_km])], [200, false, 230, null, [[100, 180], [180, 230]]], "спряна");
+  refused(await stop(240), 409, "stopped", "втори път");
+});
+
+Deno.test("спряна временна: редактира се и се подава; „смяна на кола“ не иска краен км", async () => {
+  const w = world(), id = (await call(w, "own", { action: "add_vehicle", plate: "CB1234AX" })).d.vehicle.id;
+  w.st.entries.push({ id: 50, vehicle_id: id, user_email: "own@t.bg", day: "2026-12-20", start_km: 100, end_km: null, route: null, note: "смяна на кола" });
+  eq((await call(w, "own", { action: "stop_vehicle", vehicle_id: id })).status, 200, "смяна на кола");
+  eq((await call(w, "own", { action: "edit_day", id: 50, end_km: 140 })).status, 200, "редакция");
+  eq((await call(w, "own", { action: "submit_month", vehicle_id: id, month: "2026-12" })).status, 200, "подаване");
+  refused(await call(w, "own", { action: "edit_day", id: 50, end_km: 150 }), 409, "month_submitted", "след подаването");
+});
+
+Deno.test("report: временната е до другите коли на човека; без нито един запис до края на месеца я няма", async () => {
+  const w = world(), id = (await call(w, "own", { action: "add_vehicle", plate: "CB1234AX" })).d.vehicle.id;
+  const ids = async (month = "2026-12") => (await call(w, "viewer", { action: "report", month })).d.vehicles.map((v: { vehicle: Vehicle }) => v.vehicle.id);
+  eq(await ids(), [1, 2], "без записи");
+  await call(w, "own", { action: "save_day", vehicle_id: id, day: "2026-12-02", start_km: 100 });
+  eq([await ids(), await ids("2026-11"), await ids("2027-01")], [[1, id, 2], [1, 2], [1, id, 2]], "ред и месеци");
 });

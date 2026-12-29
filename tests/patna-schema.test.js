@@ -17,6 +17,8 @@
       се пише само end_km на последния отворен запис; rollback-ът е старото тяло.
    5. Огледалото: петте таблици в mirror-tables.txt и в zhivko-opashka.md.
 
+   9. Временна кола (29.12.2026): колоната, уникалността, данните, отказът на rollback-а.
+
    ГРАНИЦИ: чете файловете, не базата. Правилата на patna-api са в
    supabase/functions/patna-api/handler.test.ts (deno test, извън npm test).
 
@@ -131,5 +133,15 @@ ok('друго в тялото не е сменено', rest.includes('#') &&
   wsp(LF.replace(/ {6}update public[\s\S]*?end if;\n/, '#')) === wsp(rest));
 ok('EXECUTE — само service_role', [LS, LD].every(s => /revoke all on function public\.patna_save_day\([^)]*\) from public, anon, authenticated;/.test(s) &&
   JSON.stringify(s.match(/^grant .*$/gm)) === '["grant execute on function public.patna_save_day(bigint, date, integer, text, text) to service_role;"]') && !/security definer/.test(LS));
+
+section('9. Временна кола (patna-vehicles-temporary-schema.sql)');
+const TU = one('patna-vehicles-temporary-schema.sql'), TD = one('patna-vehicles-temporary-schema-down.sql');
+ok('един do блок: колона, махната уникалност по номер, нова по човек и номер', /^do \$mig\$.*\$mig\$;$/.test(TU) && TU.includes('add column temporary boolean not null default false;') &&
+  TU.includes('drop constraint patna_vehicles_plate_key;') && TU.includes('create unique index patna_vehicles_owner_plate_key on public.patna_vehicles (lower(user_email), plate);'));
+ok('данните: само ВРЕМЕННА-2026-08, точно един ред', (TU.match(/update public/g) || []).length === 1 && TU.includes("where plate = 'ВРЕМЕННА-2026-08'") && TU.includes('if n <> 1 then raise exception') && !TU.includes('B0112TA'));
+ok('down: отказът при повторен номер е преди първата промяна', /^do \$mig\$.*\$mig\$;$/.test(TD) && TD.indexOf('Rollback отказан') > 0 && TD.indexOf('Rollback отказан') < TD.indexOf('drop index') && !/delete from|update public/.test(TD));
+ok('down връща unique(plate) и маха колоната', TD.includes('add constraint patna_vehicles_plate_key unique (plate);') && TD.includes('drop column temporary;'));
+ok('ред в zhivko-opashka.md', queue.includes('patna_vehicles.temporary — boolean, NOT NULL, default false') && /махни уникалността по plate/.test(queue));
+ok('patna-api чете колоната', /const VEHICLE = "[^"]*\btemporary\b/.test(code('repo.ts')));
 
 report();

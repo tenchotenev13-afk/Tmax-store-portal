@@ -765,6 +765,7 @@ const TESTS = [
   'razliki-mo1v-reship.test.js',
   'patna-schema.test.js',
   'patna-page.test.js',
+  'patna-druga-kola.test.js',
   'patna-shell.test.js',
   'patna-embed.test.js',
   'patna-monthly-sync.test.js',
