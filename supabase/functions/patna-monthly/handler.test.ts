@@ -43,14 +43,15 @@ function world() {
     topics: { patna_monthly: { key: "patna_monthly", active: true, test_email: null }, patna_remind: { key: "patna_remind", active: true, test_email: null } } as Record<string, Topic>,
     over: { patna_monthly: [{ user_email: LID, mode: "include", channel: "email" }], patna_remind: [] } as Record<string, Override[]>,
     active: ["ani@t.bg", "boris@t.bg", "vera@t.bg", "galya@t.bg", LID, "two@t.bg"],
-    closes: [] as number[][], log: [] as string[], mails: [] as Mail[], status: [] as [string, string, number, boolean][], locks: 0, tries: [] as number[],
+    closes: [] as number[][], log: [] as string[], mails: [] as Mail[], status: [] as [string, string, number, boolean][], locks: 0, tries: [] as number[], asked: [] as string[],
     fails: (_m: Mail): boolean | "throw" => false,
   };
   const P = <T>(v: T) => Promise.resolve(structuredClone(v));
-  const users: Record<string, User> = { admin: { id: "admin", email: "admin@t.bg", role: "admin", active: true }, acc: { id: "acc", email: LID, role: "accounting", active: true } };
+  const users: Record<string, User> = { admin: { id: "admin", email: "admin@t.bg", role: "admin", active: true }, filev: { id: "filev", email: "filev@t.bg", role: "admin", active: true }, off: { id: "off", email: "off@t.bg", role: "admin", active: false }, acc: { id: "acc", email: LID, role: "accounting", active: true } };
   const byDay = (a: Entry, b: Entry) => a.day < b.day ? -1 : 1;
   const repo: MonthlyRepo = {
     getUser: (id) => P(users[id] || null),
+    isViewer: (email) => { st.asked.push(email); return P(["admin@t.bg", "off@t.bg", LID].includes(email)); },
     vehicles: () => P(st.cars),
     entries: (id, from, to) => P(st.entries.filter((x) => (id === null || x.vehicle_id === id) && x.day >= from && x.day < to).sort(byDay)),
     months: (m) => P(st.months.filter((x) => x.month === m)),
@@ -234,6 +235,25 @@ Deno.test("test: само admin, само до него, нищо не се пи
   eq([w.st.mails.slice(1).map((m) => m.to), w.st.log.length], [["admin@t.bg", "admin@t.bg"], 0], "напомнянията");
   eq((await call(w, { mode: "report", test: true }, now, { who: "acc" })).status, 403, "accounting");
   eq((await call(w, { mode: "report", test: true }, T10, { headers: SVC })).status, 400, "service без човек");
+});
+
+Deno.test("test: admin извън patna_viewers → 403 и нищо не тръгва; кронът и истинският отчет не питат списъка", async () => {
+  for (const mode of ["report", "remind"]) {
+    for (const who of ["filev", "off", "acc"]) {   // извън списъка; неактивен от списъка; от списъка, но не admin
+      const w = world(), before = structuredClone([w.st.months, w.st.entries]), r = await call(w, { mode, test: true, month: "2026-12" }, T10, { who });
+      eq([r.status, r.d.reason, w.st.mails, w.st.log, w.st.status], [403, "forbidden", [], [], []], mode + " " + who);
+      if (who === "filev") has(r.d.error, "виждат всички пътни книжки", "текст");
+      eq([w.st.months, w.st.entries], before, "базата не е пипната");
+    }
+    const w = world(), r = await call(w, { mode, test: true, month: "2026-12" }, T10, { who: "admin" });
+    eq([r.status, [...new Set(w.st.mails.map((m) => m.to))]], [200, ["admin@t.bg"]], mode + ": от списъка — само до него");
+  }
+  for (const opt of [{}, { headers: SVC }, { who: "filev" }]) {
+    const w = world(), r = await call(w, REPORT, T10, opt);
+    eq([r.status, r.d.locked, w.st.mails.map((m) => m.to), w.st.asked], [200, 4, [LID], []], "истинският отчет");
+  }
+  const w = world(); w.st.topics.patna_monthly.test_email = "filev@t.bg"; await call(w, REPORT, T10);
+  eq([w.st.mails.map((m) => m.to), w.st.asked], [["filev@t.bg"], []], "test_email — както досега");
 });
 
 Deno.test("test_email на темата → писмото е само там, без заключване и без маркер", async () => {

@@ -12,9 +12,11 @@
 //   кола с неподаден минал месец. Изключение „изключва“ на тема patna_remind го спира.
 // Кола без нито един запис до края на месеца „още не е започнала“ — без напомняне,
 //   без заключване и извън отчета (startedOnly).
-// {mode, test:true, month?} — само admin с пропуск: писмата отиват САМО до него,
-//   нищо не се заключва и не се отбелязва; в отчета колите, които биха се
-//   заключили, се показват като заключени. Същото прави test_email на темата.
+// {mode, test:true, month?} — само admin с пропуск, който е и в patna_viewers
+//   (решение на Тенчо, 29.12.2026: писмото носи чужди книжки): писмата отиват САМО
+//   до него, нищо не се заключва и не се отбелязва; в отчета колите, които биха се
+//   заключили, се показват като заключени. Същото прави test_email на темата —
+//   той се задава в Администрация → Известия и списъкът не важи за него.
 //
 // Второ пускане: маркерът е notification_log (topic_key, ref_key) — един ред на
 //   месец (и на напомняне) и човек. Редът се записва ПРЕДИ пращането и се маха
@@ -36,7 +38,7 @@ const CRON_HOUR = 9;
 export type Topic = { key: string; active: boolean; test_email: string | null };
 export type Override = { user_email: string; mode: string; channel: string | null };
 export type Mail = { to: string; subject: string; html: string; attachments?: { filename: string; content: string }[] };
-export interface MonthlyRepo extends Pick<Repo, "getUser" | "vehicles" | "entries" | "months" | "lastBefore" | "names" | "submitMonth" | "firstAfter"> {
+export interface MonthlyRepo extends Pick<Repo, "getUser" | "vehicles" | "entries" | "months" | "lastBefore" | "names" | "submitMonth" | "firstAfter" | "isViewer"> {
   closeDay(id: number, endKm: number): Promise<boolean>;       // само end_km и само ако още е празен
   topic(key: string): Promise<Topic | null>;
   overrides(key: string): Promise<Override[]>;
@@ -267,6 +269,7 @@ export async function handleMonthly(req: Request, getRepo: () => MonthlyRepo, X:
       if (!me || me.active !== true || me.role !== "admin") return fail(403, "forbidden", "Само администратор може да пуска отчета.");
     }
     if (test && !me) return fail(400, "bad_request", "Тестът иска вход на администратор.");
+    if (test && !await repo.isViewer(me!.email)) return fail(403, "forbidden", "Тестовият отчет е само за хората, които виждат всички пътни книжки.");
     if (!test && body.month !== undefined) return fail(400, "bad_request", "Месец се избира само при тест — отчетът е винаги за миналия.");
     if (!test && (mode === "report") !== (dayOf(today) >= 10)) {
       return fail(409, "wrong_day", mode === "report" ? "Отчетът заключва месеца — пуска се от 10-о число нататък." : "Напомнянето е до 9-о число — после месецът е заключен.");
