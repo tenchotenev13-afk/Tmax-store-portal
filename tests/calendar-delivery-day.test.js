@@ -89,7 +89,7 @@ function env(user, rows) {
     user,
     data: {
       transport_orders: url => { urls.push(url); return pgFilter(rows, url); },
-      app_settings: [{ key: 'orders_api_transport', value: 'off' }],
+      app_settings: [{ key: 'orders_api_transport', value: 'off' }, { key: 'orders_api_transport_views', value: 'off' }],
       bus_routes: [], client_orders: [], route_templates: [], stores: []
     }
   });

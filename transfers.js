@@ -625,16 +625,22 @@ function closeTransferForm() {
 }
 
 /* Клиентски поръчки и транспортни заявки на създаващия обект — за
-   автодовършването. Склад: и редовете от последните му товарни листи. */
+   автодовършването. Склад: и редовете от последните му товарни листи.
+   tfLinkSeq: същата форма със сменен обект пита наново — закъснелият отговор
+   за предишния обект (или потребител) не пипа списъците. */
+var tfLinkSeq = 0;
 function tfLoadLinkOptions() {
-  var f = tfForm;
+  var f = tfForm, me = currentUser, seq = ++tfLinkSeq;
   if (!f || !f.from_store) { tfCoOpts = []; tfToOpts = []; tfLlOpts = []; return Promise.resolve(); }
-  var s = encodeURIComponent(f.from_store);
+  var store = f.from_store, s = encodeURIComponent(store);
   var jobs = [
     /* Само отворените заявки — приключените (done / refused) не тръгват с транспорт. */
     sbGet('client_orders', 'select=id,in_num,customer_name,status,product,sap,qty,unit,items&or=(store_name.eq.' + s + ',fulfiller.eq.' + s + ')' +
       '&status=not.in.(done,refused)&order=created_at.desc&limit=300'),
-    sbGet('transport_orders', 'select=id,date,customer_name,address&store_name=eq.' + s + '&order=created_at.desc&limit=300')
+    ordersApiOn(ORDERS_API_VIEWS).then(function (on) {
+      return on ? ordersApiRows('transport_link', { store: store })
+        : sbGet('transport_orders', 'select=id,date,customer_name,address&store_name=eq.' + s + '&order=created_at.desc&limit=300');
+    })
   ];
   var isWh = LOGISTICS_WAREHOUSES.indexOf(f.from_store) >= 0;
   if (isWh) {
@@ -652,7 +658,9 @@ function tfLoadLinkOptions() {
     }));
   }
   return Promise.all(jobs).then(function (r) {
-    if (tfForm !== f) return;
+    if (tfForm !== f || seq !== tfLinkSeq || currentUser !== me) return;
+    var tErr = r[1] && (r[1].failed || (r[1].partial ? 'непълни данни' : ''));
+    if (tErr) toast('Транспортните заявки за връзка не са заредени — ' + tErr, '#dc2626');
     tfCoOpts = (Array.isArray(r[0]) ? r[0] : []).map(function (o) {
       return { id: o.id, label: tfCoLabel(o) };
     });

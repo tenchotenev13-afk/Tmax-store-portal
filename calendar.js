@@ -6,6 +6,11 @@ var showTemplatesMgr = false;
 var calRoutes     = [];
 var calTransport  = [];
 var calClients    = [];
+/* Транспортът през orders-api: причината при провал / непълно четене —
+   седмицата го показва (calTrNote), празен ден не е „Свободен“. */
+var calTrFailed = '', calTrPartial = false;
+/* Закъснял отговор (друга седмица или потребител) не презаписва екрана. */
+var calLoadSeq = 0;
 
 var PURPOSE = {
   goods_exchange:  { label: '🔄 Обмен на стоки',    color: '#2563eb', bg: '#eff6ff' },
@@ -51,18 +56,28 @@ function loadCalendar() {
      излизаха в колоната на следващия ден. Виж bus-routes-date-shift-schema.sql. */
   var from = localDateISO(days[0]);
   var to   = localDateISO(days[6]);
+  var me = currentUser, seq = ++calLoadSeq;
+  var trQ = 'or=(and(delivery.gte.'+from+',delivery.lte.'+to+'),and(delivery.is.null,date.gte.'+from+',date.lte.'+to+'))&status=neq.refused&order=date.asc'+storeQ();
 
   Promise.all([
     sbGet('bus_routes', 'route_date=gte.'+from+'&route_date=lte.'+to+'&order=route_date.asc'+storeQ()),
     /* Транспортна заявка — в деня на ДОСТАВКАТА (delivery); без delivery — в деня
        на заявката (date). Една заявка с or=, за да не се дублира ред. Отказаните
-       не се показват — като клиентските по-долу (13.11.2026, calTrDay). */
-    sbGet('transport_orders', 'or=(and(delivery.gte.'+from+',delivery.lte.'+to+'),and(delivery.is.null,date.gte.'+from+',date.lte.'+to+'))&status=neq.refused&order=date.asc'+storeQ()),
+       не се показват — като клиентските по-долу (13.11.2026, calTrDay). При
+       включен ключ същото правило е в orders-api (transport_week). */
+    ordersApiOn(ORDERS_API_VIEWS).then(function(on) {
+      return on ? ordersApiRows('transport_week', {from: from, to: to}) : sbGet('transport_orders', trQ);
+    }),
     sbGet('client_orders', 'delivery=gte.'+from+'&delivery=lte.'+to+'&status=neq.refused&order=delivery.asc'+storeQ()),
     sbGet('route_templates', 'active=eq.true&order=day_of_week.asc'+storeQ())
   ]).then(function(r) {
+    if (seq !== calLoadSeq || currentUser !== me) return;
     calRoutes    = Array.isArray(r[0]) ? r[0] : [];
     calTransport = Array.isArray(r[1]) ? r[1] : [];
+    calTrFailed  = (r[1] && r[1].failed) || '';
+    calTrPartial = !!(r[1] && r[1].partial);
+    if (calTrFailed) toast('Календар: транспортните заявки не са заредени — '+calTrFailed, '#dc2626');
+    else if (calTrPartial) toast('Календар: заредени са само '+calTransport.length+' транспортни заявки — непълни данни', '#dc2626');
     calClients   = Array.isArray(r[2]) ? r[2] : [];
     /* Генерирай виртуални маршрути от шаблоните за текущата седмица */
     var templates = Array.isArray(r[3]) ? r[3] : [];
@@ -97,10 +112,19 @@ function loadCalendar() {
     });
     renderCalendar();
   }).catch(function(err) {
+    if (seq !== calLoadSeq || currentUser !== me) return;
     console.error('loadCalendar error:', err);
     var w = document.getElementById('mod-calendar');
     if (w) w.innerHTML = '<div style="color:#dc2626;padding:40px;text-align:center;">Грешка при зареждане.</div>';
   });
+}
+
+/* Червеният ред над седмицата при провал / непълно четене на транспорта. */
+function calTrNote() {
+  if (!calTrFailed && !calTrPartial) return '';
+  return '<div id="cal-tr-note" style="color:#dc2626;font-weight:600;font-size:13px;margin-bottom:10px;">'+(calTrFailed
+    ? '⚠️ Транспортните заявки не са заредени — '+esc(calTrFailed)+'. Седмицата е без тях.'
+    : '⚠️ Непълни данни — транспорт: прочетени '+calTransport.length+' реда, четенето прекъсна. Седмицата не е пълна.')+'</div>';
 }
 
 /* ── RENDER ── */
@@ -135,6 +159,8 @@ function renderCalendar() {
     h += '<span style="display:flex;align-items:center;gap:5px;font-size:11px;padding:3px 10px;border-radius:20px;background:'+p.bg+';color:'+p.color+';">'+p.label+'</span>';
   });
   h += '</div>';
+
+  h += calTrNote();
 
   /* Календарна решетка — 7 дни */
   h += '<div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;">';
@@ -199,7 +225,9 @@ function renderCalendar() {
       h += '<div onclick="showModule(&apos;client&apos;)" style="background:#fdf4ff;border-left:2px solid #a855f7;border-radius:0 5px 5px 0;padding:4px 6px;margin-bottom:4px;font-size:11px;font-weight:600;color:#7c3aed;cursor:pointer;">+'+(dayClients.length-3)+' още клиентски заявки</div>';
     }
 
-    if (!total) {
+    if (!total && (calTrFailed || calTrPartial)) {
+      h += '<div style="flex:1;display:flex;align-items:center;justify-content:center;color:#dc2626;font-size:12px;">⚠️ Непълно</div>';
+    } else if (!total) {
       h += '<div style="flex:1;display:flex;align-items:center;justify-content:center;color:#e2e8f0;font-size:12px;">Свободен</div>';
     }
 

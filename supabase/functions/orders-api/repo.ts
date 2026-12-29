@@ -22,14 +22,23 @@ export function makeRepo(): Repo {
     },
     async page(q, offset) {
       guardQuery(q);
-      let x = db.from("transport_orders").select("*");
+      let x = db.from("transport_orders").select(q.cols || "*");
       if (q.stores !== "all") x = x.in("store_name", q.stores);
-      // Денят е проверен в handler-а (само ГГГГ-ММ-ДД), затова влиза в or() буквално.
+      // Дните са проверени в handler-а (само ГГГГ-ММ-ДД), затова влизат в or() буквално.
       if (q.day && q.day.by === "delivery") x = x.or(`delivery.eq.${q.day.day},and(delivery.is.null,date.eq.${q.day.day})`);
       if (q.day && q.day.by === "date") x = x.eq("date", q.day.day);
-      const r = await x.order("created_at", { ascending: false }).order("id", { ascending: false }).range(offset, offset + PAGE - 1);
+      if (q.week) {
+        const { from, to } = q.week;
+        x = x.or(`and(delivery.gte.${from},delivery.lte.${to}),and(delivery.is.null,date.gte.${from},date.lte.${to})`);
+      }
+      if (q.dates) x = x.gte("date", q.dates.from).lte("date", q.dates.to);
+      if (q.skipRefused) x = x.neq("status", "refused");
+      const o = q.order === "date"
+        ? x.order("date", { ascending: true }).order("id", { ascending: true })
+        : x.order("created_at", { ascending: false }).order("id", { ascending: false });
+      const r = await o.range(offset, offset + Math.min(q.limit || PAGE, PAGE) - 1);
       if (r.error) throw new Error(r.error.message);
-      return (r.data || []) as Row[];
+      return (r.data || []) as unknown as Row[];
     },
   };
 }

@@ -1005,21 +1005,38 @@ function ordersApiCall(action,params){
     });
   });
 }
-/* Обещание true/false: чете ли този потребител Транспорт през orders-api.
-   app_settings.orders_api_transport: 'on' → всички; имена на обекти със
-   запетая → само неглобалните потребители на тези обекти; 'off', липсващ ключ
-   или провалено четене → старият път. Стойността се пази до презареждане на
-   страницата (провалът — не), а потребителят се гледа при всяко извикване. */
-var ordersApiSetting=null;
-function ordersApiOn(){
-  if(!ordersApiSetting){
-    ordersApiSetting=sbGetOk('app_settings','key=eq.orders_api_transport&select=key,value').then(function(res){
-      if(!res.ok){ ordersApiSetting=null; return ''; }
-      var row=res.rows.filter(function(r){return r&&r.key==='orders_api_transport';})[0];
+/* Редовете от orders-api: масив (.partial при непълно четене). Пълен провал →
+   празен масив с .failed = причината; извикващият я показва и НЕ минава тихо
+   към стария път. Календар, История и формата за трансфер (29.12.2026). */
+function ordersApiRows(action,params){
+  return ordersApiCall(action,params).then(function(res){
+    var d=res.data||{},rows=Array.isArray(d.rows)?d.rows:null;
+    if(res.ok&&rows)return rows;
+    try{console.error('orders-api '+action+' → '+(res.status||'мрежов срив')+': '+(d.message||''));}catch(e){}
+    if(d.partial&&rows&&rows.length){rows.partial=true;return rows;}
+    rows=[];rows.failed=String(d.message||('Грешка '+(res.status||''))).replace(/\.$/,'');
+    return rows;
+  });
+}
+/* Обещание true/false: чете ли този потребител през orders-api. Ключът в
+   app_settings: orders_api_transport (без аргумент — таб Транспорт) или
+   ORDERS_API_VIEWS (Календар, История, формата за трансфер — 29.12.2026).
+   'on' → всички; имена на обекти със запетая → само неглобалните потребители
+   на тези обекти; 'off', липсващ ключ или провалено четене → старият път.
+   Стойността се пази до презареждане на страницата (провалът — не), а
+   потребителят се гледа при всяко извикване. */
+var ORDERS_API_VIEWS='orders_api_transport_views';
+var ordersApiSettings={};
+function ordersApiOn(key){
+  key=key||'orders_api_transport';
+  if(!ordersApiSettings[key]){
+    ordersApiSettings[key]=sbGetOk('app_settings','key=eq.'+key+'&select=key,value').then(function(res){
+      if(!res.ok){ ordersApiSettings[key]=null; return ''; }
+      var row=res.rows.filter(function(r){return r&&r.key===key;})[0];
       return String((row&&row.value)||'').trim();
     });
   }
-  return ordersApiSetting.then(function(val){
+  return ordersApiSettings[key].then(function(val){
     if(!currentUser||!val||val==='off') return false;
     if(val==='on') return true;
     return !isGlobal()&&val.split(',').map(function(s){return s.trim();}).indexOf(currentUser.store_name)>=0;

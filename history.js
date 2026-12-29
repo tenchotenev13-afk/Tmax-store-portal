@@ -8,6 +8,8 @@ var histData   = { transport:[], client:[], kasa:[], storno:[] };
 var histStornoOnlyFlagged = false;
 var histFilter = { from:'', to:'', store:'', type:'all' };
 var histStores = [];
+/* Закъснял отговор (друг период или потребител) не презаписва резултатите. */
+var histSearchSeq = 0;
 /* Подтабове: 'daily' = „Дневен преглед“ (по подразбиране), 'search' = „Търсене по период“.
    Изборът се помни в localStorage (ключ temax_hist_subtab); достъпът е в try/catch —
    блокиран или хвърлящ localStorage не бива да чупи екрана. */
@@ -130,6 +132,8 @@ function runHistorySearch(){
     '<div style="text-align:center;padding:30px;color:#94a3b8;">⏳ Зареждане...</div>';
 
   var promises=[];
+  var me=currentUser,seq=++histSearchSeq;
+  var live=function(){return seq===histSearchSeq&&currentUser===me;};
 
   /* Ако е избран конкретен магазин от dropdown - използваме него,
      иначе ограничаваме до назначените магазини на потребителя */
@@ -141,14 +145,19 @@ function runHistorySearch(){
     /* sbGetAll + id като tiebreaker: два месеца транспорт по всички обекти са
        над 1000 (август 763, септември 752 — 26.10.2026). */
     var q='order=created_at.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter;
-    promises.push(sbGetAll('transport_orders',q).then(function(d){histData.transport=Array.isArray(d)?d:[];}));
+    /* При включен ключ — orders-api: обхватът се смята там, обектът от
+       менюто се праща само ако е избран. */
+    var hT={from:from,to:to}; if(store) hT.store=store;
+    promises.push(ordersApiOn(ORDERS_API_VIEWS).then(function(on){
+      return on?ordersApiRows('transport_history',hT):sbGetAll('transport_orders',q);
+    }).then(function(d){if(live())histData.transport=Array.isArray(d)?d:[];}));
   } else { histData.transport=[]; }
 
   if(type==='all'||type==='client'){
     /* sbGetAll + id като tiebreaker: самият август са 1017 клиентски
        (26.10.2026) — един месец вече минава лимита от 1000. */
     var q2='order=created_at.desc,id.desc&date=gte.'+from+'&date=lte.'+to+sFilter;
-    promises.push(sbGetAll('client_orders',q2).then(function(d){histData.client=Array.isArray(d)?d:[];}));
+    promises.push(sbGetAll('client_orders',q2).then(function(d){if(live())histData.client=Array.isArray(d)?d:[];}));
   } else { histData.client=[]; }
 
   /* kasa-api (R18, R19 — етап 1б-3): една заявка „range“ за двата вида
@@ -166,24 +175,27 @@ function runHistorySearch(){
     /* kasa-api чете на страници по 1000 (PostgREST реже тихо): 01.09–31.10 по
        всички обекти са 1309 реда (11.10.2026). */
     promises.push(kasaRangeGet('reports',hP,histKasaSorter(['date.desc','id.desc']))
-      .then(function(d){histData.kasa=Array.isArray(d)?d:[];}));
+      .then(function(d){if(live())histData.kasa=Array.isArray(d)?d:[];}));
   } else { histData.kasa=[]; }
 
   if(wantStorno){
     /* kasa-api чете на страници: 30 дни сторна по всички обекти са над
        1000 реда (2287 на 11.10.2026). */
     promises.push(kasaRangeGet('storno',hP,histKasaSorter(['storno_date.desc','id.desc']))
-      .then(function(d){histData.storno=Array.isArray(d)?d:[];}));
+      .then(function(d){if(live())histData.storno=Array.isArray(d)?d:[];}));
   } else { histData.storno=[]; }
 
   Promise.all(promises).then(function(){
+    if(!live()) return;
     stornoIndexItems(histData.storno);
     renderHistoryResults();
-    if(histData.storno.partial) toast('⚠️ Непълни данни — сторно: прочетени '+histData.storno.length+' реда, четенето прекъсна','#dc2626');
+    if(histData.transport.failed) toast('История: транспортните заявки не са заредени — '+histData.transport.failed,'#dc2626');
+    else if(histData.storno.partial) toast('⚠️ Непълни данни — сторно: прочетени '+histData.storno.length+' реда, четенето прекъсна','#dc2626');
     else if(histData.client.partial) toast('⚠️ Непълни данни — клиентски: прочетени '+histData.client.length+' реда, четенето прекъсна','#dc2626');
     else if(histData.transport.partial) toast('⚠️ Непълни данни — транспорт: прочетени '+histData.transport.length+' реда, четенето прекъсна','#dc2626');
     else if(histData.kasa.partial) toast('⚠️ Непълни данни — каса: прочетени '+histData.kasa.length+' реда, четенето прекъсна','#dc2626');
   }).catch(function(e){
+    if(!live()) return;
     /* kasa-api: съобщението на функцията (напр. „Периодът е над 400 дни“) —
        вместо празна таблица, която би изглеждала като „няма данни“. */
     document.getElementById('h-results').innerHTML=
@@ -293,11 +305,14 @@ function renderHistoryResults(){
   var partialRow=function(what,n){
     return '<div style="color:#dc2626;font-weight:600;font-size:13px;margin-bottom:10px;">⚠️ Непълни данни — '+what+': прочетени '+n+' реда, четенето прекъсна. Броят и списъкът по-долу не са пълни.</div>';
   };
-  var partialHtml=(histData.transport.partial?partialRow('транспорт',totalT):'')+
+  var trFailed=histData.transport.failed;
+  var partialHtml=(trFailed?'<div id="h-tr-failed" style="color:#dc2626;font-weight:600;font-size:13px;margin-bottom:10px;">⚠️ Транспортните заявки не са заредени — '+esc(trFailed)+'. Резултатите са без тях.</div>':'')+
+                  (histData.transport.partial?partialRow('транспорт',totalT):'')+
                   (histData.client.partial?partialRow('клиентски',totalC):'')+
                   (histData.kasa.partial?partialRow('каса',totalK):'')+
                   (histData.storno.partial?partialRow('сторно',totalS):'');
 
+  if(!totalAll&&trFailed){ wrap.innerHTML=partialHtml; return; } /* провалът не е „няма записи“ */
   if(!totalAll){
     wrap.innerHTML=partialHtml+'<div class="card" style="text-align:center;padding:30px;color:#94a3b8;">'+
       '<div style="font-size:32px;margin-bottom:8px;">📭</div>'+
@@ -702,8 +717,10 @@ function printHistoryReport(){
         'TeMAX Вътрешна платформа'+
       '</div>'+
     '</div>'+
+    (histData.transport.failed||histData.transport.partial?
+      '<div style="color:#dc2626;font-weight:700;">⚠️ '+(histData.transport.failed?'Транспортните заявки не са заредени — справката е без тях.':'Транспортните заявки са непълни — четенето прекъсна.')+'</div>':'')+
     '<div class="summary">'+
-      '<div class="metric"><div class="metric-lbl">Транспортни заявки</div><div class="metric-val" style="color:#2563eb;">'+totalT+'</div></div>'+
+      '<div class="metric"><div class="metric-lbl">Транспортни заявки</div><div class="metric-val" style="color:#2563eb;">'+(histData.transport.failed?'—':totalT)+'</div></div>'+
       '<div class="metric"><div class="metric-lbl">Клиентски заявки</div><div class="metric-val" style="color:#16a34a;">'+totalC+'</div><div class="metric-lbl">'+tDone+' изпълнени</div></div>'+
       (roleNoKasaData()?'':'<div class="metric"><div class="metric-lbl">ПОС отчети</div><div class="metric-val" style="color:#d97706;">'+totalK+'</div></div>'+
       '<div class="metric" style="border-color:'+razC+'"><div class="metric-lbl">Обща касова разлика</div><div class="metric-val" style="color:'+razC+';">'+(tRaz<0?'–':'')+Math.abs(tRaz).toFixed(2)+'</div><div class="metric-lbl">EUR</div></div>')+

@@ -12,6 +12,12 @@
 // Действия (само четене, само transport_orders):
 //   transport_list                    — всички редове в обхвата (loadTransport)
 //   transport_day {store, day, by}    — денят за един обект (checkTransportConflict)
+//   transport_week {from, to}         — седмицата в Календара, без отказаните (loadCalendar)
+//   transport_history {from, to, store?} — „История“: date в периода (runHistorySearch)
+//   transport_link {store}            — последните 300 за автодовършването на трансфера,
+//                                       само LINK_COLS (tfLoadLinkOptions)
+// Последните три (29.12.2026, T7 / T8 / T11) не излизат от обхвата на
+// transport_list: чужд обект → 403.
 import { verifySession } from "../_shared/session.ts";
 
 export type User = {
@@ -22,16 +28,25 @@ export type Row = Record<string, unknown>;
 export type Query = {
   stores: string[] | "all";                         // "all" = без филтър по обект
   day?: { by: "delivery" | "date"; day: string };
+  week?: { from: string; to: string };              // по delivery, без delivery — по date
+  dates?: { from: string; to: string };             // по date
+  skipRefused?: boolean;
+  cols?: string;                                    // без него — всички колони
+  order?: "date";                                   // date asc, id asc; без него — created_at desc, id desc
+  limit?: number;                                   // под PAGE → една страница
 };
 export interface Repo {
   getUserByEmail(email: string): Promise<User | null>;
-  // Една страница от най-много PAGE реда, created_at desc, id desc. Грешка → хвърля.
+  // Една страница от най-много PAGE (или q.limit) реда. Грешка → хвърля.
   page(q: Query, offset: number): Promise<Row[]>;
 }
 export type Scope = { global: boolean; stores: string[] | "all" };
 
 export const PAGE = 1000;       // PostgREST реже на 1000 без грешка
 export const PAGE_MAX = 200;    // предпазител; отвъд → непълно, не безкраен цикъл
+export const MAX_RANGE_DAYS = 400;
+export const LINK_COLS = "id,date,customer_name,address";
+export const LINK_LIMIT = 300;
 export const GLOBAL_ROLES = ["admin", "accounting", "logistics"];
 
 export class HttpError extends Error {
@@ -69,6 +84,19 @@ function needDay(v: unknown): string {
   throw new HttpError(400, "bad_request", "Невалидна дата.");
 }
 
+function needRange(body: Row): { from: string; to: string } {
+  const from = needDay(body.from), to = needDay(body.to);
+  if (from > to) throw new HttpError(400, "bad_request", "Началната дата е след крайната.");
+  if ((Date.parse(to) - Date.parse(from)) / 86400000 > MAX_RANGE_DAYS) throw new HttpError(400, "range_too_long", "Периодът е над " + MAX_RANGE_DAYS + " дни.");
+  return { from, to };
+}
+// Обект от тялото — само ако е в обхвата на transport_list.
+function needStoreInScope(sc: Scope, v: unknown): string {
+  if (typeof v !== "string" || !v) throw new HttpError(400, "bad_request", "Липсва обект.");
+  if (sc.stores !== "all" && sc.stores.indexOf(v) < 0) throw new HttpError(403, "forbidden_store", "Нямате достъп до този обект.");
+  return v;
+}
+
 // Всички страници. Провал по средата → прочетеното + partial, никога тихо рязане.
 async function readAll(repo: Repo, q: Query): Promise<{ rows: Row[]; partial: boolean }> {
   const rows: Row[] = [];
@@ -96,6 +124,13 @@ function buildQuery(sc: Scope, body: Row): Query {
     if (!sc.global && sc.stores.indexOf(store) < 0) throw new HttpError(403, "forbidden_store", "Нямате достъп до този обект.");
     return { stores: [store], day: { by: body.by, day } };
   }
+  if (body.action === "transport_week") return { stores: sc.stores, week: needRange(body), skipRefused: true, order: "date" };
+  if (body.action === "transport_history") {
+    const dates = needRange(body);
+    const one = body.store !== undefined && body.store !== null;
+    return { stores: one ? [needStoreInScope(sc, body.store)] : sc.stores, dates };
+  }
+  if (body.action === "transport_link") return { stores: [needStoreInScope(sc, body.store)], cols: LINK_COLS, limit: LINK_LIMIT };
   throw new HttpError(400, "bad_request", "Непознато действие.");
 }
 
