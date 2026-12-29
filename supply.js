@@ -21,6 +21,7 @@
 
 var supplyTemplates = [];   /* активните шаблони за текущия изглед */
 var supplyItems = [];       /* артикулите на тези шаблони */
+var supplyStopped = [];     /* изключените им артикули (active=false) — само за „🕘 4 седмици“ */
 var supplyEntries = [];     /* записите на обекта за текущата седмица */
 var supplyPrevEntries = []; /* записите на обекта за предишната седмица */
 var supplyWeek = '';        /* седмицата, за която е рендирана формата */
@@ -39,6 +40,12 @@ var supplyNoNeedSaving = {}; /* templateId -> true, докато тече зап
    матрицата, Excel, „🕘 4 седмици", „мин. седм." и писмото показват записаното. */
 var SUPPLY_STICKY_COL1 = ['floor-lm'];
 var supplySticky = {};       /* item_id -> {qty1, week} — най-новото непразно qty1 преди supplyWeek */
+/* Изключен артикул: няма го в бланката, „Попълни“ и „+ ред“, но седмиците, в които
+   има записи, го показват с „(спрян)“ — матрица, Excel, „🕘 4 седмици“ (29.12.2026). */
+function supplyStoppedItem(i){ return Object.assign({}, i, { name: i.name + ' (спрян)' }); }
+function supplyEntryHasData(e){
+  return (e.qty1 !== null && e.qty1 !== undefined) || (e.qty2 !== null && e.qty2 !== undefined) || (!!e.note && String(e.note).trim() !== '');
+}
 function supplyIsSticky(t){ return !!t && SUPPLY_STICKY_COL1.indexOf(t.slug) >= 0; }
 /* 'гггг-мм-дд' -> 'дд.мм' */
 function supplyWeekDM(w){ w = String(w || ''); return w.length >= 10 ? w.slice(8,10) + '.' + w.slice(5,7) : ''; }
@@ -136,7 +143,7 @@ function loadSupply(){
     var prev = supplyAddDays(supplyWeek, -7);
     var stickyIds = supplyTemplates.filter(supplyIsSticky).map(function(t){ return t.id; });
     return Promise.all([
-      sbGet('supply_template_items', 'template_id=in.(' + ids.join(',') + ')&active=eq.true&order=sort_order'),
+      sbGet('supply_template_items', 'template_id=in.(' + ids.join(',') + ')&order=sort_order'),
       sbGet('supply_entries', 'store_name=eq.' + encodeURIComponent(store) +
         '&week_start=in.(' + supplyWeek + ',' + prev + ')&template_id=in.(' + ids.join(',') + ')'),
       /* Коментарът на Снабдяването за двете седмици. silent: това е само текст
@@ -162,9 +169,11 @@ function loadSupply(){
     ]).then(function(res){
       /* Филтрите се повтарят и тук: редовете, които не са за тази бланка,
          обект и седмица, не бива да попаднат във формата, каквото и да върне заявката. */
-      supplyItems = (Array.isArray(res[0]) ? res[0] : []).filter(function(i){
-        return ids.indexOf(i.template_id) >= 0 && i.active !== false;
+      var allItems = (Array.isArray(res[0]) ? res[0] : []).filter(function(i){
+        return ids.indexOf(i.template_id) >= 0;
       }).sort(function(a,b){ return (a.sort_order||0) - (b.sort_order||0); });
+      supplyItems = allItems.filter(function(i){ return i.active !== false; });
+      supplyStopped = allItems.filter(function(i){ return i.active === false; }).map(supplyStoppedItem);
       var entries = (Array.isArray(res[1]) ? res[1] : []).filter(function(e){ return e.store_name === store; });
       supplyEntries = entries.filter(function(e){ return e.week_start === supplyWeek; });
       supplyPrevEntries = entries.filter(function(e){ return e.week_start === prev; });
@@ -391,7 +400,8 @@ function supplyShowHistory(itemId){
   var i = supplyItems.find(function(x){ return x.id === itemId; }); if(!i) return;
   var t = supplyTemplates.find(function(x){ return x.id === i.template_id; }); if(!t) return;
   var two = !!t.col2_label, store = currentUser.store_name, base = supplyWeek || supplyWeekStart();
-  var weeks = [];
+  var weeks = [], stopped = supplyStopped.filter(function(x){ return x.template_id === t.id; });
+  var idQ = stopped.length ? 'item_id=in.(' + [itemId].concat(stopped.map(function(x){ return x.id; })).map(encodeURIComponent).join(',') + ')' : 'item_id=eq.' + encodeURIComponent(itemId);
   for(var k = 1; k <= SUPPLY_HIST_WEEKS; k++) weeks.push(supplyAddDays(base, -7 * k));
   var ov = supplyHistOverlay();
   function frame(body){
@@ -404,18 +414,18 @@ function supplyShowHistory(itemId){
   frame('<div style="text-align:center;padding:18px;color:#94a3b8;">⏳ Зареждане...</div>');
   ov.classList.add('open');
   Promise.all([
-    supplyGetAll('supply_entries', 'store_name=eq.' + encodeURIComponent(store) + '&item_id=eq.' + encodeURIComponent(itemId) +
+    supplyGetAll('supply_entries', 'store_name=eq.' + encodeURIComponent(store) + '&' + idQ +
       '&week_start=in.(' + weeks.join(',') + ')&select=id,item_id,store_name,week_start,qty1,qty2,note,created_by,created_at,updated_by,updated_at'),
     /* Поръчаното — без отказаното; провалът се казва в прозореца, записите остават. */
-    supplyHasOrders(t) ? supplyGetAll('supply_orders', 'store_name=eq.' + encodeURIComponent(store) + '&item_id=eq.' + encodeURIComponent(itemId) +
+    supplyHasOrders(t) ? supplyGetAll('supply_orders', 'store_name=eq.' + encodeURIComponent(store) + '&' + idQ +
       '&week_start=in.(' + weeks.join(',') + ')&closed_at=is.null&select=' + SUPPLY_ORD_COLS)
       .catch(function(err){ return { error: String((err && err.message) || err) }; }) : []
   ]).then(function(res){
     if(seq !== supplyHistSeq) return;
     var rows = res[0], orders = Array.isArray(res[1]) ? res[1] : [];
     var ordErr = Array.isArray(res[1]) ? '' : '<div class="sup-hist-ord-err" style="color:#dc2626;font-size:13px;">Поръчаното не можа да се зареди: ' + esc(res[1].error) + '</div>';
-    function ordHtml(w){
-      return orders.filter(function(o){ return o.store_name === store && o.item_id === itemId && o.week_start === w && !o.closed_at; }).map(function(o){
+    function ordHtml(id, w){
+      return orders.filter(function(o){ return o.store_name === store && o.item_id === id && o.week_start === w && !o.closed_at; }).map(function(o){
         return '<div class="sup-hist-ord" style="font-size:13px;color:#1d4ed8;margin-top:2px;">📦 Поръчано: <b>' + esc(o.qty) + '</b> (' + esc(supplyOrdSrcText(o)) + ')' +
           (o.note ? ' · ' + esc(o.note) : '') +
           (o.transfer_date ? (o.arrived_at ? ' · 🚚 трансфер ' + supplyWeekDM(o.transfer_date) : ' · 🚚 пътува (трансфер ' + supplyWeekDM(o.transfer_date) + ')') : '') +
@@ -423,24 +433,30 @@ function supplyShowHistory(itemId){
       }).join('');
     }
     var byWeek = {};
-    rows.forEach(function(e){ if(e.store_name === store && e.item_id === itemId) byWeek[e.week_start] = e; });
+    rows.forEach(function(e){ if(e.store_name === store) byWeek[e.item_id + '|' + e.week_start] = e; });
     /* Блок на седмица, не таблица: на телефон таблицата с дългите етикети на
        колоните излиза ~690px и коментарът остава извън екрана (мерено на 375px). */
     var lbl = 'font-size:12px;color:var(--muted);';
     var val = 'font-family:DM Mono,monospace;font-weight:600;';
-    frame('<div class="sup-hist">' + ordErr +
-      weeks.map(function(w){
-        var e = byWeek[w];
+    function weekHtml(id, w){
+        var e = byWeek[id + '|' + w];
         var head = '<div style="font-weight:600;margin-bottom:4px;">Седмица от ' + fmtDate(w) + '</div>';
         if(!e) return '<div class="sup-hist-week" data-week="' + w + '" style="padding:8px 0;border-bottom:1px solid #f1f5f9;">' + head +
-          '<div class="sup-hist-none" style="color:#94a3b8;font-size:13px;">няма запис</div>' + ordHtml(w) + '</div>';
+          '<div class="sup-hist-none" style="color:#94a3b8;font-size:13px;">няма запис</div>' + ordHtml(id, w) + '</div>';
         return '<div class="sup-hist-week" data-week="' + w + '" style="padding:8px 0;border-bottom:1px solid #f1f5f9;">' + head +
           '<div class="sup-hist-q" style="font-size:13px;"><span style="' + lbl + '">' + esc(t.col1_label) + ':</span> <span style="' + val + '">' + supplyQtyText(e.qty1) + '</span></div>' +
           (two ? '<div class="sup-hist-q" style="font-size:13px;"><span style="' + lbl + '">' + esc(t.col2_label) + ':</span> <span style="' + val + '">' + supplyQtyText(e.qty2) + '</span></div>' : '') +
           (e.note ? '<div class="sup-hist-note" style="font-size:13px;margin-top:2px;white-space:pre-line;">💬 ' + esc(e.note) + '</div>' : '') +
-          ordHtml(w) +
+          ordHtml(id, w) +
           '<div class="sup-hist-by" style="' + lbl + 'margin-top:2px;">' + esc(e.updated_by || e.created_by) + ' · ' + supplyFmtStamp(e.updated_at || e.created_at) + '</div></div>';
-      }).join('') + '</div>');
+    }
+    /* Спрените артикули на бланката нямат ред, от който да се отворят — излизат тук, само седмиците със записи. */
+    var stopHtml = stopped.map(function(x){
+      var ws = weeks.filter(function(w){ var e = byWeek[x.id + '|' + w]; return (!!e && supplyEntryHasData(e)) || !!ordHtml(x.id, w); });
+      return ws.length ? '<div class="sup-hist-stopped" style="margin-top:14px;"><div style="font-weight:600;">' + esc(x.name) + '</div>' +
+        ws.map(function(w){ return weekHtml(x.id, w); }).join('') + '</div>' : '';
+    }).join('');
+    frame('<div class="sup-hist">' + ordErr + weeks.map(function(w){ return weekHtml(itemId, w); }).join('') + stopHtml + '</div>');
   }).catch(function(err){
     if(seq !== supplyHistSeq) return;
     frame('<div class="sup-hist-err" style="text-align:center;padding:18px;color:#dc2626;">Историята не можа да се зареди: ' + esc(String((err && err.message) || err)) + '</div>');
@@ -625,7 +641,7 @@ function supplyLoadOverview(tpls){
   }
   var ids = tpls.map(function(t){ return t.id; });
   return Promise.all([
-    sbGet('supply_template_items', 'template_id=in.(' + ids.join(',') + ')&active=eq.true&order=sort_order'),
+    sbGet('supply_template_items', 'template_id=in.(' + ids.join(',') + ')&order=sort_order'),
     supplyGetAll('supply_entries', 'week_start=eq.' + week + '&template_id=in.(' + ids.join(',') +
       ')&select=id,template_id,item_id,store_name,week_start,qty1,qty2,note'),
     loadReportableStores(),
@@ -643,11 +659,14 @@ function supplyLoadOverview(tpls){
     supplyLoadOrders(tpls, week)
   ]).then(function(res){
     if(week !== supplyOvWeek) return; /* междувременно е избрана друга седмица */
+    var entries = res[1].filter(function(e){ return e.week_start === week; }), used = {};
+    entries.forEach(function(e){ if(supplyEntryHasData(e)) used[e.item_id] = true; });
     supplyOvData = {
       items: (Array.isArray(res[0]) ? res[0] : []).filter(function(i){
-        return ids.indexOf(i.template_id) >= 0 && i.active !== false;
-      }).sort(function(a,b){ return (a.sort_order||0) - (b.sort_order||0); }),
-      entries: res[1].filter(function(e){ return e.week_start === week; }),
+        return ids.indexOf(i.template_id) >= 0 && (i.active !== false || used[i.id]);
+      }).map(function(i){ return i.active === false ? supplyStoppedItem(i) : i; })
+        .sort(function(a,b){ return (a.sort_order||0) - (b.sort_order||0); }),
+      entries: entries,
       allStores: Array.isArray(res[2]) ? res[2] : [],
       coNotes: Array.isArray(res[3]) ? res[3].filter(function(n){ return n.week_start === week; }) : [],
       coNotesErr: Array.isArray(res[3]) ? null : ((res[3] && res[3].error) || 'неизвестна грешка'),
@@ -1117,7 +1136,7 @@ function supplyOrdCtx(templateId, idx){
   var key = supplyOrdKey(templateId, store);
   return { t: t, idx: idx, store: store, key: key, drafts: supplyOrdDrafts[key] || (supplyOrdDrafts[key] = []) };
 }
-function supplyOrdItems(t){ return supplyOvData.items.filter(function(i){ return i.template_id === t.id; }); }
+function supplyOrdItems(t){ return supplyOvData.items.filter(function(i){ return i.template_id === t.id && i.active !== false; }); }
 function supplyOrdItemName(id){
   var it = ((supplyOvData && supplyOvData.items) || []).find(function(i){ return i.id === id; });
   return it ? it.name : '(спрян артикул)';

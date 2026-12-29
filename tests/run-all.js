@@ -455,6 +455,7 @@ const TESTS = [
   'supply-orders.test.js',
   'supply-orders-transfer.test.js',
   'supply-orders-groups.test.js',
+  'supply-moket-1m.test.js',
   'supply-no-need.test.js',
   'supply-col1-prefill.test.js',
   'supply-note-number.test.js',
