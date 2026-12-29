@@ -2,7 +2,8 @@
 -- „Мокет 1м.“ веднага след „Мокет 0.8м.“ (писмо на Полина и решение на Тенчо, 29.12.2026;
 -- сесия zarezhdane-moket-1m).
 --
--- НЕ Е ПРИЛОЖЕНА. Rollback — supply-moket-1m-data-down.sql.
+-- ПРИЛОЖЕНА 29.12.2026 (apply_migration supply_moket_1m_data, версия 20261229130931). Огледало —
+-- supabase/migrations/. Rollback — supply-moket-1m-data-down.sql.
 -- Само данни: 1 нов ред, 1 изключен, 6 изместени с едно надолу (sort_order). Нищо не се трие —
 -- записите за „Мокет 2м.“ в supply_entries остават. Повторно пускане не прави нищо.
 do $$
