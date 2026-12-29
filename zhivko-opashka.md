@@ -28,6 +28,10 @@
 
 ## Чака изпращане
 
+(grafik-korekcia-schema.sql — Работен график: „✏️ Корекция“ на одобрен месец; миграция grafik_korekcia, версия 20261229122937, приложена 29.12.2026; сесия grafik-korekcia. САМО ЗА СВЕДЕНИЕ — таблиците на графика не са в огледалото)
+- 29.12 · grafik_months.correction_state — text, NULL, без default; стойности 'draft', 'submitted', 'returned'
+- 29.12 · grafik_months.correction — jsonb, NULL, без default
+
 (grafik-bonusi-schema.sql — Работен график: бонуси на служител по месец; миграция grafik_staff_bonus, версия 20261227181813, приложена 27.12.2026; сесия grafik-bonusi-etap-2. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_staff_salary)
 - 27.12 · нова таблица grafik_staff_bonus — id uuid NOT NULL default gen_random_uuid(), staff_id uuid NOT NULL, month date NOT NULL, amount numeric(10,2) NOT NULL, reason text NOT NULL, status text NOT NULL ('proposed' / 'accepted' / 'rejected' / 'withdrawn' / 'granted'), proposed_by text NULL, proposed_at timestamptz NULL, decided_by text NULL, decided_at timestamptz NULL, decide_note text NULL
 

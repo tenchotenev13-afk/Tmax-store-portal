@@ -786,11 +786,14 @@ var module = { exports: {} };
     };
     var wdP = pairOf(P.season), suP = pairOf('Н'), abAt = function (i) { return M.dow[i] === 7 ? suP : wdP; };
     var elig = function (q, i) {
-      return q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && q.x.codes[i] === abAt(i)[0];
+      return !fzAt(q, i) && q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && q.x.codes[i] === abAt(i)[0];
     };
+    // Замразен ден (E.frozenFor): смяната му е решена — брои се в половината и в ротацията, не се мести.
+    var fzAt = function (q, i) { return !!q.x.frozen && q.x.frozen[i + 1] !== undefined; };
+    var eligFz = function (q, i) { return fzAt(q, i) && q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && abAt(i).indexOf(q.x.codes[i]) >= 0; };
     var restOk = function (c1, c2) { return E.restOk(P, c1, c2); };
     for (var i = 0; i < M.days; i++) {
-      var day = list.filter(function (q) { return elig(q, i); }), second = {}, wk = Math.floor((toUtc(M.dates[i]) / 86400000 + 3) / 7);
+      var day = list.filter(function (q) { return elig(q, i) || eligFz(q, i); }), second = {}, wk = Math.floor((toUtc(M.dates[i]) / 86400000 + 3) / 7);
       if (!day.length) continue;
       var A = abAt(i)[0], B = abAt(i)[1];
       day.forEach(function (q) {
@@ -799,10 +802,12 @@ var module = { exports: {} };
         if (h.wk !== null) h.s = h.n1 > h.n2 ? 1 : h.n2 > h.n1 ? 2 : h.last;   // смяната от последната му седмица с „П“
         h.wk = wk; h.n1 = 0; h.n2 = 0; h.bal = h.sum; h.want = h.s ? 3 - h.s : 0;
       });
+      day.forEach(function (q) { if (fzAt(q, i) && q.x.codes[i] === B) second[q.id] = true; });
       if (o.snap) day.forEach(function (q) { if ((o.snap[q.id] || [])[i] === B) second[q.id] = true; });
       else {
         var need = Math.ceil(day.length / 2), free = [];
         day.forEach(function (q) {
+          if (fzAt(q, i)) { if (!second[q.id]) need--; return; }
           var prev = i > 0 ? E.workedCode(q.x, i - 1) : (o.last || {})[q.id] || '';
           var next = i + 1 < M.days && !elig(q, i + 1) ? E.workedCode(q.x, i + 1) : '';
           if (!restOk(prev, A)) second[q.id] = true;                // остава на смяната от предишния ден
@@ -812,7 +817,7 @@ var module = { exports: {} };
         var rank = function (q) { var w = st[q.id].want; return w === 1 ? 0 : w === 2 ? 2 : 1; };
         var pos = free.slice();
         free.sort(function (a, b) { return rank(a) - rank(b) || st[a.id].bal - st[b.id].bal || pos.indexOf(a) - pos.indexOf(b); });
-        free.forEach(function (q, j) { if (j >= need) second[q.id] = true; });
+        free.forEach(function (q, j) { if (j >= Math.max(0, need)) second[q.id] = true; });
       }
       day.forEach(function (q) {
         var h = st[q.id], two = !!second[q.id];
@@ -841,7 +846,7 @@ var module = { exports: {} };
       var on = list.filter(function (q) { var k = P.codes[q.x.codes[i]]; var s = (q.r && q.r.staff) || {}; return !!k && k.kind === 'work' && k.hours > 0 && (!!snap || !(s.not_in_store_hours === true || (s.official_store && s.official_store !== s.store_name))); });
       if (!on.length || !snap && on.some(function (q) { var k = P.codes[q.x.codes[i]]; return (P.dayCodes && P.dayCodes[M.dates[i]] === q.x.codes[i]) || k.end === null || k.end >= kF.end; })) continue;
       var cand = on.filter(function (q) {
-        if (q.x.codes[i] !== A || (q.locked && q.locked[i + 1]) || (add && !(q.x.official + add <= q.x.target))) return false;
+        if (q.x.codes[i] !== A || (q.locked && q.locked[i + 1]) || (q.x.frozen && q.x.frozen[i + 1] !== undefined) || (add && !(q.x.official + add <= q.x.target))) return false;
         if (snap) return (snap[q.id] || [])[i] === B;
         return E.restOk(P, i > 0 ? E.workedCode(q.x, i - 1) : '', B) && E.restOk(P, B, i + 1 < M.days ? E.workedCode(q.x, i + 1) : '');
       });
@@ -878,6 +883,7 @@ var module = { exports: {} };
     var hpd = staff && staff.hours_per_day ? +staff.hours_per_day : 8, pairP = E.pairPart(staff);
     var codes = [], internal = 0, oInt = 0, abs = 0, any = false, notes = [], warn = [];
     locked = E.withMaternity(M, staff, locked);
+    var fz = opts && opts.frozen && staff ? opts.frozen[staff.id] || null : null;   // 29.12.2026: замразените дни (E.frozenFor)
     var noLetters = !E.lettersFor(P, hpd);
     // Нормата е само за дните на работа: назначен / напуснал в месеца → работните дни от
     // hired_on до left_on (вкл.) × договора; отсъствията извън тях не я намаляват (04.11.2026).
@@ -926,7 +932,8 @@ var module = { exports: {} };
       if (emp && M.dow[i] <= 5 && !xd) wdAll++;
       // Отсъствие намалява нормата САМО в работен ден (решение на Тенчо 09.12.2026): законовата — в обикновен
       // делник (absIn); в събота / неделя — нищо. Вътрешната — от 22.12.2026 не (като Excel-а, виж intTarget).
-      if (E.isAbsence(P, c)) { abs++; if (emp && M.dow[i] <= 5 && !M.holiday[i]) absIn++; }
+      // Замразен ден: целта е по кода му в снимката, не по буквата (ТРЗ — отпуск с поправка, приложен в работния след подаването).
+      if (E.isAbsence(P, fz && fz[i + 1] !== undefined ? fz[i + 1] : c)) { abs++; if (emp && M.dow[i] <= 5 && !M.holiday[i]) absIn++; }
       if (sunLd) warn.push({ day: i + 1, type: 'sunday_ld', text: 'ЛД в неделя — ползвай ЗД' });
       // Число без код (10.12.2026) — от 16.12.2026 само ако и обикновената смяна по договора липсва (договор без букви).
       if (E.isHours(L) && !c) {
@@ -953,11 +960,26 @@ var module = { exports: {} };
     // смени (А1 / А2 / А3 на датата си) НЕ се съкращават — изравняването работи само в другите дни (moves). Отменя
     // „изравняването сваля и празничните дни“ от 10.12.2026. Обикновените кодове на празник (26.12 / 28.12) —
     // с обикновените ходове, както досега.
-    var before = codes.slice(), changed = [], removed = [], added = [], reachable = true;
+    var before = codes.slice(), changed = [], removed = [], added = [], reachable = true, guard = locked;
+    /* Замразен ден: кодът е от одобрения официален, каквато и да е сметката; влиза в нормата, но нито едно правило не го мести
+       (guard — като заключен, вкл. празните). before — кодът по буквата (E.workedCode); еднакви часове (П → първа / втора) — самият код. */
+    if (fz) {
+      guard = {};
+      Object.keys(locked).forEach(function (d) { guard[d] = locked[d]; });
+      for (i = 0; i < M.days; i++) {
+        if (fz[i + 1] === undefined) continue;
+        var own = codes[i], keep = fz[i + 1], hw = E.codeHours(P, own, hpd), hk = E.codeHours(P, keep, hpd);
+        guard[i + 1] = guard[i + 1] || E.FROZEN; codes[i] = keep;
+        if (own === keep || (hw > 0 && hw === hk)) { before[i] = keep; continue; }
+        if (hw > 0 && !keep) removed.push(i + 1);
+        if (!own && hk > 0) { added.push(i + 1); changed.push({ day: i + 1, from: '', to: keep, added: true }); }
+        else if (hw > 0 || hk > 0) changed.push({ day: i + 1, from: own, to: keep });
+      }
+    }
     var oldTrz = !!(opts && opts.oldTrz), tolH = oldTrz ? E.TOL_UNDER_OLD : E.TOL_UNDER, oldDays = oldTrz || !!(opts && opts.oldDays);
     // 22.12.2026: договор под 8 ч. — официалният по часовете (E.hoursFill); вътрешните без „О = договорът“ (уточнение 2).
     if (!(opts && opts.noHoursFill)) {
-      E.hoursFill(P, M, staff, letters, locked, codes, { hpd: hpd, part: pairP, lo: lo, hi: hi, target: target, workInt: internal - oInt })
+      E.hoursFill(P, M, staff, letters, guard, codes, { hpd: hpd, part: pairP, lo: lo, hi: hi, target: target, workInt: internal - oInt })
         .forEach(function (a) { codes[a[0]] = a[1]; added.push(a[0] + 1); changed.push({ day: a[0] + 1, from: '', to: a[1], added: true }); });
       added.sort(function (a, b) { return a - b; });
       changed.sort(function (a, b) { return a.day - b.day; });
@@ -985,7 +1007,7 @@ var module = { exports: {} };
         var s0 = fn(codes, target - off);
         if (s0) return { sol: s0, rm: [] };
         if (!(off > target) || outWork) return null;
-        var cand = E.removeOrder(P, M, codes, locked), trial = codes.slice(), r = [];
+        var cand = E.removeOrder(P, M, codes, guard), trial = codes.slice(), r = [];
         for (var q = 0; q < cand.length; q++) {
           trial[cand[q] - 1] = '';
           r.push(cand[q]);
@@ -994,8 +1016,8 @@ var module = { exports: {} };
         }
         return null;
       };
-      var exact = function (cs, need) { return E.balance(P, cs, M.dow, locked, need, undefined, M.dates); };
-      var tolOnly = function (cs, need) { return E.balance(P, cs, M.dow, locked, need - 0.5, need - tolH, M.dates); };
+      var exact = function (cs, need) { return E.balance(P, cs, M.dow, guard, need, undefined, M.dates); };
+      var tolOnly = function (cs, need) { return E.balance(P, cs, M.dow, guard, need - 0.5, need - tolH, M.dates); };
       // Правило 3 (решение на Тенчо 15.12.2026): ТОЧНОТО НАВСЯКЪДЕ ПЪРВО — целият проход (вкл. всички стъпки на правило 2)
       // търси точно; само ако точно няма никъде — същият проход с толеранса до 1 ч. под нормата (спира на първата
       // стъпка с толеранс; в нея −0,5 преди −1). Иначе ред, който досега излизаше точно с махане на ден, би излязъл
@@ -1004,7 +1026,7 @@ var module = { exports: {} };
       // ден. Точното без махане на ден (с обикновените ходове) остава пред сбор под нормата (решението от 15.12.2026).
       var over = off - target, found = null;
       if (!oldTrz && hpd >= 8 && over > 0 && over < hpd && !outWork) {
-        var sw = E.swapLong(P, M, codes, locked, over);
+        var sw = E.swapLong(P, M, codes, guard, over);
         if (sw) {
           var swSum = sw.reduce(function (a, x) { return a + E.codeHours(P, codes[x[0] - 1]) - E.codeHours(P, x[1]); }, 0);
           var ex0 = Math.abs(swSum - over) < 1e-9 ? null : exact(codes, -over);
@@ -1060,10 +1082,10 @@ var module = { exports: {} };
     var intDiff = any ? Math.round((intHours - intTarget) * 2) / 2 : 0;
     // 23.12.2026 (ТРЗ): отсъствие в почивен / празничен ден — само в работния. Най-накрая: вътрешната цел (intFill) гледа before.
     var absOff = {};
-    if (!oldDays) codes.forEach(function (c, j) { if (c && E.absRest(M, j) && E.isAbsCode(P, c)) { absOff[j + 1] = c; codes[j] = ''; } });
+    if (!oldDays) codes.forEach(function (c, j) { if (c && !(fz && fz[j + 1] !== undefined) && E.absRest(M, j) && E.isAbsCode(P, c)) { absOff[j + 1] = c; codes[j] = ''; } });
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
-      codes: codes, before: before, changed: changed, internal: internal,
+      codes: codes, before: before, changed: changed, internal: internal, frozen: fz,
       absOff: absOff,                                                // 23.12.2026: отсъствията в почивен / празничен ден — само в работния
       pairOut: pairOut,                                              // 22.12.2026: дните (индекс) само на другия договор
       removed: removed,                                              // 11.12.2026 (правило 2): махнатите дни — и в changed с to: ''
@@ -1516,7 +1538,7 @@ var module = { exports: {} };
       var it = { id: sid, hpd: hpd0, letters: r.letters, locked: r.locked, x: x, r: r, part: part, mate1: mate1, mateS: mateS };
       if (PP) {
         it.pr = (prev.rows && r.staff && prev.rows[sid]) || { letters: [], locked: {} };
-        it.px = E.computeRow(PP, PM, r.staff, it.pr.letters, it.pr.locked, null, null, { oldTrz: prev.old_trz === true, oldDays: prev.old_days === true });
+        it.px = E.computeRow(PP, PM, r.staff, it.pr.letters, it.pr.locked, null, null, { oldTrz: prev.old_trz === true, oldDays: prev.old_days === true, frozen: prev.frozen || null });
         pList.push({ id: sid, hpd: hpd0, letters: it.pr.letters, locked: it.pr.locked, x: it.px });
       }
       list.push(it);
@@ -1905,10 +1927,20 @@ var module = { exports: {} };
      и преди, и след: официалният за деня е поправката, а останалите дни — снимката. Върната на подадената буква — винаги минава. Без това отпускът сваля нормата и изравняването мести другите дни само в сметката.
      При 2 договора — само ако поправката е и на двата. Официалният изглед се смята от буквите при подаването (grafik.js, grCompute).
      o: { setup, ym, staff, before, after ({id: {letters, locked}}), snapshot, fixes, was ([{staff_id, day, was}]) } → [{staff_id, day, from, to}]; [] = същият. */
+  // Одобрена корекция: дните преди from в снимката са замразени (E.frozenFor), не са сметка върху целия месец. 0 — няма такава.
+  E.corrFrom = function (snapshot) { var c = (snapshot || {}).corrections || []; return c.length ? +c[c.length - 1].from || 0 : 0; };
+  // Цялата снимка като замразени дни — официалният на коригиран месец се показва точно както е одобрен.
+  E.frozenSnap = function (snapshot, days) {
+    var o = {};
+    ((snapshot || {}).rows || []).forEach(function (r) { var f = o[r.staff_id] = {}; for (var d = 1; d <= days; d++) f[d] = (r.codes || [])[d - 1] || ''; });
+    return o;
+  };
   E.filedOpts = function (snapshot) {
     var s = snapshot || {}, rows = s.rows || [], snap = {}, has = function (k) { return rows.some(function (r) { return !!r && r[k] === true; }); };
     rows.forEach(function (r) { if (r) snap[r.staff_id] = r.codes || []; });
-    return { noHoursFill: s.hours_fill !== true, oldTrz: !has('trz_rules'), oldDays: !has('trz_days'), snap: snap };
+    var o = { noHoursFill: s.hours_fill !== true, oldTrz: !has('trz_rules'), oldDays: !has('trz_days'), snap: snap }, from = E.corrFrom(s);
+    if (from) { o.frozen = {}; rows.forEach(function (r) { var f = o.frozen[r.staff_id] = {}; for (var d = 1; d < from; d++) f[d] = (r.codes || [])[d - 1] || ''; }); }
+    return o;
   };
   // Буквата в работния, която отговаря на поправка на ТРЗ: отсъствие (Н → НО) или '' (почивка); null — работен код, майчинство.
   E.fixLetter = function (P, code) {
@@ -1937,6 +1969,48 @@ var module = { exports: {} };
     });
     return { before: B, after: A };
   };
+  /* ── Корекция на одобрен месец (решение на Тенчо 29.12.2026, вариант Б; сесия grafik-korekcia) ─────────────────────
+     Дните преди o.from са отработени: официалният им код остава от одобрената снимка (E.frozenFor → opts.frozen на computeMonth).
+     Човек, чиито букви от o.from нататък не са пипани, пази целия си стар ред — иначе делението на „П“ и изравняването го местят
+     заради другите. Напуснал / назначен: ден извън датите е празен; ако старият му ред има код там или друга норма — ред само до
+     o.from. Човек, който го няма в снимката — без код преди o.from.
+     o: { setup, ym, from (ден), staff, before (буквите при отваряне), after (сега): {id: {letters, locked}}, snapshot }
+     → {staff_id: {ден: код}}. */
+  E.FROZEN = '\u2744';
+  E.corrTouched = function (a, b, from) {
+    var la = (a || {}).letters || [], lb = (b || {}).letters || [], ka = (a || {}).locked || {}, kb = (b || {}).locked || {};
+    for (var d = from; d <= 31; d++) if ((la[d - 1] || '') !== (lb[d - 1] || '') || (ka[d] || '') !== (kb[d] || '')) return true;
+    return false;
+  };
+  E.frozenFor = function (o) {
+    var P = E.prepare(o.setup || {}), M = E.monthInfo(o.ym, (o.setup || {}).extra_days), snap = {}, out = {}, moved = {};
+    (((o.snapshot || {}).rows) || []).forEach(function (r) { snap[r.staff_id] = r; });
+    (o.staff || []).forEach(function (s) {
+      var r = snap[s.id], hpd = +s.hours_per_day || 8, t = E.corrTouched((o.before || {})[s.id], (o.after || {})[s.id], o.from), wd = 0;
+      if (!r) t = true;
+      else {
+        for (var i = 0; i < M.days; i++) {
+          var out1 = E.empOutDay(s, M.dates[i]), c = (r.codes || [])[i] || '';
+          if (c && out1) t = true;
+          if (i + 1 >= o.from && (c === E.MATERNITY) !== (E.inMaternity(s, M.dates[i]) && M.dow[i] <= 5 && !(E.absRest(M, i) && !c)) && !out1) t = true;
+          if (!out1 && !E.inMaternity(s, M.dates[i]) && M.dow[i] <= 5 && !M.holiday[i]) wd++;
+        }
+        if ((typeof r.norm === 'number' && r.norm !== wd * hpd) || (+r.hours_per_day || 8) !== hpd) t = true;
+      }
+      moved[s.id] = t;
+    });
+    (o.staff || []).forEach(function (s) {                          // двата договора — заедно
+      if (E.pairPart(s) && (o.staff || []).some(function (m) { return m.pair_id === s.pair_id && moved[m.id]; })) moved[s.id] = true;
+    });
+    (o.staff || []).forEach(function (s) {
+      var f = out[s.id] = {}, codes = (snap[s.id] || {}).codes || [];
+      for (var d = 1; d <= M.days; d++) {
+        if (E.empOutDay(s, M.dates[d - 1])) f[d] = '';
+        else if (d < o.from || !moved[s.id]) f[d] = codes[d - 1] || '';
+      }
+    });
+    return out;
+  };
   E.workFixDiff = function (o) {
     var opts = E.filedOpts(o.snapshot), out = [], fixed = {};
     var setup = E.regimeShifts((o.snapshot || {}).rows) ? o.setup : E.oldDaySetup(o.setup);
@@ -1949,7 +2023,12 @@ var module = { exports: {} };
       }), null, opts).rows.forEach(function (x) { by[x.staff.id] = x; });
       return by;
     };
-    var cov = E.fixCover(E.prepare(setup), o), A = calc(cov.before), B = calc(cov.after);
+    var cov = E.fixCover(E.prepare(setup), o), A = calc(cov.before), B = calc(cov.after), from = E.corrFrom(o.snapshot);
+    // Коригиран месец: ден преди корекцията се сменя само през „✎ Промени“ — кодът му е от стария график, не от буквата.
+    if (from) (o.staff || []).forEach(function (s) {
+      var a = ((o.before || {})[s.id] || {}).letters || [], b = ((o.after || {})[s.id] || {}).letters || [];
+      for (var d = 1; d < from; d++) if ((a[d - 1] || '') !== (b[d - 1] || '')) out.push({ staff_id: s.id, day: d, from: (opts.snap[s.id] || [])[d - 1] || '', to: (opts.snap[s.id] || [])[d - 1] || '' });
+    });
     Object.keys(B).forEach(function (id) {
       var a = A[id], b = B[id], s = opts.snap[id] || a.codes;
       b.codes.forEach(function (c, i) {

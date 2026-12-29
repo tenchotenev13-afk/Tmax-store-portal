@@ -703,6 +703,7 @@ const TESTS = [
   'grafik-obnovyavane-kolegi.test.js',
   'grafik-skladove.test.js',
   'grafik-korekcia-bez-vrashtane.test.js',
+  'grafik-korekcia.test.js',
   'grafik-trz-fixes-ostareli.test.js',
   'grafik-engine-copy.test.js',
   'grafik-trz-masovi-popravki.test.js',

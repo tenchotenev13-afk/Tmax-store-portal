@@ -14,9 +14,9 @@ const ACCESS_COLS = "id,list,email,note,can_reset_pin,as_manager,skip_stores,cre
 const SALARY_COLS = "id,staff_id,amount,valid_from,min_wage,status,set_by,set_at,note";   // grafik_staff_salary (27.12.2026)
 const BONUS_COLS = "id,staff_id,month,amount,reason,status,proposed_by,proposed_at,decided_by,decided_at,decide_note";   // grafik_staff_bonus (27.12.2026)
 const PIN_COLS = "fails,locked_until,blocked,set_at,last_ok_at";
-const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name";   // approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
+const MONTH_COLS ="id,store_name,month,status,submitted_at,submitted_by,submitted_by_name,snapshot,updated_at,approved_at,approved_by,approved_by_name,return_comment,returned_at,returned_by_name,regional_approved_at,regional_approved_by,regional_approved_by_name,correction_state,correction";   // correction* — миграция grafik_korekcia (29.12.2026); approved_* / return* — етап Б (миграция grafik_approve); regional_approved_* — две одобрения (16.12.2026)
 // За month_stamp (23.12.2026) — без snapshot: пита се на всеки 60 сек.
-const STATE_COLS = "id,store_name,status,submitted_at,submitted_by_name,regional_approved_at,regional_approved_by_name,approved_at,approved_by_name,returned_at,returned_by_name";
+const STATE_COLS = "id,store_name,status,submitted_at,submitted_by_name,regional_approved_at,regional_approved_by_name,approved_at,approved_by_name,returned_at,returned_by_name,updated_at,correction_state,corr_opened_by:correction->>opened_by_name,corr_submitted_by:correction->>submitted_by_name,corr_returned_by:correction->>returned_by_name";
 const EXTRA_COLS = "id,email,store_name,created_at,created_by";   // grafik_notify_extra (23.12.2026)
 const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";   // grafik_store_regime (22.12.2026)
 
@@ -170,9 +170,13 @@ export function makeRepo(client?: any): Repo {
       ok(await db.from("grafik_months").upsert({ store_name: store, month }, { onConflict: "store_name,month", ignoreDuplicates: true }));
       return ok(await db.from("grafik_months").select(MONTH_COLS).eq("store_name", store).eq("month", month).single());
     },
-    async updateMonth(id, fields, expectStatus) {
-      const rows = ok<unknown[]>(await db.from("grafik_months").update(fields).eq("id", id).eq("status", expectStatus).select("id"));
+    async updateMonth(id, fields, expectStatus, expectCorr) {
+      const q = db.from("grafik_months").update(fields).eq("id", id).eq("status", expectStatus);
+      const rows = ok<unknown[]>(await (expectCorr ? q.eq("correction_state", expectCorr) : q.is("correction_state", null)).select("id"));
       return rows.length > 0;
+    },
+    async correctionFinish(p) {
+      return ok<boolean>(await db.rpc("grafik_correction_finish", { p })) === true;
     },
     async listMonths(month, stores) {
       // snapshot — за „извън нормата“ на подадените в обзора. Черновата е с null, освен върнатата с
