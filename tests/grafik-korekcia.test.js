@@ -1,10 +1,10 @@
-/* Работен график — „✏️ Корекция“ на одобрен месец (решение на Тенчо 29.12.2026, вариант Б; сесия grafik-korekcia).
+/* Работен график — „✏️ Корекция“ на одобрен месец (решения на Тенчо 29 и 30.12.2026: записва се без одобрение от ТРЗ).
    Екранът и двигателят (замразени дни). Сървърните правила — supabase/functions/grafik-api/handler.test.ts („корекция: …“).
    node tests/grafik-korekcia.test.js . */
 'use strict';
 const path = require('path');
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
-const { boot, realClick, ok, guard, section, report, ticks } = H;
+const { boot, fire, realClick, ok, guard, section, report, ticks } = H;
 const ROOT = path.resolve(process.argv[2] || '.');
 const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.json'));
 const E = require(path.join(ROOT, 'grafik-engine.js'));
@@ -33,9 +33,7 @@ async function open(o) {
   const edit = role !== 'trz', orig = h.w.fetch;
   const view = () => {
     const c = S.corr; if (!c) return null;
-    const seen = edit || c.state === 'submitted', ce = edit && c.state !== 'submitted', ca = role === 'trz' && c.state === 'submitted';
-    return Object.assign({ state: c.state, from: c.from, min_day: Math.max(c.from, S.today + 1), opened_at: '2027-01-12T08:00:00Z', opened_by_name: 'Управител', submitted_at: c.submitted_at || null, submitted_by_name: 'Управител',
-      returned_at: null, returned_by_name: 'ТРЗ', comment: c.comment || null, can_edit: ce, can_cancel: ce, can_approve: ca, can_return: ca }, seen ? { base: c.base } : {}, c.state === 'submitted' ? { snapshot: c.snapshot, notes: [], fixes_fall: ca ? c.fall || [] : undefined } : {});
+    return Object.assign({ state: 'draft', from: c.from, min_day: Math.max(c.from, S.today + 1), opened_at: '2027-01-12T08:00:00Z', opened_by_name: 'Управител', can_edit: edit, can_cancel: edit }, edit ? { base: c.base } : {});
   };
   h.w.fetch = function (url, init) {
     if (String(url).indexOf('/functions/v1/grafik-api') < 0) return orig.apply(this, arguments);
@@ -45,9 +43,9 @@ async function open(o) {
     if (a !== 'load_month' && S.deny && S.deny[0] === a) { const d = S.deny; S.deny = null; return reply(409, Object.assign({ ok: false, reason: d[1], message: d[2] }, d[3] || {})); }
     if (a === 'me') return reply(200, { ok: true, kind: role, can_admin: false, can_approve: role === 'trz', name: role, email: role + '@temax.bg', unlocked: true, stores: [{ name: 'Враца', can_edit: edit, in_scope: true }] });
     if (a === 'overview') return reply(200, { ok: true, month: b.month + '-01', no_company: [], stores: [{ store: 'Враца', status: 'approved', rows: 2, staff: 2, active: 2, state: 'x', company: 'к', changes: 0, changes_open: 0,
-      correction: S.corr ? { state: S.corr.state, from: S.corr.from, by_name: 'Управител', can_approve: role === 'trz' } : null }] });
+      correction: S.corr ? { state: S.corr.state, from: S.corr.from, by_name: 'Управител' } : null }] });
     if (a === 'load_month') {
-      const src = S.corr && role === 'trz' && S.corr.state !== 'submitted' ? S.corr.base : S.rows;
+      const src = S.corr && role === 'trz' ? S.corr.base : S.rows;
       return reply(200, { ok: true, store: b.store, month: b.month + '-01', can_edit: false, can_work_fix: edit && !S.corr, can_fix: role === 'trz', can_correct: edit && !S.corr, correction: view(), work_fixes: [], status: 'approved', state: 'approved|' + (S.corr ? S.corr.state : ''),
         month_row: { id: 'm-1', store_name: b.store, month: b.month + '-01', status: 'approved', submitted_by_name: 'Управител', approved_by_name: 'ТРЗ', approved_at: '2027-01-02T08:00:00Z', snapshot: S.snapshot }, fixes: S.fixes,
         staff: S.staff, setup: SETUP, prev_month: null, prev_rows: [], rows: b.month === YM ? S.staff.map(s => ({ staff_id: s.id, letters: src[s.id].letters, locked: src[s.id].locked, updated_at: '2027-01-02T08:00:00Z' })) : [] });
@@ -55,9 +53,11 @@ async function open(o) {
     if (a === 'changes_list') return reply(200, { ok: true, rows: S.changes, names: {}, trip_stores: [] });
     if (a === 'save_rows') { b.rows.forEach(r => { const L = r.letters.slice(); while (L.length < DAYS) L.push(''); S.rows[r.staff_id] = { letters: L, locked: r.locked || {} }; }); return reply(200, { ok: true, saved: b.rows.length, derived: [], updated_at: '2027-01-12T09:00:00Z' }); }
     if (a === 'correction_open') { S.corr = { state: 'draft', from: S.today + 1, base: clone(S.rows) }; return reply(200, { ok: true, state: 'draft', from: S.today + 1 }); }
-    if (a === 'correction_submit') { Object.assign(S.corr, { state: 'submitted', submitted_at: '2027-01-12T10:00:00Z', snapshot: Object.assign({ header: { season: 'З1' } }, b.snapshot) }); return reply(200, { ok: true, state: 'submitted', notes: [], notify: { ok: true, to: 1 }, info: { ok: true, to: 1 } }); }
-    if (a === 'correction_approve') { S.snapshot = Object.assign({}, S.corr.snapshot, { corrections: [{ from: S.corr.from }] }); S.corr = null; return reply(200, { ok: true, status: 'approved', fixes_removed: 0, notify: { ok: true, to: 1 } }); }
-    if (a === 'correction_return') { Object.assign(S.corr, { state: 'returned', comment: b.comment, snapshot: null }); return reply(200, { ok: true, state: 'returned' }); }
+    if (a === 'correction_submit') {
+      S.snapshot = Object.assign({ header: { season: 'З1' } }, b.snapshot, { corrections: ((S.snapshot || {}).corrections || []).concat([{ from: S.corr.from, approved_at: '2027-01-12T10:00:00Z', approved_by_name: 'Управител Враца', n: 2,
+        days: [{ staff_id: 's1', name: 'Служител 1', letters: [{ day: 14, was: 'П', now: '' }, { day: 16, was: '', now: 'П' }], codes: [] }] }]) });
+      S.corr = null; return reply(200, { ok: true, state: 'saved', status: 'approved', at: '2027-01-12T10:00:00Z', days: 2, fixes_removed: 0, notes: [], notify: { ok: true, to: 3 } });
+    }
     if (a === 'correction_cancel') { const days = S.undone || []; S.rows = clone(S.corr.base); S.corr = null; if (days.length) S.snapshot = Object.assign({}, S.snapshot, { correction_undone: { at: '2027-01-15T08:00:00Z', by_name: 'Управител', days } }); return reply(200, { ok: true, status: 'approved', days }); }
     return reply(200, { ok: true, rows: [], names: {}, trip_stores: [] });
   };
@@ -103,7 +103,7 @@ async function swapped(o) { const T = await open(o); await T.click('gr-corr-open
     T.yes = false; await T.click('gr-corr-open');
     ok('отказ на въпроса — нищо не тръгва', T.acts(/^correction_/).length === 0);
     T.yes = true; await T.click('gr-corr-open');
-    ok('започната; бутоните „Подай корекцията“ и „Откажи“', T.S.corr.from === 13 && !!T.$('gr-corr-submit') && !!T.$('gr-corr-cancel') && !T.$('gr-corr-open'));
+    ok('започната; бутоните „Запиши корекцията“ и „Откажи“', T.S.corr.from === 13 && /Запиши корекцията/.test(T.$('gr-corr-submit').textContent) && !!T.$('gr-corr-cancel') && !T.$('gr-corr-open'));
     ok('лентата: официалният е старият', /Подготвя се корекция.*13\.01.*официалният график е старият/.test(T.$('gr-corr-box').textContent), T.$('gr-corr-box').textContent);
     for (const d of [11, 12]) { T.type('s1', d, 'О'); ok(d + '-и е заключен', T.cell('s1', d) === 'П' && /заключен/.test(T.toast()), T.cell('s1', d) + ' ' + T.toast()); T.w.grCorrToastAt = 0; }
     ok('заключените са приглушени, 13-и — не', T.el('s1', 12).classList.contains('gr-corr-lock') && !T.el('s1', 13).classList.contains('gr-corr-lock'));
@@ -138,60 +138,71 @@ async function swapped(o) { const T = await open(o); await T.click('gr-corr-open
     T.w.grSetView('grid'); await ticks(8);
     ok('…и пак в официалния — снимката', T.cell('s1', 14) === T.w.grOffCode(T.S.snapshot.rows[0].codes[13]));
     T.w.grToggleOfficial();
-    ok('печатът на работния казва, че е корекция', /корекция от 13\.01 — чака ТРЗ/.test(T.w.grPrintStatusTxt()));
+    ok('печатът на работния казва, че е корекция', /корекция от 13\.01 — още не е записана/.test(T.w.grPrintStatusTxt()));
     ok('…и е с новите букви', T.w.grWorkCellTxt(T.w.grCalcById('s1'), 15, {}) === 'П' && T.w.grWorkCellTxt(T.w.grCalcById('s1'), 13, {}) === '');
   }
 
-  section('„📤 Подай корекцията“');
+  section('„💾 Запиши корекцията“');
   {
-    T.S.deny = ['correction_submit', 'off_norm', 'Корекцията не може да се подаде', { issues: ['Служител 1: 160 вместо 168 ч.'] }];
+    const old = clone(T.S.snapshot.rows[0].codes);
+    T.S.deny = ['correction_submit', 'off_norm', 'Корекцията не може да се запише', { issues: ['Служител 1: 160 вместо 168 ч.'] }];
     await T.click('gr-corr-submit');
     if (T.$('gr-under-go')) await T.click('gr-under-go');
-    ok('сървърът спира → списъкът е на екрана, корекцията остава', !!T.$('gr-submit-issues') && T.S.corr.state === 'draft');
+    ok('сървърът спира → списъкът е на екрана, корекцията остава', !!T.$('gr-submit-issues') && T.S.corr.state === 'draft' && /Корекцията не може да се запише/.test(T.$('gr-submit-modal').textContent), (T.$('gr-submit-modal') || {}).textContent);
     T.w.closeModal('gr-submit-modal');
     await T.click('gr-corr-submit');
     if (T.$('gr-under-go')) await T.click('gr-under-go');
-    ok('подадена с „correction_submit“, не „submit“', T.S.corr.state === 'submitted' && T.acts(/^submit$/).length === 0);
+    ok('записана с „correction_submit“, не „submit“; одобрение не се иска', T.S.corr === null && T.acts(/^submit$/).length === 0 && T.acts(/^correction_(approve|return)$/).length === 0);
     ok('праща и версиите на редовете', Object.keys(T.acts(/^correction_submit$/).pop().versions || {}).length === 2);
-    const s = T.acts(/^correction_submit$/).pop().snapshot.rows.filter(r => r.staff_id === 's1')[0].codes, o = T.S.snapshot.rows[0].codes;
-    ok('снимката: 1–12 старите кодове, 14-и празен, 16-и работен', s.slice(0, 12).join() === o.slice(0, 12).join() && !s[13] && !!s[15], s.join('|'));
-    ok('след подаването обектът не пише и не отказва', !T.$('gr-corr-submit') && !T.$('gr-corr-cancel') && !T.w.grCellEdit());
-    ok('обектът няма „Одобри“', !T.$('gr-corr-approve'));
+    const s = T.acts(/^correction_submit$/).pop().snapshot.rows.filter(r => r.staff_id === 's1')[0].codes;
+    ok('снимката: 1–12 старите кодове, 14-и празен, 16-и работен', s.slice(0, 12).join() === old.slice(0, 12).join() && !s[13] && !!s[15], s.join('|'));
+    ok('месецът пак е одобрен: може нова корекция, „Откажи“ няма', !!T.$('gr-corr-open') && !T.$('gr-corr-submit') && !T.$('gr-corr-cancel'));
+    if (!T.w.grOfficial) T.w.grToggleOfficial();
+    ok('официалният веднага е с новите дни, клетка по клетка', T.codes().every((c, i) => c === (T.w.grOffCode(s[i]) || '')) && T.cell('s1', 14) === '' && T.cell('s1', 16) !== '', T.codes().join('|'));
+    const x = JSON.stringify(T.w.grExportModel());
+    ok('Excel за ТРЗ чете новата снимка', T.w.grData.month_row.snapshot.rows[0].codes[13] === '' && x.length > 100);
+    ok('лентата: кога, от кого, колко дни', /Коригиран на 12\.01 от Управител Враца: 2 дни/.test(T.$('gr-corr-saved').textContent), T.$('gr-corr-saved').textContent);
+    ok('историята е за ТРЗ, регионален и admin — обектът няма бутона', !T.$('gr-corr-hist'));
+    T.w.grToggleOfficial();
+    ok('в работния лентата я няма', !T.$('gr-corr-saved'));
   }
 
-  section('Регионалният: вижда я, без бутони за одобрение');
-  { const R = await open({ role: 'regional', S: T.S }); ok('няма „Одобри“ и „Върни“', !R.$('gr-corr-approve') && !R.$('gr-corr-return') && /чака ТРЗ/.test(R.$('gr-corr-box').textContent)); }
-
-  section('ТРЗ: преглед, връщане, одобрение');
+  section('ТРЗ и регионалният: виждат записаното, без бутони за одобрение');
+  for (const role of ['trz', 'regional']) {
+    const Z = await open({ role, S: T.S });
+    if (!Z.w.grOfficial) Z.w.grToggleOfficial();
+    ok(role + ': новите дни, лентата и историята', Z.cell('s1', 14) === '' && Z.cell('s1', 16) !== '' && !!Z.$('gr-corr-saved') && !!Z.$('gr-corr-hist'));
+    await Z.click('gr-corr-hist');
+    ok(role + ': историята — кой и кои дни', /Управител Враца[\s\S]*Служител 1[\s\S]*14\.01 П → почивка/.test(Z.$('gr-corr-hist-modal').textContent), Z.$('gr-corr-hist-modal').textContent);
+    ok(role + ': няма „Одобри“ / „Върни“', !Z.d.querySelector('[id^=gr-corr-approve],[id^=gr-corr-return]'));
+  }
   {
-    T.S.corr.fall = [{ id: 'f1', staff_id: 's1', day: 14, code: 'О', reason: 'молба', new_code: '' }];
-    const Z = await open({ role: 'trz', S: T.S });
-    ok('таблицата със сменените дни', /Служител 1.*14\.01 П → почивка; 16\.01 почивка → П/.test(Z.$('gr-corr-tbl').textContent), Z.$('gr-corr-tbl').textContent);
-    ok('поправките, които отпадат', /отпадат поправки на ТРЗ: Служител 1 14\.01/.test(Z.$('gr-corr-fixes').textContent));
-    Z.w.grOfficial = true; Z.w.grRecalc(); Z.w.grRender();
-    ok('официалният по подразбиране е този в сила', Z.cell('s1', 14) !== '' && Z.cell('s1', 16) === '');
-    await Z.click('gr-corr-show-new');
-    ok('„Корекцията“ — новите кодове', Z.cell('s1', 14) === '' && Z.cell('s1', 16) !== '' && Z.cell('s1', 5) === Z.w.grOffCode(T.S.snapshot.rows[0].codes[4]));
-    await Z.click('gr-corr-return'); await Z.click('gr-corr-return-send');
-    ok('без коментар не се връща', Z.acts(/^correction_return$/).length === 0);
-    Z.$('gr-corr-text').value = 'Липсва касиер'; await Z.click('gr-corr-return-send');
-    ok('върната; ТРЗ пак виждат стария', T.S.corr.state === 'returned' && Z.cell('s1', 14) !== '');
-    const B = await open({ S: T.S });
-    ok('обектът вижда коментара и може да поправя', B.$('gr-corr-comment').textContent === 'Липсва касиер' && !!B.$('gr-corr-submit') && !!B.$('gr-corr-cancel'));
-    await B.click('gr-corr-submit'); if (B.$('gr-under-go')) await B.click('gr-under-go');
-    const Y = await open({ role: 'trz', S: T.S });
-    await Y.click('gr-corr-approve');
-    const c = Y.acts(/^correction_approve$/).pop();
-    ok('одобрява точно подадената', c && c.submitted_at === '2027-01-12T10:00:00Z' && T.S.corr === null);
-    Y.w.grOfficial = true; Y.w.grRecalc(); Y.w.grRender();
-    ok('официалният е с новите дни, клетка по клетка по снимката', Y.codes().every((x, i) => x === (Y.w.grOffCode(T.S.snapshot.rows.filter(r => r.staff_id === 's1')[0].codes[i]) || '')) && Y.cell('s1', 14) === '', Y.codes().join('|'));
+    const P = await swapped(), Z = await open({ role: 'trz', S: P.S });
+    if (!Z.w.grOfficial) Z.w.grToggleOfficial();
+    ok('ТРЗ при незаписана корекция: старият официален, казва се че се подготвя, без бутони', Z.cell('s1', 14) !== '' && Z.cell('s1', 16) === '' && /Подготвя се корекция/.test(Z.$('gr-corr-box').textContent) && !Z.$('gr-corr-submit') && !Z.$('gr-corr-cancel'));
+  }
+
+  section('„✎ Промени“: подсказка към „✏️ Корекция“');
+  {
+    const N = await open();
+    const RD = N.w.Date; N.w.Date = class extends RD { constructor(...a) { if (a.length) super(...a); else super(2027, 0, 12, 10); } };   // формата гледа истинския часовник
+    N.w.grSetView('changes'); await ticks(8); N.w.grChOpen(); await ticks(4);
+    const pick = (day, a, hrs) => { N.$('gr-ch-staff').value = 's1'; N.$('gr-ch-day').value = String(day); N.w.grChPlannedShow(); N.$('gr-ch-actual').value = a; if (hrs) N.$('gr-ch-hours').value = hrs; fire(N.w, N.$('gr-ch-actual'), 'change'); return N.$('gr-ch-actual').value === a ? !!N.$('gr-ch-corr-txt') : 'няма избор ' + a; };
+    const vals = Array.from(N.$('gr-ch-actual').options).map(o => o.value), rest = vals.filter(v => /почивка/i.test(v))[0] || Array.from(N.$('gr-ch-actual').options).filter(o => /почивка/i.test(o.textContent)).map(o => o.value)[0];
+    ok('бъдещ ден: друга смяна и почивка — подсказва', pick(20, 'ЛД') === true && pick(20, rest) === true, JSON.stringify([pick(20, 'ЛД'), rest, pick(20, rest), vals]));
+    ok('текстът праща към „✏️ Корекция“', (pick(20, 'ЛД'), /ползвай ✏️ Корекция/.test(N.$('gr-ch-corr-txt').textContent)));
+    ok('отсъствие и К — не', pick(20, 'Б') === false && pick(20, 'О') === false && pick(20, 'К') === false, JSON.stringify(['Б', 'О', 'К'].map(a => pick(20, a))));
+    ok('днешен и минал ден — не', pick(12, 'ЛД') === false && pick(5, 'ЛД') === false, JSON.stringify([pick(12, 'ЛД'), pick(5, 'ЛД')]));
+    N.w.grData.status = 'submitted'; ok('неодобрен месец — не', pick(20, 'ЛД') === false); N.w.grData.status = 'approved';
+    pick(20, 'ЛД'); N.$('gr-ch-reason').value = 'размяна'; realClick(N.w, Array.from(N.d.querySelectorAll('#gr-ch-modal button')).filter(b => /Запиши/.test(b.textContent))[0]); await ticks(12);
+    ok('не спира записа', N.acts(/^change_(add|save|set)$|^changes?_/).some(c => c.day === 20 || (c.change && c.change.day === 20)), JSON.stringify(N.S.calls.slice(-3)));
   }
 
   section('„🏬 Обекти“: етикет за корекцията');
   {
-    const O = await open({ role: 'trz', stay: true }); O.S.corr = { state: 'submitted', from: 13, base: base0(), snapshot: O.S.snapshot, submitted_at: '2027-01-12T10:00:00Z' };
+    const O = await open({ role: 'trz', stay: true }); O.S.corr = { state: 'draft', from: 13, base: base0() };
     O.w.grView = 'overview'; await O.w.grLoadOverview(); await ticks(8);
-    ok('„Корекция — чака ТРЗ“ до статуса', /Одобрен[\s\S]*Корекция — чака ТРЗ/.test(O.$('gr-ov-tbl').textContent), O.$('gr-ov-tbl').textContent);
+    ok('„Подготвя се корекция“ до статуса', /Одобрен[\s\S]*Подготвя се корекция/.test(O.$('gr-ov-tbl').textContent), O.$('gr-ov-tbl').textContent);
   }
 
   section('Отказ: старият план и дните за „✎ Промени“; колега е изпреварил');

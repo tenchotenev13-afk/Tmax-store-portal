@@ -50,12 +50,11 @@ export type MonthRow = {
   // „✏️ Корекция“ на одобрен месец (29.12.2026, миграция grafik_korekcia): статусът остава approved, снимката — старият официален.
   correction_state?: CorrState | null; correction?: Correction | null;
 };
-export type CorrState = "draft" | "submitted" | "returned";
+export type CorrState = "draft";                                    // базата допуска и submitted / returned (до 30.12.2026) — вече не се ползват
 export type CorrRows = Record<string, { letters: string[]; locked: Record<string, string> }>;
 export type Correction = {
   from: number; opened_at: string; opened_by: string; opened_by_name: string; base: CorrRows;
-  submitted_at?: string | null; submitted_by?: string | null; submitted_by_name?: string | null; snapshot?: Record<string, unknown> | null; notes?: string[];
-  returned_at?: string | null; returned_by?: string | null; returned_by_name?: string | null; comment?: string | null;
+  sealed_at?: string | null;                                       // тече „💾 Запиши корекцията“ — corrSealed
 };
 export type CorrectionFinish = {
   month_id: string; op: "approve" | "cancel"; at: string; actor: string; expect: CorrState[]; opened_at: string; submitted_at: string | null; snapshot: Record<string, unknown>;
@@ -1017,7 +1016,7 @@ async function workFixList(repo: Repo, month: MonthRow, rows: RowRec[]) {
   const log = await repo.workFixLog(month.store_name, String(month.month).slice(0, 7), month.submitted_at);
   if (!log.length) return [];
   const by: Record<string, { staff_id: string; day: number; was: string; at: string; email: string }> = {}, cur = workRows(rows);
-  // Ден, влязъл в официалния с одобрена корекция: буквата му вече е „подадената“ — по-старите знаци за него отпадат.
+  // Ден, влязъл в официалния със записана корекция: буквата му вече е „подадената“ — по-старите знаци за него отпадат.
   const done = corrMarks(month), covered = (day: number, at: string) => done.some((x) => day >= x.from && Date.parse(x.approved_at) >= Date.parse(at));
   log.forEach((e) => {
     const cells = isObj(e.details) && Array.isArray(e.details.cells) ? e.details.cells as WorkCell[] : [];
@@ -1044,8 +1043,11 @@ export type Reopened = { at: string; by: string; by_name: string; submitted_at: 
 export function isFiled(month: MonthRow | null | undefined): boolean {
   return !!month && (month.status === "submitted" || month.status === "approved_regional" || month.status === "approved");
 }
-// Одобрените корекции на месеца (в снимката) и започнатата.
-export type CorrMark = { from: number; approved_at: string; approved_by_name?: string; opened_at?: string; opened_by_name?: string; submitted_at?: string | null; submitted_by_name?: string | null; fixes_removed?: FixRemoved[] };
+// Записаните корекции на месеца (в снимката) и започнатата.
+// approved_at / approved_by_name — кога и от кого е записана (30.12.2026: без одобрение от ТРЗ); days — за историята и писмото.
+export type CorrDay = { day: number; was: string; now: string };
+export type CorrPerson = { staff_id: string; name: string; letters: CorrDay[]; codes: CorrDay[]; pair2?: boolean };
+export type CorrMark = { from: number; approved_at: string; approved_by_name?: string; opened_at?: string; opened_by_name?: string; fixes_removed?: FixRemoved[]; days?: CorrPerson[]; n?: number; notes?: string[] };
 export function corrMarks(month: MonthRow | null | undefined): CorrMark[] {
   const s = month && isObj(month.snapshot) ? month.snapshot : null;
   return s && Array.isArray(s.corrections) ? (s.corrections as unknown[]).filter(isObj) as unknown as CorrMark[] : [];
@@ -1102,8 +1104,9 @@ function docFileName(v: unknown): string {
   if (!t) throw new HttpError(400, "bad_request", "Липсва име на файла.");
   return t.slice(0, 200);
 }
-// Общото за doc_upload_url и doc_register: обектът, правото, месецът, човекът и периодът.
-async function docTarget(repo: Repo, acc: Access, b: Record<string, unknown>) {
+// Общото за doc_plan, doc_upload_url и doc_register: обектът, правото, месецът, човекът и периодът. Документ през два месеца
+// (30.12.2026) са два документа — по един за месец, с копие на файла; браузърът вика всяко действие по веднъж за месец.
+async function docTarget(repo: Repo, acc: Access, b: Record<string, unknown>, named = true) {
   const store = await needStore(repo, acc, b.store, "read");
   if (!canDocWrite(acc, store)) throw new HttpError(403, "forbidden_store", "Документи качват само обектът и admin.");
   const m = needMonth(b.month);
@@ -1114,7 +1117,7 @@ async function docTarget(repo: Repo, acc: Access, b: Record<string, unknown>) {
   const sid = uuid(b.staff_id, "staff_id");
   const st = (await repo.getStaff([sid]))[0];
   if (!st || st.store_name !== store) throw new HttpError(400, "bad_staff", "Човекът не е в персонала на този обект.");
-  const fileName = docFileName(b.file_name);
+  const fileName = named ? docFileName(b.file_name) : "";
   const storeId = await repo.storeId(store);
   if (!storeId) throw new HttpError(400, "bad_request", "Няма такъв обект.");
   return { store, storeId: storeId.toLowerCase(), m, ym: m.start.slice(0, 7), from, to, type, sid, fileName };
@@ -1178,6 +1181,16 @@ async function docCtx(repo: Repo, store: string, m: MonthSpan, d: DocLike) {
   return { store, m, month, setup, filed, staff: two, cur, plan };
 }
 type DocCtx = Awaited<ReturnType<typeof docCtx>>;
+// Документ през два месеца са два реда: другата част (същият човек, вид, файл; периодите се допират) → span — целият период.
+async function docSpans(repo: Repo, store: string, m: MonthSpan, docs: DocRow[]): Promise<(DocRow & { span?: { from: string; to: string } })[]> {
+  const next = addDay(m.end, 2), prev = addDay(m.start, 0), get = (start: string, on: boolean) => on ? repo.listDocs(store, start) : Promise.resolve([] as DocRow[]);
+  const [a, z] = await Promise.all([get(prev.slice(0, 7) + "-01", docs.some((d) => d.date_from === m.start)), get(next, docs.some((d) => d.date_to === m.end))]);
+  const same = (x: DocRow, d: DocRow) => x.staff_id === d.staff_id && x.doc_type === d.doc_type && x.file_name === d.file_name && x.file_size === d.file_size;
+  return docs.map((d) => {
+    const p = d.date_from === m.start ? a.filter((x) => x.date_to === prev && same(x, d))[0] : undefined, n = d.date_to === m.end ? z.filter((x) => x.date_from === next && same(x, d))[0] : undefined;
+    return p || n ? { ...d, span: { from: p ? p.date_from : d.date_from, to: n ? n.date_to : d.date_to } } : d;
+  });
+}
 type DocWant = { items: DocCell[]; note: string | null };
 // Изборът на обекта: { apply, key, free: [{ staff_id, day, value }] }. key — подписът на сравнението, което е видял.
 function docWant(c: DocCtx, v: unknown): DocWant {
@@ -1369,11 +1382,11 @@ export function canFixMonth(acc: Access, month: MonthRow | null | undefined): bo
 // версиите на редовете). Черновата, която ТРЗ не вижда, е само със статуса си (както в обзора).
 export type MonthState = { store_name: string; status: string; submitted_at?: string | null; submitted_by_name?: string | null; approved_at?: string | null; approved_by_name?: string | null;
   regional_approved_at?: string | null; regional_approved_by_name?: string | null; returned_at?: string | null; returned_by_name?: string | null;
-  updated_at?: string; correction_state?: string | null; corr_opened_by?: string | null; corr_submitted_by?: string | null; corr_returned_by?: string | null };
+  updated_at?: string; correction_state?: string | null; corr_opened_by?: string | null };
 export function monthState(acc: Access, m: MonthState | null | undefined): string {
   if (!m) return "draft||||";                                       // няма ред = празна чернова: първият запис не е „смяна на статуса“
   if (acc.kind === "trz" && !filedStatus(m.status) && !m.returned_at) return "draft||||";
-  // Корекцията (29.12.2026) — започване, подаване, връщане, одобрение и отказ сменят updated_at на одобрен месец.
+  // Корекцията (29.12.2026) — започване, запис и отказ сменят updated_at на одобрен месец.
   const corr = m.status !== "approved" ? "" : m.correction_state ? "|" + m.correction_state + "|" + (m.updated_at || "")
     : m.updated_at && m.approved_at && Date.parse(m.updated_at) > Date.parse(m.approved_at) ? "|" + m.updated_at : "";
   return [m.status, m.submitted_at, m.regional_approved_at, m.approved_at, m.returned_at].map((x) => x || "").join("|") + corr;
@@ -1381,7 +1394,9 @@ export function monthState(acc: Access, m: MonthState | null | undefined): strin
 const filedStatus = (s: string) => s === "submitted" || s === "approved_regional" || s === "approved";
 function stateBy(m: MonthState | null | undefined): string | null {
   if (!m) return null;
-  if (m.correction_state) return (m.correction_state === "submitted" ? m.corr_submitted_by : m.correction_state === "returned" ? m.corr_returned_by : m.corr_opened_by) || null;
+  if (m.correction_state) return m.corr_opened_by || null;
+  // Одобрен и после сменен = записана / отказана корекция: името на ТРЗ би било грешният човек (кой — в лентата на официалния).
+  if (m.status === "approved" && m.updated_at && m.approved_at && Date.parse(m.updated_at) > Date.parse(m.approved_at)) return null;
   return (m.status === "approved" ? m.approved_by_name : m.status === "approved_regional" ? m.regional_approved_by_name : m.status === "submitted" ? m.submitted_by_name : m.returned_by_name) || null;
 }
 // Съдържанието на ред — без празните накрая и без значение от реда на ключовете.
@@ -1453,7 +1468,7 @@ async function returnToDraft(repo: Repo, acc: Access, store: string, m: { start:
   await audit(repo, acc, comment ? "grafik_return" : "grafik_reopen", store, { month: m.start, was: was.status, was_submitted_by: was.submitted_by, was_submitted_at: was.submitted_at, was_approved_by: was.approved_by, was_regional_approved_by: was.regional_approved_by, comment, changes_kept: kept });
   return { status: "draft", changes: kept, comment };
 }
-// Щампите на сървъра върху снимката — общо за „Подай“ и „Подай корекцията“.
+// Щампите на сървъра върху снимката — общо за „Подай“ и „Запиши корекцията“.
 // Д (04.12.2026): official_store — от живия персонал (не от браузъра): подаденият месец пази тогавашния официален обект
 // (officialOf). Преди миграцията (без колоната) — без ключа. 16.12.2026: under_norm — причината също от живия персонал.
 function stampSnapshot(rows: Record<string, unknown>[], staff: Staff[], setup: ReturnType<typeof resolveSetup>, store: string, acc: Access, m: { start: string; days: number }) {
@@ -1478,14 +1493,20 @@ function stampSnapshot(rows: Record<string, unknown>[], staff: Staff[], setup: R
     fixes_rule: true,                                                  // 23.12.2026: pendingFixes
   };
 }
-// ── „✏️ Корекция“ на одобрен месец (решение на Тенчо 29.12.2026, вариант Б; сесия grafik-korekcia) ──────────────
-// Обектът сменя буквите от утре нататък и подава само на ТРЗ. Месецът остава approved: снимката е официалният (Excel,
-// присъствената, отчетът), докато ТРЗ одобри. Новите букви са веднага в grafik_rows — колегите ги виждат и печатат; старите —
-// в correction.base. from — първият отключен ден при започването: от него нататък официалният взема новите дни, а преди него
-// кодовете са тези от старата снимка (GrafikEngine.frozenFor). Пише се само ден след днешния — и след връщане.
-export const CORR_BUSY = "По графика има започната корекция — първо тя се приключва: ТРЗ я одобряват или връщат, обектът я отказва.";
+// ── „✏️ Корекция“ на одобрен месец (решения на Тенчо 29 и 30.12.2026; сесии grafik-korekcia, grafik-korekcia-bez-odobrenie) ──
+// Обектът сменя буквите от утре нататък и записва; ТРЗ не одобрява — получава писмо. Месецът остава approved: докато корекцията се
+// подготвя, снимката е старият официален; „💾 Запиши корекцията“ я сменя веднага. Новите букви са в grafik_rows — колегите ги виждат и
+// печатат; старите — в correction.base. from — първият отключен ден при започването: от него нататък официалният взема новите дни (и
+// минатите, докато се е подготвяла), а преди него кодовете са тези от старата снимка (GrafikEngine.frozenFor). Пише се само ден след днешния.
+export const CORR_BUSY = "По графика има започната корекция — първо тя се приключва: обектът я записва или я отказва.";
 export const CORR_GONE = "Корекцията вече не е в това състояние — обнови страницата.";
 export const CORR_PAST = "Корекцията е само от утре нататък — отработените дни се описват в ✎ Промени.";
+const CORR_WAIT = "Корекцията се записва в момента от колега — изчакай малко и обнови страницата.";
+// Печатът стои само докато трае записът: буква, записана след прочитането на редовете, не би стигнала в официалния. Прекъснат запис
+// го оставя — затова изтича.
+const CORR_SEAL_MS = 180_000;
+const corrSealed = (c: Correction | null): boolean => !!c && !!c.sealed_at && Date.now() - Date.parse(c.sealed_at) < CORR_SEAL_MS;
+const sameCorr = (a: Correction, b: Correction | null): boolean => !!b && a.opened_at === b.opened_at && (a.sealed_at || null) === (b.sealed_at || null);
 export function corrMinDay(m: { start: string; end: string; days: number }, today: string): number {
   return today < m.start ? 1 : today >= m.end ? m.days + 1 : +today.slice(8, 10) + 1;
 }
@@ -1505,34 +1526,41 @@ function baseRows(month: MonthRow, rows: RowRec[]): RowRec[] {
 }
 function corrFixStop(month: MonthRow, day: number): void {
   const c = corrOf(month);
-  if (c && day >= c.from) throw new HttpError(409, "correction_active", "Този ден е в започната корекция — поправя се след като я одобриш или върнеш.");
+  if (c && day >= c.from) throw new HttpError(409, "correction_active", "Този ден е в започната корекция — поправя се, след като обектът я запише или откаже.");
 }
 const codeAt = (rows: Record<string, unknown>[], id: string, day: number): string => {
   const r = rows.filter((x) => x.staff_id === id)[0];
   return r && Array.isArray(r.codes) ? String((r.codes as unknown[])[day - 1] || "") : "";
 };
-// Поправките на ТРЗ, които одобрението маха: в ден от корекцията, чийто код е сменен, и вече не отговарят (както при ново подаване).
-export function corrStaleFixes(month: MonthRow, fixes: FixRow[]): FixRemoved[] {
-  const c = corrOf(month), old = snapRows(month) || [];
-  const neu = c && isObj(c.snapshot) && Array.isArray(c.snapshot.rows) ? c.snapshot.rows as Record<string, unknown>[] : null;
-  if (!c || !neu) return [];
-  return staleFixes(fixes.filter((f) => f.day >= c.from && codeAt(old, f.staff_id, f.day) !== codeAt(neu, f.staff_id, f.day)), neu);
+// Поправките на ТРЗ, които записът маха: в ден от корекцията, чийто код е сменен, и вече не отговарят (както при ново подаване).
+export function corrStaleFixes(old: Record<string, unknown>[], neu: Record<string, unknown>[], from: number, fixes: FixRow[]): FixRemoved[] {
+  return staleFixes(fixes.filter((f) => f.day >= from && codeAt(old, f.staff_id, f.day) !== codeAt(neu, f.staff_id, f.day)), neu);
 }
-function corrView(acc: Access, store: string, m: { start: string; end: string; days: number }, month: MonthRow, fixes: FixRow[], today: string) {
-  const c = corrOf(month)!, st = month.correction_state!, seen = acc.kind !== "trz" || st === "submitted", edit = canEdit(acc, store) && st !== "submitted", ok = st === "submitted" && canApprove(acc);
+// Сменените дни по хора — буквите и официалните кодове; вторият договор повтаря първия и не се брои в n.
+function corrDays(c: Correction, rows: RowRec[], old: Record<string, unknown>[], neu: Record<string, unknown>[], staff: Staff[], days: number): { days: CorrPerson[]; n: number } {
+  const cur = workRows(rows), out: CorrPerson[] = [];
+  for (const id of Array.from(new Set(Object.keys(cur).concat(neu.map((r) => String(r.staff_id)))))) {
+    const s = staff.filter((x) => x.id === id)[0], a = c.base[id] || { letters: [], locked: {} }, b = cur[id] || { letters: [], locked: {} }, letters: CorrDay[] = [], codes: CorrDay[] = [];
+    const txt = (r: { letters: string[]; locked: Record<string, string> }, d: number) => (r.letters[d - 1] || "") + ((r.locked || {})[d] ? " 🔒" + r.locked[d] : "");
+    for (let d = 1; d <= days; d++) {
+      if (txt(a, d) !== txt(b, d)) letters.push({ day: d, was: txt(a, d), now: txt(b, d) });
+      if (codeAt(old, id, d) !== codeAt(neu, id, d)) codes.push({ day: d, was: codeAt(old, id, d), now: codeAt(neu, id, d) });
+    }
+    if (letters.length || codes.length) out.push({ staff_id: id, name: String((s && (s.full_name || s.short_name)) || "служител"), letters, codes, ...(s && pairPart(s) === 2 ? { pair2: true } : {}) });
+  }
+  out.sort((x, y) => x.name.localeCompare(y.name, "bg"));
+  return { days: out, n: out.filter((x) => !x.pair2).reduce((k, x) => k + x.letters.length, 0) };
+}
+function corrView(acc: Access, store: string, m: { start: string; end: string; days: number }, month: MonthRow, today: string) {
+  const c = corrOf(month)!, edit = canEdit(acc, store);
   return {
-    state: st, from: c.from, min_day: Math.max(c.from, corrMinDay(m, today)), opened_at: c.opened_at, opened_by_name: c.opened_by_name,
-    submitted_at: c.submitted_at || null, submitted_by_name: c.submitted_by_name || null,
-    returned_at: st === "returned" ? c.returned_at || null : null, returned_by_name: st === "returned" ? c.returned_by_name || null : null, comment: st === "returned" ? c.comment || null : null,
-    can_edit: edit, can_cancel: edit, can_approve: ok, can_return: ok,
-    ...(seen ? { base: c.base } : {}),
-    ...(st === "submitted" ? { snapshot: c.snapshot, notes: c.notes || [], ...(ok ? { fixes_fall: corrStaleFixes(month, fixes) } : {}) } : {}),
+    state: "draft", from: c.from, min_day: Math.max(c.from, corrMinDay(m, today)), opened_at: c.opened_at, opened_by_name: c.opened_by_name,
+    can_edit: edit, can_cancel: edit, ...(acc.kind !== "trz" ? { base: c.base } : {}),
   };
 }
 function corrEditable(acc: Access, store: string, month: MonthRow | null): Correction {
   const c = corrOf(month);
   if (!c) throw new HttpError(409, "correction_gone", CORR_GONE);
-  if (month!.correction_state === "submitted") throw new HttpError(409, "correction_submitted", "Корекцията е подадена и чака ТРЗ — променя се, ако я върнат.");
   if (!canEdit(acc, store)) throw new HttpError(403, "forbidden_store", "Нямате права да променяте графика на този обект.");
   return c;
 }
@@ -1549,14 +1577,15 @@ async function corrCells(repo: Repo, acc: Access, store: string, m: { start: str
   if (cells.some((c) => c.day < min)) throw new HttpError(409, "correction_past", CORR_PAST);
   const chg = await repo.listChanges(month.id);
   if (cells.some((c) => chg.some((x) => x.staff_id === c.staff_id && x.day === c.day))) throw new HttpError(409, "work_fix_change", WORK_FIX_CHANGE_TXT);
-  // Непосредствено преди записа: подадена / отказана / започната наново, докато се проверява → отказ.
-  const again = await repo.getMonth(store, m.start), c0 = corrOf(month)!, c1 = corrOf(again);
-  if (!c1 || again!.correction_state === "submitted" || c1.opened_at !== c0.opened_at) throw new HttpError(409, "correction_gone", CORR_GONE);
+  // Непосредствено преди записа: записва се от колега / записана / отказана / започната наново, докато се проверява → отказ.
+  const c0 = corrOf(month)!, c1 = corrOf(await repo.getMonth(store, m.start));
+  if (corrSealed(c1)) throw new HttpError(409, "correction_gone", CORR_WAIT);
+  if (!sameCorr(c0, c1)) throw new HttpError(409, "correction_gone", CORR_GONE);
 }
-// След записа: корекцията подадена / приключена точно междувременно → буквите се връщат (отказана — към одобрения график).
+// След записа: корекцията приключена (или записвана от колега) точно междувременно → буквите се връщат (отказана — към одобрения график).
 async function corrSaveCheck(repo: Repo, store: string, start: string, month: MonthRow, was: RowRec[], ids: string[], at: string): Promise<void> {
   const c0 = corrOf(month)!, now = await repo.getMonth(store, start), c1 = corrOf(now);
-  if (c1 && now!.correction_state !== "submitted" && c1.opened_at === c0.opened_at) return;
+  if (sameCorr(c0, c1)) return;
   const cancelled = !(c1 && c1.opened_at === c0.opened_at) && corrMarks(now).length === corrMarks(month).length;
   const mine = (await repo.listRows(month.id)).filter((r) => ids.indexOf(r.staff_id) >= 0 && Date.parse(String(r.updated_at)) === Date.parse(at));
   await repo.upsertRows(mine.map((r) => {
@@ -1569,7 +1598,7 @@ async function corrSaveCheck(repo: Repo, store: string, start: string, month: Mo
 const corrVersions = (rows: RowRec[], v: Record<string, unknown>) => rows.filter((r) => { const a = r.updated_at ? Date.parse(r.updated_at) : 0, b = v[r.staff_id] ? Date.parse(String(v[r.staff_id])) : 0; return a !== b; });
 const sameRow = (a: { letters?: string[]; locked?: Record<string, string> } | undefined, b: { letters?: string[]; locked?: Record<string, string> } | undefined) =>
   rowKey((a || {}).letters, (a || {}).locked) === rowKey((b || {}).letters, (b || {}).locked);
-// Проверките при „📤 Подай корекцията“ — като „Подай“, върху целия месец. issues спират; notes — само бележка към ТРЗ: човек, при
+// Проверките при „💾 Запиши корекцията“ — като „Подай“, върху целия месец. issues спират; notes — само бележка към ТРЗ: човек, при
 // когото никой отключен ден не може да оправи нормата (вече напуснал; добавен след подаването, под нормата).
 export function corrIssues(o: { staff: Staff[]; rows: RowRec[]; old: Record<string, unknown>[]; neu: Record<string, unknown>[]; m: { start: string; end: string; days: number }; from: number; today: string; setup: HoursSetup }) {
   const issues: string[] = [], notes: string[] = [], min = Math.max(o.from, corrMinDay(o.m, o.today)), mm = o.m.start.slice(5, 7);
@@ -1583,7 +1612,7 @@ export function corrIssues(o: { staff: Staff[]; rows: RowRec[]; old: Record<stri
       const date = addDay(o.m.start, d), at = p2(d) + "." + mm;
       if (d < o.from) {
         const want = works(s, date) ? codeAt(o.old, s.id, d) : "";
-        if (codeAt(o.neu, s.id, d) !== want) throw new HttpError(409, "correction_codes", name + ", " + at + ": отработен ден е с друг официален код — презареди графика и подай пак.");
+        if (codeAt(o.neu, s.id, d) !== want) throw new HttpError(409, "correction_codes", name + ", " + at + ": отработен ден е с друг официален код — презареди графика и запиши пак.");
       }
       if (works(s, date)) { if (d >= min) open++; continue; }
       if (d >= min && L[d - 1] && !(mate && works(mate, date))) issues.push(name + ": " + at + " е " + (typeof s.left_on === "string" && date > s.left_on ? "след напускането" : "преди назначаването") + " — махни „" + L[d - 1] + "“");
@@ -1611,14 +1640,6 @@ function corrSnapRows(c: Correction, old: Record<string, unknown>[], neu: Record
     put(o.abs_off, (d) => d < c.from); put(n.abs_off, (d) => d >= c.from);
     return { ...n, abs_off: abs };
   });
-}
-// Месецът за решение на ТРЗ: подадена корекция, същата, която са гледали (submitted_at).
-async function corrPending(repo: Repo, acc: Access, b: Record<string, unknown>) {
-  if (!canApprove(acc)) throw new HttpError(403, "forbidden", "Корекцията одобряват и връщат ТРЗ и admin.");
-  const store = await needStore(repo, acc, b.store, "read"), m = needMonth(b.month), month = await repo.getMonth(store, m.start), c = corrOf(month);
-  if (!c || month!.correction_state !== "submitted") throw new HttpError(409, "correction_gone", CORR_GONE);
-  if (Date.parse(String(b.submitted_at)) !== Date.parse(String(c.submitted_at))) throw new HttpError(409, "correction_gone", "Корекцията е подадена наново, след като си отворил графика — обнови и я прегледай пак.");
-  return { store, m, month: month!, c };
 }
 // Подаденият месец на обекта — иначе 409 (промените се въвеждат само след подаване).
 // allowReopened — четене и „Отразено в ТРЗ“ върху пазеното подаване на върнат месец.
@@ -1683,7 +1704,7 @@ async function fixesBulkSet(repo: Repo, acc: Access, b: Record<string, unknown>)
     if (!sr) { no("not_in_schedule", "Служителят не е в подадения график."); continue; }
     const sid = it.staff_id as string, name = String(sr.short_name || sr.full_name || "служител");
     if (typeof day !== "number" || !Number.isInteger(day) || day < 1 || day > m.days) { no("bad_day", name + ": денят не е в месеца."); continue; }
-    if (corrOf(month) && day >= corrOf(month)!.from) { no("correction_active", name + ", " + String(day).padStart(2, "0") + "." + m.start.slice(5, 7) + ": в започната корекция е — първо я одобри или върни."); continue; }
+    if (corrOf(month) && day >= corrOf(month)!.from) { no("correction_active", name + ", " + String(day).padStart(2, "0") + "." + m.start.slice(5, 7) + ": в започната корекция е — поправя се, след като обектът я запише или откаже."); continue; }
     const cellName = name + ", " + String(day).padStart(2, "0") + "." + m.start.slice(5, 7), k = sid + "|" + day;
     if (seen[k]) { no("duplicate", cellName + ": клетката е два пъти в списъка."); continue; }
     seen[k] = 1;
@@ -1872,7 +1893,7 @@ async function removeFixes(repo: Repo, acc: Access, store: string, m: { start: s
 async function fixesRemovedOf(repo: Repo, acc: Access, store: string, m: { start: string }, shown: MonthRow | null, fixes: FixRow[]) {
   if ((acc.kind !== "trz" && !acc.canAdmin) || !isFiled(shown) || !shown!.submitted_at) return null;
   const last = corrMarks(shown).slice(-1)[0];
-  if (last) {                                                        // махнатите при последната одобрена корекция
+  if (last) {                                                        // махнатите при последната записана корекция
     const rows = (last.fixes_removed || []).filter((r) => !fixes.some((f) => f.id === r.id));
     return rows.length ? { submitted_at: last.approved_at, rows, correction: true } : null;
   }
@@ -2080,8 +2101,8 @@ type DailyBase = { staff: Staff[]; rows: RowRec[]; setup: ReturnType<typeof reso
 async function dailyBase(repo: Repo, store: string, m: { start: string; end: string }, month: MonthRow, acc?: Access): Promise<DailyBase> {
   const [staff, live, raw, changes] = await Promise.all([repo.listStaff(store), repo.listRows(month.id), repo.setupRaw(store), repo.listChanges(month.id)]);
   const snap = (isObj(month.snapshot) && Array.isArray(month.snapshot.rows) ? month.snapshot.rows : []) as Record<string, unknown>[];
-  // Неподадена корекция: ТРЗ гледа буквите на одобрения график (както в load_month).
-  const hid = acc && acc.kind === "trz" && month.correction_state !== "submitted" ? corrOf(month) : null;
+  // Незаписана корекция: ТРЗ гледа буквите на одобрения график (както в load_month).
+  const hid = acc && acc.kind === "trz" ? corrOf(month) : null;
   const rows = hid ? live.map((r) => ({ ...r, letters: (hid.base[r.staff_id] || { letters: [] as string[] }).letters || [] })) : live;
   return { staff, rows, setup: resolveSetup(raw, m.start, m.end, seasonPin(month)), changes, snap };
 }
@@ -2363,7 +2384,7 @@ export function grafikLink(stores: string[], start: string): string {
   return PORTAL_URL + "?" + (stores.length === 1 ? "gr=" + encodeURIComponent(stores[0]) + "&" : "") + "gm=" + start.slice(0, 7);
 }
 const MAIL_HEAD = ["Обект", "Месец", "Действие от", "Кога", "Хора в графика"];
-function grafikMail(x: { status: string; tone: MailTone; start: string; by: string; rows: MailRow[]; next: string; head?: string[] }): string {
+function grafikMail(x: { status: string; tone: MailTone; start: string; by: string; rows: MailRow[]; next: string; head?: string[]; extra?: string; brief?: boolean }): string {
   const c = MAIL_TONE[x.tone], mt = monthText(x.start);
   // Тесни полета: петте колони се събират и на телефон (375 px); дълго име се пренася.
   const td = (v: string, extra = "") => "<td style=\"padding:9px 4px;font-size:12px;color:#1f2937;border-bottom:1px solid #E5E7EB;vertical-align:top;" + extra + "\">" + v + "</td>";
@@ -2378,10 +2399,10 @@ function grafikMail(x: { status: string; tone: MailTone; start: string; by: stri
     "<p style=\"color:#9DB3E8;font-size:13px;margin:0;\">" + htmlEsc(sub) + "</p></div>" +
     "<div style=\"padding:20px 12px;\">" +
     "<p style=\"margin:0 0 16px;\"><span style=\"display:inline-block;padding:6px 14px;border-radius:14px;font-size:13px;font-weight:700;color:" + c.t + ";background:" + c.bg + ";border:1px solid " + c.bd + ";\">" + htmlEsc(x.status) + "</span></p>" +
-    "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:collapse;border:1px solid #e2e8f0;\">" +
+    (x.brief ? "" : "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:collapse;border:1px solid #e2e8f0;\">" +
     "<tr>" + (x.head || MAIL_HEAD).map(th).join("") + "</tr>" +
     x.rows.map((r) => "<tr>" + td("<b>" + htmlEsc(r.store) + "</b>") + td(htmlEsc(mt)) + td(htmlEsc(x.by), "overflow-wrap:anywhere;") + td(mailWhen(r.at)) + td(r.people === null ? "—" : String(r.people), "text-align:center;") + "</tr>").join("") +
-    "</table>" +
+    "</table>") + (x.extra || "") +
     "<p style=\"margin:16px 0 0;padding:12px 14px;background:#F4F6FB;border-radius:8px;font-size:14px;line-height:1.5;color:#1f2937;\"><b>Следваща стъпка:</b> " + htmlEsc(x.next) + "</p></div>" +
     "<div style=\"padding:4px 24px 26px;text-align:center;\">" +
     "<p style=\"margin:0;\"><a href=\"" + htmlEsc(grafikLink(x.rows.map((r) => r.store), x.start)) + "\" style=\"display:inline-block;background:#1E2761;color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 36px;border-radius:8px;\">Отвори графика</a></p>" +
@@ -2396,7 +2417,7 @@ export function returnMail(row: MailRow, start: string, by: string): { subject: 
       next: "причината и какво да се поправи са в портала." }),
   };
 }
-async function notifyReturned(repo: Repo, acc: Access, row: MailRow, start: string, mk = returnMail): Promise<{ to: number; ok: boolean }> {
+async function notifyReturned(repo: Repo, acc: Access, row: MailRow, start: string): Promise<{ to: number; ok: boolean }> {
   const store = row.store;
   try {
     const [rows, own, regional] = await Promise.all([repo.listAccess(), repo.storeUsers(store), repo.regionalUsers(store)]);
@@ -2404,7 +2425,7 @@ async function notifyReturned(repo: Repo, acc: Access, row: MailRow, start: stri
       .map((u) => String(u.email).trim().toLowerCase())
       .filter((e) => e !== acc.email && !!roleOf(rows, e))));
     if (!to.length) { await gaudit(repo, acc, "grafik_return_mail", { store, month: start.slice(0, 7), to: 0 }, true); return { to: 0, ok: true }; }
-    const mail = mk(row, start, acc.name);
+    const mail = returnMail(row, start, acc.name);
     const ok = await repo.sendMail(to, mail.subject, mail.html);
     await gaudit(repo, acc, "grafik_return_mail", { store, month: start.slice(0, 7), to: to.length }, ok);
     return { to: to.length, ok };
@@ -2491,7 +2512,8 @@ async function sendBoth(repo: Repo, to: { email: string; name: string }[], m: { 
   ]);
   return { mail, push };
 }
-async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: string, mail = submitMail, event = "grafik_submit_notify"): Promise<NotifyResult> {
+async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: string): Promise<NotifyResult> {
+  const mail = submitMail, event = "grafik_submit_notify";
   const store = row.store;
   const det = { store, month: start.slice(0, 7) };
   try {
@@ -2509,28 +2531,32 @@ async function notifySubmitted(repo: Repo, acc: Access, row: MailRow, start: str
   }
 }
 export const TRZ_SHARED_EMAIL = "trz@temax.bg";
-// ✏️ Корекция на одобрен месец (29.12.2026): до ТРЗ — за одобрение; до регионалния и допълнителните — само за сведение.
-export function corrTrzMail(rows: MailRow[], start: string, by: string) {
-  const mt = monthText(start), st = rows[0].store;
-  return { subject: "График за " + mt + " — " + st + ": корекция на одобрения график, чака ТРЗ",
-    html: grafikMail({ status: "Корекция — чака ТРЗ", tone: "wait", start, by, rows, next: "прегледай променените дни и одобри корекцията или я върни с коментар. Дотогава важи старият официален график." }),
-    push: st + " — корекция на графика за " + mt + ", чака ТРЗ" };
+// ✏️ Записана корекция на одобрен месец (решение на Тенчо 30.12.2026): ТРЗ, регионалният, допълнителните; управителят — само ако я е
+// записал регионалният или admin. Без одобрение: официалният вече е с новите дни.
+export type CorrMailInfo = { from: number; days: CorrPerson[]; n: number; removed: number; notes: string[] };
+export function corrSavedMail(row: MailRow, start: string, by: string, x: CorrMailInfo) {
+  const mt = monthText(start), at = (d: number) => p2(d) + "." + start.slice(5, 7), v = (t: string) => t || "почивка";
+  const people = x.days.filter((p) => !p.pair2).map((p) => ({ name: p.name, txt: p.letters.length ? p.letters.map((d) => at(d.day) + " " + v(d.was) + " → " + v(d.now)).join("; ")
+    : "само официалният: " + p.codes.map((d) => at(d.day) + " " + v(d.was) + " → " + v(d.now)).join("; ") }));
+  const p = (t: string) => "<p style=\"margin:12px 0 0;font-size:13px;line-height:1.5;color:#1f2937;\">" + t + "</p>";
+  const extra = p("<b>Сменени дни: " + x.n + "</b>") +
+    "<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" style=\"width:100%;border-collapse:collapse;border:1px solid #e2e8f0;margin-top:6px;\">" +
+    people.map((q) => "<tr><td style=\"padding:7px 6px;font-size:12px;font-weight:700;border-bottom:1px solid #E5E7EB;vertical-align:top;width:38%;\">" + htmlEsc(q.name) + "</td><td style=\"padding:7px 6px;font-size:12px;border-bottom:1px solid #E5E7EB;vertical-align:top;\">" + htmlEsc(q.txt) + "</td></tr>").join("") + "</table>" +
+    (x.removed ? p("Отпаднали поправки на ТРЗ: <b>" + x.removed + "</b> — вече не отговарят на новия план.") : "") +
+    (x.notes.length ? p("Бележки: " + htmlEsc(x.notes.join("; "))) : "");
+  return { subject: "Корекция на графика — " + row.store + ", " + mt.replace(/ г\.$/, "") + ", от " + at(x.from),
+    html: grafikMail({ status: "Коригиран от " + at(x.from), tone: "ok", start, by, rows: [row], extra,
+      next: "официалният график вече е с новите дни. ТРЗ: изтеглете наново Excel-а и присъствената. Обектът: разпечатайте графика наново за подпис." }),
+    push: row.store + " — коригиран график за " + mt + " от " + at(x.from) };
 }
-export function corrInfoMail(row: MailRow, start: string, by: string) {
+// За допълнителните получатели (решение на Тенчо 30.12.2026): само обект, месец и брой сменени дни — може да нямат достъп до графика,
+// затова без имена (и на записалия), без дни и отсъствия, без бележките (и в тях има имена).
+export function corrBriefMail(row: MailRow, start: string, n: number) {
   const mt = monthText(start);
-  return { subject: "График за " + mt + " — " + row.store + ": подадена корекция (за сведение)",
-    html: grafikMail({ status: "Корекция — за сведение", tone: "wait", start, by, rows: [row], next: "нищо не се иска от теб — корекцията я одобрява ТРЗ. Новият график се вижда в портала." }),
-    push: row.store + " подаде корекция на графика за " + mt + " — за сведение, одобрява ТРЗ" };
-}
-export function corrApprovedMail(rows: MailRow[], start: string, by: string) {
-  const mt = monthText(start), st = rows[0].store;
-  return { subject: "График за " + mt + " — " + st + ": корекцията е одобрена",
-    html: grafikMail({ status: "Корекцията е одобрена", tone: "ok", start, by, rows, head: ["Обект", "Месец", "Одобрил", "Кога", "Хора"], next: "разпечатай новия график от портала и го дай за подпис на служителите." }),
-    push: st + " — корекцията на графика за " + mt + " е одобрена" };
-}
-export function corrReturnedMail(row: MailRow, start: string, by: string) {
-  return { subject: "График за " + monthText(start) + " — " + row.store + ": корекцията е върната",
-    html: grafikMail({ status: "Корекцията е върната", tone: "back", start, by, rows: [row], next: "причината е в портала. Поправят се дните от утре нататък; одобреният график важи, докато ТРЗ одобри корекцията." }) };
+  return { subject: "Корекция на графика — " + row.store + ", " + mt.replace(/ г\.$/, ""),
+    html: grafikMail({ status: "Коригиран", tone: "ok", start, by: "", rows: [row], brief: true, next: "няма — само за сведение.",
+      extra: "<p style=\"margin:12px 0 0;font-size:13px;line-height:1.5;color:#1f2937;\"><b>Сменени дни: " + n + "</b></p>" }),
+    push: row.store + " — коригиран график за " + mt };
 }
 export type MailGroup = { stores: string[]; to: { email: string; name: string }[] };
 // Получателите, групирани по еднакъв списък обекти: всяка група е едно писмо, всеки човек е в една група.
@@ -2550,7 +2576,8 @@ export function trzTargets(people: (Person & { assigned_stores?: string[] | null
   });
   return groups;
 }
-async function notifyRegionalApproved(repo: Repo, acc: Access, done: MailRow[], start: string, mail = regionalApprovedMail, event = "grafik_approve_regional_notify"): Promise<NotifyResult> {
+async function notifyRegionalApproved(repo: Repo, acc: Access, done: MailRow[], start: string): Promise<NotifyResult> {
+  const mail = regionalApprovedMail, event = "grafik_approve_regional_notify";
   const stores = done.map((r) => r.store);
   const det = { stores, month: start.slice(0, 7) };
   try {
@@ -2572,6 +2599,29 @@ async function notifyRegionalApproved(repo: Repo, acc: Access, done: MailRow[], 
   }
 }
 
+async function notifyCorrection(repo: Repo, acc: Access, row: MailRow, start: string, info: CorrMailInfo): Promise<NotifyResult> {
+  const store = row.store, event = "grafik_correction_notify", det = { store, month: start.slice(0, 7) };
+  try {
+    const [rows, regional, own, extra] = await Promise.all([repo.listAccess(), repo.regionalUsers(store), repo.storeUsers(store), extraPeople(repo, [store])]);
+    const role = (u: Person) => roleOf(rows, String(u.email || ""));
+    const trzEmails = Array.from(new Set(rows.filter((r) => r.list === "trz").map((r) => String(r.email || "").trim().toLowerCase()).filter(Boolean)));
+    const trz = trzTargets(trzEmails.length ? await repo.usersByEmails(trzEmails) : [], [store], acc.email, (e) => roleOf(rows, e) === "trz").flatMap((g) => g.to);
+    const managers = acc.kind === "regional" || acc.canAdmin ? own.filter((u) => (u.role === "manager" || asManagerOf(rows, String(u.email || ""))) && !!role(u)) : [];
+    const rest = notifyTargets(regionalFor(rows, regional, store).filter((u) => role(u) === "edit").concat(managers), acc.email, () => true);
+    const full = trz.concat(rest.filter((x) => !trz.some((t) => t.email === x.email)));
+    const brief = notifyTargets(extra[store], acc.email, (e) => !full.some((t) => t.email === e)), to = full.concat(brief);
+    if (!to.length) { await naudit(repo, acc, event, store, start, { ...det, to: 0 }, true); return { to: 0, mail: false, push: false, ok: true }; }
+    const sent = await Promise.all([full.length ? sendBoth(repo, full, corrSavedMail(row, start, acc.name, info)) : null, brief.length ? sendBoth(repo, brief, corrBriefMail(row, start, info.n)) : null]);
+    const r = { mail: sent.every((x) => !x || x.mail), push: sent.every((x) => !x || x.push) }, ok = r.mail && r.push;
+    await naudit(repo, acc, event, store, start, { ...det, to: to.length, mail: r.mail, push: r.push }, ok);
+    return { to: to.length, ...r, ok };
+  } catch (e) {
+    console.error(event + ": " + ((e as Error).message || String(e)));
+    await naudit(repo, acc, event, store, start, { ...det, error: true }, false);
+    return { to: 0, mail: false, push: false, ok: false, error: true };
+  }
+}
+
 // Получателите при окончателно одобрение: хората на всеки обект → всеки човек веднъж, със своите обекти.
 export function finalTargets(perStore: { store: string; people: Person[] }[], senderEmail: string): MailGroup[] {
   const own: Record<string, string[]> = {};
@@ -2588,7 +2638,8 @@ export function finalTargets(perStore: { store: string; people: Person[] }[], se
   });
   return groups;
 }
-async function notifyFinalApproved(repo: Repo, acc: Access, done: MailRow[], start: string, mail = finalApprovedMail, event = "grafik_approve_trz_notify"): Promise<NotifyResult> {
+async function notifyFinalApproved(repo: Repo, acc: Access, done: MailRow[], start: string): Promise<NotifyResult> {
+  const mail = finalApprovedMail, event = "grafik_approve_trz_notify";
   const stores = done.map((r) => r.store), one = stores.length === 1 ? stores[0] : null;
   const det = { stores, month: start.slice(0, 7) };
   try {
@@ -3023,8 +3074,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const view = acc.kind === "trz" && month ? lastSubmittedView(month) : null;
       const pView = acc.kind === "trz" && pmSeen ? lastSubmittedView(pm!) : null;
       const reo = reopenedOf(month);
-      // Корекция: ТРЗ я виждат, след като е подадена; дотогава — одобрения график с буквите му.
-      const corr = corrOf(month), corrHid = !!corr && acc.kind === "trz" && month!.correction_state !== "submitted";
+      // Незаписана корекция: ТРЗ виждат одобрения график с буквите му.
+      const corr = corrOf(month), corrHid = !!corr && acc.kind === "trz";
       const [rows0, pRows0] = await Promise.all([
         view ? Promise.resolve(view.rows) : month ? repo.listRows(month.id) : Promise.resolve([] as RowRec[]),
         pView ? Promise.resolve(pView.rows) : pmSeen ? repo.listRows(pm!.id) : Promise.resolve([] as RowRec[]),
@@ -3054,7 +3105,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         // 23.12.2026: корекция в работния след подаването — същите права като за черновата (save_rows с work_fix).
         can_work_fix: canEdit(acc, store) && isFiled(month) && !corr, work_fixes: workFixes,
         can_correct: canCorrect(acc, store, m, month, sofiaToday(nowS)),
-        correction: corr ? corrView(acc, store, m, month!, fixes, sofiaToday(nowS)) : null,
+        correction: corr ? corrView(acc, store, m, month!, sofiaToday(nowS)) : null,
         store, month: m.start, days: m.days, can_edit: canEdit(acc, store) && (!month || month.status === "draft"),
         state: monthState(acc, month),                               // 23.12.2026 — срещу month_stamp
         can_reopen: acc.canReopen && canEdit(acc, store) && canReturn(acc, store, month),
@@ -3773,72 +3824,54 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       return { state: "draft", from };
     }
 
+    // „💾 Запиши корекцията“ (30.12.2026): официалният се сменя веднага, без ТРЗ. Името на действието е отпреди — старият екран го вика.
     case "correction_submit": {
       const store = await needStore(repo, acc, b.store, "edit"), m = needMonth(b.month), today = sofiaToday(nowS);
-      const month = await repo.getMonth(store, m.start), c = corrEditable(acc, store, month), was = month!.correction_state!;
+      const month = await repo.getMonth(store, m.start), c = corrEditable(acc, store, month);
+      if (corrSealed(c)) throw new HttpError(409, "correction_gone", CORR_WAIT);
       // Режимът е на одобрената снимка: отработените дни са по него.
       const setup = resolveSetup(await repo.setupRaw(store), m.start, m.end, seasonPin(month));
-      if (setup.no_vtr) throw new HttpError(409, "missing_company", "Не може да се подаде: " + setup.no_vtr + ".");
+      if (setup.no_vtr) throw new HttpError(409, "missing_company", "Не може да се запише: " + setup.no_vtr + ".");
       if (setup.missing.length) throw new HttpError(409, "missing_company", "Липсват данни за дружеството — админ (" + setup.missing.join(", ") + ").");
       const [rows, all] = await Promise.all([repo.listRows(month!.id), repo.listStaff(store)]);
       const staff = all.filter((s) => staffInMonth(s, m.start, m.end)), err = checkSnapshot(b.snapshot, m.days, staff.map((s) => s.id));
       if (err) throw new HttpError(400, "bad_snapshot", err);
       if (!rows.some((r) => !sameRow(c.base[r.staff_id], r))) throw new HttpError(409, "correction_empty", "В корекцията няма сменен ден — откажи я или смени поне една буква.");
       const changed = corrVersions(rows, isObj(b.versions) ? b.versions : {});
-      if (changed.length) throw new HttpError(409, "row_changed", "Колега е сменил графика, след като си го отворил — прегледай го и подай пак.");
+      if (changed.length) throw new HttpError(409, "row_changed", "Колега е сменил графика, след като си го отворил — прегледай го и запиши пак.");
       const old = snapRows(month!) || [], neu = corrSnapRows(c, old, (b.snapshot as { rows: Record<string, unknown>[] }).rows, rows);
       const { issues, notes } = corrIssues({ staff, rows, old, neu, m, from: c.from, today, setup });
-      if (issues.length) throw new HttpError(409, "off_norm", "Корекцията не може да се подаде:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
+      if (issues.length) throw new HttpError(409, "off_norm", "Корекцията не може да се запише:\n" + issues.map((t) => "· " + t).join("\n") + "\n" + SUBMIT_HINT, { issues, hint: SUBMIT_HINT });
       const at = new Date().toISOString(), stamped = stampSnapshot(neu, staff, setup, store, acc, m);
       // „Официално на обект“ е за целия месец, вкл. отработените дни → остава одобреното.
       stamped.rows.forEach((x) => { const o = old.filter((y) => y.staff_id === x.staff_id)[0]; if (o) { if ("official_store" in o) x.official_store = o.official_store; else delete x.official_store; } });
-      const snapshot = { ...(b.snapshot as Record<string, unknown>), ...stamped };
-      const { returned_at: _a, returned_by: _b, returned_by_name: _n, comment: _c, ...keep } = c;
-      const correction: Correction = { ...keep, submitted_at: at, submitted_by: acc.email, submitted_by_name: acc.name, snapshot, notes };
-      if (!(await repo.updateMonth(month!.id, { correction_state: "submitted", correction, updated_at: at }, "approved", was))) throw new HttpError(409, "correction_gone", CORR_GONE);
-      if (corrVersions(await repo.listRows(month!.id), b.versions as Record<string, unknown>).length) {      // записано точно преди подаването
-        await repo.updateMonth(month!.id, { correction_state: was, correction: c, updated_at: new Date().toISOString() }, "approved", "submitted");
-        throw new HttpError(409, "row_changed", "Колега е сменил графика, докато се подава — прегледай го и подай пак.");
-      }
-      const cells = workCells(c.base, workRows(rows));
-      await audit(repo, acc, "grafik_correction_submit", store, { month: m.start, from: c.from, cells, notes });
-      const row: MailRow = { store, at, people: snapshotPeople(snapshot) };
-      const notify = await notifyRegionalApproved(repo, acc, [row], m.start, corrTrzMail, "grafik_correction_notify");
-      const info = await notifySubmitted(repo, acc, row, m.start, corrInfoMail, "grafik_correction_info_notify");
-      return { state: "submitted", submitted_at: at, notes, notify, info };
+      const { sealed_at: _x, ...open } = c, sealed: Correction = { ...open, sealed_at: at };
+      if (!(await repo.updateMonth(month!.id, { correction: sealed, updated_at: at }, "approved", "draft"))) throw new HttpError(409, "correction_gone", CORR_GONE);
+      const unseal = () => repo.updateMonth(month!.id, { correction: open, updated_at: new Date().toISOString() }, "approved", "draft").catch(() => false);
+      try {
+        const [now, live, fixes, changes] = await Promise.all([repo.getMonth(store, m.start), repo.listRows(month!.id), repo.listFixes([month!.id]), repo.listChanges(month!.id)]);
+        if (!sameCorr(sealed, corrOf(now))) throw new HttpError(409, "correction_gone", CORR_GONE);
+        if (corrVersions(live, b.versions as Record<string, unknown>).length) throw new HttpError(409, "row_changed", "Колега е сменил графика, докато се записва — прегледай го и запиши пак.");
+        const newRows = stamped.rows as Record<string, unknown>[], removed = corrStaleFixes(old, newRows, c.from, fixes), cur = workRows(live), snap0 = isObj(month!.snapshot) ? month!.snapshot : {};
+        const diff = corrDays(c, live, old, newRows, staff, m.days);
+        const mark: CorrMark = { from: c.from, opened_at: c.opened_at, opened_by_name: c.opened_by_name, approved_at: at, approved_by_name: acc.name, fixes_removed: removed, days: diff.days, n: diff.n, notes };
+        const snapshot = { ...(b.snapshot as Record<string, unknown>), ...stamped, corrections: corrMarks(month).concat([mark]), ...(snap0.correction_undone ? { correction_undone: snap0.correction_undone } : {}) };
+        // „По график“ в промените от from нататък — по новия план и новия официален код.
+        const upd = changes.filter((x) => x.day >= c.from).map((x) => ({ id: x.id, planned_letter: (cur[x.staff_id] || { letters: [] }).letters[x.day - 1] || "", planned_code: codeAt(newRows, x.staff_id, x.day), was: x }))
+          .filter((x) => x.planned_letter !== (x.was.planned_letter || "") || x.planned_code !== (x.was.planned_code || "")).map(({ was: _w, ...x }) => x);
+        const details = { month: m.start, from: c.from, opened_by: c.opened_by, days: diff.days.map(({ name: _n, ...x }) => x), fixes_removed: removed, changes_replanned: upd.length, notes };
+        const ok = await repo.correctionFinish({ month_id: month!.id, op: "approve", at, actor: acc.email, expect: ["draft"], opened_at: c.opened_at, submitted_at: null, snapshot,
+          fixes_delete: removed.map((f) => f.id), changes_delete: [], changes_update: upd, audit: { ...gEntry(acc, "grafik_correction_save", store, m.start.slice(0, 7), true, details, null) } });
+        if (!ok) throw new HttpError(409, "correction_gone", CORR_GONE);
+        await repo.audit({ event: "grafik_correction_save", user_email: acc.email, user_role: acc.role, store_name: store, details: { month: m.start, from: c.from } }).catch(() => {});
+        const notify = await notifyCorrection(repo, acc, { store, at, people: snapshotPeople(snapshot) }, m.start, { from: c.from, days: diff.days, n: diff.n, removed: removed.length, notes });
+        return { state: "saved", status: "approved", at, days: diff.n, fixes_removed: removed.length, notes, notify };
+      } catch (e) { await unseal(); throw e; }
     }
 
-    case "correction_return": {
-      const comment = typeof b.comment === "string" ? b.comment.trim().replace(/[ \t]+/g, " ") : "";
-      const { store, m, month, c } = await corrPending(repo, acc, b);
-      if (!comment) throw new HttpError(400, "bad_request", "Напиши коментар — какво да поправи обектът.");
-      if (comment.length > 500) throw new HttpError(400, "bad_request", "Коментарът е до 500 знака.");
-      const at = new Date().toISOString(), { snapshot: _s, notes: _n, ...keep } = c;
-      const correction: Correction = { ...keep, returned_at: at, returned_by: acc.email, returned_by_name: acc.name, comment };
-      if (!(await repo.updateMonth(month.id, { correction_state: "returned", correction, updated_at: at }, "approved", "submitted"))) throw new HttpError(409, "correction_gone", CORR_GONE);
-      await audit(repo, acc, "grafik_correction_return", store, { month: m.start, comment, submitted_at: c.submitted_at });
-      return { state: "returned", mail: await notifyReturned(repo, acc, { store, at, people: snapshotPeople(month.snapshot) }, m.start, corrReturnedMail) };
-    }
-
-    case "correction_approve": {
-      const { store, m, month, c } = await corrPending(repo, acc, b);
-      const at = new Date().toISOString(), old = snapRows(month) || [], neu = (c.snapshot as { rows: Record<string, unknown>[] }).rows;
-      const [fixes, changes, rows] = await Promise.all([repo.listFixes([month.id]), repo.listChanges(month.id), repo.listRows(month.id)]);
-      const removed = corrStaleFixes(month, fixes), cur = workRows(rows), snap0 = isObj(month.snapshot) ? month.snapshot : {};
-      const codes: { staff_id: string; day: number; from: string; to: string }[] = [];
-      neu.forEach((r) => { for (let d = c.from; d <= m.days; d++) { const x = codeAt(old, String(r.staff_id), d), y = codeAt(neu, String(r.staff_id), d); if (x !== y) codes.push({ staff_id: String(r.staff_id), day: d, from: x, to: y }); } });
-      const mark: CorrMark = { from: c.from, opened_at: c.opened_at, opened_by_name: c.opened_by_name, submitted_at: c.submitted_at, submitted_by_name: c.submitted_by_name, approved_at: at, approved_by_name: acc.name, fixes_removed: removed };
-      const snapshot = { ...c.snapshot, corrections: corrMarks(month).concat([mark]), ...(snap0.correction_undone ? { correction_undone: snap0.correction_undone } : {}) };
-      // „По график“ в промените от from нататък — по новия план и новия официален код.
-      const upd = changes.filter((x) => x.day >= c.from).map((x) => ({ id: x.id, planned_letter: (cur[x.staff_id] || { letters: [] }).letters[x.day - 1] || "", planned_code: codeAt(neu, x.staff_id, x.day), was: x }))
-        .filter((x) => x.planned_letter !== (x.was.planned_letter || "") || x.planned_code !== (x.was.planned_code || "")).map(({ was: _w, ...x }) => x);
-      const details = { month: m.start, from: c.from, submitted_by: c.submitted_by, submitted_at: c.submitted_at, codes, letters: workCells(c.base, cur), fixes_removed: removed, changes_replanned: upd.length };
-      const ok = await repo.correctionFinish({ month_id: month.id, op: "approve", at, actor: acc.email, expect: ["submitted"], opened_at: c.opened_at, submitted_at: c.submitted_at || null, snapshot,
-        fixes_delete: removed.map((f) => f.id), changes_delete: [], changes_update: upd, audit: { ...gEntry(acc, "grafik_correction_approve", store, m.start.slice(0, 7), true, details, null) } });
-      if (!ok) throw new HttpError(409, "correction_gone", CORR_GONE);
-      await repo.audit({ event: "grafik_correction_approve", user_email: acc.email, user_role: acc.role, store_name: store, details: { month: m.start, from: c.from } }).catch(() => {});
-      return { status: "approved", fixes_removed: removed.length, notify: await notifyFinalApproved(repo, acc, [{ store, at, people: snapshotPeople(snapshot) }], m.start, corrApprovedMail, "grafik_correction_approve_notify") };
-    }
+    // Отпаднали на 30.12.2026 (корекцията не се одобрява) — само за екран, отворен отпреди.
+    case "correction_approve":
+    case "correction_return": throw new HttpError(409, "correction_gone", "Корекцията вече не се одобрява от ТРЗ — обнови страницата.");
 
     case "correction_cancel": {
       const store = await needStore(repo, acc, b.store, "edit"), m = needMonth(b.month), today = sofiaToday(nowS);
@@ -3866,7 +3899,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const prev = isObj(snap0.correction_undone) && Array.isArray(snap0.correction_undone.days) ? (snap0.correction_undone.days as { staff_id: string; day: number }[]).filter((x) => !days.some((y) => y.staff_id === x.staff_id && y.day === x.day)) : [];
       const snapshot = days.length ? { ...snap0, correction_undone: { at, by_name: acc.name, days: [...prev, ...days] } } : { ...snap0 };
       const details = { month: m.start, from: c.from, state: month!.correction_state, cells, describe: days, changes_removed: del.map((x) => ({ staff_id: x.staff_id, day: x.day, actual: x.actual, reason: x.reason })) };
-      const ok = await repo.correctionFinish({ month_id: month!.id, op: "cancel", at, actor: acc.email, expect: ["draft", "returned"], opened_at: c.opened_at, submitted_at: c.submitted_at || null, snapshot,
+      const ok = await repo.correctionFinish({ month_id: month!.id, op: "cancel", at, actor: acc.email, expect: ["draft"], opened_at: c.opened_at, submitted_at: null, snapshot,
         fixes_delete: [], changes_delete: del.map((x) => x.id), changes_update: upd, audit: { ...gEntry(acc, "grafik_correction_cancel", store, m.start.slice(0, 7), true, details, null) } });
       if (!ok) throw new HttpError(409, "correction_gone", CORR_GONE);
       await repo.audit({ event: "grafik_correction_cancel", user_email: acc.email, user_role: acc.role, store_name: store, details: { month: m.start, from: c.from } }).catch(() => {});
@@ -3877,7 +3910,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
     case "changes_list": {
       const store = await needStore(repo, acc, b.store, "read");
       const { month } = await submittedMonth(repo, store, b.month, true);
-      const hid = acc.kind === "trz" && month.correction_state !== "submitted" ? corrOf(month) : null;   // неподадена корекция: ТРЗ — буквите на одобрения
+      const hid = acc.kind === "trz" ? corrOf(month) : null;   // незаписана корекция: ТРЗ — буквите на одобрения
       const rows = (await repo.listChanges(month.id)).sort((a, c) => a.day - c.day)
         .map((x) => hid && x.day >= hid.from ? { ...x, planned_letter: ((hid.base[x.staff_id] || { letters: [] }).letters || [])[x.day - 1] || "" } : x);
       // „Въведено от“ / „отметнато от“ — с име (users.display_name); имейл само ако няма име.
@@ -4520,7 +4553,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
           regional_approved_at: r && !trzReo && (r.status === "approved_regional" || r.status === "approved") ? r.regional_approved_at || null : null,
           regional_approved_by_name: r && !trzReo && (r.status === "approved_regional" || r.status === "approved") ? r.regional_approved_by_name || null : null,
           can_approve_regional: canApproveRegionalMonth(acc, n, r), can_approve: canApproveMonth(acc, r), can_return: canReturn(acc, n, r),
-          correction: r && corrOf(r) ? { state: r.correction_state, from: corrOf(r)!.from, submitted_at: corrOf(r)!.submitted_at || null, by_name: (r.correction_state === "submitted" ? corrOf(r)!.submitted_by_name : r.correction_state === "returned" ? corrOf(r)!.returned_by_name : corrOf(r)!.opened_by_name) || null, can_approve: r.correction_state === "submitted" && canApprove(acc) } : null,
+          correction: r && corrOf(r) ? { state: "draft", from: corrOf(r)!.from, by_name: corrOf(r)!.opened_by_name || null } : null,
           staff: (staffN as Record<string, number>)[n] || 0, active: activeN[n] || 0, can_edit: canEdit(acc, n),
           last_at: st ? st.last_at : null, last_by: lastBy ? (who[lastBy] || lastBy) : null,
           off_norm: sub ? snapshotOffNorm(r!.snapshot) : null,
@@ -5111,6 +5144,13 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       return { path, upload_url: url };
     }
 
+    // Другият месец на документ през два месеца: сравнението му (docPlan) — без да се зарежда целият. Само чете.
+    case "doc_plan": {
+      const t = await docTarget(repo, acc, b, false);
+      const c = await docCtx(repo, t.store, t.m, { staff_id: t.sid, date_from: t.from, date_to: t.to, doc_type: t.type });
+      return { month: t.m.start, filed: c.filed, status: c.month ? c.month.status : "draft", can_apply: canEdit(acc, t.store), plan: c.plan };
+    }
+
     // Обектът и месецът на пътя трябва да са тези от тялото; размерът и видът — от хранилището. Повторно → 409.
     case "doc_register": {
       const p = typeof b.path === "string" ? DOC_PATH.exec(b.path) : null;
@@ -5181,7 +5221,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (!canDocRead(acc, store)) throw new HttpError(403, "forbidden_store", "Нямате достъп до документите на този обект.");
       const m = needMonth(b.month), can = canDocProcess(acc, store);
       const orphans = can ? await docOrphans(repo, store, m).then((l) => l.length, (e) => { console.error("doc_list orphans:", e); return null; }) : undefined;
-      return { store, month: m.start, ...(can ? { orphans } : {}), can_process: can, can_delete_done: acc.canAdmin, can_upload: canDocWrite(acc, store), can_apply: canDocWrite(acc, store) && canEdit(acc, store), can_review: acc.kind === "trz" || acc.canAdmin, documents: (await repo.listDocs(store, m.start)).map(docView) };
+      return { store, month: m.start, ...(can ? { orphans } : {}), can_process: can, can_delete_done: acc.canAdmin, can_upload: canDocWrite(acc, store), can_apply: canDocWrite(acc, store) && canEdit(acc, store), can_review: acc.kind === "trz" || acc.canAdmin, documents: (await docSpans(repo, store, m, await repo.listDocs(store, m.start))).map(docView) };
     }
 
     case "doc_orphans_clean": {

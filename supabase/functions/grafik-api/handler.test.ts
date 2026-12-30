@@ -13,7 +13,7 @@ import {
   type SalaryRow, salaryAt, salaryNext, salaryCorrections, salaryAmount, salaryDate, STAFF_FIELDS, SALARY_RETRY_SECONDS, type BonusRow, type BonusStatus, bonusDay, bonusDeadline, bonusOpen, bonusTotals,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
-  noVtrText, resolveAccess, type Access, type Correction, type CorrectionFinish,
+  noVtrText, resolveAccess, type Access, corrMarks, type Correction, type CorrectionFinish,
 } from "./handler.ts";
 import GrafikEngine from "./grafik-engine.js";
 import { signSession } from "../_shared/session.ts";
@@ -6124,7 +6124,7 @@ Deno.test("напускане: report_people носи датите и букви
   eq([lm.left_on, lm.full_name !== "Сменен След Връщането"], ["2026-11-15", true], "ТРЗ: датата — днешната, другото — както е подадено");
 });
 
-// ── „✏️ Корекция“ на одобрен месец (решение на Тенчо 29.12.2026, вариант Б; сесия grafik-korekcia) ──────────────
+// ── „✏️ Корекция“ на одобрен месец (решения на Тенчо 29 и 30.12.2026: без одобрение от ТРЗ) ──────────────
 // Днес = 10.11.2026 → отключени са дните от 11-и. a — „П“ в делниците; 12-и (чт) → почивка, 14-и (сб) → работен: нормата остава.
 type CE = { computeMonth: (s: unknown, ym: string, rows: unknown[], prev: null, o: unknown) => { rows: ({ staff: Staff; codes: string[] } & Record<string, unknown>)[] }; frozenFor: (o: unknown) => Record<string, Record<number, string>> };
 async function corrReady() {
@@ -6148,8 +6148,7 @@ async function corrReady() {
   const vers = () => Object.fromEntries(r.rows.map((x) => [x.staff_id, x.updated_at]));
   const submit = async (who: User = U.mgrK, day = 0) => act(who, "correction_submit", { snapshot: await shot(), versions: vers() }, day);
   const swap = async () => { eq((await act(U.mgrK, "correction_open")).status, 200, "започната"); eq((await put(U.mgrK, ids[0], { 12: "", 14: "П" })).status, 200, "смяната"); };
-  const at = () => (m.correction as Correction).submitted_at;
-  return { ...w, vers, act, put, shot, submit, swap, at };
+  return { ...w, vers, act, put, shot, submit, swap };
 }
 
 Deno.test("корекция: започва се само на одобрен месец, с право да пише и докато има ден след днешния", async () => {
@@ -6185,83 +6184,100 @@ Deno.test("корекция: минал и днешен ден — отказ н
   eq((await act(U.mgrK, "save_rows", { work_fix: true, rows: [{ staff_id: ids[0], letters: letters(ids[0]) }] })).body.reason, "not_filed", "поправката в работния е спряна, докато тече корекция");
 });
 
-Deno.test("корекция: подава се само на ТРЗ; регионалният и admin получават сведение, регионалният не одобрява; официалният е старият", async () => {
-  const { r, m, ids, act, submit, swap } = await corrReady();
-  const old = JSON.stringify(m.snapshot);
-  eq((await act(U.mgrK, "correction_open")).status, 200, "започната");
-  eq((await submit()).body.reason, "correction_empty", "без сменен ден не се подава");
-  await act(U.mgrK, "correction_cancel");
-  await swap();
-  const x = await submit();
-  eq([x.status, x.body.state, m.correction_state, m.status], [200, "submitted", "submitted", "approved"], JSON.stringify(x.body));
-  eq(JSON.stringify(m.snapshot), old, "официалният до одобрението — старият");
-  const to = (re: RegExp) => r.mails.filter((y) => re.test(y.subject)).flatMap((y) => y.to).sort();
-  eq(to(/чака ТРЗ/), ["trz@temax.bg"], "за одобрение — само ТРЗ");
-  assert(to(/за сведение/).indexOf("reg.k@temax.bg") >= 0, "регионалният — за сведение: " + to(/за сведение/));
-  const reg = r.users.filter((u) => u.email === "reg.k@temax.bg")[0], sent = { submitted_at: (m.correction as Correction).submitted_at };
-  for (const a of ["correction_approve", "correction_return"]) eq((await act(reg, a, { ...sent, comment: "не" })).status, 403, "регионалният: " + a);
-  eq((await act(U.mgrK, "correction_approve", sent)).status, 403, "управителят — също");
-  const v = (await act(reg, "load_month")).body.correction, t = (await act(U.trz, "load_month")).body.correction;
-  eq([v.can_approve, v.can_return, t.can_approve, t.can_return], [false, false, true, true], "бутоните");
-  eq((await act(U.mgrK, "save_rows", { correction: true, rows: [{ staff_id: ids[0], letters: L30() }] })).body.reason, "correction_submitted", "подадената не се пипа");
-  eq((await act(U.mgrK, "correction_cancel")).body.reason, "correction_submitted", "…и не се отказва");
-});
-
-Deno.test("корекция: ТРЗ одобрява → официалният е с новите дни, миналите са същите; остарялата поправка пада; „по график“ в промените — по новия план", async () => {
-  const { r, m, ids, code, act, submit, swap, at } = await corrReady();
+Deno.test("корекция: записът сменя официалния веднага, без ТРЗ; миналите дни са същите; остарялата поправка пада; „по график“ — по новия план", async () => {
+  const { r, m, ids, code, act, submit, swap } = await corrReady();
   const old = (m.snapshot as Snap).rows.map((x) => (x.codes as string[]).slice());
   const fx = (day: number, c: string) => { const f = { id: nid(), month_id: m.id, staff_id: ids[0], day, code: c, prev_code: code(ids[0], day), reason: "x" } as FixRow; r.fixes.push(f); return f.id; };
-  const past = fx(4, "О"), gone = fx(12, "О");
+  const past = fx(4, "О"); fx(12, "О"); const same = fx(18, "О");
   const chg1 = { id: nid(), month_id: m.id, staff_id: ids[0], day: 3, planned_letter: "П", planned_code: "Д1/З", actual: "Б", reason: "болен", trz_done: false } as ChangeRow;
   r.changes.push(chg1);
+  eq((await act(U.mgrK, "correction_open")).status, 200, "започната");
+  eq((await submit()).body.reason, "correction_empty", "без сменен ден не се записва");
+  await act(U.mgrK, "correction_cancel");
   await swap();
   r.changes.push({ ...chg1, id: nid(), day: 14, planned_letter: "", planned_code: "", actual: "Б" });
-  eq((await submit()).status, 200, "подадена");
-  eq((await act(U.trz, "load_month")).body.correction.fixes_fall.map((f: { id: string }) => f.id), [gone], "ТРЗ вижда коя поправка ще падне");
-  eq((await act(U.trz, "correction_approve", { submitted_at: "2026-11-01T00:00:00Z" })).body.reason, "correction_gone", "друго подаване → отказ");
-  const sentAt = at(), x = await act(U.trz, "correction_approve", { submitted_at: sentAt });
-  eq([x.status, x.body.fixes_removed, m.status, m.correction_state, m.correction], [200, 1, "approved", null, null], JSON.stringify(x.body));
+  const x = await submit();
+  eq([x.status, x.body.state, x.body.days, x.body.fixes_removed, m.status, m.correction_state, m.correction], [200, "saved", 2, 1, "approved", null, null], JSON.stringify(x.body));
   const neu = (m.snapshot as Snap).rows.map((y) => y.codes as string[]);
   eq(neu.map((c) => c.slice(0, 10)), old.map((c) => c.slice(0, 10)), "отработените дни — същите кодове");
   eq([neu[0][11], !!neu[0][13]], ["", true], "12-и е почивка, 14-и — работен");
   eq(neu[1], old[1], "непипнатият човек — целият ред същият");
-  eq(r.fixes.map((f) => f.id), [past], "остава поправката за отработен ден");
+  eq(r.fixes.map((f) => f.id), [past, same], "пада само поправката за сменен ден");
   eq(r.changes.map((c) => [c.day, c.actual, c.planned_letter]), [[3, "Б", "П"], [14, "Б", "П"]], "„Промени“ за минал ден е непокътната, бъдещата е с новия план");
-  const cs = (m.snapshot as unknown as { corrections: Record<string, unknown>[] }).corrections;
-  eq([cs.length, cs[0].from, cs[0].approved_by_name], [1, 11, U.trz.display_name], "следа в снимката");
+  const c0 = corrMarks(m);
+  eq([c0.length, c0[0].from, c0[0].approved_by_name, c0[0].n, c0[0].days!.map((p) => p.letters.map((d) => [d.day, d.was, d.now]))], [1, 11, U.mgrK.display_name, 2, [[[12, "П", ""], [14, "", "П"]]]], "следата: кой, от кога, кои дни");
   const rep = (await act(U.trz, "report_people")).body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0];
   eq(rep.snapshot.rows[0].codes, neu[0], "отчетът по хора — с новите дни");
-  eq((await act(U.trz, "correction_approve", { submitted_at: sentAt })).body.reason, "correction_gone", "второ одобрение — отказ");
+  const t = (await act(U.trz, "load_month")).body;
+  eq([t.correction, t.rows.filter((y: RowRec) => y.staff_id === ids[0])[0].letters[11], t.month_row.snapshot.corrections.length], [null, "", 1], "ТРЗ: новият график, без нищо за одобрение");
+  const au = r.gaudits.filter((e) => e.event === "grafik_correction_save");
+  eq([au.length, JSON.stringify(au[0].details).indexOf("Служител") < 0], [1, true], "одит");
+  eq((await act(U.mgrK, "correction_submit", { snapshot: { season: "З1", rows: [] }, versions: {} })).body.reason, "correction_gone", "втори запис — няма какво");
+  for (const a of ["correction_approve", "correction_return"]) eq([(await act(U.trz, a, { comment: "x" })).status, m.correction_state], [409, null], "стар екран: " + a);
+  await act(U.mgrK, "correction_open"); await act(U.mgrK, "save_rows", { correction: true, rows: [{ staff_id: ids[0], letters: r.rows.filter((y) => y.staff_id === ids[0])[0].letters!.map((v, i) => (i === 17 ? "" : i === 20 ? "П" : v)) }] });
+  eq([(await submit()).status, corrMarks(m).length], [200, 2], "втора корекция — историята пази и двете");
 });
 
-Deno.test("корекция: преди одобрението отчетът по хора и ТРЗ виждат стария график", async () => {
-  const { m, ids, act, submit, swap } = await corrReady();
+Deno.test("корекция: дните от започването до записа влизат в официалния; преди него — не", async () => {
+  const { m, ids, submit, swap, put } = await corrReady();
+  const old = ((m.snapshot as Snap).rows[0].codes as string[]).slice();
+  await swap();                                                    // на 10-и: 12-и → почивка, 14-и → работен
+  eq((await put(U.mgrK, ids[0], { 12: "П" }, 13)).body.reason, "correction_past", "на 13-и 12-и вече не се пипа");
+  eq((await submit(U.mgrK, 13)).status, 200, "записана на 13-и");
+  const neu = (m.snapshot as Snap).rows[0].codes as string[];
+  eq([neu[11], !!old[11], neu.slice(0, 10)], ["", true, old.slice(0, 10)], "12-и е по новия план; 1–10 — старите");
+});
+
+Deno.test("корекция: писмото — ТРЗ, регионалният, допълнителните; управителят — само ако я е записал друг; дните и линкът са вътре", async () => {
+  const go = async (who: (r: MemRepo) => User) => {
+    const w = await corrReady(), { r } = w;
+    r.access.filter((a) => a.email === U.mgrK.email).length || r.access.push({ id: nid(), list: "edit", email: U.mgrK.email, note: null } as AccessRow);
+    await w.swap(); r.mails = [];
+    const x = await w.submit(who(r));
+    eq([x.status, x.body.notify.ok], [200, true], JSON.stringify(x.body));
+    return { to: r.mails.flatMap((y) => y.to), mail: r.mails[0], n: r.mails.length, push: r.pushes, audit: r.gaudits.filter((e) => e.event === "grafik_correction_notify") };
+  };
+  const a = await go(() => U.mgrK), b = await go((r) => r.users.filter((u) => u.email === "reg.k@temax.bg")[0]), c = await go(() => U.admin);
+  eq([a.n, a.audit.length], [1, 1], "едно писмо");
+  for (const e of ["trz@temax.bg", "reg.k@temax.bg"]) assert(a.to.indexOf(e) >= 0, "от обекта → " + e + ": " + a.to);
+  for (const e of [U.mgrK.email!, "reg.view@temax.bg", "reg.other@temax.bg", "reg.off@temax.bg"]) assert(a.to.indexOf(e) < 0, "не до " + e);
+  assert(b.to.indexOf(U.mgrK.email!) >= 0 && b.to.indexOf("reg.k@temax.bg") < 0, "от регионалния → управителят, не и самият той: " + b.to);
+  assert(c.to.indexOf(U.mgrK.email!) >= 0 && c.to.indexOf("reg.k@temax.bg") >= 0, "от admin → и двамата: " + c.to);
+  eq(a.mail.subject, "Корекция на графика — Кърджали, ноември 2026, от 11.11", "темата");
+  assert(/12\.11 П → почивка; 14\.11 почивка → П/.test(a.mail.html) && /Сменени дни: 2/.test(a.mail.html), "кой какви дни");
+  assert(/изтеглете наново Excel-а и присъствената/.test(a.mail.html) && a.mail.html.indexOf("gm=2026-11") > 0 && a.mail.html.indexOf("gr=" + encodeURIComponent("Кърджали")) > 0, "молбата и линкът");
+  assert(!/одобри/.test(a.mail.html), "без искане за одобрение");
+});
+
+Deno.test("корекция: допълнителният получател вижда само обект, месец и брой дни; ТРЗ, регионалният и управителят — пълния списък", async () => {
+  const w = await corrReady(), { r, ids } = w, name = r.staff.filter((x) => x.id === ids[0])[0].full_name!;
+  if (!r.access.some((x) => x.email === U.mgrK.email)) r.access.push({ id: nid(), list: "edit", email: U.mgrK.email, note: null } as AccessRow);
+  r.users.push({ id: nid(), email: "dop@temax.bg", display_name: "Допълнителен", store_name: "Централен офис", role: "accounting", is_regional: false, assigned_stores: null, active: true } as User);
+  addExtra(r, "dop@temax.bg", "Кърджали"); addExtra(r, "reg.k@temax.bg", "Кърджали");            // регионалният е и допълнителен → само пълното
+  await w.swap(); eq((await w.put(U.mgrK, ids[0], { 13: "Б" })).status, 200, "болничен"); r.mails = []; r.pushes = [];
+  const x = await w.submit(U.admin);
+  eq([x.status, x.body.notify.ok, r.mails.length], [200, true, 2], JSON.stringify(x.body));
+  const brief = r.mails.filter((m) => m.to.indexOf("dop@temax.bg") >= 0)[0], full = r.mails.filter((m) => m !== brief)[0];
+  eq(brief.to, ["dop@temax.bg"], "краткото е само до допълнителния");
+  for (const e of ["trz@temax.bg", "reg.k@temax.bg", U.mgrK.email!]) assert(full.to.indexOf(e) >= 0, "пълното → " + e + ": " + full.to);
+  eq(x.body.notify.to, full.to.length + 1, "броят е без повторение");
+  assert(full.html.indexOf(name) > 0 && /13\.11 П → Б/.test(full.html), "пълното — име и ден");
+  const all = brief.subject + brief.html + r.pushes.filter((q) => q.names.indexOf("Допълнителен") >= 0).map((q) => q.title + q.message).join();
+  assert(brief.html.indexOf("Кърджали") > 0 && /ноември 2026/.test(brief.html) && /Сменени дни: 3/.test(brief.html), "обект, месец, брой");
+  r.staff.map((q) => q.full_name).concat(U.admin.display_name!).forEach((q) => assert(!q || all.indexOf(q) < 0, "без име: " + q));
+  assert(!/→|1[1-4]\.11|почивка|болн|Бележки|поправки/i.test(all), "без дни и отсъствия");
+});
+
+Deno.test("корекция: преди записа отчетът по хора и ТРЗ виждат стария график", async () => {
+  const { m, ids, act, swap } = await corrReady();
+  const old = JSON.stringify((m.snapshot as Snap).rows[0].codes);
   await swap();
   const row = (b: { rows: RowRec[] }) => b.rows.filter((x) => x.staff_id === ids[0])[0].letters![11];
   const t = (await act(U.trz, "load_month")).body, k = (await act(U.mgrK, "load_month")).body;
-  eq([row(t), row(k)], ["П", ""], "чернова: ТРЗ — старите букви, обектът — новите");
-  eq([t.correction.state, "base" in t.correction, "snapshot" in t.correction, "correction" in t.month_row], ["draft", false, false, false], "на ТРЗ — само че се подготвя");
-  await submit();
+  eq([row(t), row(k)], ["П", ""], "ТРЗ — старите букви, обектът — новите");
+  eq([t.correction.state, "base" in t.correction, t.correction.can_edit, "correction" in t.month_row], ["draft", false, false, false], "на ТРЗ — само че се подготвя");
   const rep = (await act(U.admin, "report_people")).body.stores.filter((s: { store: string }) => s.store === "Кърджали")[0];
-  eq(rep.snapshot.rows[0].codes, (m.snapshot as Snap).rows[0].codes, "отчетът — старата снимка");
-  const c = (await act(U.trz, "load_month")).body;
-  eq([row(c), c.correction.base[ids[0]].letters[11], !!c.correction.snapshot], ["", "П", true], "подадена: ТРЗ виждат и двете");
-});
-
-Deno.test("корекция: ТРЗ връща с коментар → пак само от утре; подава се наново", async () => {
-  const { r, m, ids, act, put, submit, swap, at } = await corrReady();
-  await swap(); await submit();
-  eq((await act(U.trz, "correction_return", { submitted_at: at() })).status, 400, "без коментар — не");
-  r.mails = [];
-  eq((await act(U.trz, "correction_return", { submitted_at: at(), comment: "Липсва касиер" }, 13)).status, 200, "върната на 13-и");
-  eq([m.status, m.correction_state, (m.correction as Correction).snapshot ?? null], ["approved", "returned", null], "месецът е одобрен");
-  assert(r.mails.length > 0 && !r.mails.some((x) => /касиер/.test(x.html)), "писмо до обекта, без причината");
-  const v = (await act(U.mgrK, "load_month", {}, 13)).body.correction;
-  eq([v.comment, v.min_day, v.can_edit, v.can_cancel], ["Липсва касиер", 14, true, true], "екранът на обекта");
-  eq((await put(U.mgrK, ids[0], { 12: "П" }, 13)).body.reason, "correction_past", "12-и вече е минал");
-  eq((await put(U.mgrK, ids[0], { 16: "", 21: "П" }, 13)).status, 200, "16-и — може");
-  eq((await submit(U.mgrK, 13)).status, 200, "подадена наново");
-  eq([m.correction_state, (m.correction as Correction).comment ?? null], ["submitted", null], "без стария коментар");
+  eq(JSON.stringify(rep.snapshot.rows[0].codes), old, "отчетът — старата снимка");
 });
 
 Deno.test("корекция: отказ → старият план; миналите по новия план дни излизат за „Промени“; отметките за минали дни остават", async () => {
@@ -6321,24 +6337,23 @@ Deno.test("корекция: човек с два договора — втор�
 });
 
 Deno.test("корекция: паднал запис и двама едновременно — нищо наполовина", async () => {
-  const { r, m, ids, act, put, submit, swap, at, letters } = await corrReady();
-  await swap(); await submit();
-  const before = JSON.stringify([m, r.rows, r.fixes, r.changes]), fin = r.correctionFinish.bind(r);
+  const { r, m, ids, act, put, submit, swap, letters } = await corrReady();
+  await swap(); r.mails = [];
+  const st = () => JSON.stringify([{ ...m, updated_at: null }, r.rows, r.fixes, r.changes]), before = st(), fin = r.correctionFinish.bind(r);
   r.correctionFinish = async () => { throw new Error("базата"); };
-  eq((await act(U.trz, "correction_approve", { submitted_at: at() })).status, 500, "паднала база");
+  eq((await submit()).status, 500, "паднала база");
   r.correctionFinish = async () => false;
-  eq((await act(U.trz, "correction_approve", { submitted_at: at() })).body.reason, "correction_gone", "друг я е приключил");
-  eq(JSON.stringify([m, r.rows, r.fixes, r.changes]), before, "нищо не е сменено");
+  eq((await submit()).body.reason, "correction_gone", "друг я е приключил");
+  eq([st() === before, r.mails.length], [true, 0], "нищо не е сменено, без писма");
+  // Докато колега записва, буква не се приема (няма да стигне в официалния); прекъснат запис не заключва завинаги.
+  const c = m.correction as Correction;
+  c.sealed_at = new Date().toISOString();
+  eq([(await put(U.mgrK, ids[0], { 20: "О" })).body.reason, letters(ids[0])[19], (await submit()).body.reason], ["correction_gone", "П", "correction_gone"], "тече запис");
+  c.sealed_at = new Date(Date.now() - 600_000).toISOString();
   r.correctionFinish = fin;
-  // Управителят я отваря след връщане; ТРЗ (стар екран) не може да одобри върнатата.
-  const sent = at();
-  await act(U.trz, "correction_return", { submitted_at: sent, comment: "поправи" });
-  eq((await act(U.admin, "correction_approve", { submitted_at: sent })).body.reason, "correction_gone", "върната не се одобрява");
-  // Подадена от колега точно преди записа → отказ, буквите остават.
-  const get = r.getMonth.bind(r); let n = 0;
-  r.getMonth = async (s: string, mo: string) => { const x = await get(s, mo); if (++n > 1 && x) return { ...x, correction_state: "submitted" as const }; return x; };
-  eq((await put(U.mgrK, ids[0], { 20: "О" })).body.reason, "correction_gone", "запис след чуждо подаване");
-  eq(letters(ids[0])[19], "П", "непипнато");
+  eq([(await submit()).status, m.correction_state], [200, null], "прекъснат отдавна запис не пречи");
+  await act(U.mgrK, "correction_open");
+  eq((await act(U.mgrK, "correction_cancel")).status, 200, "отказ преди запис");
 });
 
 Deno.test("корекция: втори договор без ред (направен след одобрението) не блокира; миналите му дни остават празни", async () => {
@@ -6358,19 +6373,21 @@ Deno.test("корекция: подаване от остарял екран →
   eq((await act(U.mgrK, "correction_submit", { snapshot: s, versions: v })).body.reason, "row_changed", "стара версия");
   eq((await act(U.mgrK, "correction_submit", { snapshot: s })).body.reason, "row_changed", "без версии");
   const upd = r.updateMonth.bind(r), now = vers();
-  r.updateMonth = async (...a: Parameters<typeof upd>) => { if (a[1].correction_state === "submitted") r.rows[0].updated_at = "2026-11-10T11:00:00Z"; return await upd(...a); };
+  r.updateMonth = async (...a: Parameters<typeof upd>) => { if ((a[1].correction as Correction).sealed_at) r.rows[0].updated_at = "2026-11-10T11:00:00Z"; return await upd(...a); };
   eq((await act(U.mgrK, "correction_submit", { snapshot: s, versions: now })).body.reason, "row_changed", "запис по средата");
   eq([m.correction_state, r.mails.length], ["draft", 0], "остава чернова, без писма");
+  eq((m.correction as Correction).sealed_at ?? null, null, "печатът е свален");
   r.updateMonth = upd;
-  // Записът, който заварва вече подадена / отказана корекция, се връща.
+  // Буква, стигнала до базата точно по време на записа на колега, се връща. Всяко четене е отделно копие, както от базата.
+  const get = r.getMonth.bind(r); r.getMonth = async (a, b) => structuredClone(await get(a, b));
   const up = r.upsertRows.bind(r);
   let once = true;
-  r.upsertRows = async (x: RowRec[]) => { await up(x); if (once) { once = false; m.correction_state = "submitted"; } };
+  r.upsertRows = async (x: RowRec[]) => { await up(x); if (once) { once = false; m.correction = { ...(m.correction as Correction), sealed_at: new Date().toISOString() }; } };
   const L = () => r.rows.filter((x) => x.staff_id === ids[0])[0].letters![19];
-  eq([(await put(U.mgrK, ids[0], { 20: "О" })).body.reason, L()], ["correction_gone", "П"], "подадена междувременно");
+  eq([(await put(U.mgrK, ids[0], { 20: "О" })).body.reason, L()], ["correction_gone", "П"], "записвана междувременно");
 });
 
-Deno.test("корекция: „официално на обект“ не се мести с одобрението; ТРЗ не вижда буквите на неподадена корекция в „Промени“ и „Днес“", async () => {
+Deno.test("корекция: „официално на обект“ не се мести със записа; ТРЗ не вижда буквите на незаписана корекция в „Промени“ и „Днес“", async () => {
   const { r, m, ids, act, submit, swap } = await corrReady();
   r.changes.push({ id: nid(), month_id: m.id, staff_id: ids[0], day: 12, planned_letter: "", planned_code: "Д1/З", actual: "Б", reason: "x", trz_done: false } as ChangeRow);
   await act(U.mgrK, "correction_open");
@@ -6383,8 +6400,7 @@ Deno.test("корекция: „официално на обект“ не се 
   r.changes = []; await swap();
   r.staff.forEach((s) => { if (s.id === ids[1]) s.official_store = "Шумен"; });
   eq((await submit()).status, 200, "подадена");
-  const c = m.correction as Correction;
-  assert(!(c.snapshot as unknown as Snap).rows.some((x) => x.official_store === "Шумен"), "отработените дни остават при стария обект");
+  assert(!(m.snapshot as Snap).rows.some((x) => x.official_store === "Шумен"), "отработените дни остават при стария обект");
 });
 
 Deno.test("корекция: отказ при период на отсъствие през почивка по новия план → денят излиза за описване, и бъдещ", async () => {
@@ -6392,4 +6408,21 @@ Deno.test("корекция: отказ при период на отсъств�
   await swap();
   for (const d of [11, 13]) r.changes.push({ id: nid(), month_id: m.id, staff_id: ids[0], day: d, planned_letter: "П", planned_code: "Д1/З", actual: "Б", reason: "x", trz_done: false, period_id: "11111111-0000-4000-8000-000000000001" } as ChangeRow);
   eq((await act(U.mgrK, "correction_cancel")).body.days, [{ staff_id: ids[0], day: 12, plan: "П", worked: "Б" }], "12-и е в болничния");
+});
+
+// ── Документ през два месеца (решение на Тенчо 30.12.2026): два документа, по един за месец ──────────────────────────
+Deno.test("документ през Нова година: 31.12 – 10.01 → по един ред в двата месеца, със същите права и проверки; целият период се вижда", async () => {
+  const r = new MemRepo(), sid = kStaff(r)[0], base = { doc_type: "otpusk", file_name: "отпуск.jpg", staff_id: sid };
+  const dec = { ...base, month: "2026-12", date_from: "2026-12-31", date_to: "2026-12-31" }, jan = { ...base, month: "2027-01", date_from: "2027-01-01", date_to: "2027-01-10" };
+  const plan = (who: User, o: Record<string, unknown>) => call(r, who, { action: "doc_plan", store: "Кърджали", ...o });
+  const p = await plan(U.mgrK, { ...jan, file_name: undefined });
+  eq([p.status, p.body.month, p.body.filed, p.body.can_apply, p.body.plan.none], [200, "2027-01-01", false, true, true], JSON.stringify(p.body));
+  for (const [n, w] of [["ТРЗ", U.trz], ["чужд регионален", U.regSh]] as [string, User][]) eq((await plan(w, jan)).status, 403, n);
+  eq((await plan(U.mgrK, { ...jan, date_from: "2026-12-31" })).status, 400, "една част е само в своя месец");
+  eq([(await docPut(r, U.mgrK, dec)).status, (await docPut(r, U.mgrK, jan)).status, r.docs.length], [200, 200, 2], "двата реда");
+  const list = async (month: string) => (await call(r, U.mgrK, { action: "doc_list", store: "Кърджали", month })).body.documents;
+  const whole = { from: "2026-12-31", to: "2027-01-10" };
+  eq([(await list("2026-12")).map((d: { span: unknown }) => d.span), (await list("2027-01")).map((d: { span: unknown }) => d.span)], [[whole], [whole]], "целият период и на двата");
+  r.docs = r.docs.filter((d) => d.month !== "2027-01-01");
+  eq((await list("2026-12"))[0].span ?? null, null, "изтрита половина → само своят период");
 });

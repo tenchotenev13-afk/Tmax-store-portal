@@ -717,6 +717,7 @@ const TESTS = [
   'grafik-dokumenti.test.js',
   'grafik-dokumenti-2.test.js',
   'grafik-dokumenti-3.test.js',
+  'grafik-dokument-dva-meseca.test.js',
   'grafik-zaplati.test.js',
   'grafik-bonusi.test.js',
   'delete-tables-whitelist.test.js',
