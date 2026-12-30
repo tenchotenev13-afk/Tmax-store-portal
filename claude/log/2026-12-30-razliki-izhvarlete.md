@@ -7,3 +7,4 @@
 - `send-scheduled-report` (v87) и `bulletin-notify`: `dispose` не е дължимо от обекта.
 - НЕ се показва в: „Днес“, История, report.js / отчетите, Минуси, известията, имейла до доставчика.
 - Тест: нов `tests/razliki-izhvarlete.test.js` (61 проверки, 12 мутации, оцелели няма); пълен пакет 724 / 0. Масово триене: няма.
+- Комит `c40c3b45`. Деплой 30.12, обратно четене = комита: `razliki-api` 13, `send-scheduled-report` 106 (v87), `bulletin-notify` 57.
