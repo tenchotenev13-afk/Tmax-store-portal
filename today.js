@@ -55,7 +55,7 @@ function loadTodayDashboard(){
   todayCrossFetched = false;
   todayMnCache = null;
   todayMnFetched = false;
-  todayPendCache = null;
+  todayPendCache = {};
   todayPendFetched = false;
   /* Deep-link от имейл: ?store=Име%20магазин -> автоматично разгъва точно
      този магазин, за да не се налага търсене след клик от репорта. */
@@ -660,114 +660,214 @@ function todayNoDueRowsHtml(noDueItems, comps, storeName){
   return h;
 }
 
-/* ═══ „ИЗИСКВА НАМЕСА“ — чакащи отметки по ТРАНСФЕРИ (решение 30.12.2026) ═══
-   Само трансфери; товарни листи и клиентски заявки не влизат.
+/* ═══ „ИЗИСКВА НАМЕСА“ — какво чака обекта (решения 30.12.2026) ═══
+   Три източника: трансфери, товарни листи, клиентски заявки. Всички дни са
+   РАБОТНИ — workdaysBetween() от shared.js, без събота, неделя и празници.
    Показва се САМО в таб „Днес“. НЕ влиза в Бюлетина, в дневния и седмичния
    имейл и в „План за деня“. Седмичният отчет има своя секция „застояли“ с
-   друг праг (app_settings.transfer_stale_days, 7) — двете числа се различават
-   нарочно, затова праговете тук са константи, не настройка.
-   Кое е отворен товар решава reportTransferOpenStates (report.js) — правилото
-   не се преписва тук. */
-var TODAY_PEND_DAYS = 2;           /* решение 30.12: „в път“ / „чака прехвърляне“ — СТРОГО над 2 дни */
-var TODAY_PEND_NOT_DEPARTED = 1;   /* решение 30.12: неизпратен — поне 1 ден след depart_date */
+   друг праг (app_settings.transfer_stale_days, 7) и в КАЛЕНДАРНИ дни — двете
+   числа се различават нарочно, затова праговете тук са константи.
+   Правилата не се преписват, викат се функциите на модулите:
+   reportTransferOpenStates (report.js), llLiveRows / llHandled (loading.js —
+   същото като llStoreWaitRows), isLate / coWaitingSupplier (shared.js) и
+   calcElapsed (client-orders.js) — същото като банера при вход. */
+var TODAY_PEND_DAYS = 2;           /* „в път“ / „чака прехвърляне“ / ред от лист — СТРОГО над 2 раб. дни */
+var TODAY_PEND_NOT_DEPARTED = 1;   /* неизпратен трансфер — поне 1 раб. ден след depart_date */
+var TODAY_PEND_ORDER_DAYS = 7;     /* заявка — поне 7 раб. дни, като old7 в showLoginBanner */
+var TODAY_PEND_ORDER_CLOSED = ['done','refused','postponed','arrived'];
 var TODAY_PEND_KIND = { pallet:'Палет', roll:'Руло', bulk:'Насип', carton:'Кашон' };
-var TODAY_PEND_WHY = { transit:'в път', reship:'чака прехвърляне', problem:'проблем', not_departed:'не е тръгнал' };
-var todayPendCache = null;    /* null = зарежда се; {ok:false} = непълно четене; {ok:true, transfers, cargo, evs} */
+var TODAY_PEND_WHY = { transit:'в път', reship:'чака прехвърляне', problem:'проблем', not_departed:'не е тръгнал',
+  unanswered:'чака отговор', late:'изтекла дата', old:'7+ раб. дни' };
+var TODAY_PEND_SRC = [
+  { key:'transfers', title:'Трансфери', card:'Трансфери', err:'Трансферите не се заредиха' },
+  { key:'loading', title:'Товарни листи', card:'Товарни листи', err:'Товарните листи не се заредиха' },
+  { key:'orders', title:'Клиентски заявки', card:'Заявки', err:'Клиентските заявки не се заредиха' }
+];
+var todayPendCache = {};      /* по източник: няма ключ = зарежда се; {ok:false} = непълно четене; {ok:true, data} */
 var todayPendFetched = false;
-var todayPendSeq = 0;         /* закъснял отговор от предишно зареждане не презаписва новия */
+var todayPendSeq = {};        /* по източник: закъснял отговор не презаписва новия */
 
-/* Чиста функция, без DOM. scope = списък обекти или null (всички).
-   Товарът се брои ВЕДНЪЖ: печели първото му чакащо състояние, в реда на
+/* Работните дни от дата / timestamp до refDate; без валидна дата → null. */
+function todayPendAge(ts, refDate){
+  if (!ts) return null;
+  var s = String(ts);
+  var d = new Date(/^\d{4}-\d{2}-\d{2}$/.test(s) ? s + 'T00:00:00' : s);
+  return isNaN(d.getTime()) ? null : workdaysBetween(d, refDate);
+}
+/* Товарът се брои ВЕДНЪЖ: печели първото му чакащо състояние, в реда на
    reportTransferOpenStates (проблемът е пръв) — както в седмичния отчет.
    Неизпратен бус / камион идва оттам като 'transit', мерен от depart_date;
-   тук става 'not_departed' при изпращача, за да не се брои два пъти.
-   → [{store, count, oldestAge, reasons, items}], най-старото отгоре. */
-function todayPendingTransfersByStore(transfers, cargo, evs, refDate, scope){
-  var tMap = {}, succ = {}, evMap = {}, map = {}, list = [];
-  (transfers || []).forEach(function(t){ if (t && t.id) tMap[t.id] = t; });
-  (cargo || []).forEach(function(c){ if (c && c.prev_cargo_id) succ[c.prev_cargo_id] = 1; });
-  (evs || []).forEach(function(e){ if (e && e.cargo_id) (evMap[e.cargo_id] = evMap[e.cargo_id] || []).push(e); });
-  (cargo || []).forEach(function(c){
+   тук става 'not_departed' при изпращача, за да не се брои два пъти. */
+function todayPendTransfers(src, refDate, add){
+  var tMap = {}, succ = {}, evMap = {};
+  (src.transfers || []).forEach(function(t){ if (t && t.id) tMap[t.id] = t; });
+  (src.cargo || []).forEach(function(c){ if (c && c.prev_cargo_id) succ[c.prev_cargo_id] = 1; });
+  (src.evs || []).forEach(function(e){ if (e && e.cargo_id) (evMap[e.cargo_id] = evMap[e.cargo_id] || []).push(e); });
+  (src.cargo || []).forEach(function(c){
     var t = c && tMap[c.transfer_id];
     if (!t) return;
     var hit = null;
     reportTransferOpenStates(t, c, evMap[c.id], !!succ[c.id], refDate).forEach(function(s){
       if (hit) return;
       if (s.reason === 'transit' && t.mode !== 'courier' && !t.departed_at && t.depart_date) {
-        var late = reportTransferAge(t.depart_date, refDate);
+        var late = todayPendAge(t.depart_date, refDate);
         if (late !== null && late >= TODAY_PEND_NOT_DEPARTED) hit = { reason:'not_departed', store:t.from_store, age:late };
         return;
       }
-      if (s.reason === 'problem' || (s.age !== null && s.age > TODAY_PEND_DAYS)) hit = { reason:s.reason, store:s.store, age:s.age || 0 };
+      var age = todayPendAge(s.since, refDate);
+      if (s.reason === 'problem' || (age !== null && age > TODAY_PEND_DAYS)) hit = { reason:s.reason, store:s.store, age:age || 0 };
     });
-    if (!hit || (scope && scope.indexOf(hit.store) < 0)) return;
-    var g = map[hit.store];
+    if (hit) add(hit.store, { src:'transfers', label:(t.transfer_num || '—') + ' #' + (c.position || '?'),
+      detail:(TODAY_PEND_KIND[c.kind] || c.kind || '') + (c.qty > 1 ? ' ×' + c.qty : ''), reason:hit.reason, age:hit.age });
+  });
+}
+/* Листът няма номер — познава се по склада и датата, както в картата на обекта.
+   Ред „За друг обект“ е обработен (llHandled): чака склада, не обекта. */
+function todayPendLoading(lists, refDate, add){
+  (lists || []).forEach(function(l){
+    if (!l || l.status !== 'sent') return;
+    var age = todayPendAge(l.sent_at, refDate);
+    if (age === null || age <= TODAY_PEND_DAYS) return;
+    llLiveRows(l.loading_list_items).forEach(function(it){
+      if (llHandled(it)) return;
+      add(it.store_name, { src:'loading', label:(l.warehouse || '—') + ' · ' + fmtDate(l.list_date),
+        detail:llKindLabel(it) + (it.purchase_doc ? ' · ' + it.purchase_doc : ''), reason:'unanswered', age:age });
+    });
+  });
+}
+/* Заявката чака ИЗПЪЛНИТЕЛЯ си; Централен офис не се брои, складовете — да.
+   isLate / calcElapsed смятат спрямо TODAY (shared.js), не спрямо refDate —
+   todayPendGroups подава същия ден. Дните при „изтекла дата“ са закъснението,
+   както в lateBadge (поне 1); при „7+“ — изминалите от подаването. */
+function todayPendOrders(orders, refDate, add){
+  (orders || []).forEach(function(o){
+    if (!o || TODAY_PEND_ORDER_CLOSED.indexOf(o.status) >= 0 || coWaitingSupplier(o)) return;
+    var store = o.fulfiller || o.store_name;
+    if (isCentralOffice(store)) return;
+    var late = isLate(o), days = calcElapsed(o.created_at, o.date);
+    if (!late && days < TODAY_PEND_ORDER_DAYS) return;
+    add(store, { src:'orders', label:o.in_num || '—',
+      detail:(o.store_name && o.store_name !== store ? 'за ' + o.store_name + ' · ' : '') + 'срок ' + fmtDate(o.delivery),
+      reason:late ? 'late' : 'old', age:late ? Math.max(1, todayPendAge(o.delivery, refDate) || 0) : days });
+  });
+}
+/* Чиста функция, без DOM. sources = {transfers:{transfers,cargo,evs}, loading:[листи
+   с loading_list_items], orders:[…]}; незареден източник го няма и в by стои null,
+   не 0. scope = списък обекти или null (всички).
+   → [{store, count, oldestAge, by, items:[{src,label,detail,reason,age}]}],
+   най-старото отгоре. */
+function todayPendingByStore(sources, refDate, scope){
+  var map = {}, list = [], src = sources || {};
+  var add = function(store, item){
+    if (!store || (scope && scope.indexOf(store) < 0)) return;
+    var g = map[store];
     if (!g) {
-      g = map[hit.store] = { store:hit.store, count:0, oldestAge:0, reasons:{ transit:0, reship:0, problem:0, not_departed:0 }, items:[] };
+      g = map[store] = { store:store, count:0, oldestAge:0, by:{}, items:[] };
+      TODAY_PEND_SRC.forEach(function(s){ g.by[s.key] = src[s.key] ? 0 : null; });
       list.push(g);
     }
     g.count++;
-    g.reasons[hit.reason]++;
-    if (hit.age > g.oldestAge) g.oldestAge = hit.age;
-    g.items.push({ num:t.transfer_num || '—', position:c.position, kind:c.kind, qty:c.qty, reason:hit.reason, age:hit.age });
-  });
+    g.by[item.src]++;
+    if (item.age > g.oldestAge) g.oldestAge = item.age;
+    g.items.push(item);
+  };
+  if (src.transfers) todayPendTransfers(src.transfers, refDate, add);
+  if (src.loading) todayPendLoading(src.loading, refDate, add);
+  if (src.orders) todayPendOrders(src.orders, refDate, add);
   list.forEach(function(g){
-    g.items.sort(function(a,b){ return b.age - a.age || String(a.num).localeCompare(String(b.num)) || (a.position||0) - (b.position||0); });
+    g.items.sort(function(a,b){
+      return b.age - a.age || String(a.label).localeCompare(String(b.label), 'bg', { numeric:true }) ||
+        String(a.detail).localeCompare(String(b.detail), 'bg', { numeric:true });
+    });
   });
   list.sort(function(a,b){ return b.oldestAge - a.oldestAge || b.count - a.count || String(a.store).localeCompare(String(b.store)); });
   return list;
 }
 /* Без report.js разделът го няма — същата защита като при todayLoadCross. */
 function todayPendAvailable(){
-  return typeof reportGetAll === 'function' && typeof reportTransferOpenStates === 'function' && typeof reportTransferAge === 'function';
+  return typeof reportGetAll === 'function' && typeof reportTransferOpenStates === 'function';
+}
+/* Източник, чийто модул не е зареден, е „не се зареди“, а не „0“. */
+function todayPendSrcReady(key){
+  if (key === 'loading') return typeof llLiveRows === 'function' && typeof llHandled === 'function' && typeof llKindLabel === 'function';
+  if (key === 'orders') return typeof calcElapsed === 'function';
+  return true;
 }
 function todayPendRerender(){
   var wrap = document.getElementById('mod-today');
   if (wrap && todayCache) renderTodayDashboard(wrap, todayCache.items, todayCache.noDueItems, todayCache.comps, todayCache.stores);
 }
-/* На страници (reportGetAll) — отметките са над 1500. Провал или непълно
-   четене на която и да е от трите таблици → {ok:false}, никога „0“. */
-function todayLoadPending(){
-  var seq = ++todayPendSeq;
-  todayPendFetched = true;
-  todayPendCache = null;
-  Promise.all([
+/* На страници (reportGetAll) — отметките по трансфери са над 1500. */
+function todayPendFetch(key){
+  if (key === 'transfers') return Promise.all([
     reportGetAll('transfers','select=id,transfer_num,from_store,mode,depart_date,departed_at,created_at&order=id.asc'),
     reportGetAll('transfer_cargo','select=id,transfer_id,position,kind,qty,recipient_store,transfer_points,prev_cargo_id&order=id.asc'),
     reportGetAll('transfer_cargo_events','select=id,cargo_id,transfer_id,store_name,event,unit,resolves_id,created_at&order=created_at.asc,id.asc')
-  ]).then(function(r){
-    var bad = r.some(function(x){ return !Array.isArray(x) || x.partial; });
-    return bad ? { ok:false } : { ok:true, transfers:r[0], cargo:r[1], evs:r[2] };
+  ]);
+  if (key === 'loading') return Promise.all([
+    reportGetAll('loading_lists','status=eq.sent&select=id,warehouse,list_date,status,sent_at,loading_list_items(id,store_name,kind,pallet_no,pallet_total,purchase_doc,received,missing,wrong_store,approval_status)&order=id.asc')
+  ]);
+  return Promise.all([
+    reportGetAll('client_orders','status=not.in.(' + TODAY_PEND_ORDER_CLOSED.join(',') + ')&select=id,in_num,store_name,fulfiller,delivery,status,co_eta,created_at,date&order=id.asc')
+  ]);
+}
+/* Всеки източник е сам за себе си: провал или непълно четене → {ok:false} и
+   ред „… не се заредиха“, а другите се показват. Никога „0“. */
+function todayLoadPendSrc(key){
+  var seq = todayPendSeq[key] = (todayPendSeq[key] || 0) + 1;
+  delete todayPendCache[key];
+  var p = todayPendSrcReady(key) ? todayPendFetch(key) : Promise.reject(new Error('модулът не е зареден'));
+  p.then(function(r){
+    if (r.some(function(x){ return !Array.isArray(x) || x.partial; })) return { ok:false };
+    return { ok:true, data:key === 'transfers' ? { transfers:r[0], cargo:r[1], evs:r[2] } : r[0] };
   }).catch(function(){ return { ok:false }; }).then(function(res){
-    if (seq !== todayPendSeq) return;
-    todayPendCache = res;
-    if (!res.ok) toast('Чакащите отметки по трансферите не се заредиха', '#dc2626');
+    if (seq !== todayPendSeq[key]) return;
+    todayPendCache[key] = res;
+    if (!res.ok) toast(TODAY_PEND_SRC.filter(function(s){ return s.key === key; })[0].err, '#dc2626');
     todayPendRerender();
   });
 }
-function todayPendRetry(){ todayLoadPending(); todayPendRerender(); }
-/* Групите за екрана, или null, докато няма пълни данни. */
+function todayLoadPending(){
+  todayPendFetched = true;
+  TODAY_PEND_SRC.forEach(function(s){ todayLoadPendSrc(s.key); });
+}
+function todayPendRetry(el){ todayLoadPendSrc(el.dataset.src); todayPendRerender(); }
+/* Групите за екрана — от заредените дотук източници. null = разделът го няма. */
 function todayPendGroups(){
   if (!todayPendAvailable()) return null;
   if (!todayPendFetched) todayLoadPending();
-  if (!todayPendCache || !todayPendCache.ok) return null;
-  var ref = new Date(); ref.setHours(0,0,0,0);
-  return todayPendingTransfersByStore(todayPendCache.transfers, todayPendCache.cargo, todayPendCache.evs, ref, todayScope());
+  refreshToday(); /* табът може да е отворен от вчера: TODAY и ref са един и същ ден */
+  var src = {};
+  TODAY_PEND_SRC.forEach(function(s){ var c = todayPendCache[s.key]; if (c && c.ok) src[s.key] = c.data; });
+  return todayPendingByStore(src, new Date(TODAY.getTime()), todayScope());
 }
 function todayPendItemsHtml(g){
   var td = 'padding:5px 6px;font-size:12px;border-bottom:1px solid #f1f5f9;';
   var h = '<div class="td-pend-items" data-store="' + escAttr(g.store) + '" style="border-top:1px solid #f1f5f9;padding:10px 18px 12px;background:#fffafa;overflow-x:auto;">';
-  h += '<div style="font-size:10.5px;font-weight:800;color:#b91c1c;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">Чакащи по трансфери (' + g.count + ')</div>';
-  h += '<table style="width:100%;border-collapse:collapse;">';
-  g.items.forEach(function(it){
-    h += '<tr class="td-pend-item"><td style="' + td + 'font-weight:600;">' + esc(it.num + ' #' + (it.position || '?')) + '</td>' +
-      '<td style="' + td + '">' + esc((TODAY_PEND_KIND[it.kind] || it.kind || '') + (it.qty > 1 ? ' ×' + it.qty : '')) + '</td>' +
-      '<td style="' + td + (it.reason === 'problem' ? 'color:#b91c1c;font-weight:700;' : '') + '">' + esc(TODAY_PEND_WHY[it.reason]) + '</td>' +
-      '<td style="' + td + 'text-align:right;font-weight:700;white-space:nowrap;">' + todayPendDays(it.age) + '</td></tr>';
+  TODAY_PEND_SRC.forEach(function(s){
+    if (!g.by[s.key]) return;
+    h += '<div class="td-pend-group" data-src="' + s.key + '" style="font-size:10.5px;font-weight:800;color:#b91c1c;text-transform:uppercase;letter-spacing:.4px;margin:4px 0 6px;">' + s.title + ' (' + g.by[s.key] + ')</div>';
+    h += '<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">';
+    g.items.forEach(function(it){
+      if (it.src !== s.key) return;
+      h += '<tr class="td-pend-item" data-src="' + s.key + '"><td style="' + td + 'font-weight:600;">' + esc(it.label) + '</td>' +
+        '<td style="' + td + '">' + esc(it.detail) + '</td>' +
+        '<td style="' + td + (it.reason === 'problem' || it.reason === 'late' ? 'color:#b91c1c;font-weight:700;' : '') + '">' + esc(TODAY_PEND_WHY[it.reason]) + '</td>' +
+        '<td style="' + td + 'text-align:right;font-weight:700;white-space:nowrap;">' + todayPendDays(it.age) + '</td></tr>';
+    });
+    h += '</table>';
   });
-  return h + '</table></div>';
+  return h + '</div>';
 }
-function todayPendDays(n){ return n === 0 ? 'днес' : n + (n === 1 ? ' ден' : ' дни'); }
+/* 0 не е „днес“: отбелязано в събота, гледано в неделя, също е 0 работни дни. */
+function todayPendDays(n){ return n + (n === 1 ? ' раб. ден' : ' раб. дни'); }
+/* „Трансфери 6 · Товарни листи 2 · Заявки 1“ — само ненулевите. */
+function todayPendBreakdown(g){
+  var prob = g.items.filter(function(it){ return it.reason === 'problem'; }).length;
+  return TODAY_PEND_SRC.filter(function(s){ return g.by[s.key]; }).map(function(s){
+    return s.card + ' ' + g.by[s.key] + (s.key === 'transfers' && prob ? ' (проблем ' + prob + ')' : '');
+  }).join(' · ');
+}
 /* Картата разгъва реда на обекта (todayToggleStore) и го показва — той може да
    е под видимата част. Регионалният вижда карти и на неизбраните си обекти:
    там кликът сменя филтъра (todayFilterChange пази обхвата и сам разгъва). */
@@ -789,22 +889,27 @@ function todayPendSectionHtml(groups, stores){
   if (!todayPendAvailable()) return '';
   var h = '<div id="td-pending" style="margin-bottom:18px;">' +
     '<div style="font-size:14px;font-weight:800;color:#0f172a;margin-bottom:8px;">Изисква намеса</div>';
-  var line = function(inner){ return h + '<div style="background:#fff;border:1px solid #eef1f6;border-radius:12px;padding:14px 18px;font-size:12.5px;">' + inner + '</div></div>'; };
-  if (!todayPendCache) return line('<span style="color:#94a3b8;">⏳ Зареждане на чакащите отметки...</span>');
-  if (!todayPendCache.ok) return line('<span id="td-pend-err" style="color:#b91c1c;font-weight:600;">Чакащите отметки не се заредиха</span> ' +
-    '<button id="td-pend-retry" onclick="todayPendRetry()" style="margin-left:10px;border:1px solid #fecaca;background:#fff;color:#b91c1c;border-radius:8px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer;">Опитай пак</button>');
+  var line = function(inner){ return '<div style="background:#fff;border:1px solid #eef1f6;border-radius:12px;padding:14px 18px;margin-bottom:10px;font-size:12.5px;">' + inner + '</div>'; };
+  var waiting = TODAY_PEND_SRC.filter(function(s){ return !todayPendCache[s.key]; });
+  var failed = TODAY_PEND_SRC.filter(function(s){ return todayPendCache[s.key] && !todayPendCache[s.key].ok; });
+  failed.forEach(function(s){
+    h += line('<span class="td-pend-err" data-src="' + s.key + '" style="color:#b91c1c;font-weight:600;">' + s.err + '</span> ' +
+      '<button class="td-pend-retry" data-src="' + s.key + '" onclick="todayPendRetry(this)" style="margin-left:10px;border:1px solid #fecaca;background:#fff;color:#b91c1c;border-radius:8px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer;">Опитай пак</button>');
+  });
+  if (waiting.length) h += line('<span id="td-pend-load" style="color:#94a3b8;">⏳ Зареждане: ' + waiting.map(function(s){ return s.title; }).join(', ') + '...</span>');
   /* Регионалният няма „всички“ в менюто — тук вижда всичките си обекти наведнъж
      (groups вече са отрязани до обхвата). За останалите важи филтърът. */
   var vis = groups.filter(function(g){ return !!todayScope() || todayFilterStore === 'all' || g.store === todayFilterStore; });
-  if (!vis.length) return line('<span id="td-pend-none" style="color:#64748b;">Няма чакащи отметки по трансферите</span>');
+  /* „Няма чакащи“ — само когато и трите са прочетени докрай. */
+  if (!vis.length) return h + (waiting.length || failed.length ? '' : line('<span id="td-pend-none" style="color:#64748b;">Няма чакащи отметки</span>')) + '</div>';
   h += '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;">';
   vis.forEach(function(g){
     var on = todayExpandedStore === g.store;
     h += '<div class="td-pend-card" onclick="todayPendCardClick(this)" data-store="' + escAttr(g.store) + '" style="background:#fff;border:1px solid ' + (on ? '#dc2626' : '#fecaca') + ';border-radius:12px;padding:12px 14px;cursor:pointer;">' +
-      '<div style="font-size:11px;color:#b91c1c;font-weight:600;">най-старото ' + (g.oldestAge ? 'от ' : 'е от ') + todayPendDays(g.oldestAge) + '</div>' +
+      '<div style="font-size:11px;color:#b91c1c;font-weight:600;">най-старото от ' + todayPendDays(g.oldestAge) + '</div>' +
       '<div style="font-size:13.5px;font-weight:700;margin-top:2px;">' + esc(g.store) + '</div>' +
       '<div class="td-pend-count" style="font-size:28px;font-weight:800;color:#dc2626;line-height:1.2;">' + g.count + '</div>' +
-      '<div style="font-size:11.5px;color:#64748b;">Трансфери ' + g.count + (g.reasons.problem ? ' · проблем ' + g.reasons.problem : '') + '</div></div>';
+      '<div style="font-size:11.5px;color:#64748b;">' + todayPendBreakdown(g) + '</div></div>';
   });
   h += '</div>';
   vis.forEach(function(g){
