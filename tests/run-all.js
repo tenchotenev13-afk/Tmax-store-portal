@@ -666,6 +666,7 @@ const TESTS = [
   'grafik-realni-chasove.test.js',
   'grafik-otchet-realno.test.js',
   'grafik-napuskane.test.js',
+  'grafik-vanya-otgovori.test.js',
   'grafik-positions.test.js',
   'grafik-official.test.js',
   'grafik-egn-schema.test.js',

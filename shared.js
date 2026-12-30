@@ -2524,7 +2524,9 @@ function startApp(){
   if(!dl && typeof tfDeepLinkBoot==='function') dl = tfDeepLinkBoot();
   if(!dl && typeof pkDeepLinkBoot==='function') dl = pkDeepLinkBoot();
   /* Известието за Минуси (bulletin-notify, minus_unfilled) отваря #mn. */
-  if(!dl && typeof mnDeepLinkBoot==='function') mnDeepLinkBoot();
+  if(!dl && typeof mnDeepLinkBoot==='function') dl = mnDeepLinkBoot();
+  /* Бутонът в писмата на графика: ?gr=<обект>&gm=ГГГГ-ММ (grafik.js). При роля ТРЗ го чете самият loadGrafik. */
+  if(!dl && typeof grDeepLinkBoot==='function') grDeepLinkBoot();
 }
 function setupTabsForRole(){
   /* Таб Каса — само за kasa, manager, admin, accounting */

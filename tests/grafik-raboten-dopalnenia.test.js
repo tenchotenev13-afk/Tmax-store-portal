@@ -60,18 +60,18 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   await guard('grRecalc 60', () => load(F.setup, [{ id: 'b', hpd: 8, L: L60 }]));
   ok('„Подай“ — нищо; ⚠ „Над нормата“ без 🚫', w.grSubmitIssues().length === 0 && w.grWarnItems().some(x => x.t === 'int_week_over_56' && x.cat === 'over' && !x.block), JSON.stringify(w.grSubmitIssues()));
 
-  section('2. „К“ при 4 ч. (без ред за „К“ за договора) → официален „К“, вътрешно internal_hours на „К“');
+  section('2. „К“ при 4 ч. (без ред за „К“ за договора) → официален Д5/1 (30.12.2026), вътрешно internal_hours на „К“');
   // internal_hours на „К“ = 11,5 (за да се види, че идва от настройката, а не от константата 11).
   const SK = Object.assign({}, F.setup, { letter_map: F.setup.letter_map.map(l => l.letter === 'К' && l.hours_per_day == null ? Object.assign({}, l, { internal_hours: 11.5 }) : l) });
   const P = E.prepare(SK);
   ok('в настройката няма „К“ за 4 ч.', !F.setup.letter_map.some(l => l.letter === 'К' && +l.hours_per_day === 4));
   const LK = new Array(M.days).fill(''); reg.forEach(i => { LK[i] = 'П'; }); LK[reg[1]] = 'К';
   const xk = E.computeRow(P, M, { hours_per_day: 4 }, LK, {});
-  ok('официален „К“ (командировка), не Д5/1; без „няма код“', xk.before[reg[1]] === 'К' && P.codes['К'].kind === 'trip' && !xk.warnings.some(x => x.type === 'unknown'), xk.before[reg[1]]);
+  ok('официален Д5/1 (командировка = присъствен ден); без „няма код“', xk.before[reg[1]] === 'Д5/1' && P.codes['К'].kind === 'trip' && !xk.warnings.some(x => x.type === 'unknown'), xk.before[reg[1]]);
   ok('вътрешно — 11,5 (internal_hours на „К“)', E.internalHours(P, 'К', 4, 3) === 11.5 && xk.intHours === 19 * 4 + 11.5, xk.intHours);
-  ok('и в неделя — „К“', E.officialCode(P, 'К', 7, 4, '2026-12-06') === 'К');
+  ok('и в неделя — Д5/1', E.officialCode(P, 'К', 7, 4, '2026-12-06') === 'Д5/1');
   const pr = E.presence(SK, '2026-12', [{ staff_id: 'k', hours_per_day: 4, codes: xk.codes.slice(), norm: 80 }], [{ staff_id: 'k', day: reg[2] + 1, actual: 'К' }]).rows[0];
-  ok('присъствената: „К“ като промяна при 4 ч. → „К“, без проблем', pr.cells[reg[2]].code === 'К' && !pr.issues.length, JSON.stringify(pr.issues));
+  ok('присъствената: „К“ като промяна при 4 ч. → Д5/1, без проблем', pr.cells[reg[2]].code === 'Д5/1' && pr.cells[reg[2]].trip === true && !pr.issues.length, JSON.stringify(pr.issues));
   w.grData = { setup: SK }; w.grMonth = '2026-12';
   const os = w.grChSnapRows; w.grChSnapRows = () => [{ staff_id: 'k', hours_per_day: 4 }];
   ok('„Промени“: „К“ при 4 ч. → може', w.grChLetterOk('k', 3, 'К') === true);

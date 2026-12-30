@@ -40,8 +40,8 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   const L1 = base(); L1[reg[0]] = 'ЗД/1'; L1[reg[1]] = '9'; L1[reg[2]] = 'В'; L1[reg[3]] = 'К';
   const [x1, x2] = pairMonth(L1);
   ok('без „pair_letter“ / „unknown“ / „hours_nocode“ на двата реда', ![x1, x2].some(x => x.warnings.some(v => ['pair_letter', 'unknown', 'hours_nocode', 'no_contract'].indexOf(v.type) >= 0)), JSON.stringify(x1.warnings.concat(x2.warnings).map(v => v.type)));
-  ok('първият: ЗД/1, 9, В → Д5/1 (кодът на „П“ за 4 ч.), К → К', [0, 1, 2].every(k => x1.codes[reg[k]] === 'Д5/1') && x1.codes[reg[3]] === 'К', [0, 1, 2, 3].map(k => x1.codes[reg[k]]).join());
-  ok('вторият: буквите от първия — В, В, В, К → Д5/2 ×3, К', [0, 1, 2].every(k => x2.codes[reg[k]] === 'Д5/2') && x2.codes[reg[3]] === 'К' && x2.pair.letters[reg[0]] === 'В' && x2.pair.letters[reg[3]] === 'К', [0, 1, 2, 3].map(k => x2.codes[reg[k]]).join());
+  ok('първият: ЗД/1, 9, В → Д5/1 (кодът на „П“ за 4 ч.), К → също Д5/1 (30.12.2026)', [0, 1, 2].every(k => x1.codes[reg[k]] === 'Д5/1') && x1.codes[reg[3]] === 'Д5/1', [0, 1, 2, 3].map(k => x1.codes[reg[k]]).join());
+  ok('вторият: буквите от първия — В, В, В, К → Д5/2 ×4', [0, 1, 2].every(k => x2.codes[reg[k]] === 'Д5/2') && x2.codes[reg[3]] === 'Д5/2' && x2.pair.letters[reg[0]] === 'В' && x2.pair.letters[reg[3]] === 'К', [0, 1, 2, 3].map(k => x2.codes[reg[k]]).join());
   ok('официалният — по договора: 20 × 4 = 80 / 80 и на двата (К = 4 ч., не 10,5), нищо не е махнато', [x1, x2].every(x => x.official === 80 && x.target === 80 && x.diff === 0 && !x.removed.length), [x1, x2].map(x => x.official + '/' + x.target + ' rm ' + x.removed).join(' · '));
   // Денят на човека: ЗД/1 10,5 · 9 · В 8 · К 11 · 16 × П 8 = 166,5 → по 83,25 на договор (4 : 4).
   ok('вътрешните: денят на човека се дели 4 : 4 — по 83,25 на двата (сбор 166,5)', x1.internal === 83.25 && x2.internal === 83.25, x1.internal + ' / ' + x2.internal);
@@ -86,33 +86,31 @@ const F = require(path.join(ROOT, 'tests', 'fixtures', 'grafik-vratsa-2026-12.js
   const LX = base(); LX[reg[0]] = 'К';
   await guard('grRecalc К', () => load([{ s: mk('k4', 4), L: LX }, { s: mk('k8', 8), L: LX.map(v => v === 'П' ? 'П' : v) }]));
   const k4 = w.grCalcById('k4'), k8 = w.grCalcById('k8');
-  ok('мрежата: 4 ч. с К → 80 / 80, без махане; 8 ч. с К → както досега (пълната смяна 10,5 → правило 2 / изравняване)', k4.official === 80 && k4.diff === 0 && !k4.removed.length && k8.before[reg[0]] === 'К', k4.official + ' ' + k4.removed + ' / ' + k8.official);
+  ok('мрежата: 4 ч. с К → 80 / 80, без махане; 8 ч. с К → Д1/З, 160 / 160, без махане', k4.official === 80 && k4.diff === 0 && !k4.removed.length && k8.codes[reg[0]] === 'Д1/З' && k8.official === 160 && !k8.removed.length, k4.official + ' ' + k4.removed + ' / ' + k8.official);
 
-  section('2. „К“ при 4 ч. → официален „К“ с 4 ч.; при 8 ч. — както досега');
-  ok('E.codeHours: К при 4 ч. → 4; при 8 ч. и без договор → 10,5 (пълната); работен код — без промяна', E.codeHours(P, 'К', 4) === 4 && E.codeHours(P, 'К', 8) === 10.5 && E.codeHours(P, 'К') === 10.5 && E.codeHours(P, 'Д5/1', 4) === 4 && E.codeHours(P, 'Д5/З', 4) === 10.5);
+  section('2. „К“ → смяната по договора: 4 ч. — Д5/1, 8 ч. — Д1/З (30.12.2026)');
+  ok('E.codeHours: К при 4 ч. → 4; при 8 ч. и без договор → 8; работен код — без промяна', E.codeHours(P, 'К', 4) === 4 && E.codeHours(P, 'К', 8) === 8 && E.codeHours(P, 'К') === 8 && E.codeHours(P, 'Д5/1', 4) === 4 && E.codeHours(P, 'Д5/З', 4) === 10.5);
   const xk = E.computeRow(P, M, { hours_per_day: 4 }, LX, {});
-  ok('ред 4 ч.: код „К“, 20 × 4 = 80 / 80, без махане', xk.codes[reg[0]] === 'К' && xk.official === 80 && xk.diff === 0 && !xk.removed.length, xk.official + ' rm ' + xk.removed);
+  ok('ред 4 ч.: код Д5/1, 20 × 4 = 80 / 80, без махане', xk.codes[reg[0]] === 'Д5/1' && xk.official === 80 && xk.diff === 0 && !xk.removed.length, xk.official + ' rm ' + xk.removed);
   ok('…вътрешните — internal_hours на „К“ (11), без промяна', xk.internal === 19 * 4 + 11, xk.internal);
   const T4 = E.officialTotals(P, M, xk.codes, 4), T8 = E.officialTotals(P, M, xk.codes, 8);
-  ok('officialTotals: същите кодове — при 4 ч. 80, при 8 ч. К = 10,5 (86,5)', T4.hours === 80 && T8.hours === 86.5, T4.hours + ' / ' + T8.hours);
+  ok('officialTotals: 20 × Д5/1 = 80', T4.hours === 80 && T8.hours === 80, T4.hours + ' / ' + T8.hours);
   const x8 = E.computeRow(P, M, { hours_per_day: 8 }, LX.map(v => v === 'П' ? 'П' : v), {});
-  ok('ред 8 ч. с К: К = 10,5 (19 × 8 + 10,5 = 162,5 → изравняване до 160), както досега', x8.codes[reg[0]] === 'К' && E.codeHours(P, 'К', 8) === 10.5 && x8.official === 160, x8.official + ' ' + x8.removed);
+  ok('ред 8 ч. с К: 20 × Д1/З = 160, нищо не се изравнява', x8.codes[reg[0]] === 'Д1/З' && !x8.removed.length && x8.official === 160, x8.official + ' ' + x8.removed);
   const snap = [{ staff_id: 'k4', hours_per_day: 4, codes: xk.codes.slice(), norm: 80 }, { staff_id: 'k8', hours_per_day: 8, codes: x8.codes.slice(), norm: 160 }];
   const pr = E.presence(F.setup, '2026-12', snap, [{ staff_id: 'k4', day: reg[1] + 1, actual: 'К' }, { staff_id: 'k8', day: reg[1] + 1, actual: 'К' }]).rows;
-  ok('присъствената: К (план) и К (промяна) при 4 ч. → 4 ч.; при 8 ч. → 10,5', pr[0].cells[reg[0]].v === 4 && pr[0].cells[reg[1]].v === 4 && pr[1].cells[reg[1]].v === 10.5 && pr[0].hours === 80, JSON.stringify([pr[0].cells[reg[0]].v, pr[0].cells[reg[1]].v, pr[1].cells[reg[1]].v, pr[0].hours]));
+  ok('присъствената: К (план) и К (промяна) при 4 ч. → 4 ч.; при 8 ч. → 8', pr[0].cells[reg[0]].v === 4 && pr[0].cells[reg[1]].v === 4 && pr[1].cells[reg[1]].v === 8 && pr[0].hours === 80, JSON.stringify([pr[0].cells[reg[0]].v, pr[0].cells[reg[1]].v, pr[1].cells[reg[1]].v, pr[0].hours]));
   // Excel за ТРЗ — моделът и формулата за часовете (ExcelJS от npm, както grafik-ui).
   w.grData.setup = Object.assign({}, F.setup, { company: { name: 'Д', eik: '1', addr: 'а' }, store: { blank_name: 'Т' }, approver: 'А', missing: [] });
   const m = w.grExportModel();
   const r4 = m.rows.filter(r => r.hpd === 4)[0], r8 = m.rows.filter(r => r.hpd === 8)[0];
-  ok('Excel модел: К при 4 ч. — бележка „командировка — 4 ч. (по договора…)“, часовете 80', !!r4 && /^командировка — 4 ч\. \(по договора/.test(r4.cell[reg[0] + 1].note) && r4.hours === 80, r4 && JSON.stringify(r4.cell[reg[0] + 1]));
-  ok('…при 8 ч. — „10,5 ч. (пълната смяна)“, както досега', !!r8 && /^командировка — 10,5 ч\. \(пълната смяна\)/.test(r8.cell[reg[0] + 1].note), r8 && JSON.stringify(r8.cell[reg[0] + 1]));
+  ok('Excel модел: К не излиза — Д5/1 / Д1/З, без бележка „командировка“, 80 и 160 ч.', !!r4 && !!r8 && !(r4.cell[reg[0] + 1] || {}).note && !(r8.cell[reg[0] + 1] || {}).note && r4.hours === 80 && r8.hours === 160, JSON.stringify([r4 && r4.cell[reg[0] + 1], r8 && r8.cell[reg[0] + 1]]));
   const ExcelJS = require(path.join(ROOT, 'node_modules', 'exceljs'));
   const wb = w.grBuildTrzWorkbook(m, ExcelJS), ws = wb.worksheets[0];
   const forms = []; ws.eachRow(r => r.eachCell(c => { const fx = c.value && c.value.formula; if (fx && /COUNTIF\([A-Z]+\d+:[A-Z]+\d+,"К"\)\*/.test(fx)) forms.push(fx); }));
-  ok('формулата за часовете: К × 4 на реда с 4 ч., К × 10,5 на реда с 8 ч.', forms.length === 2 && forms.some(f => /,"К"\)\*4(\+|$)/.test(f)) && forms.some(f => /,"К"\)\*10\.5(\+|$)/.test(f)), JSON.stringify(forms.map(f => f.match(/,"К"\)\*[\d.]+/)[0])));
+  ok('формулите за часовете са без „К“', forms.length === 0, JSON.stringify(forms));
 
-  ok('мобилният изглед (grLegendCode с договора на реда): К при 4 ч. → „4 ч.“; при 8 ч. / без договор → „10,5 ч.“',
-    /· 4 ч\./.test(w.grLegendCode(P, 'К', 4)) && /· 10,5 ч\./.test(w.grLegendCode(P, 'К', 8)) && /· 10,5 ч\./.test(w.grLegendCode(P, 'К')), w.grLegendCode(P, 'К', 4));
+  ok('grLegendCode за код „К“ → часовете по договора: 4 / 8', /· 4 ч\./.test(w.grLegendCode(P, 'К', 4)) && /· 8 ч\./.test(w.grLegendCode(P, 'К', 8)), w.grLegendCode(P, 'К', 4));
   await guard('grMobCodeText', () => load([{ s: mk('k4', 4), L: LX }]));
   ok('…grMobCodeText за ред 4 ч. с К → „4 ч.“', /· 4 ч\./.test(w.grMobCodeText(P, w.grCalcById('k4'), reg[0], 'К')), w.grMobCodeText(P, w.grCalcById('k4'), reg[0], 'К'));
 

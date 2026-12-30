@@ -799,8 +799,8 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       ok('кодовете са след превода/изравняването (Д3/З при В)', v('E13') === 'Д3/З');
       ok('празен ден — наистина празна клетка (без стойност)', ws.getCell('D13').value === null && ws.getCell('D14').value === null);
       ok('човекодни: COUNTIFS с "?*" и без О/Б/Н/Майч (т.3)', f('AH13') === 'COUNTIFS(D13:AG13,"?*",D13:AG13,"<>О",D13:AG13,"<>Б",D13:AG13,"<>Н",D13:AG13,"<>М")', f('AH13'));
-      ok('човекочасове: буквални кодове × часове, само изработени, К по пълната смяна', /^COUNTIF\(D13:AG13,"Д1\/Л"\)\*8\+/.test(f('AI13')) &&
-        /COUNTIF\(D13:AG13,"Д5\/З"\)\*10\.5/.test(f('AI13')) && /COUNTIF\(D13:AG13,"К"\)\*10\.5/.test(f('AI13')) && !/"О"|"Б"|"Н"/.test(f('AI13')), f('AI13').slice(0, 90));
+      ok('човекочасове: буквални кодове × часове, само изработени; без „К“ (30.12.2026)', /^COUNTIF\(D13:AG13,"Д1\/Л"\)\*8\+/.test(f('AI13')) &&
+        /COUNTIF\(D13:AG13,"Д5\/З"\)\*10\.5/.test(f('AI13')) && !/"К"/.test(f('AI13')) && !/"О"|"Б"|"Н"/.test(f('AI13')), f('AI13').slice(0, 90));
       let bang = 0, star = 0, n = 0;
       ws.eachRow(r => r.eachCell(c => { const fx = c.value && c.value.formula; if (fx) { n++; if (fx.indexOf('!') >= 0) bang++; if (/"\*"/.test(fx)) star++; } }));
       ok('нито една формула към друг лист; нито една с "*" без ?', n > 10 && bang === 0 && star === 0, n + ' / ' + bang + ' / ' + star);
@@ -812,7 +812,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
         !(c4.fill && c4.fill.fgColor && c4.fill.fgColor.argb === 'FFFCA5A5') && !/няма смяна/.test(JSON.stringify(c4.note || '')),
         JSON.stringify([c4.value, c4.note]));
       const c6 = ws.getCell('I12');
-      ok('„К“ — оранжево, бележка за часовете на пълната смяна', c6.value === 'К' && c6.fill.fgColor.argb === 'FFFED7AA' && /командировка — 10,5 ч\./.test(JSON.stringify(c6.note)));
+      ok('„К“ → кодът по договора, без оранжево и бележка „командировка“ (30.12.2026)', /^Д/.test(c6.value) && !(c6.fill && c6.fill.fgColor && c6.fill.fgColor.argb === 'FFFED7AA') && !/командировка/.test(JSON.stringify(c6.note || '')), JSON.stringify([c6.value, c6.note]));
       const nm = ws.getCell('B12');
       ok('извън нормата в черновата: редът е червен, бележка „X ч. вместо Y ч. — извън нормата“', nm.fill && nm.fill.fgColor.argb === 'FFFEE2E2' &&
         /ч\. вместо 168 ч\. — извън нормата/.test(JSON.stringify(nm.note)), JSON.stringify(nm.note));
@@ -847,7 +847,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     const pr = x.doc.getElementById('mod-print'), tbl = x.doc.getElementById('grp-tbl');
     ok('печат: показан е #mod-print с таблицата', pr.style.display === 'block' && !!tbl);
     ok('печат: колони — №, имена, длъжност, 30 дни, после чов. дни, чов. часове, „Запознат / подпис“, О, Б, Н, общо (както AI–AO в бланката)', tbl.querySelectorAll('colgroup col').length === 3 + 30 + 7 &&
-      Array.from(tbl.querySelector('thead tr').children).slice(-7).map(th => th.textContent).join('|') === 'чов.дни|чов.часове|Запознат / подпис|О|Б|Н|общо ч. вкл. О/Б/Н', Array.from(tbl.querySelector('thead tr').children).slice(-7).map(th => th.textContent).join('|'));
+      Array.from(tbl.querySelector('thead tr').children).slice(-7).map(th => th.textContent).join('|') === 'чов.дни|чов.часове|Запознат / подпис|О|Б|Н|общо ч. вкл. отсъствия', Array.from(tbl.querySelector('thead tr').children).slice(-7).map(th => th.textContent).join('|'));
     ok('печат: „ЧЕРНОВА“ (надпис и заглавие)', !!x.doc.getElementById('grp-draft') && /^ЧЕРНОВА — ГРАФИК ЗА ЯВЯВАНЕ НА РАБОТА$/.test(x.doc.getElementById('grp-title').textContent));
     ok('печат: „Изготвил … (ръководител обект)“ и „Утвърдил: Теодор Тенев … (управител)“', /\(ръководител обект\)$/.test(x.doc.getElementById('grp-made').textContent) &&
       /^Утвърдил: Теодор Тенев .*\(управител\)$/.test(x.doc.getElementById('grp-appr').textContent));
@@ -1254,7 +1254,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const wb = new ExcelJS.Workbook(); await wb.xlsx.load(got[0].buf); const ws = wb.worksheets[0];
       const v = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' && 'result' in c ? c.result : c; };
       const f = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' ? c.formula : null; };
-      ok('т.5: колона AO след „неплатен (Н) дни“ — „общо часове вкл. О/Б/Н (по договора)“', v('AM5') === 'неплатен (Н) дни' && v('AN5') === 'общо часове вкл. О/Б/Н (по договора)', v('AN5'));
+      ok('т.5: колона AO след „неплатен (Н) дни“ — „общо часове вкл. отсъствия (по договора)“', v('AM5') === 'неплатен (Н) дни' && v('AN5') === 'общо часове вкл. отсъствия (по договора)', v('AN5'));
       ok('т.5 (10.12): формулата — човекочасове + договор × дните О / Б / Н в обикновен делник: Иван × 8 × 3 (ср О, чт Б, пт НО), Петя (4 ч.) × 0', f('AN12') === 'AI12+8*3' && f('AN14') === 'AI14+4*0', f('AN12') + ' | ' + f('AN14'));
       const r0 = x.w.grExportModel().rows;
       ok('т.5: резултатът до формулата = общото от модела (Иван: часове + 8 × (О + Б + Н от НО) = + 24)', v('AN12') === r0[0].total && r0[0].total === r0[0].hours + 24, v('AN12') + ' / ' + r0[0].total);
@@ -1400,7 +1400,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
     realClick(x.w, btn(mod(x), '🖨 Присъствена')); await ticks(4);
     const tb = d.getElementById('grq-tbl');
     ok('печат: „ПРИСЪСТВЕНА ФОРМА“, „Съставил: Управител Кърджали“ (подалият — тук е и влезлият; разликата е в раздел 25)', d.getElementById('grq-title').textContent === 'ПРИСЪСТВЕНА ФОРМА' && /^Съставил: Управител Кърджали/.test(d.getElementById('grq-made').textContent));
-    ok('печат: колоните след дните — дни, часове, О, М, Б, Д, А, С, Н, общо', Array.from(tb.querySelector('thead tr').children).slice(-10).map(t => t.textContent).join('|') === 'дни|часове|О|М|Б|Д|А|С|Н|общо ч. вкл. О/Б/Н');
+    ok('печат: колоните след дните — дни, часове, О, М, Б, Д, А, С, Н, общо', Array.from(tb.querySelector('thead tr').children).slice(-10).map(t => t.textContent).join('|') === 'дни|часове|О|М|Б|Д|А|С|Н|общо ч. вкл. отсъствия');
     const r1 = tb.querySelectorAll('tbody tr')[0];
     ok('печат: денят с промяна е оранжев (grq-chg), стойността — „Б“ / „10,5“', /grq-chg/.test(r1.children[3 + 2].className) && r1.children[3 + 2].textContent === 'Б' && r1.children[3 + 9].textContent === '10,5' && !/grq-chg/.test(r1.children[3 + 1].className));
     ok('печат: ред „ВСИЧКО за обекта“ и легендата на неявяванията', /ВСИЧКО за обекта/.test(tb.querySelector('.grq-total').textContent) && /Легенда неявявания: О платен отпуск · М майчинство/.test(d.getElementById('grq-foot').textContent));
@@ -1418,7 +1418,7 @@ async function load(h) { await guard('loadGrafik() не хвърля', () => h.w
       const v = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' && 'result' in c ? c.result : c; };
       const f = a => { const c = ws.getCell(a).value; return c && typeof c === 'object' ? c.formula : null; };
       // 30 дни: D..AG; AH дни, AI часове, AJ..AP О М Б Д А С Н, AQ общо.
-      ok('Excel: заглавия — дни, часове, О…Н, общо', v('AH7') === 'дни' && v('AI7') === 'часове' && v('AJ11') === 'О' && v('AP11') === 'Н' && v('AQ5') === 'общо часове вкл. О/Б/Н (по договора)');
+      ok('Excel: заглавия — дни, часове, О…Н, общо', v('AH7') === 'дни' && v('AI7') === 'часове' && v('AJ11') === 'О' && v('AP11') === 'Н' && v('AQ5') === 'общо часове вкл. отсъствия (по договора)');
       ok('Excel (10.12): формулите — COUNT / SUM / COUNTIF, AQ = часове + договор × дните О / Б / Н в обикновен делник (числото)', f('AH12') === 'COUNT(D12:AG12)' && f('AI12') === 'SUM(D12:AG12)' && f('AJ12') === 'COUNTIF(D12:AG12,"О")' &&
         /^AI12\+8\*\d+$/.test(f('AQ12')) && /^AI13\+4\*\d+$/.test(f('AQ13')) && v('AQ12') === v('AI12') + 8 * +f('AQ12').split('*')[1], f('AQ12') + ' | ' + f('AQ13'));
       ok('Excel: стойностите — Иван 20 дни, 162.5 ч.; 3.11 = „Б“, 10.11 = 10.5 (число)', v('AH12') === 20 && v('AI12') === 162.5 && ws.getCell('F12').value === 'Б' && ws.getCell('M12').value === 10.5);

@@ -2362,21 +2362,21 @@ Deno.test("т.6 „К“ в „Промени“: обектът е задълж
   eq([upd.status, upd.body.row.actual, upd.body.row.trip_store], [200, "Б", null], "Б с подаден обект → обектът е null");
 });
 
-// 16.12.2026 (grafik-raboten-svoboden): „К“ НЕ минава към обикновената смяна (командировката не става тихо работен ден) —
-// без К в настройката пак 400, а другите работни букви минават.
-Deno.test("т.6 „К“ — изисква код за договора (не става обикновената смяна, 16.12.2026)", async () => {
+// 30.12.2026 (отговор на ТРЗ, решение на Тенчо; отменя 16.12): „К“ в официалния е обикновената смяна по договора — затова
+// иска нея, а не ред „К“ в настройката.
+Deno.test("т.6 „К“ — изисква обикновената смяна за договора, не ред „К“ (30.12.2026)", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
-  r.admin.grafik_letter_map = r.admin.grafik_letter_map.filter((l) => l.letter !== "К");
-  eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 5, actual: "К", reason: "x", trip_store: "Шумен" })).body.reason, "letter_contract", "без К в настройката — 400");
+  r.admin.grafik_letter_map = r.admin.grafik_letter_map.filter((l) => l.letter !== "П");
+  eq((await chg(r, U.mgrK, { staff_id: ids[0], day: 5, actual: "К", reason: "x", trip_store: "Шумен" })).body.reason, "letter_contract", "без „П“ за договора — 400");
 });
 
-// 16.12.2026 (grafik-raboten-dopalnenia, решение на Тенчо): „К“ при договор без ред за „К“ (4 ч.) — приема се с общия ред
-// (в официалния остава „К“); без общ ред за „К“ — пак 400 (тестът горе).
-Deno.test("„К“ при 4 ч. без ред за „К“ за договора → приема се (общият ред), 16.12.2026", async () => {
+// „К“ при договор без ред за „К“ (4 ч.) — приема се; в официалния е смяната за 4 ч. (30.12.2026).
+Deno.test("„К“ при 4 ч. без ред за „К“ за договора → приема се (смяната за 4 ч.)", async () => {
   const r = new MemRepo();
   const ids = await submittedK(r);
   (r.months[0].snapshot as { rows: Record<string, unknown>[] }).rows[1].hours_per_day = 4;
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
   eq(r.admin.grafik_letter_map.some((l) => l.letter === "К" && +(l.hours_per_day as number) === 4), false, "в настройката няма „К“ за 4 ч.");
   const x = await chg(r, U.mgrK, { staff_id: ids[1], day: 5, actual: "К", reason: "x", trip_store: "Шумен" });
   eq(x.status, 200, "4 ч., „К“ → може: " + JSON.stringify(x.body));
@@ -2785,7 +2785,7 @@ Deno.test("писмата: лента, етикет, таблица, следв�
     const next = /<b>Следваща стъпка:<\/b> ([^<]+)<\/p>/.exec(h);
     assert(next && next[1].indexOf(x.next) >= 0, x.n + ": следваща стъпка");
     const btn = /<a href="([^"]+)"[^>]*>Отвори графика<\/a>/.exec(h);
-    eq(btn && btn[1], PORTAL_URL, x.n + ": бутон към портала");
+    eq(btn && btn[1].replace(/&amp;/g, "&"), PORTAL_URL + "?gr=" + encodeURIComponent("Раднево") + "&gm=2027-01", x.n + ": бутон към графика на обекта и месеца");
   }
 });
 
@@ -4147,11 +4147,13 @@ Deno.test("т.5б daily_save: отметката на първия — и за �
   const two = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, {}).concat([{ staff_id: b, state: "present" }]));
   eq([two.status, two.body.reason], [400, "bad_request"], "вторият отделно — отказ");
   // 17.12.2026 (решение на Тенчо): К и друга смяна — и при двойката.
+  // 30.12.2026: „К“ също иска смяната за 4 ч. — без нея letter_contract, както за другите букви.
+  eq((await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "trip", trip_store: "Шумен" } }))).body.reason, "letter_contract", "К без букви за 4 ч.");
+  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
   const tr = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "trip", trip_store: "Шумен" } }));
   eq(tr.status, 200, "К (17.12) — записано: " + JSON.stringify(tr.body));
   eq([mk(a).state, mk(b).state, pch(r, a, 3).map((c) => [c.actual, c.trip_store]), pch(r, b, 3).map((c) => [c.actual, c.trip_store])], ["trip", "trip", [["К", "Шумен"]], [["К", "Шумен"]]], "К — и на двата, същият обект");
-  // ЛД при 4 ч. — обикновената смяна по договора (П за 4 ч.); без букви за 4 ч. — letter_contract, както за всички.
-  r.admin.grafik_letter_map.push({ id: nid(), vtr_id: VTR, letter: "П", day_kind: "З1", code: "Д5/1", hours_per_day: 4, valid_from: null, valid_to: null });
+  // ЛД при 4 ч. — обикновената смяна по договора (П за 4 ч.).
   const os = await dsave(r, U.mgrK, "2026-11-03", pmarks(g, { [a]: { state: "other_shift", actual: "ЛД" } }));
   eq(os.status, 200, "друга смяна (17.12) — записано: " + JSON.stringify(os.body));
   eq([mk(a).state, mk(b).state, pch(r, a, 3).map((c) => c.actual), pch(r, b, 3).length], ["other_shift", "present", ["ЛД"], 0], "ЛД на първия; вторият си е на В — „дошъл“, промяната му (К) е махната");
@@ -4661,10 +4663,10 @@ Deno.test("fix_set: код за договора и деня, причина, с
   eq(await bad({ day: 0 }), "400:bad_request", "ден 0");
   eq(await bad({ staff_id: nid() }), "400:not_in_schedule", "човек извън снимката");
   eq((await fx(r, U.trz, { staff_id: ids[0], day: 1, code: "Д6/2", reason: "неделя" })).status, 200, "неделя — неделният код");
-  eq((await fx(r, U.trz, { staff_id: ids[0], day: 4, code: "К", reason: "командировка" })).status, 200, "командировка");
+  eq(await bad({ day: 4, code: "К" }), "400:bad_code", "командировка — не излиза в официалния (30.12.2026)");
   eq((await fx(r, U.trz, { staff_id: ids[0], day: 5, code: "О", reason: "отпуск" })).status, 200, "отсъствие");
   const e = await fx(r, U.trz, { staff_id: ids[0], day: 6, code: "Д99", reason: "x" });
-  assert(/Може: почивка, Д1\/З, Д5\/З, К, О, Б/.test(e.body.message), "текстът казва какво може — " + e.body.message);
+  assert(/Може: почивка, Д1\/З, Д5\/З, О, Б/.test(e.body.message), "текстът казва какво може — " + e.body.message);
 });
 
 Deno.test("fix_set: два договора — по реда на всеки договор поотделно (4 ч.)", async () => {

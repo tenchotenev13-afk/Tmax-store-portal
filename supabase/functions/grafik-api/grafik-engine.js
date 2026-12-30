@@ -294,8 +294,7 @@ var module = { exports: {} };
      буквата „П“ за договора и вида ден (8 ч.: делник Д1/З, неделя Д6/2; 4 ч.: Д5/1 — без ред за неделя → този за
      сезона); на дата с празнична смяна при 8 ч. — А1 / А2 / А3, както досега. После — изравняване, правила 1–3,
      „разрешено под нормата“ — без промяна. Договор без букви (lettersFor → null) → '' (както досега).
-     „К“ и новите букви-командировки ('trip') — НЕ стават обикновена смяна: без ред за договора (напр. 4 ч.) остават
-     командировка — кодът им от общия (8 ч.) ред за вида ден (решение на Тенчо 16.12.2026, grafik-raboten-dopalnenia).
+     „К“ и новите букви-командировки ('trip') — от 30.12.2026 също (E.tripCode); дотогава оставаха „К“.
      Същото като ordinaryCode в grafik-api. */
   E.ordinaryCode = function (P, hpd, w, date) {
     var dc = E.dayCode(P, 'П', date, hpd);
@@ -307,25 +306,38 @@ var module = { exports: {} };
   E.pairOfficialCode = function (P, letter, w, hpd, date) {
     return E.officialCode(P, E.isTrip(P, letter) ? letter : 'П', w, hpd, date);
   };
-  E.officialCode = function (P, letter, w, hpd, date) {
+  /* Командировка (отговор на Ваня от ТРЗ, решение на Тенчо 30.12.2026; отменя „К остава К“ от 16–17.12): „К“ не излиза в
+     официалния и в присъствената — денят е присъствен, с обикновената смяна по договора („П“: Д1/З, лятото Д1/Л, неделя
+     Д6/2, 4 ч. — Д5/1; празничните А1–А3), при втория договор — „В“ (Д5/2). part2 — редът е вторият договор. */
+  E.tripCode = function (P, w, hpd, date, part2) {
+    var m = part2 ? E.lettersFor(P, hpd) : null;
+    return (m && (m['В|' + E.dayKind(P.season, w)] || m['В|' + P.season])) || E.ordinaryCode(P, hpd, w, date);
+  };
+  E.officialCode = function (P, letter, w, hpd, date, part) {
+    if (letter && E.isTrip(P, letter)) return E.tripCode(P, w, hpd, date, part === 2);
     var c = E.translate(P, letter, w, hpd, date);
     if (c || !letter || !(E.isHours(letter) || E.isWork(P, letter))) return c;
-    if (letter === 'К' || (P.extraWork && P.extraWork[letter] === 'trip')) return P.map[letter + '|' + E.dayKind(P.season, w)] || '';
     return E.ordinaryCode(P, hpd, w, date);
   };
+  /* Снимката не казва кой е вторият договор: под 8 ч., само със следобедния код („В“) и без сутрешния („П“). */
+  E.secondRow = function (P, codes, hpd) {
+    var m = hpd < 8 ? E.lettersFor(P, hpd) : null, a = m && m['П|' + P.season], b = m && m['В|' + P.season];
+    return !!a && !!b && a !== b && (codes || []).indexOf(b) >= 0 && (codes || []).indexOf(a) < 0;
+  };
 
-  // Официалните часове на код. К (командировка) = пълната смяна на сезона,
-  // докато ТРЗ не кажат друго (Тенчо, 01.11.2026). Отсъствия → 0.
-  // hpd (17.12.2026, решение на Тенчо): при договор под 8 ч. „К“ се брои с часовете по договора (4 ч. → 4), не с
-  // пълната смяна; при 8 ч. (или без hpd) — както досега. Вътрешните часове на „К“ — без промяна (internal_hours).
+  // Официалните часове на код. Отсъствия → 0. К (командировка) — часовете по договора, и при 8 ч. (ТРЗ, 30.12.2026;
+  // дотогава — пълната смяна на сезона); от същия ден „К“ не излиза като код (E.tripCode) — тук е само за заварен.
+  // Вътрешните часове на „К“ — без промяна (internal_hours, E.innerCodeHours).
   E.codeHours = function (P, code, hpd) {
     if (!code) return 0;
     var c = P.codes[code];
     if (!c) return 0;
-    if (c.kind === 'trip') return hpd && +hpd < 8 ? +hpd : P.fullHours || 0;
+    if (c.kind === 'trip') return +hpd || 8;
     if (c.kind === 'absence') return 0;
     return c.hours || 0;
   };
+  // Часовете на код за РАБОТНИЯ график: командировката — пълната смяна на сезона, както досега.
+  E.innerCodeHours = function (P, code) { var c = code && P.codes[code]; return c && c.kind === 'trip' ? P.fullHours || 0 : E.codeHours(P, code); };
   E.isAbsence = function (P, code) { var c = P.codes[code]; return !!(c && c.kind === 'absence'); };
 
   // Вътрешните часове по буква — работният график (решение на Тенчо 09.12.2026, „като бланката на обектите“):
@@ -353,13 +365,13 @@ var module = { exports: {} };
     var mH = E.lettersFor(P, hpd), dkH = E.dayKind(P.season, w);
     if (w && hpd && +hpd !== 8 && letter !== 'П' && letter !== 'В' && letter !== 'М' && E.isWork(P, letter) && !(mH && mH[letter + '|' + dkH])) {
       var v8 = E.internalHours(P, letter, 8, w), c8 = P.map[letter + '|' + dkH];
-      return v8 || (c8 ? E.codeHours(P, c8) : 0);
+      return v8 || (c8 ? E.innerCodeHours(P, c8) : 0);
     }
     // 16.12.2026 (grafik-raboten-dopalnenia): буква без ред за сезона (ЗД/1 в Зима 2) — от общ ред в друг сезон.
     var asn = w && P.anySeason && P.anySeason[letter] && P.anySeason[letter][w === 7 ? 'su' : 'wd'];
     if (asn && letter !== 'П' && letter !== 'В' && letter !== 'М' && E.isWork(P, letter) && !P.map[letter + '|' + dkH]) {
       if (asn.ih !== undefined) return asn.ih;
-      if (asn.code && E.codeHours(P, asn.code) > 0) return E.codeHours(P, asn.code);
+      if (asn.code && E.innerCodeHours(P, asn.code) > 0) return E.innerCodeHours(P, asn.code);
     }
     switch (letter) {
       case 'ЛД': return 11;
@@ -558,12 +570,15 @@ var module = { exports: {} };
 
   /* ── Часовете на официалния — ЕДНА функция (решение на Тенчо 10.12.2026) ─────────────
      Сборът за месеца = нормата, ВКЛ. часовете на празник; празничните — само пояснение (за ТРЗ, за плащане).
-     codes — кодовете по дни (О / Б / Н — отсъствие; „Майч“ и непознат код — нищо). Ползват я computeRow,
+     codes — кодовете по дни (отсъствие — О / Б / Н, от 30.12.2026 и Д / А / С; „Майч“ и непознат код — нищо). Ползват я computeRow,
      присъствената (E.presence), „График за явяване“ / Excel за ТРЗ и отчетът по хора — едно и също число.
        hours    — всички часове (вкл. на празник);  holHours / holDays — от тях на празник;
        days     — дни с работен код;  o / b / n — дни отсъствие (всички);
-       absReg   — дни О / Б / Н в ОБИКНОВЕН делник (не събота / неделя / празник — правилото за нормата, 09.12.2026);
-       total    — „общо ч. вкл. О/Б/Н“ = hours + договор × absReg. */
+       absReg   — дни О / Б / Н / Д / А / С в ОБИКНОВЕН делник (не събота / неделя / празник — правилото за нормата, 09.12.2026);
+       total    — „общо ч. вкл. отсъствията“ = hours + договор × absReg.
+     30.12.2026 (отговор на Ваня от ТРЗ, решение на Тенчо): всички отсъствия намаляват часовата норма на официалния в
+     законоустановените работни дни — и Д, А, С, както О / Б / Н. Вътрешната цел (работният) — без промяна. */
+  E.NORM_ABS = ['О', 'Б', 'Н', 'Д', 'А', 'С'];
   E.isRegularDay = function (M, i) { return M.dow[i] <= 5 && !M.holiday[i]; };
   E.officialTotals = function (P, M, codes, hpd) {
     var t = { days: 0, hours: 0, holHours: 0, holDays: 0, o: 0, b: 0, n: 0, absReg: 0, total: 0 };
@@ -573,7 +588,7 @@ var module = { exports: {} };
       if (!k) continue;
       if (k.kind === 'absence') {
         if (c === 'О') t.o++; else if (c === 'Б') t.b++; else if (c === 'Н') t.n++;
-        if ((c === 'О' || c === 'Б' || c === 'Н') && E.isRegularDay(M, i)) t.absReg++;
+        if (E.NORM_ABS.indexOf(c) >= 0 && E.isRegularDay(M, i)) t.absReg++;
         continue;
       }
       var h = E.codeHours(P, c, hpd);
@@ -833,6 +848,7 @@ var module = { exports: {} };
      Остане ли без (само Д6/2 след изравняването и делението) — един човек минава на Д6/3 (часовете са същите). Кой: първо „П“ и
      числата, после смален до 8 ч. цял ден, накрая „М“ (избрана първа смяна); при равенство — който е местен най-малко през месеца,
      после по реда в графика. Почивка ≥ 12 ч.; не заключен. Няма ли код за втора смяна в неделя — Д6/1, ако нормата го позволява.
+     Командирован (30.12.2026) — не е в обекта: не покрива и не се мести.
      Извън човекочасовете на обекта или официално на друг обект (няма го в Excel за ТРЗ) — не покрива и не се мести. snap (подаден
      месец) — смяната на всеки е от снимката, без да се смята покритието (промяна на друг човек след подаването не я мести).
      Старите месеци — без. */
@@ -843,7 +859,7 @@ var module = { exports: {} };
     var add = kB.hours - kA.hours;
     for (var i = 0; i < M.days; i++) {
       if (M.dow[i] !== 7) continue;
-      var on = list.filter(function (q) { var k = P.codes[q.x.codes[i]]; var s = (q.r && q.r.staff) || {}; return !!k && k.kind === 'work' && k.hours > 0 && (!!snap || !(s.not_in_store_hours === true || (s.official_store && s.official_store !== s.store_name))); });
+      var on = list.filter(function (q) { var k = P.codes[q.x.codes[i]]; var s = (q.r && q.r.staff) || {}; return !!k && k.kind === 'work' && k.hours > 0 && !E.isTrip(P, (q.letters || [])[i]) && (!!snap || !(s.not_in_store_hours === true || (s.official_store && s.official_store !== s.store_name))); });
       if (!on.length || !snap && on.some(function (q) { var k = P.codes[q.x.codes[i]]; return (P.dayCodes && P.dayCodes[M.dates[i]] === q.x.codes[i]) || k.end === null || k.end >= kF.end; })) continue;
       var cand = on.filter(function (q) {
         if (q.x.codes[i] !== A || (q.locked && q.locked[i + 1]) || (q.x.frozen && q.x.frozen[i + 1] !== undefined) || (add && !(q.x.official + add <= q.x.target))) return false;
@@ -894,7 +910,7 @@ var module = { exports: {} };
     // ВКЛ. празниците (декември 2026: 23) — за вътрешната цел; отсъствията на празник (за законовата цел).
     // 22.12.2026 (решение на Тенчо): БЕЗ ръчно въведените почивни дни (M.extra) — те намаляват и вътрешната цел;
     // делник, който е и празник, и почивен (1.01.2027), също се вади. Отсъствие / Б / НО в такъв ден — нищо.
-    var wdAll = 0, hasHol = false;
+    var wdAll = 0, hasHol = false, hold = {};                         // hold (30.12.2026): дните в командировка
     /* 22.12.2026 (сесия grafik-otvoreni-dva-dogovora): два договора, единият само за част от месеца (hired_on / left_on). Буквите
        са на човека; ден, в който ТОЗИ договор не е назначен, а другият е, не е негов — без код, часове и предупреждение
        (дотогава целта беше 40, а часовете — 80). Ден извън двата договора — както при един (предупреждение, „Подай“ спира). */
@@ -913,17 +929,19 @@ var module = { exports: {} };
       // ЛД в неделя е грешка (бланката: червено + ПРОВЕРКА „ЛД в неделя“; неделята е ЗД) — не се
       // превежда тихо към Д6/1: кодът остава празен, докато не се смени буквата (05.11.2026).
       var sunLd = L === 'ЛД' && M.dow[i] === 7;
-      var dc = sunLd ? '' : E.dayCode(P, L, M.dates[i], hpd);           // празнична смяна (А1 / А2 / А3)
+      var trip = !!L && E.isTrip(P, L);
+      if (trip) hold[i + 1] = 'К';
+      var dc = sunLd ? '' : E.dayCode(P, trip ? 'П' : L, M.dates[i], hpd);           // празнична смяна (А1 / А2 / А3)
       // Вътрешните (работният график, 09.12.2026) — по буквата, вкл. на празник; заключен код без буква — по кода.
       // 17.12.2026: двойката — денят на човека се дели между двата реда (E.rowDayInternal).
-      internal += pairP ? E.rowDayInternal(P, staff, mate, L, locked[i + 1], M.dow[i], mateLetters ? mateLetters[i] || '' : '') : L ? E.internalHours(P, L, hpd, M.dow[i]) : locked[i + 1] ? E.codeHours(P, locked[i + 1]) : 0;
+      internal += pairP ? E.rowDayInternal(P, staff, mate, L, locked[i + 1], M.dow[i], mateLetters ? mateLetters[i] || '' : '') : L ? E.internalHours(P, L, hpd, M.dow[i]) : locked[i + 1] ? E.innerCodeHours(P, locked[i + 1]) : 0;
       // 22.12.2026 (решение на Тенчо — работният като Excel-а на обектите): „О“ = договорът (8 ч. → 8), всеки ден с
       // буквата, както COUNTIF в бланката; Б и НО — 0 ч. НО се брои отделно (колоната „НО“). Само в сбора на реда —
       // E.internalHours(„О“) остава 0, за да не влиза отпускът в 12 ч. / 56 ч. на седмица (E.dayInternal).
       // Двойката: „О“ на втория ред, изведено от „О4“ на първия — не (в Excel-а О4 = 4 ч. общо, вече при първия).
       if (L === 'О' && !(pairP === 2 && mateLetters && mateLetters[i] === 'О4')) { internal += hpd; oInt += hpd; }
       if (L === 'НО') noDays++;
-      var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : pairP === 1 && E.pairNew(L) ? E.pairOfficialCode(P, L, M.dow[i], hpd, M.dates[i]) : E.officialCode(P, L, M.dow[i], hpd, M.dates[i]);   // 16.12.2026: + обикновената смяна; 17.12: двойката — по договора
+      var c = locked[i + 1] ? locked[i + 1] : sunLd ? '' : pairP === 1 && E.pairNew(L) ? E.pairOfficialCode(P, L, M.dow[i], hpd, M.dates[i]) : E.officialCode(P, L, M.dow[i], hpd, M.dates[i], pairP);   // 16.12.2026: + обикновената смяна; 17.12: двойката — по договора
       codes.push(c);
       if (M.holiday[i]) hasHol = true;
       var emp = M.dates[i] >= lo && M.dates[i] <= hi;
@@ -975,6 +993,12 @@ var module = { exports: {} };
         if (!own && hk > 0) { added.push(i + 1); changed.push({ day: i + 1, from: '', to: keep, added: true }); }
         else if (hw > 0 || hk > 0) changed.push({ day: i + 1, from: own, to: keep });
       }
+    }
+    /* Командировка (30.12.2026): денят е точно по договора — никое правило не го удължава, не го мести и не го маха. */
+    if (Object.keys(hold).length) {
+      var g0 = guard;
+      guard = {};
+      [hold, g0].forEach(function (o) { Object.keys(o).forEach(function (d) { guard[d] = o[d]; }); });
     }
     var oldTrz = !!(opts && opts.oldTrz), tolH = oldTrz ? E.TOL_UNDER_OLD : E.TOL_UNDER, oldDays = oldTrz || !!(opts && opts.oldDays);
     // 22.12.2026: договор под 8 ч. — официалният по часовете (E.hoursFill); вътрешните без „О = договорът“ (уточнение 2).
@@ -1296,7 +1320,8 @@ var module = { exports: {} };
     var k = code ? P.codes[code] : null;
     var hrs = k ? E.codeHours(P, code, hpd) : E.hoursVal(letter);   // hpd: „К“ под 8 ч. — по договора (17.12.2026)
     var worked = !!(k && k.kind !== 'absence') || E.isHours(letter);
-    var timed = worked && !!k && k.start !== null && k.end !== null && k.end > k.start;
+    // „К“ (30.12.2026): кодът е само за официалния — действителният час на командировката не се знае, както досега.
+    var timed = worked && !!k && k.start !== null && k.end !== null && k.end > k.start && !(letter && E.isTrip(P, letter));
     return { worked: worked, hours: hrs, shift: E.codeHours(P, code, hpd), start: timed ? k.start : null, end: timed ? k.end : null };
   }
   function hm(min) { var m = ((min % 1440) + 1440) % 1440; return pad(Math.floor(m / 60)) + ':' + pad(m % 60); }
@@ -1306,7 +1331,7 @@ var module = { exports: {} };
      майчинство — 0). За проверките на работния график (16.12.2026, grafik-raboten-dopalnenia). */
   E.dayInternal = function (P, hpd, L, lockedCode, w) {
     if (lockedCode === E.MATERNITY) return 0;
-    return L ? E.internalHours(P, L, hpd, w) : lockedCode ? E.codeHours(P, lockedCode) : 0;
+    return L ? E.internalHours(P, L, hpd, w) : lockedCode ? E.innerCodeHours(P, lockedCode) : 0;
   };
   // days: [{date, worked, hours, shift, own, ih}] — own = денят е от текущия месец; ih — вътрешните часове на деня.
   // known: дали дните преди месеца са известни (иначе първата седмица е „непълна“).
@@ -1610,7 +1635,8 @@ var module = { exports: {} };
      Ден с промяна: работна буква → код по сезона, неделята и договора → часовете на кода
      (без изравняване — както бланката); неявяване → буквата (Майч → „М“); почивка → празно.
      Ден без промяна: празно → празно; О / Б / Н → буквата; иначе часовете на кода.
-     Колоните: AI дни (с часове), AJ часове, О, М, Б, Д, А, С, Н, AR = AJ + договор × (О + Б + Н
+     „К“ (30.12.2026) → присъствен ден по договора (E.tripCode); клетката носи trip: true — за отчета по хора.
+     Колоните: AI дни (с часове), AJ часове, О, М, Б, Д, А, С, Н, AR = AJ + договор × (О + Б + Н + Д + А + С
      само в обикновен делник — не в събота / неделя / празник; E.officialTotals, 11.12.2026).
      ПРОВЕРКА L/M/N: реално (AR, вкл. часовете на празник) − законовата норма, макс. дни в 7,
      и правилата по ВТР чл. 19 върху реалните дни. */
@@ -1800,10 +1826,10 @@ var module = { exports: {} };
           ch = null;
         }
         if (ch) {
-          if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = ch.actual === 'О' || ch.actual === 'Б' || ch.actual === 'Н' ? ch.actual : ''; }
+          if (ch.actual in E.PRESENCE_ABSENCE) { v = E.PRESENCE_ABSENCE[ch.actual]; code = E.NORM_ABS.indexOf(ch.actual) >= 0 ? ch.actual : ''; }
           else {
             // Без код (напр. М при договор, за който буквата няма код): „М?“ — да не се брои като майчинство.
-            code = E.officialCode(P, ch.actual, M.dow[d], hpd, M.dates[d]);   // 16.12.2026: + обикновената смяна по договора
+            code = E.officialCode(P, ch.actual, M.dow[d], hpd, M.dates[d], E.secondRow(P, sr.codes, hpd) ? 2 : 0);   // 16.12.2026: + обикновената смяна по договора
             if (code && P.codes[code]) v = E.codeHours(P, code, hpd);   // 17.12.2026: „К“ под 8 ч. — по договора
             else { v = ch.actual + '?'; issues.push(dd(d) + ': „' + ch.actual + '“ няма код за договор ' + hpd + ' ч.'); }
           }
@@ -1815,18 +1841,19 @@ var module = { exports: {} };
         else if (P.codes[code]) v = E.codeHours(P, code, hpd);
         else { v = code + '?'; issues.push(dd(d) + ': кодът „' + code + '“ липсва в настройката на ВТР'); }
         cells.push({ v: v, code: code, change: ch || null });
+        if (ch && typeof v === 'number' && E.isTrip(P, ch.actual)) { cells[d].trip = true; cells[d].same = code === (((sr.codes || [])[d]) || ''); }   // same — официалният е като по план: няма промяна за подпис
         var di = dayInfo(P, typeof v === 'number' ? code : '', '', hpd);
         days.push({ date: M.dates[d], worked: di.worked, hours: di.hours, shift: di.shift, start: di.start, end: di.end, own: true });
       }
       // Часовете — от E.officialTotals (същата функция като графика, „График за явяване“ и Excel за ТРЗ, 10.12.2026):
-      // клетка с часове → кодът ѝ; О / Б / Н → буквата; иначе (М, Д, А, С, „X?“, почивка) — нищо.
+      // клетка с часове → кодът ѝ; О / Б / Н / Д / А / С → буквата; иначе (М, „X?“, почивка) — нищо.
       var ot = E.officialTotals(P, M, cells.map(function (c) {
-        return typeof c.v === 'number' ? c.code : c.v === 'О' || c.v === 'Б' || c.v === 'Н' ? c.v : '';
+        return typeof c.v === 'number' ? c.code : E.NORM_ABS.indexOf(c.v) >= 0 ? c.v : '';
       }), hpd);
       var r = { staff_id: sr.staff_id, name: sr.full_name || sr.short_name || '', title: sr.contract_title || '', hpd: hpd, cells: cells,
         days: ot.days, hours: ot.hours, changes: cells.filter(function (c) { return c.change; }).length, issues: issues };
       E.PRESENCE_LETTERS.forEach(function (l) { r[l] = cells.filter(function (c) { return c.v === l; }).length; });
-      // „общо ч. вкл. О/Б/Н“ — О / Б / Н с часове само в обикновен делник (не събота / неделя / празник, 10.12.2026).
+      // „общо ч. вкл. отсъствията“ — О / Б / Н / Д / А / С с часове само в обикновен делник (не събота / неделя / празник, 10.12.2026).
       r.total = ot.total; r.absReg = ot.absReg;
       var norm = typeof sr.norm === 'number' ? sr.norm : M.workDays * hpd;
       // Отсъствие намалява нормата само в работен ден (09.12.2026): законовата — в обикновен делник (absReg),
@@ -1841,7 +1868,12 @@ var module = { exports: {} };
       r.under_norm = typeof sr.under_norm === 'string' && sr.under_norm && typeof r.realDiff === 'number' && r.realDiff < 0 ? sr.under_norm : '';
       // Вътрешно (сигналите в „Днес“ / „Промени“): всички часове срещу вътрешната цел; стара снимка без нея — законовата.
       var normI = typeof sr.norm_internal === 'number' ? sr.norm_internal : null;
-      r.intDiff = upTo ? null : !r.days ? 0 : normI === null ? r.realDiff : Math.round((r.hours - (normI - hpd * absWd)) * 2) / 2;
+      // 30.12.2026: официалните Д / А / С и „К“ не местят вътрешния сигнал — Д / А / С не намаляват целта (и без norm_internal, „Днес“),
+      // командировката от „Промени“ е пълната смяна на сезона (под 8 ч. — договорът), както дотогава.
+      // dacReg — от същата функция като r.total (код, който го няма във ВТР, не е влязъл и там).
+      var tripH = 0, dacReg = E.officialTotals(P, M, cells.map(function (c) { return c.v === 'Д' || c.v === 'А' || c.v === 'С' ? c.v : ''; }), hpd).absReg;
+      cells.forEach(function (c) { if (c.trip && hpd >= 8) tripH += (P.fullHours || 0) - c.v; });
+      r.intDiff = upTo ? null : !r.days ? 0 : Math.round((normI === null ? r.total - hpd * dacReg + tripH - norm : r.hours + tripH - (normI - hpd * absWd)) * 2) / 2;
       // …и вътрешната цел (решение на Тенчо 16.12.2026) — за сигнала в „✅ Днес“ / „Промяна“ (E.changeSignals).
       r.under_norm_int = typeof sr.under_norm === 'string' && sr.under_norm && typeof r.intDiff === 'number' && r.intDiff < 0 ? sr.under_norm : '';
       var mx = 0;
@@ -1858,7 +1890,7 @@ var module = { exports: {} };
   /* ── СИГНАЛ ЗА НОРМАТА (пакет 2Б, т.1, решение на Тенчо 28.11.2026) ─────────
      Същото изчисление като „Проверка — реално“ (presence за целия месец): изминалите дни — реално,
      оставащите — по график, тоест прогноза за месеца. По човек:
-       diff     — реално − норма (realDiff; Д и А не намаляват нормата — чака ТРЗ);
+       diff     — реално − вътрешната цел (Д, А и С не я намаляват; законовата — да, от 30.12.2026);
        warnings — само нарушенията по ВТР чл. 19, които ги НЯМА в подадения график (идват от промените);
        planned  — тези, които са били и в плана (за „Проверка — реално“ — сиви);
        da       — дни Д / А в месеца (бележката към сигнала).
@@ -2112,7 +2144,23 @@ var module = { exports: {} };
   // „Цял ден“ по режима: подаден — само ако снимката му е строена с него (regime_shifts), иначе картата отпреди.
   E.setupFor = function (setup, filed, snapRows) { return filed && !E.regimeShifts(snapRows) ? E.oldDaySetup(setup || {}) : setup || {}; };
   // Копие на редовете с поправките на ТРЗ; r.fixed — поправките на реда. Без поправки — същият масив.
-  E.fixApply = function (rows, list, idOf) {
+  /* Поправка на ТРЗ с отсъствие намалява нормата, а отсъствие, сменено с работа / почивка, я връща — в обикновен делник, както
+     при отсъствие по график (решение на Тенчо 30.12.2026; дотогава целта оставаше по буквите → „извън нормата“). Майчинство,
+     махнато от поправка, не я вдига — денят пак е извън нормата. Връща новата цел. */
+  E.fixTarget = function (P, M, was, now, hpd, target) {
+    var n = 0;
+    if (typeof target !== 'number') return target;
+    for (var i = 0; i < M.days; i++) {
+      if (!E.isRegularDay(M, i)) continue;
+      var a = (was || [])[i] || '', b = (now || [])[i] || '';
+      if (a === b) continue;
+      if (E.isAbsCode(P, b) && !E.isAbsCode(P, a)) n--;
+      else if (E.isAbsence(P, a) && a !== E.MATERNITY && !E.isAbsCode(P, b)) n++;
+    }
+    return Math.max(0, target + n * hpd);
+  };
+  // q (30.12.2026): { P, M } — и целта на поправения ред (E.fixTarget).
+  E.fixApply = function (rows, list, idOf, q) {
     idOf = idOf || function(r){ return r.staff_id; };
     if(!list || !list.length) return rows;
     return (rows || []).map(function(r){
@@ -2122,6 +2170,7 @@ var module = { exports: {} };
       o.codes = (r.codes || []).slice();
       mine.forEach(function(f){ while(o.codes.length < f.day) o.codes.push(''); o.codes[f.day - 1] = f.code || ''; });
       o.fixed = mine;
+      if(q && typeof r.target === 'number') o.target = E.fixTarget(q.P, q.M, r.codes, o.codes, +r.hours_per_day || 8, r.target);
       return o;
     });
   };
@@ -2220,7 +2269,7 @@ var module = { exports: {} };
     if(st.filed){
       cut = E.empCut(setup, ym, { rows: (st.snapshot && st.snapshot.rows) || [], changes: st.changes || [], fixes: st.fixes || [], dates: st.emp || E.empDates(st.staff),
         letters: st.letters, locked: st.locked, pairs: st.pairs, hours_fill: !!(st.snapshot && st.snapshot.hours_fill) });   // 29.12.2026
-      snapRows = E.fixApply(cut.rows, cut.fixes);                   // 18.12.2026: поправките на ТРЗ
+      snapRows = E.fixApply(cut.rows, cut.fixes, null, { P: E.prepare(setup), M: E.monthInfo(ym, setup.extra_days) });   // 18.12.2026: поправките на ТРЗ
       changes = cut.changes;
     } else {
       var staff = (st.staff || []).slice().sort(function(a, b){ return (a.sort_order || 0) - (b.sort_order || 0) || String(a.short_name || '').localeCompare(String(b.short_name || ''), 'bg'); });
@@ -2242,7 +2291,17 @@ var module = { exports: {} };
           under_norm: x.under_norm || '', trz_rules: true, trz_days: true, abs_off: x.absOff || {} };
       });
     }
-    return { setup: setup, snapRows: snapRows, changes: changes, draft: draft, planRows: cut ? cut.rows : snapRows, fixes: cut ? cut.fixes : [], pr: E.presence(setup, ym, snapRows, changes, 0) };
+    /* Командировка по график („К“ в работния, 30.12.2026): в официалния е обикновен присъствен ден — клетката се отбелязва тук, за
+       отчета по хора. st.trips ({staff_id: [дни]}, от grafik-api) — подаден месец; чернова — от буквите. Ред в „Промени“ печели. */
+    var pr = E.presence(setup, ym, snapRows, changes, 0), TP = E.prepare(setup), trips = st.trips || {};
+    if (draft) { trips = {}; calc.rows.forEach(function (x) {
+      var L = x.pair ? x.pair.letters : (lr[x.staff.id] || {}).letters || [], t = trips[x.staff.id] = [];
+      L.forEach(function (l, i) { if (l && E.isTrip(TP, l)) t.push(i + 1); });
+    }); }
+    pr.rows.forEach(function (r) {
+      (trips[r.staff_id] || []).forEach(function (d) { var c = r.cells[d - 1]; if (c && !c.change && typeof c.v === 'number') c.trip = true; });
+    });
+    return { setup: setup, snapRows: snapRows, changes: changes, draft: draft, planRows: cut ? cut.rows : snapRows, fixes: cut ? cut.fixes : [], pr: pr };
   };
   E.DOC_KIND = { 'Б': 'bolnichen', 'О': 'otpusk', 'Н': 'drugo' };
   /* q — E.peoplePresence; staff — персоналът (за двата договора: един човек, документът е към първия). → { key, staff_id, ids, name,

@@ -815,7 +815,7 @@ function p2(n: number): string { return (n < 10 ? "0" : "") + n; }
 // сутрешния (Д5/1, 08–12) + В на следобедния (Д5/2, 13–17); отсъствието (О / Б / НО) — на двата реда.
 // Решение на Тенчо 17.12.2026 (вместо отговор от ТРЗ; отменя „само П, О, Б, НО“): в работния график — всяка буква
 // и всяко число; в официалния всеки работен ден е при ВСЕКИ от двата договора с обикновената смяна по договора —
-// както П: първият — „П“ за договора му, вторият — „В“; „К“ / буква-командировка — „К“ на двата (разпределението е
+// както П: първият — „П“ за договора му, вторият — „В“; „К“ / буква-командировка — „К“ на двата в работния, в официалния — същите кодове (30.12.2026; разпределението е
 // избор на чата — „както ние решим“). 🔒 при двойка — още не. Същото като GrafikEngine.PAIR_SPLIT / pairLetter.
 export const PAIR_SPLIT: Record<string, string> = { "": "", "П": "В", "О": "О", "Б": "Б", "НО": "НО" };
 // Буквата на втория за деня: П, О, Б, НО — по PAIR_SPLIT; командировка (К или нова буква-командировка по
@@ -1765,8 +1765,8 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
   // Работната буква трябва да има код за договора на човека (П3: присъствената я превежда по договора;
   // напр. ЛД при 4 ч. няма код). Буквите — от grafik_letter_map за ВТР на месеца. От 16.12.2026 (работният —
   // свободен): без такъв ред — обикновената смяна по договора (ordinaryCode); отказ само при договор без букви.
-  // „К“ (командировка) — не става обикновена смяна; без ред за договора (напр. 4 ч.) се приема с общия (8 ч.) ред за вида
-  // ден — в официалния остава „К“ (решение на Тенчо 16.12.2026, grafik-raboten-dopalnenia; както GrafikEngine.officialCode).
+  // „К“ (командировка) — от 30.12.2026 (отговор на ТРЗ, решение на Тенчо) в официалния и присъствената е обикновената смяна по
+  // договора (GrafikEngine.tripCode), затова и за нея се иска тя.
   const sm = letterSeasonMsg(setup, actual);
   if (sm) throw new HttpError(400, "letter_season", sm + ".");
   if (["ЛД", "ЗД", "П", "В", "М", "К"].indexOf(actual) >= 0 || extra[actual] === "work") {
@@ -1774,8 +1774,7 @@ async function checkChange(repo: Repo, store: string, m: { start: string; end: s
     const hpd = typeof sr.hours_per_day === "number" && sr.hours_per_day > 0 ? sr.hours_per_day : (st && st.hours_per_day ? +st.hours_per_day : 8);
     const kind = new Date(date + "T00:00:00Z").getUTCDay() === 0 ? "Н" : setup.season;
     const okL = setup.letter_map.some((l) => l.letter === actual && l.day_kind === kind && (hpd === 8 ? (l.hours_per_day === null || l.hours_per_day === undefined) : +(l.hours_per_day as number) === hpd));
-    const okK = actual === "К" && setup.letter_map.some((l) => l.letter === "К" && l.day_kind === kind && (l.hours_per_day === null || l.hours_per_day === undefined));
-    if (!okL && (actual === "К" ? !okK : !ordinaryCode(setup, hpd, kind === "Н", date))) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
+    if ((!okL || actual === "К") && !ordinaryCode(setup, hpd, kind === "Н", date)) throw new HttpError(400, "letter_contract", "Буквата „" + actual + "“ няма код за договор " + hpd + " ч." + (kind === "Н" ? " в неделя" : "") + ".");
   }
   const row = (await repo.listRows(month.id)).filter((r) => r.staff_id === sid)[0];
   const plannedLetter = row && Array.isArray(row.letters) && typeof row.letters[day - 1] === "string" ? row.letters[day - 1] : "";
@@ -2358,6 +2357,11 @@ export function mailWhen(iso: string): string {
     .formatToParts(new Date(iso)).forEach((p) => { o[p.type] = p.value; });
   return o.day + "." + o.month + "." + o.year + ", " + o.hour + ":" + o.minute;
 }
+// Бутонът „Отвори графика“ (решение на Тенчо 30.12.2026): направо графика на обекта и месеца — ?gr=<обект>&gm=ГГГГ-ММ; писмо за
+// няколко обекта — само месецът („🏬 Обекти“). Чете ги grDeepGet (grafik.js); не е ?store= — той отваря „Днес“.
+export function grafikLink(stores: string[], start: string): string {
+  return PORTAL_URL + "?" + (stores.length === 1 ? "gr=" + encodeURIComponent(stores[0]) + "&" : "") + "gm=" + start.slice(0, 7);
+}
 const MAIL_HEAD = ["Обект", "Месец", "Действие от", "Кога", "Хора в графика"];
 function grafikMail(x: { status: string; tone: MailTone; start: string; by: string; rows: MailRow[]; next: string; head?: string[] }): string {
   const c = MAIL_TONE[x.tone], mt = monthText(x.start);
@@ -2380,7 +2384,7 @@ function grafikMail(x: { status: string; tone: MailTone; start: string; by: stri
     "</table>" +
     "<p style=\"margin:16px 0 0;padding:12px 14px;background:#F4F6FB;border-radius:8px;font-size:14px;line-height:1.5;color:#1f2937;\"><b>Следваща стъпка:</b> " + htmlEsc(x.next) + "</p></div>" +
     "<div style=\"padding:4px 24px 26px;text-align:center;\">" +
-    "<p style=\"margin:0;\"><a href=\"" + PORTAL_URL + "\" style=\"display:inline-block;background:#1E2761;color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 36px;border-radius:8px;\">Отвори графика</a></p>" +
+    "<p style=\"margin:0;\"><a href=\"" + htmlEsc(grafikLink(x.rows.map((r) => r.store), x.start)) + "\" style=\"display:inline-block;background:#1E2761;color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 36px;border-radius:8px;\">Отвори графика</a></p>" +
     "<p style=\"font-size:11px;color:#9aa4b2;margin:14px 0 0;\">Портал, таб „📆 График“: " + PORTAL_URL + "</p>" +
     "<p style=\"font-size:11px;color:#9aa4b2;margin:6px 0 0;\">Писмото е автоматично от „Работен график“.</p>" +
     "</div></div></body></html>";
@@ -4566,11 +4570,14 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
             cur.forEach((x) => { letters[x.staff_id] = (x.letters || []).slice(); });
             work_was.forEach((c) => { if (letters[c.staff_id]) letters[c.staff_id][c.day - 1] = c.was; });
           }
+          // 30.12.2026: дните „К“ по работния график — в снимката са с обикновената смяна; отчетът по хора ги брои оттук.
+          const xw = extraWork(setup), trips: Record<string, number[]> = {};
+          cur.forEach((x) => { const t = (x.letters || []).flatMap((l, i) => l === "К" || xw[l] === "trip" ? [i + 1] : []); if (t.length) trips[x.staff_id] = t; });
           // 24.12.2026: двойките (човек с 2 договора) — „Вътрешни реално“ дели деня между двата реда (GrafikEngine.realWorkDeltas).
           const pairs = all.filter((x) => isPaired(x) && pairPart(x) === 1).flatMap((a) => all.filter((x) => x.id !== a.id && x.pair_id === a.pair_id && isPaired(x))
             .map((s) => ({ first: a.id, second: s.id, from: s.hired_on || "", to: s.left_on || "" })));
           return { store: n, company: sc.company[n], status: view ? "submitted" : mo!.status, filed: true, setup,
-            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs, letters, work_was, emp, locked };
+            snapshot: { rows: Array.isArray(snap.rows) ? snap.rows : [], work_days: snap.work_days ?? null, norm: snap.norm ?? null, hours_fill: snap.hours_fill === true }, changes, fixes, pairs, letters, work_was, emp, locked, trips };
         }
         const [staff, rows] = await Promise.all([repo.listStaff(n), mo ? repo.listRows(mo.id) : Promise.resolve([] as RowRec[])]);
         return { store: n, company: sc.company[n], status: mo ? mo.status : null, filed: false, setup,
