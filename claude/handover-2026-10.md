@@ -123,7 +123,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   филтърът важи и за раздела. Седмичният отчет остава в календарни дни.
   Разгънатият обект е по документ: ред на лист („X от Y палета“ = редове на обекта в листа) и на транспорт (най-тежката
   причина, „(+ още)“), клик → палетите, „Отвори →“; заявките — една на ред, без връзка. Броят остава в палети / товари.
-- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay; чат: 16-11-transferi-zachistvane, 30-12-dnes-chakashti-ll-zayavki-live; Code: 30-12-tf-deeplink-nad-500.
+- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay; чат: 16-11-transferi-zachistvane; Code: 30-12-tf-deeplink-nad-500.
 
 ### Пикинг (арх. 1283–1297)
 - Пилот; push + имейл само до акаунтите на обекта в `picking_users` (23.10).
