@@ -86,6 +86,7 @@ const TESTS = [
   'role-tabs-matrix.test.js',
   'role-trz.test.js',
   'today-regional-scope.test.js',
+  'today-pending-transfers.test.js',
   'revaluation-regional.test.js',
   'revaluation-bugs-1910.test.js',
   'revaluation-elica-2910.test.js',
