@@ -3345,7 +3345,7 @@ function soiOrdersFor(data: any, store: string, scope?: string[]) {
 function sdIsTaken(r){ return r.status==='taken' || r.status==='capitalized'; }
 function sdIsCompleted(r){ return !!r && r.status==='completed'; }
 function sdRowAwaitsMark(r){
-  return !!r && !sdIsTaken(r) && !sdIsCompleted(r) && r.status !== 'received' && r.type !== 'not_invoiced';
+  return !!r && !sdIsTaken(r) && !sdIsCompleted(r) && r.status !== 'received' && r.type !== 'not_invoiced' && r.type !== 'dispose';
 }
 function sdStoreMustAct(r){
   return !!r && (r.type === 'writein' || r.type === 'return') && sdRowAwaitsMark(r);

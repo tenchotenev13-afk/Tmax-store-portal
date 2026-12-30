@@ -35,6 +35,7 @@
   "НЕФАКТУРИРАН": [
    "resolveDiffLine(s5),writein 📥 Заприх.",
    "resolveDiffLine(s5),return ↩️ Връщане",
+   "resolveDiffLine(s5),dispose 🗑️ Изхвърлете",
    "openSDModal(s5) ✏️",
    "loadDiffPrint(rep-s) 🖨",
    "openDiffEmailModal(rep-s) ✉️",
@@ -112,6 +113,7 @@
   "НЕФАКТУРИРАН": [
    "resolveDiffLine(s5),writein 📥 Заприх.",
    "resolveDiffLine(s5),return ↩️ Връщане",
+   "resolveDiffLine(s5),dispose 🗑️ Изхвърлете",
    "openSDModal(s5) ✏️",
    "loadDiffPrint(rep-s) 🖨",
    "openDiffEmailModal(rep-s) ✉️",

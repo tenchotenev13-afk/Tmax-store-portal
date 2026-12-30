@@ -28,6 +28,9 @@
 
 ## Чака изпращане
 
+(razliki-izhvarlete-schema.sql — Разлики към доставчици: ново решение „Изхвърлете“; миграция razliki_izhvarlete, версия 20261230131059, приложена 30.12.2026; сесия razliki-izhvarlete. Само функция — без нова колона; масово триене: няма)
+- 30.12 · stock_differences.type — нова стойност 'dispose' (колоната остава text, NULL)
+
 (grafik-korekcia-schema.sql — Работен график: „✏️ Корекция“ на одобрен месец; миграция grafik_korekcia, версия 20261229122937, приложена 29.12.2026; сесия grafik-korekcia. САМО ЗА СВЕДЕНИЕ — таблиците на графика не са в огледалото)
 - 29.12 · grafik_months.correction_state — text, NULL, без default; стойности 'draft', 'submitted', 'returned'
 - 29.12 · grafik_months.correction — jsonb, NULL, без default

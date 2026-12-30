@@ -768,6 +768,7 @@ const TESTS = [
   'razliki-mo1v.test.js',
   'razliki-mo1v-reship.test.js',
   'razliki-priklyucheno-nadpis.test.js',
+  'razliki-izhvarlete.test.js',
   'patna-schema.test.js',
   'patna-page.test.js',
   'patna-druga-kola.test.js',

@@ -331,7 +331,7 @@ const R8REPS = [
 ];
 const R8LINES = [];
 let r8n = 0;
-R8REPS.forEach(r => [null, 'writein', 'return', 'missing', 'not_invoiced', 'storno'].forEach(type =>
+R8REPS.forEach(r => [null, 'writein', 'return', 'missing', 'not_invoiced', 'storno', 'dispose'].forEach(type =>
   ['new', 'pending', 'taken', 'capitalized', 'completed', 'received'].forEach(status => {
     r8n++;
     R8LINES.push({ id: 'y' + r8n, report_id: r.id, store_name: r.store_name, type, status,

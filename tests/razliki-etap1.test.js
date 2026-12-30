@@ -107,9 +107,9 @@ const chipKeys = doc => typeChips(doc).map(b => b.dataset.f);
     ['обект (manager)', STORE, ['all', 'writein', 'return']],
     ['обект (sklad)', Object.assign({}, STORE, { role: 'sklad' }), ['all', 'writein', 'return']],
     ['обект (info)', Object.assign({}, STORE, { role: 'info' }), ['all', 'writein', 'return']],
-    ['admin', ADMIN, ['all', 'writein', 'return', 'missing', 'not_invoiced']],
-    ['логистичен склад', WH, ['all', 'writein', 'return', 'missing', 'not_invoiced']],
-    ['ЦО зрител', VIEWER, ['all', 'writein', 'return', 'missing', 'not_invoiced']]
+    ['admin', ADMIN, ['all', 'writein', 'return', 'missing', 'not_invoiced', 'dispose']],
+    ['логистичен склад', WH, ['all', 'writein', 'return', 'missing', 'not_invoiced', 'dispose']],
+    ['ЦО зрител', VIEWER, ['all', 'writein', 'return', 'missing', 'not_invoiced', 'dispose']]
   ]) {
     const h = env(u, { lines: RESOLVED, reps: [REP_X] });
     h.w.sdView = 'rows';

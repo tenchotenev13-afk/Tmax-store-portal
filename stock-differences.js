@@ -46,7 +46,7 @@ function sdJumpToLine(l){
   if(!l) return false;
   var rep = l.differences_reports || {};
   var top = !rep.reviewed || rep.email_pending === true;
-  if(!top && sdStoreRowsView() && !sdStoreMustAct(l)){
+  if(!top && sdStoreRowsView() && !sdStoreSeesRow(l)){
     toast('Този ред е при офиса — в „Разлики" обектът вижда само редовете, по които действа.', '#d97706');
     return false;
   }
@@ -1019,8 +1019,8 @@ function renderStockDiff() {
   var list = sdTableRows();
   var showWh = sdWhColumnInTable(); /* „Отговор на склада" - само междускладов */
 
-  var TYPE_LABELS = { writein:'📥 Заприхождаване', 'return':'↩️ Връщане', missing:'❓ Липса', not_invoiced:'🧾 Не са фактурирани', storno:'🧾 Сторнирано' };
-  var TYPE_COLORS = { writein:'#2563eb', 'return':'#7c3aed', missing:'#dc2626', not_invoiced:'#64748b', storno:'#0f766e' };
+  var TYPE_LABELS = { writein:'📥 Заприхождаване', 'return':'↩️ Връщане', missing:'❓ Липса', not_invoiced:'🧾 Не са фактурирани', storno:'🧾 Сторнирано', dispose:'🗑️ Изхвърляне' };
+  var TYPE_COLORS = { writein:'#2563eb', 'return':'#7c3aed', missing:'#dc2626', not_invoiced:'#64748b', storno:'#0f766e', dispose:'#9a3412' };
 
   var cw = sdCounterWords(sdTypeFilter);
   /* Дали обектът има „Чакат моя отговор“ (null за офис и склад) — за бележката горе и за чипа долу. */
@@ -1145,10 +1145,11 @@ function renderStockDiff() {
       writein:  sdTableRows({type:'writein'}).length,
       'return': sdTableRows({type:'return'}).length,
       missing:  sdTableRows({type:'missing'}).length,
-      not_invoiced: sdTableRows({type:'not_invoiced'}).length
+      not_invoiced: sdTableRows({type:'not_invoiced'}).length,
+      dispose:  sdTableRows({type:'dispose'}).length
     };
     h += '<div style="display:flex;gap:8px;margin-bottom:8px;flex-wrap:wrap;">';
-    [['all','Всички типове'],['writein','📥 Заприхождаване ('+typeCounts.writein+')'],['return','↩️ Връщане ('+typeCounts['return']+')'],['missing','❓ Липса ('+typeCounts.missing+')'],['not_invoiced','🧾 Не са фактурирани ('+typeCounts.not_invoiced+')']].filter(function(f){ return !sdTypeChipHidden(f[0]); }).forEach(function(f){
+    [['all','Всички типове'],['writein','📥 Заприхождаване ('+typeCounts.writein+')'],['return','↩️ Връщане ('+typeCounts['return']+')'],['missing','❓ Липса ('+typeCounts.missing+')'],['not_invoiced','🧾 Не са фактурирани ('+typeCounts.not_invoiced+')'],['dispose','🗑️ Изхвърляне ('+typeCounts.dispose+')']].filter(function(f){ return !sdTypeChipHidden(f[0]); }).forEach(function(f){
       var a = sdTypeFilter===f[0];
       h += '<button data-f="'+f[0]+'" onclick="setSDTypeFilter(this.dataset.f)" style="border:1px solid '+(a?'#0f172a':'#e2e8f0')+';padding:4px 12px;border-radius:40px;font-size:11.5px;font-weight:600;cursor:pointer;background:'+(a?'#0f172a':'#fff')+';color:'+(a?'#fff':'#64748b')+';">'+f[1]+'</button>';
     });
@@ -1269,6 +1270,7 @@ function renderStockDiff() {
         if (r.type==='not_invoiced' && !isTaken && canReviewDiff() && !isLogisticsWarehouseUser()) {
           h += '<button data-id="'+r.id+'" onclick="resolveDiffLine(this.dataset.id,\'writein\')" style="border:1px solid #bfdbfe;background:#eff6ff;color:#2563eb;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">📥 Заприх.</button>';
           h += '<button data-id="'+r.id+'" onclick="resolveDiffLine(this.dataset.id,\'return\')" style="border:1px solid #ddd6fe;background:#f5f3ff;color:#7c3aed;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">↩️ Връщане</button>';
+          if (sdLineDirection(r) === 'supplier') h += '<button data-id="'+r.id+'" onclick="resolveDiffLine(this.dataset.id,\'dispose\')" style="border:1px solid #fed7aa;background:#fff7ed;color:#9a3412;border-radius:5px;padding:2px 8px;font-size:11px;cursor:pointer;margin-right:2px;">🗑️ Изхвърлете</button>';
         }
         /* Приключен ред няма „✅ Върната" - един клик би го върнал в „Взета". */
         /* Условието е sdRowAwaitsMark — същото, по което обектът вижда реда
@@ -1287,7 +1289,8 @@ function renderStockDiff() {
           h += '<div class="sd-bs-row-act">' + sdBsCellHtml(r, diffReports.find(function(x){ return x.id===r.report_id; })) + '</div>';
         }
         /* МО1б: ред „Между обекти“ се затваря само през razliki-api (bs_*) — без ✏️. */
-        if (canEdit && sdLineDirection(r) !== SD_BS) {
+        /* „🗑️ Изхвърлена“ — обектът вижда само статуса, без ✏️ (30.12.2026). */
+        if (canEdit && sdLineDirection(r) !== SD_BS && !(r.type === 'dispose' && !canReviewDiff())) {
           h += '<button data-id="'+r.id+'" onclick="openSDModal(this.dataset.id)" style="border:1px solid #bfdbfe;background:#eff6ff;color:#2563eb;border-radius:5px;padding:2px 7px;font-size:11px;cursor:pointer;margin-right:2px;">✏️</button>';
         }
         /* Печат само за редове, дошли от бланка - ръчно добавените нямат
@@ -1344,7 +1347,7 @@ function renderStockDiff() {
    посока, магазин, тип, статус и търсене важат и тук, без втора логика.
    Същият подход и CDN като exportSRExcel() в stock-returns.js. Имената са
    различни нарочно: двата модула живеят в едно глобално пространство. */
-var SD_TYPE_PLAIN = { writein:'Заприхождаване', 'return':'Връщане', missing:'Липса', not_invoiced:'Не са фактурирани', storno:'Сторнирано' };
+var SD_TYPE_PLAIN = { writein:'Заприхождаване', 'return':'Връщане', missing:'Липса', not_invoiced:'Не са фактурирани', storno:'Сторнирано', dispose:'Изхвърляне' };
 /* Текстът на HTML фрагмент - статусът и отговорите се изнасят „като на
    екрана", през същите функции, които ги рисуват. */
 function sdHtmlText(html){
@@ -1614,7 +1617,7 @@ function sdStoreHintsOn(){
    Разлики, 12.11.2026 (Цвети, Миглена, Виктор Филев, Тенчо). Нарочно скрит
    контрол, не пропуск. Скриват се само чиповете: редовете от тези типове
    остават в „Всички типове“. Офисът и логистичните складове — както досега. */
-var SD_STORE_HIDDEN_TYPE_CHIPS = ['missing','not_invoiced'];
+var SD_STORE_HIDDEN_TYPE_CHIPS = ['missing','not_invoiced','dispose'];
 /* Обектът в изглед „Решени редове“ — ЕДНА група за етап 1 (скритите чипове)
    и етап 2 (само редовете за действие): sdStoreHintsOn() + роля на обекта
    (manager / sklad / info). kasa / user на обект не са в нея — както в етап 1. */
@@ -1627,7 +1630,7 @@ function sdTypeChipHidden(t){
 /* Редът още може да бъде отметнат („📥 Заприходена“ / „✅ Върната“ / …) —
    условието на бутона в таблицата. 'capitalized' е 'taken' (sdIsTaken). */
 function sdRowAwaitsMark(r){
-  return !!r && !sdIsClosed(r) && r.type !== 'not_invoiced';
+  return !!r && !sdIsClosed(r) && r.type !== 'not_invoiced' && r.type !== 'dispose';
 }
 /* Етап 2 (уточнение на Тенчо, 16.11.2026; среща 12.11.2026): в „Решени
    редове“ обектът вижда САМО редовете, по които трябва да действа —
@@ -1637,6 +1640,13 @@ function sdRowAwaitsMark(r){
    потвърдените междускладови. Офисът и логистичните складове — без промяна. */
 function sdStoreMustAct(r){
   return !!r && (r.type === 'writein' || r.type === 'return') && sdRowAwaitsMark(r);
+}
+/* Какво вижда обектът в „Решени редове“: редовете за действие + „🗑️
+   Изхвърлена“ (решение на Тенчо, 30.12.2026) — там ход няма, само статус:
+   така обектът научава, че стоката се изхвърля. Не влиза в броячите
+   „чака вас“ — те минават през sdStoreMustAct. */
+function sdStoreSeesRow(r){
+  return sdStoreMustAct(r) || (!!r && r.type === 'dispose');
 }
 /* Два непресичащи се списъка за обекта, пресметнати веднъж на рендер:
    wait  — редовете, които Бюлетинът брои (bulDiffStoreWaiting, огледало на
@@ -1744,7 +1754,7 @@ function sdTableRows(over){
     /* МО1б (17.12, находка 1): ред „Между обекти“, по който обектът е на ход
        (sdBsMyTurn), също е „за действие“; такъв ред още няма тип. */
     var bsTurn = storeOnly && sdLineDirection(r) === SD_BS && sdBsMyTurn(r, diffReports.find(function(x){ return x.id===r.report_id; }));
-    if (storeOnly && !sdStoreMustAct(r) && !bsTurn) return false;
+    if (storeOnly && !sdStoreSeesRow(r) && !bsTurn) return false;
     /* Ред без тип още не е минал през Цветелина - мястото му е в секцията
        "За преглед". Изключение: междускладов ред, потвърден от отсрещната
        страна (status='received'). Там решение от Цвети няма и никога няма да
@@ -1804,6 +1814,8 @@ function sdStatusWords(type, direction){
      казва истината. 'taken' е недостижимо по нормалния път; думата стои само
      за да не излиза "Взета", ако такъв ред все пак се появи. */
   if(type==='not_invoiced') return {pending:'Чака решение', taken:'Приключена', pIcon:'⏳', tIcon:'🧾'};
+  /* „🗑️ Изхвърлете" (30.12.2026) - приключен е с решението, 'pending' не се пише. */
+  if(type==='dispose') return {pending:'За изхвърляне', taken:'Изхвърлена', pIcon:'⏳', tIcon:'🗑️'};
   return {pending:'Невзета', taken:'Взета', pIcon:'⏳', tIcon:'✅'};
 }
 /* За сборните карти и чипове, където изгледът смесва типове ("Всички типове"),
@@ -1815,6 +1827,7 @@ function sdCounterWords(typeFilter){
   if(typeFilter==='return')  return sdStatusWords('return');
   if(typeFilter==='missing') return sdStatusWords('missing');
   if(typeFilter==='not_invoiced') return sdStatusWords('not_invoiced');
+  if(typeFilter==='dispose') return sdStatusWords('dispose');
   return {pending:'Чакащи', taken:'Приключени', pIcon:'⏳', tIcon:'✅'};
 }
 /* „кой · кога“ под „📬 ПРИЕТА“ в таблицата на Разлики (30.12.2026). Отделно от
@@ -1846,6 +1859,7 @@ function sdRowStatusBadge(r, dir){
   var w = sdStatusWords(r.type, dir || sdLineDirection(r));
   if(sdIsTaken(r)){
     if(r.type==='not_invoiced') return badge('#f1f5f9','#475569', w.tIcon+' '+w.taken.toUpperCase());
+    if(r.type==='dispose') return badge('#fff7ed','#9a3412', w.tIcon+' '+w.taken.toUpperCase());
     return r.type==='writein'
       ? badge('#eff6ff','#1e40af', w.tIcon+' '+w.taken.toUpperCase())
       : badge('#f0fdf4','#16a34a', w.tIcon+' '+w.taken.toUpperCase());
@@ -1998,7 +2012,7 @@ function sdStoreChipsHtml(){
 
 /* ── Бутони за решение по ред (само canReviewDiff) ── */
 function diffLineResolveButtons(l){
-  var TYPE_LABELS={writein:'📥 Заприх.',return:'↩️ Връщане',missing:'❓ Липса',not_invoiced:'🧾 Не са фактурирани',storno:'🧾 Сторнирано'};
+  var TYPE_LABELS={writein:'📥 Заприх.',return:'↩️ Връщане',missing:'❓ Липса',not_invoiced:'🧾 Не са фактурирани',storno:'🧾 Сторнирано',dispose:'🗑️ ИЗХВЪРЛЕНА'};
   /* Логистичните складове НИКОГА не виждат/пипат решението на Цвети - то е
      само за разлики с доставчици, независимо каква роля има складовият
      профил технически (напр. 'logistics'). */
@@ -2013,7 +2027,7 @@ function diffLineResolveButtons(l){
     if(sdLineDirection(l)==='interstore') return '<span style="color:#cbd5e1;">—</span>';
     return '<span style="color:#94a3b8;">чака преглед</span>';
   }
-  var TYPE_COLORS={writein:'#2563eb',return:'#7c3aed',missing:'#dc2626',not_invoiced:'#64748b',storno:'#0f766e'};
+  var TYPE_COLORS={writein:'#2563eb',return:'#7c3aed',missing:'#dc2626',not_invoiced:'#64748b',storno:'#0f766e',dispose:'#9a3412'};
   /* Вече решен ред - трите бутона се свиват до един спокоен чип с избора.
      Така нерешените редове изпъкват от само себе си при преглед на дълга
      бланка, вместо навсякъде да стоят по три еднакво тежки бутона. */
@@ -2047,6 +2061,9 @@ function diffLineResolveButtons(l){
        който нито е доставен, нито фактуриран. Между складове и при сторна по
        грешен прием фактура няма, затова и бутон няма. */
     (sdLineDirection(l)==='supplier' ? mk('not_invoiced','🧾 Не са фактурирани','#64748b') : '')+
+    /* „Изхвърлете" (Цвети, 30.12.2026) - при всяка категория; редът се приключва
+       с решението, обектът няма ход (rzResolvePatch). */
+    (sdLineDirection(l)==='supplier' ? mk('dispose','🗑️ Изхвърлете','#9a3412') : '')+
     (l.type?'<button data-id="'+l.id+'" onclick="sdToggleResolveEdit(this.dataset.id)" title="Затвори" style="border:none;background:none;color:#94a3b8;font-size:12px;cursor:pointer;padding:0 2px;">✕</button>':'')+
   '</div>';
 }
@@ -3946,12 +3963,14 @@ function sdModalHtml() {
       '<option value="return"'+(r.type==='return'?' selected':'')+'>↩️ Връщане</option>'+
       '<option value="missing"'+(r.type==='missing'?' selected':'')+'>❓ Липса</option>'+
       '<option value="not_invoiced"'+(r.type==='not_invoiced'?' selected':'')+'>🧾 Не са фактурирани</option>'+
+      /* „Изхвърлете“ - само за доставчик (сървърът отказва другите посоки). */
+      ((r.type==='dispose'||!isEdit||sdLineDirection(r)==='supplier')?'<option value="dispose"'+(r.type==='dispose'?' selected':'')+'>🗑️ Изхвърлете</option>':'')+
       /* Без тази опция ред „Сторнирано" отваря селекта на първата опция и
          „Запази" тихо изтрива типа. Само за сторното - другите посоки не я виждат. */
       ((r.type==='storno'||(isEdit&&sdLineDirection(r)==='wrong_receipt'))?'<option value="storno"'+(r.type==='storno'?' selected':'')+'>🧾 Сторнирано</option>':'')+
       '</select>';
   } else {
-    var typeLabels={writein:'📥 Заприхождаване',return:'↩️ Връщане',missing:'❓ Липса',not_invoiced:'🧾 Не са фактурирани',storno:'🧾 Сторнирано'};
+    var typeLabels={writein:'📥 Заприхождаване',return:'↩️ Връщане',missing:'❓ Липса',not_invoiced:'🧾 Не са фактурирани',storno:'🧾 Сторнирано',dispose:'🗑️ Изхвърлена'};
     h += '<label class="fl">Тип на решение</label>'+
       '<div class="fi" style="background:#f8fafc;color:#64748b;">'+(r.type?typeLabels[r.type]||r.type:'⏳ Още не е решено от Контролинга')+'</div>'+
       '<input type="hidden" id="sd-type" value="'+escVal(r.type)+'">';
@@ -3992,7 +4011,7 @@ function sdModalHtml() {
      е submitDiffReport и не минава оттук. */
   var sdCommentLocked = isResolved && !canReview;
   h += '<label class="fl">Статус</label>'+
-    '<select class="fi" id="sd-status"'+((sdNoTypeYet||sdCompletedLocked||sdMissingLocked||sdReturnLocked)?' disabled':'')+'>'+
+    '<select class="fi" id="sd-status"'+((sdNoTypeYet||sdCompletedLocked||sdMissingLocked||sdReturnLocked||(isEdit&&r.type==='dispose'))?' disabled':'')+'>'+
     (sdNoTypeYet||sdStatusIsNew
       ? '<option value="new"'+(sdStatusIsNew?' selected':'')+'>'+SD_STATUS_NEW_LABEL+'</option>'
       : '')+
@@ -4006,6 +4025,10 @@ function sdModalHtml() {
     '</select>'+
     (sdCompletedLocked
       ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Приключен ред — статусът се сменя само от Контролинга/admin.</div>'
+      : '')+
+    /* „Изхвърлете“ приключва реда само — сървърът не приема друг статус (rzLineSave). */
+    (isEdit && r.type==='dispose'
+      ? '<div data-dispose-locked="1" style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Приключен с решението „Изхвърлете“. Смените ли типа, редът се отваря наново и чака.</div>'
       : '')+
     (sdNoTypeYet
       ? '<div style="font-size:11px;color:#94a3b8;margin-top:-6px;margin-bottom:8px;">Статусът се отключва, след като бъде зададен тип на решение.</div>'
@@ -8273,7 +8296,7 @@ function renderDiffPrint(rep){
      затова проверката е по trim(), не по истинност. */
   var genComment = (rep.general_comment||'').trim();
 
-  var TYPE_LABELS = { writein:'📥 Заприхождаване', 'return':'↩️ Връщане', missing:'❓ Липса', not_invoiced:'🧾 Не са фактурирани', storno:'🧾 Сторнирано' };
+  var TYPE_LABELS = { writein:'📥 Заприхождаване', 'return':'↩️ Връщане', missing:'❓ Липса', not_invoiced:'🧾 Не са фактурирани', storno:'🧾 Сторнирано', dispose:'🗑️ Изхвърляне' };
   /* Същата логика като sdRowStatusBadge, но без цветната таблетка - на хартия
      остава само думата. */
   var statusText = function(r){

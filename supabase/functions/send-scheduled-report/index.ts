@@ -1,6 +1,12 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v87 (30.12.2026) — ЕДНО нещо (копие от stock-differences.js, сесия
+      razliki-izhvarlete): новият тип 'dispose' („🗑️ Изхвърлете“) не се брои
+      като дължим от обекта (sdRowAwaitsMark) и има дума „Изхвърлена“
+      (sdStatusWords). Редът се приключва с решението, затова в писмата не
+      влиза. Тест: tests/razliki-izhvarlete.test.js, report-edge-sync.
+
    v86 (28.12.2026) — ЕДНО нещо, само текст (първите три — копие от
       report.js, сесия rabotni-dni-tekst, решение на Тенчо 28.12): „ден/дни“ →
       „работен ден/работни дни“, където числото е от reportLateDays /
@@ -5735,7 +5741,7 @@ var SD_STATUS_NEW_LABEL = '🆕 ПОДАДЕНА, НЕПРЕГЛЕДАНА';
 function sdIsTaken(r){ return r.status==='taken' || r.status==='capitalized'; }
 function sdIsCompleted(r){ return !!r && r.status==='completed'; }
 function sdRowAwaitsMark(r){
-  return !!r && !sdIsClosed(r) && r.type !== 'not_invoiced';
+  return !!r && !sdIsClosed(r) && r.type !== 'not_invoiced' && r.type !== 'dispose';
 }
 function sdStoreMustAct(r){
   return !!r && (r.type === 'writein' || r.type === 'return') && sdRowAwaitsMark(r);
@@ -5748,6 +5754,8 @@ function sdStatusWords(type, direction){
      казва истината. 'taken' е недостижимо по нормалния път; думата стои само
      за да не излиза "Взета", ако такъв ред все пак се появи. */
   if(type==='not_invoiced') return {pending:'Чака решение', taken:'Приключена', pIcon:'⏳', tIcon:'🧾'};
+  /* „🗑️ Изхвърлете" (30.12.2026) - приключен е с решението, 'pending' не се пише. */
+  if(type==='dispose') return {pending:'За изхвърляне', taken:'Изхвърлена', pIcon:'⏳', tIcon:'🗑️'};
   return {pending:'Невзета', taken:'Взета', pIcon:'⏳', tIcon:'✅'};
 }
 function bulDiffLineWaitsStore(l){

@@ -182,8 +182,8 @@ function resolveBtns(doc) {
     const { w, doc } = env(CVETI, [SUP1], [REP_SUP], { dirTab: 'supplier' });
     w.renderStockDiff();
     const txt = resolveBtns(doc).map(b => b.textContent);
-    ok('четирите бутона на доставчика', txt.length === 4 &&
-      /Заприх/.test(txt[0]) && /Връщане/.test(txt[1]) && /Липса/.test(txt[2]) && /Не са фактурирани/.test(txt[3]), txt.join(' | '));
+    ok('петте бутона на доставчика', txt.length === 5 &&
+      /Заприх/.test(txt[0]) && /Връщане/.test(txt[1]) && /Липса/.test(txt[2]) && /Не са фактурирани/.test(txt[3]) && /Изхвърлете/.test(txt[4]), txt.join(' | '));
     ok('няма „Сторнирано"', !txt.some(t => /Сторнирано/.test(t)));
     ok('sdReviewedPatch пак носи email_pending=true',
       JSON.stringify(w.sdReviewedPatch('rep-sup')) === '{"reviewed":true,"email_pending":true}');

@@ -261,6 +261,20 @@ Deno.test("D13: типът по посоката — Между обекти / �
   eq([l.status, l.completed_by, l.completed_at], ["taken", "Админ", NOW_ISO], "сторно е крайно");
   eq(repo.report(RW).email_pending, false, "Сторна — без имейл");
 });
+Deno.test("D13: „Изхвърлете“ — само доставчик; приключен с решението; смяна ОТ него отваря реда и маха следата", async () => {
+  const repo = new MemRepo();
+  eq(await st(repo, U.admin, { action: "line_resolve", id: L(30), type: "dispose" }), 403, "Сторна");
+  eq(await st(repo, U.admin, { action: "line_resolve", id: L(40), type: "dispose" }), 403, "Между обекти");
+  eq(await st(repo, U.admin, { action: "line_resolve", id: L(1), type: "dispose" }), 403, "междускладова");
+  const q = repo.line(10).quantity;
+  eq(await st(repo, U.admin, { action: "line_resolve", id: L(10), type: "dispose" }), 200, "доставчик");
+  const l = repo.line(10);
+  eq([l.type, l.status, l.resolved_by, l.completed_by, l.completed_at, l.quantity], ["dispose", "taken", "Админ", "Админ", NOW_ISO, q], "приключен");
+  eq(repo.returns.filter((s) => s.diff_line_id === L(10)).length, 0, "без „За връщане“");
+  eq(await st(repo, U.admin, { action: "line_mark_taken", id: L(10) }) === 200, false, "няма втора стъпка");
+  eq(await st(repo, U.admin, { action: "line_resolve", id: L(10), type: "writein" }), 200, "смяна");
+  eq([repo.line(10).status, repo.line(10).completed_by, repo.line(10).completed_at], ["pending", null, null], "отворен наново");
+});
 Deno.test("D13: количество като номер на документ → 400, нищо; Липса — реалната разлика", async () => {
   const repo = new MemRepo();
   const r = await call(repo, U.admin, { action: "line_resolve", id: L(11), type: "missing" });

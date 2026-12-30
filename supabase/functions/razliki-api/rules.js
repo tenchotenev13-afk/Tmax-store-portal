@@ -30,7 +30,7 @@ var RZ_EDIT_ROLES = ['admin', 'accounting', 'logistics', 'manager', 'sklad', 'in
 /* Категориите със задължителни снимки — DIFF_CATEGORIES[k][3] === true. */
 var RZ_PHOTO_CATS = ['pack_mismatch', 'damaged', 'wrong_barcode'];
 var RZ_DIRECTIONS = ['supplier', 'interstore', 'wrong_receipt'];
-var RZ_TYPES = ['writein', 'return', 'missing', 'not_invoiced', 'storno'];
+var RZ_TYPES = ['writein', 'return', 'missing', 'not_invoiced', 'storno', 'dispose'];
 var RZ_STATUSES = ['new', 'pending', 'taken', 'capitalized', 'received', 'completed'];
 var RZ_COMPLETER_EMAIL = 'c.teneva@temax.bg';                                            /* = canCompleteSR, stock-returns.js */
 var RZ_STORE_DEL_REPORT_MS = 72 * 3600 * 1000;                                           /* = SD_STORE_DEL_REPORT_MS */
@@ -303,10 +303,16 @@ function rzLineSave(u, orig, origRep, f, ctx) {
     if (!rzCanCompleteSR(u)) return rzErr(403, '„Приключена" се задава само от Контролинга/admin');
     if (!rzTypeHasCompleted(data.type)) return rzErr(400, '„Приключена" е само за тип „Връщане" и „Липса"');
   }
+  /* „🗑️ Изхвърлете“ (30.12.2026) през модала — същото като бутона
+     (rzResolvePatch): само доставчик, винаги приключен; смяна ОТ него отваря реда. */
+  var toDispose = data.type === 'dispose' && (!orig || orig.type !== 'dispose');
+  if (toDispose && rzDirection(origRep) !== 'supplier') return rzErr(400, '„Изхвърлете“ е само за разлики с доставчик');
+  if (data.type === 'dispose') data.status = 'taken';
+  else if (orig && orig.type === 'dispose') data.status = 'pending';
   var wasCompleted = !!orig && (rzIsTaken(orig) || rzIsCompleted(orig));
   var isNowCompleted = data.status === 'taken' || data.status === 'capitalized' || data.status === 'completed' ||
     (data.status === undefined && wasCompleted);
-  if (isNowCompleted && !wasCompleted) {
+  if (isNowCompleted && (!wasCompleted || toDispose)) {
     data.completed_by = rzActor(u);
     data.completed_at = ctx.nowIso;
   } else if (!isNowCompleted && wasCompleted) {
@@ -500,7 +506,7 @@ function rzConfirmPatch(u, as, ctx) {
 function rzCanMarkTaken(u, l, rep, returnLinked) {
   if (!u || !l || !l.type) return false;
   if (!rzCanEditSD(u, l, rep)) return false;
-  if (RZ_CLOSED_STATUSES.indexOf(l.status) >= 0 || l.type === 'not_invoiced') return false;
+  if (RZ_CLOSED_STATUSES.indexOf(l.status) >= 0 || l.type === 'not_invoiced' || l.type === 'dispose') return false;
   if (l.type === 'missing' && !rzCanReviewDiff(u)) return false;
   if (l.type === 'return' && rzStoreHintsOn(u) && !!returnLinked) return false;
   var mine = rzAssigned(u);
@@ -858,10 +864,10 @@ function rzResolvedQty(line, type) {
 }
 /* Бутоните на diffLineResolveButtons: колоната се показва само извън
    междускладова / „Между обекти“ (repShowResolve); при Сторна — само
-   „Сторнирано“; „Не са фактурирани“ — само при доставчик. */
+   „Сторнирано“; „Не са фактурирани“ и „Изхвърлете“ — само при доставчик. */
 function rzResolveTypes(rep) {
   var d = rzDirection(rep);
-  if (d === 'supplier') return ['writein', 'return', 'missing', 'not_invoiced'];
+  if (d === 'supplier') return ['writein', 'return', 'missing', 'not_invoiced', 'dispose'];
   if (d === 'wrong_receipt') return ['storno'];
   return [];
 }
@@ -871,7 +877,11 @@ function rzResolvePatch(u, line, type, ctx) {
   if (rzQtyLooksLikeDocNum(line.quantity) || rzQtyLooksLikeDocNum(line.quantity_received)) return rzErr(400, RZ_DOCNUM_MSG);
   var by = rzActor(u);
   var payload = { type: type, status: 'pending', resolved_by: by, resolved_at: ctx.nowIso };
-  if (type === 'storno') { payload.status = 'taken'; payload.completed_by = by; payload.completed_at = ctx.nowIso; }
+  /* 'dispose' („🗑️ Изхвърлете“, 30.12.2026) — като сторното: приключен с
+     решението, обектът няма ход. Смяна ОТ него отваря реда наново — следата
+     „кой / кога е приключил“ е била на самото решение и се маха. */
+  if (type === 'storno' || type === 'dispose') { payload.status = 'taken'; payload.completed_by = by; payload.completed_at = ctx.nowIso; }
+  else if (line.type === 'dispose') { payload.completed_by = null; payload.completed_at = null; }
   if (type === 'missing' || type === 'return') {
     var q = rzResolvedQty(line, type);
     if (q !== null) payload.quantity = q;
