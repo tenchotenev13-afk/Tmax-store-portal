@@ -11,7 +11,8 @@ const E = require(path.join(ROOT, 'grafik-engine.js'));
 const ET = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'grafik-etalon.json'), 'utf8')).setups['2026-11'];
 const YM = '2027-01', M = E.monthInfo(YM, []);                   // 1.01 — петък, празник; недели: 3, 10, 17, 24, 31; норма 160
 const lm = ET.letter_map.map(l => l.letter === 'ЗД' && l.day_kind === 'З1' && !l.hours_per_day ? Object.assign({}, l, { code: 'Д5/З' }) : l);
-const SETUP = Object.assign({}, ET, { season: 'З1', letter_map: lm, extra_days: [], day_codes: [], hours_codes: [] });
+// Правилата отпреди 30.12.2026 — по тях се отваря подаден преди това месец (E.filedRules); новите — в grafik-pravila-trz.test.js.
+const NEW = Object.assign({}, ET, { season: 'З1', letter_map: lm, extra_days: [], day_codes: [], hours_codes: [] }), SETUP = E.filedRules(NEW, []);
 const P = E.prepare(SETUP);
 const put = m => { const a = new Array(31).fill(''); Object.keys(m).forEach(d => { a[d - 1] = m[d]; }); return a; };
 const WD = M.dates.map((_, i) => i + 1).filter(d => E.isRegularDay(M, d - 1));
@@ -64,16 +65,16 @@ section('2. Случайни обекти');
 {
   let seed = 7, bad = [], sundays = 0; const rnd = k => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % k; };
   const Ls = ['', '', 'П', 'П', 'ЗД', 'ЗД', 'М', 'В', 'О'];
-  for (let t = 0; t < 60; t++) {
+  for (let t = 0; t < 120; t++) {                                  // първите 60 — по старите правила, другите — по новите
     const rows = Array.from({ length: 5 }, (_, i) => ({ staff: { id: 'p' + i, hours_per_day: 8 }, letters: Array.from({ length: 31 }, () => Ls[rnd(Ls.length)]), locked: {} }));
-    const out = month(rows);
+    const out = month(rows, null, t < 60 ? SETUP : NEW);
     out.forEach((x, i) => {
       if (x.reachable && (x.official > x.target || (x.official < x.target - 3))) bad.push('норма ' + t + '/' + i);
       if (x.official !== hrs(x.codes)) bad.push('сбор ' + t + '/' + i);
       if (x.changed.some(q => q.to !== x.codes[q.day - 1])) bad.push('changed ' + t + '/' + i);
     });
     const snap = Object.fromEntries(out.map((x, i) => ['p' + i, x.codes.slice()]));
-    if (j(month(rows, { snap }).map(x => x.codes)) !== j(out.map(x => x.codes))) bad.push('снимка ' + t);
+    if (j(month(rows, { snap }, t < 60 ? SETUP : E.filedRules(NEW, [{ staff_id: 'p0', trz_week: true }])).map(x => x.codes)) !== j(out.map(x => x.codes))) bad.push('снимка ' + t);
     [3, 10, 17, 24, 31].forEach(d => {
       const on = out.filter(x => /^Д/.test(x.codes[d - 1]));
       if (!on.length) return;

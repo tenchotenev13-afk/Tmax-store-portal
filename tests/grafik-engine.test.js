@@ -44,7 +44,8 @@ function compareCase(key, setup, rule2, opts) {
   var c = caseBy(key);
   rule2 = rule2 || [];
   var rows = rowsOf(c);
-  var res = E.computeMonth(setup, c.ym, rows, null, opts);
+  // Бланката е отпреди правилата от 30.12.2026 (втора смяна, до 56 ч. на седмица) — сверява се, както се смята подаден преди тях месец.
+  var res = E.computeMonth(E.filedRules(setup, []), c.ym, rows, null, opts);
   var M = res.month;
   check(key + ': работни дни ' + c.workDays + ', норма ' + c.norm, M.workDays === c.workDays && M.norm === c.norm, M.workDays + '/' + M.norm);
   check(key + ': в графика ' + c.totals.inGrid, res.rows.length === c.totals.inGrid, res.rows.length);
@@ -84,6 +85,12 @@ function compareCase(key, setup, rule2, opts) {
 }
 
 var kNov = compareCase('kardzhali-2026-11', ET.setups['2026-11']);
+// С новите правила: само двама с над 56 ч. в седмица се местят — единият със същия сбор, другият с 1 ч. под нормата (правило 3).
+(function () {
+  var now = E.computeMonth(ET.setups['2026-11'], '2026-11', rowsOf(caseBy('kardzhali-2026-11'))), d = [];
+  now.rows.forEach(function (r, i) { var n = function (l) { return l.map(function (c) { return c === 'Д6/3' ? 'Д6/2' : c; }).join(); }; if (n(r.codes) !== n(kNov.rows[i].codes)) d.push(r.staff.id + ':' + r.diff); });
+  check('Кърджали 11.2026 по правилата от 30.12: сменени само S06 (0) и S08 (−1), никой над 56', d.join() === 'S06:0,S08:-1' && now.rows.every(function (r) { return !r.weekOver.length; }), d.join());
+})();
 var pav = kNov.rows.filter(function (r) { return r.staff.tag === 'acc-128'; })[0];
 check('Кърджали 11.2026: 41 в графика, 40 точно на нормата си (разлика 0)', kNov.rows.length === 41 && kNov.rows.filter(function (r) { return r.diff === 0; }).length === 40);
 check('Кърджали 11.2026: случаят −128 ч. е маркиран, кодовете не са пипнати',
@@ -202,7 +209,7 @@ check('8 ч. договор: общите букви (П → Д1/З)', E.compute
 /* ── 3б. К — командировка ─────────────────────────────────────────────── */
 var kL = new Array(30).fill(''); kL[1] = 'К'; kL[0] = 'К';                  // пн 2.11 и нд 1.11
 var rk = E.computeRow(P11, M11, { hours_per_day: 8 }, kL, {});
-check('К → обикновената смяна по договора: Д1/З в делник, Д6/2 в неделя, 16 ч. (30.12.2026)', rk.codes[1] === 'Д1/З' && rk.codes[0] === 'Д6/2' && rk.official === 16, rk.codes[1] + ' ' + rk.official);
+check('К → обикновената смяна по договора: Д1/З в делник, Д6/3 в неделя, 16 ч. (30.12.2026)', rk.codes[1] === 'Д1/З' && rk.codes[0] === 'Д6/3' && rk.official === 16, rk.codes[1] + ' ' + rk.official);
 check('К е човекоден, не е отсъствие', rk.manDays === 2 && rk.absences === 0 && rk.target === 168, rk.manDays + '/' + rk.absences);
 var Pl = E.prepare(ET.setups['2026-10']), Ml = E.monthInfo('2026-10', []), kl = new Array(31).fill(''); kl[0] = 'К';
 check('К през лятото (Л) → Д1/Л, 8 ч.', E.computeRow(Pl, Ml, { hours_per_day: 8 }, kl, {}).official === 8 && E.computeRow(Pl, Ml, { hours_per_day: 8 }, kl, {}).codes[0] === 'Д1/Л');
@@ -885,7 +892,7 @@ check('В: без нито едно О в месеца — нищо (и без �
   check('т.4 Враца: ЗД в неделя — общият ред (Д6/1, вътрешни 9 по константата за неделя)', E.translate(PV, 'ЗД', 7, 8) === 'Д6/1' && E.internalHours(PV, 'ЗД', 8, 7) === 9);
   check('т.4 Враца: ЗД = пълната → без междинна; 8 ч. се вдига само до Д5/З', PV.mid === null && JSON.stringify(E.moves(PV, 'Д1/З', 1)) === JSON.stringify([[2.5, 'Д5/З']]), JSON.stringify(E.moves(PV, 'Д1/З', 1)));
   var rowV = E.computeRow(PV, M11, { hours_per_day: 8 }, workdayLetters('ЗД'), {});
-  check('т.4 Враца: ред само ЗД — кодовете Д5/З / Д1/З, вътрешните по 10,5', rowV.codes.every(function (c) { return !c || c === 'Д5/З' || c === 'Д1/З'; }) &&
+  check('т.4 Враца: ред само ЗД — кодовете Д5/З / Д3/З (30.12: скъсеният ден е втора смяна), вътрешните по 10,5', rowV.codes.every(function (c) { return !c || c === 'Д5/З' || c === 'Д3/З'; }) &&
     rowV.internal === 10.5 * rowV.codes.filter(Boolean).length, JSON.stringify([rowV.internal, rowV.codes.filter(Boolean).length]));
 
   // flex: ЗД с flex = false → без междинна; нова буква с flex = true и Д4/З → стъпало.
@@ -1181,9 +1188,9 @@ check('В: без нито едно О в месеца — нищо (и без �
   check('12ж: Кърджали 12.2026 без internal_hours — по константите: 15 ЛД × 11 + 2 ЗД в неделя × 9 + П 31.12 × 8 = 191, цел 184', r0.intHours === 191 && r0.intTarget === 184, JSON.stringify([r0.intHours, r0.intTarget]));
   check('12ж: Кърджали ЛД|З1 = 11 → вътрешно 191 (празниците — по буквата: П на 31.12 = 8, не А3 6), цел 184, +7',
     r1.intHours === 191 && r1.intTarget === 184 && r1.intDiff === 7 && r1.internal === r1.intHours, JSON.stringify([r1.intHours, r1.intTarget, r1.intDiff]));
-  check('12ж: официалното не мърда — кодове, разлика 0 (на нормата: 160 вкл. 24,5 пр.), целта; 11.12: ЛД → Д1/З, А3 на 31.12 остава цяла',
+  check('12ж: официалното не мърда — кодове, разлика 0 (на нормата: 160 вкл. 24,5 пр.), целта; 30.12: ЛД → Д3/З, А3 на 31.12 остава цяла',
     JSON.stringify(r1.codes) === JSON.stringify(r0.codes) && r1.diff === 0 && r0.diff === 0 && r1.official === r0.official && r1.official === 160 &&
-    r1.holidayHours === r0.holidayHours && r1.holidayHours === 24.5 && r1.target === r0.target && r1.codes[1] === 'Д1/З' && r1.codes[30] === 'А3' && !r1.removed.length,
+    r1.holidayHours === r0.holidayHours && r1.holidayHours === 24.5 && r1.target === r0.target && r1.codes[1] === 'Д3/З' && r1.codes[30] === 'А3' && !r1.removed.length,
     JSON.stringify([r1.diff, r1.official, r1.holidayHours]));
   // Монтана: ЛД → Д4/Л с internal 11 (= часовете на кода) — точно както без стойността.
   var SM = withIh(SA, [{ letter: 'ЛД', day_kind: 'З1', code: 'Д4/Л', hours_per_day: null }]);

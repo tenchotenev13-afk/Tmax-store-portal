@@ -37,7 +37,8 @@ function migrate(lm) {
 }
 const BASE = ET.setups['2026-11'].letter_map.filter(l => l.letter !== 'ЗД' && l.letter !== 'ЗД/1');
 const OLD_LM = BASE.concat(OLD_ZD), NEW_LM = migrate(OLD_LM);
-const setup = (season, lm) => Object.assign({}, clone(ET.setups['2026-11']), { season, letter_map: clone(lm || NEW_LM), extra_days: [], day_codes: [], hours_codes: [] });
+// Правилата отпреди 30.12.2026 — по тях се отваря подаден преди това месец (E.filedRules); новите — в grafik-pravila-trz.test.js.
+const setup = (season, lm) => E.filedRules(Object.assign({}, clone(ET.setups['2026-11']), { season, letter_map: clone(lm || NEW_LM), extra_days: [], day_codes: [], hours_codes: [] }), []);
 
 /* Януари 2027: 1 — петък (празник); 4 — понеделник; Великден е по-късно → делниците 4–29 са обикновени. */
 const YM = '2027-01', DAYS = 31;
@@ -174,12 +175,12 @@ const count = (c, d, code) => c.rows.filter(x => x.codes[d - 1] === code).length
     const c = month(setup('З1'), rows);
     c.rows.forEach((x, i) => {
       const solo = E.computeRow(P, M, rows[i].staff, rows[i].letters, {}), T = E.officialTotals(P, M, x.codes, 8);
-      const back = x.codes.map(k => k === 'Д3/З' ? 'Д1/З' : k === 'Д6/3' ? 'Д6/2' : k);
+      const one = l => l.map(k => k === 'Д3/З' ? 'Д1/З' : k === 'Д6/3' ? 'Д6/2' : k), back = one(x.codes);   // 30.12: скъсеният ден е Д3/З и без деленето
       ok('ред ' + (i + 1) + ': сборът, целта и дните са както без деленето; само Д1/З → Д3/З и Д6/2 → Д6/3', T.hours === solo.official && x.official === solo.official && x.diff === solo.diff && x.manDays === solo.manDays &&
-        JSON.stringify(back) === JSON.stringify(solo.codes), [T.hours, solo.official]);
+        JSON.stringify(back) === JSON.stringify(one(solo.codes)), [T.hours, solo.official]);
     });
     ok('има и първа, и втора', c.rows.some(x => x.codes.indexOf('Д3/З') >= 0) && c.rows.some(x => x.codes.indexOf('Д1/З') >= 0));
-    ok('в снимката / „жълтото“ няма нови промени от деленето', c.rows.every(x => x.changed.every(k => ['Д3/З', 'Д6/3'].indexOf(k.to) < 0 && ['Д3/З', 'Д6/3'].indexOf(k.from) < 0)));
+    ok('в снимката / „жълтото“ няма нови промени от деленето', c.rows.every((x, i) => JSON.stringify(x.changed) === JSON.stringify(E.computeRow(P, M, rows[i].staff, rows[i].letters, {}).changed)));
   }
 
   section('12 ч. междудневна почивка');

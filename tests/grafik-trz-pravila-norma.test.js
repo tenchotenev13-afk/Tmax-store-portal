@@ -17,8 +17,9 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const YM = '2027-01', M = E.monthInfo(YM, []);
 const codes = ET.setups['2026-11'].codes.concat([{ code: 'Майч', hours: null, kind: 'absence', legend: 'МАЙЧИНСТВО', start_time: null, end_time: null }]);
 const lm = ET.setups['2026-11'].letter_map.map(l => l.letter === 'ЗД' && l.day_kind === 'З1' && !l.hours_per_day ? Object.assign({}, l, { code: 'Д5/З', internal_hours: 10.5 }) : l);
-const SETUP = Object.assign({}, clone(ET.setups['2026-11']), { season: 'З1', codes, letter_map: lm, extra_days: [], day_codes: [], hours_codes: [], missing: [], sectors: [],
-  company: { name: 'Д', eik: '1', addr: 'а' }, store: { blank_name: 'Б' }, approver: 'У' });
+// Правилата отпреди 30.12.2026 — по тях се отваря подаден преди това месец (E.filedRules); новите — в grafik-pravila-trz.test.js.
+const SETUP = E.filedRules(Object.assign({}, clone(ET.setups['2026-11']), { season: 'З1', codes, letter_map: lm, extra_days: [], day_codes: [], hours_codes: [], missing: [], sectors: [],
+  company: { name: 'Д', eik: '1', addr: 'а' }, store: { blank_name: 'Б' }, approver: 'У' }), []);
 const P = E.prepare(SETUP), S8 = { id: 'x', hours_per_day: 8 };
 const put = map => { const a = new Array(31).fill(''); Object.keys(map).forEach(d => { a[d - 1] = map[d]; }); return a; };
 const LONG = [2, 8, 9, 12, 14, 15, 18, 21, 22, 23, 26, 29, 30];

@@ -85,9 +85,9 @@ const sh = r => JSON.stringify({ before: offBefore(r), off: r.official, diff: r.
   const ex2 = {}; SUN.forEach(d => { ex2[d] = 'ЗД'; }); ex2[19] = 'ЛД';
   const r2 = run([[18, '🔒Д3'], [1, '🔒А2']], ex2);
   ok('над нормата (197,5): махнати 6, 13, 20, 27 (неделите, първата стъпка с толеранс); съботата 19.12 — не; 159, under_tol 1',
-    offBefore(r2) === 197.5 && r2.removed.join() === '6,13,20,27' && r2.codes[18] === 'Д1/З' && r2.official === 159 && r2.under_tol === 1 && r2.reachable === true && r2.diff === -1, sh(r2));
-  ok('…махнатите — и в changed с to: "", съботата — смяна на кода (Д5/З → Д1/З), не махане',
-    r2.removed.every(d => r2.changed.some(c => c.day === d && c.to === '')) && r2.changed.some(c => c.day === 19 && c.from === 'Д5/З' && c.to === 'Д1/З'), sh(r2));
+    offBefore(r2) === 197.5 && r2.removed.join() === '6,13,20,27' && r2.codes[18] === 'Д3/З' && r2.official === 159 && r2.under_tol === 1 && r2.reachable === true && r2.diff === -1, sh(r2));
+  ok('…махнатите — и в changed с to: "", съботата — смяна на кода (Д5/З → Д3/З, от 30.12 — втора смяна), не махане',
+    r2.removed.every(d => r2.changed.some(c => c.day === d && c.to === '')) && r2.changed.some(c => c.day === 19 && c.from === 'Д5/З' && c.to === 'Д3/З'), sh(r2));
   // Без толеранса на стъпка 4 (съботата — 🔒 Д5/З): нищо не е постижимо → както досега, нищо не се маха.
   const ex3 = Object.assign({}, ex2, { 19: '🔒Д5/З' });
   const r3 = run([[18, '🔒Д3'], [1, '🔒А2']], ex3);

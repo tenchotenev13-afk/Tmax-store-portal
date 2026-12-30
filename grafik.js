@@ -3194,11 +3194,12 @@ function grEvenApply(){
 var GR_WARN_CATS = [['over', 'Над нормата'], ['under', 'Под нормата'], ['leave', 'Отпуски'], ['missing', 'Липсват данни'], ['rest', 'Почивки и празници']];
 var GR_WARN_CAT = { week_over_56: 'over', shift_over_12: 'over', daily_rest: 'rest', no_weekly_rest: 'rest', sunday_ld: 'rest', holiday: 'rest',
   before_hire: 'missing', after_leave: 'missing', unknown: 'missing', no_contract: 'missing', maternity: 'missing', pair_letter: 'missing', hours_nocode: 'missing',
-  int_shift_over_12: 'over', int_week_over_56: 'over' };   // 16.12.2026: по работния график (вътрешните часове) — не спират
+  int_shift_over_12: 'over', int_week_over_56: 'over', off_week_over_56: 'over' };   // 16.12.2026: по работния график (вътрешните часове) — не спират
 var GR_WARN_TODO = {
   week_over_56: 'махни смяна или сложи по-кратка в тази седмица',
   shift_over_12: 'избери по-кратка смяна',
   int_shift_over_12: 'по работния график (вътрешните часове) — провери; не спира „Подай“',
+  off_week_over_56: 'официалният — най-много 56 ч. на седмица; спира „Подай“, освен ако часовете вече са отработени',
   int_week_over_56: 'по работния график (вътрешните часове) — провери седмицата; не спира „Подай“',
   daily_rest: 'смени едната смяна — между двете трябват поне 12 ч. почивка',
   no_weekly_rest: 'сложи почивни дни — поне 36 ч. почивка подред в седмицата',
@@ -4224,6 +4225,8 @@ function grSnapshot(){
         int_hours: x.intHours, int_target: x.intTarget, not_in_store_hours: x.staff.not_in_store_hours === true,   // 10.12.2026 — бележката в отчета по хора
         trz_rules: true,                                           // 23.12.2026: нормата по ТРЗ (grTrzRulesOn)
         trz_days: true, abs_off: x.absOff || {},                   // 23.12.2026: отсъствията и неделята (grDayRulesOn); скритите отсъствия — за вътрешната цел (E.presence)
+        // 30.12.2026 (E.weekRules): правилата по поправките на ТРЗ; отметката и часовете от предходния месец — както са при подаването.
+        trz_week: true, first_shift: x.staff.first_shift_only === true, week_prev: x.weekPrev || 0,
         regime_shifts: true };                                     // 23.12.2026: смените са по режима (grSetupFor) — на реда, защото report_people дава само редовете
     }),
     totals: { man_days: grCalc.totals.manDays, man_hours: grCalc.totals.manHours, off_norm: grCalc.totals.offNorm, o: grCalc.totals.o, b: grCalc.totals.b, n: grCalc.totals.n },
@@ -4316,6 +4319,7 @@ function grSubmitIssueList(){
     var add = function(k, txt){ out.push({ id: x.staff.id, k: k, txt: name + ': ' + txt }); };
     if(er) add('empty', er);
     else if(!GrafikEngine.rowNormOk(x)) add(x.diff > 0 ? 'over' : 'under', grOffHrs(x.official, x.holidayHours) + ' вместо ' + grHrsTxt(x.target) + ' ч.');   // правило 3: до 3 ч. под — минава
+    (x.weekOver || []).forEach(function(w){ if(!w.soft) add('week' + w.from, GrafikEngine.weekMsg(M, w)); });   // 30.12.2026: над 56 официални ч.; като grafik-api
     var L = fol ? [] : (grRows[x.staff.id] || {}).letters || [];
     for(var d = 0; d < M.days; d++){
       // 11.12.2026: по кода ПРЕДИ изравняването / махането (x.before) — махнатият по правило 2 ден не е „число без код“.
@@ -5736,7 +5740,7 @@ function grStaffHtml(){
      вътре в .tbl-wrap заглавието залепваше на --nav-h ВЪТРЕ в кутията — върху първите редове. */
   h += '<div class="tbl-wrap tbl-compact tbl-auto" id="gr-staff-wrap"><table id="gr-staff"><thead><tr><th>Име в графика</th><th>Три имена</th><th>Длъжност</th><th>Позиция</th><th>Сектор</th><th>Ч./ден</th><th>Назначен</th><th>Напуснал</th>' + (egn ? '<th>ЕГН</th>' : '') + (sal ? '<th>Заплата (нето, €)</th><th>Мин. заплата</th><th>Корекции</th><th title="Нето, € — приети и начислени за избрания месец">' + escVal(grBonHead()) + '</th>' : '') + (edit ? '<th></th>' : '') + (grCanDocs() ? '<th title="Документи на персонала — договор, споразумение, прекратяване">📎</th>' : '') + '</tr></thead><tbody>';
   list.forEach(function(s){
-    h += '<tr id="gr-st-' + escAttrVal(s.id) + '" style="' + (s.left_on ? 'color:#94a3b8;' : '') + '"><td>' + escVal(s.short_name) + grStaffPairTag(s) + (trz && s.official_store ? ' <span class="gr-st-off" style="color:#0f766e;font-size:11px;">📄 официално: ' + escVal(s.official_store) + '</span>' : grOffTag(s)) + '</td><td>' + escVal(s.full_name) + grUnormTag(s) + (!grInStoreHours(s) ? ' <span class="gr-st-out" style="color:#0369a1;font-size:11px;" title="Не влиза в човекочасовете на обекта">🧭 извън човекочасовете</span>' : '') + (s.maternity_from ? ' <span class="gr-st-mat" style="color:#7c3aed;font-size:11px;" title="Майчинство ' + escAttrVal(grMatPeriod(s)) + '">🍼 ' + escVal(grMatPeriod(s)) + '</span>' : '') + '</td><td>' + escVal(s.contract_title || '') + '</td><td>' + escVal(s.position || '') + '</td><td>' + escVal(secName(s)) + '</td><td>' + escVal(String(+s.hours_per_day || 8)) + '</td><td>' + (s.hired_on ? escVal(fmtDate(s.hired_on)) : '') + '</td><td style="white-space:nowrap;">' + (s.left_on ? escVal(fmtDate(s.left_on)) : '') + (trz ? ' <button class="btn-sm gr-st-left" onclick="grLeftOpen(\'' + escAttrVal(s.id) + '\')" title="Напуснал на — датата">✏️</button>' : '') + '</td>' + (egn ? grEgnTdHtml(s.id) : '') + (sal ? grSalTdsHtml(s.id) + grBonTdHtml(s.id) : '') +
+    h += '<tr id="gr-st-' + escAttrVal(s.id) + '" style="' + (s.left_on ? 'color:#94a3b8;' : '') + '"><td>' + escVal(s.short_name) + grStaffPairTag(s) + (trz && s.official_store ? ' <span class="gr-st-off" style="color:#0f766e;font-size:11px;">📄 официално: ' + escVal(s.official_store) + '</span>' : grOffTag(s)) + '</td><td>' + escVal(s.full_name) + grUnormTag(s) + (s.first_shift_only === true ? ' <span class="gr-st-first" style="color:#7c3aed;font-size:11px;" title="„П“ в официалния е винаги първа смяна">① само първа смяна</span>' : '') + (!grInStoreHours(s) ? ' <span class="gr-st-out" style="color:#0369a1;font-size:11px;" title="Не влиза в човекочасовете на обекта">🧭 извън човекочасовете</span>' : '') + (s.maternity_from ? ' <span class="gr-st-mat" style="color:#7c3aed;font-size:11px;" title="Майчинство ' + escAttrVal(grMatPeriod(s)) + '">🍼 ' + escVal(grMatPeriod(s)) + '</span>' : '') + '</td><td>' + escVal(s.contract_title || '') + '</td><td>' + escVal(s.position || '') + '</td><td>' + escVal(secName(s)) + '</td><td>' + escVal(String(+s.hours_per_day || 8)) + '</td><td>' + (s.hired_on ? escVal(fmtDate(s.hired_on)) : '') + '</td><td style="white-space:nowrap;">' + (s.left_on ? escVal(fmtDate(s.left_on)) : '') + (trz ? ' <button class="btn-sm gr-st-left" onclick="grLeftOpen(\'' + escAttrVal(s.id) + '\')" title="Напуснал на — датата">✏️</button>' : '') + '</td>' + (egn ? grEgnTdHtml(s.id) : '') + (sal ? grSalTdsHtml(s.id) + grBonTdHtml(s.id) : '') +
       (edit ? '<td style="white-space:nowrap;"><button class="btn-sm" onclick="grStaffOpen(\'' + escAttrVal(s.id) + '\')">✏️</button>' + (grCanUnorm() && grPairPart(s) !== 2 ? ' ' + grUnormBtn(s.id) : '') + '</td>' : '') + (grCanDocs() ? grSdTdHtml(s) : '') + '</tr>';
   });
   if(!list.length) h += '<tr><td colspan="15" style="color:#64748b;padding:12px;">Няма въведен персонал.</td></tr>';
@@ -6439,6 +6443,7 @@ function grStaffOpen(id){
     f('Майчинство от – до <span style="color:#64748b;font-size:11px;">(„до“ може да е празно)</span>', '<span style="display:flex;gap:6px;">' + inp('gr-sf-mat-from', s.maternity_from || '', 'date') + inp('gr-sf-mat-to', s.maternity_to || '', 'date') + '</span>') +
     '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-sf-out"' + (s.not_in_store_hours === true ? ' checked' : '') + (grMe && grMe.can_admin ? '' : ' disabled') + '> Не влиза в човекочасовете на обекта' +
       (grMe && grMe.can_admin ? '' : ' <span style="color:#64748b;font-size:11px;">(сменя само admin)</span>') + '</label>' +
+    '<label style="display:flex;gap:6px;align-items:center;margin:6px 0;font-size:13px;"><input type="checkbox" id="gr-sf-first"' + (s.first_shift_only === true ? ' checked' : '') + '> Само първа смяна <span style="color:#64748b;font-size:11px;">(„П“ в официалния е винаги първа — управители и др.)</span></label>' +
     f('Бележка', inp('gr-sf-note', s.note)) +
     f('Ред в графика', inp('gr-sf-sort', s.sort_order || 0, 'number')) +
     '<div class="modal-actions"><button class="btn" onclick="closeModal(\'gr-staff-modal\')">Откажи</button><button class="btn btn-green" onclick="grStaffSave(\'' + escAttrVal(id || '') + '\')">Запиши</button></div></div></div>';
@@ -6525,6 +6530,8 @@ function grStaffSave(id){
   if(fields.hired_on && fields.left_on && fields.left_on < fields.hired_on){ toast('Напуснал е преди назначаването.', '#dc2626'); return; }
   if(fields.maternity_to && !fields.maternity_from){ toast('Майчинство „до“ без „от“ — попълни началото.', '#dc2626'); return; }
   if(fields.maternity_from && fields.maternity_to && fields.maternity_to < fields.maternity_from){ toast('Майчинството свършва преди да започне.', '#dc2626'); return; }
+  var fst = document.getElementById('gr-sf-first');
+  if(fst) fields.first_shift_only = !!fst.checked;                    // 30.12.2026
   /* т.6: отметката се праща само от admin — сървърът отказва промяна от другите. */
   var out = document.getElementById('gr-sf-out');
   if(out && grMe && grMe.can_admin) fields.not_in_store_hours = !!out.checked;
@@ -7179,6 +7186,7 @@ function grShiftsHtml(){
       '<td class="gr-sh-ih">' + ih + '</td><td>' + escVal(it) + '</td><td>' + grShYesNo(r.flex, grShDefFlex(r)) + '</td><td>' + grShYesNo(r.in_hint, grShDefHint(r)) + '</td>' +
       '<td style="white-space:nowrap;">' + escVal(grAdmPeriod(r)) + '</td><td>' + scope + '</td><td style="white-space:nowrap;">' + btn + '</td></tr>';
   });
+  h += '<p id="gr-sh-sun-note" style="font-size:12px;color:#64748b;margin:0 0 6px;">В неделя „П“, „В“, „М“, „К“ и 8 ч. излизат в официалния като Д6/3 (09:30–18:30), дори редът тук да е с Д6/2; ако никой не започва в 8:30 — един човек е на Д6/2.</p>';
   h += grAdmTable('gr-sh-letters', ['Буква', 'Договор', 'Вид ден', 'Код на ТРЗ', 'Вътр. ч.', 'Вътр. от–до', 'Изравн.', '💡', 'Валиден', 'Обхват', ''], rows);
   // Кодовете на ТРЗ.
   var codes = ((grShifts.codes || []).slice()).sort(function(a, b){ return (a.sort_order || 0) - (b.sort_order || 0) || String(a.code).localeCompare(String(b.code)) || String(a.valid_from || '').localeCompare(String(b.valid_from || '')); });

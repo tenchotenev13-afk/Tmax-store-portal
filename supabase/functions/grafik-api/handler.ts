@@ -719,7 +719,7 @@ function isObj(v: unknown): v is Record<string, unknown> {
 
 // Бели списъци.
 // sector — старият текст от бланката (история на импорта); екранът пише sector_id (grafik_sectors).
-export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note", "maternity_from", "maternity_to", "not_in_store_hours"] as const;
+export const STAFF_FIELDS = ["short_name", "full_name", "contract_title", "position", "sector", "sector_id", "hours_per_day", "hired_on", "left_on", "sort_order", "note", "maternity_from", "maternity_to", "not_in_store_hours", "first_shift_only"] as const;
 
 // Секторът трябва да е от същия магазин и активен.
 // Секторът е собствен на магазина или общ, който не е скрит при него (т.7). Скрит общ се приема само
@@ -884,8 +884,24 @@ export function canUnderNorm(a: Access, store: string): boolean {
   return a.kind === "admin" || a.kind === "trz" || (a.kind === "regional" && canEdit(a, store));
 }
 
+/* Най-много 56 официални часа на календарна седмица (решение на Тенчо 30.12.2026; GrafikEngine.weekLimit). Сървърът смята по кодовете от
+   снимката и само дните от месеца; само редове по новите правила (trz_week) — стар екран подава както досега. from — „Корекция“:
+   седмица с отработен ден не спира. */
+export const WEEK_MAX = 56;
+export function weekIssues(sr: Record<string, unknown>, days: number, start: string, setup: HoursSetup, from = 1): string[] {
+  if (sr.trz_week !== true || !Array.isArray(sr.codes)) return [];
+  const H: Record<string, number> = {}, out: string[] = [], lead = (new Date(start + "T00:00:00Z").getUTCDay() + 6) % 7;
+  (setup.codes || []).forEach((c) => { if (c.kind === "work" && c.hours !== null) H[c.code] = +c.hours; });
+  for (let a = 1 - lead; a <= days; a += 7) {
+    const d1 = Math.max(1, a), d2 = Math.min(days, a + 6);
+    let sum = 0;
+    for (let d = d1; d <= d2; d++) sum += H[String(sr.codes[d - 1] || "")] || 0;
+    if (d1 >= from && sum > WEEK_MAX) out.push(hrs(sum) + " официални ч. в седмицата " + p2(d1) + "." + start.slice(5, 7) + "–" + p2(d2) + "." + start.slice(5, 7) + " — най-много " + WEEK_MAX + ". Махни или премести смяна от нея.");
+  }
+  return out;
+}
 export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<string, unknown>[], days: number, start: string,
-  setup: HoursSetup = { season: null }): string[] {
+  setup: HoursSetup = { season: null }, from = 1): string[] {
   const month = +start.slice(5, 7), dow0 = new Date(start + "T00:00:00Z").getUTCDay();   // 0 = неделя
   const byRow: Record<string, RowRec> = {}, bySnap: Record<string, Record<string, unknown>> = {};
   rows.forEach((r) => { byRow[r.staff_id] = r; });
@@ -910,6 +926,7 @@ export function submitIssues(staff: Staff[], rows: RowRec[], snapRows: Record<st
     if (!any) {
       if (norm !== 0 && !(workDays > 0 && matDays === workDays)) out.push(name + ": " + (r ? "редът в графика е празен" : "няма ред в графика за месеца") + (norm ? " (0 ч. вместо " + hrs(norm) + " ч.)" : ""));
     } else if (!normOkDiff(sr.diff) && !underNormAllows(s, sr.diff)) out.push(name + ": " + hrs(Number(sr.official)) + " ч. вместо " + hrs(Number(sr.target)) + " ч.");
+    weekIssues(sr, days, start, setup, from).forEach((t) => out.push(name + ": " + t));
     letters.forEach((v, i) => {
       // 10.12.2026: число без код за деня (🔒 заключеният код и майчинството го покриват) — като grSubmitIssues в grafik.js;
       // 16.12.2026: без код → обикновената смяна по договора, спира само договор без букви.
@@ -1787,7 +1804,9 @@ export function corrIssues(o: { staff: Staff[]; rows: RowRec[]; old: Record<stri
       if (works(s, date)) { if (d >= min) open++; continue; }
       if (d >= min && L[d - 1] && !(mate && works(mate, date))) issues.push(name + ": " + at + " е " + (typeof s.left_on === "string" && date > s.left_on ? "след напускането" : "преди назначаването") + " — махни „" + L[d - 1] + "“");
     }
-    const list = submitIssues([s], r ? [r] : [], [neu], o.m.days, o.m.start, o.setup), any = L.some((v) => !!v);
+    // Седмичният таван — само за човек с променен официален и от първата изцяло отключена седмица.
+    const same = !!old && JSON.stringify(old.codes) === JSON.stringify(neu.codes);
+    const list = submitIssues([s], r ? [r] : [], [neu], o.m.days, o.m.start, o.setup, same ? 99 : o.from), any = L.some((v) => !!v);
     if (list.length && (!open || (!old && any && typeof neu.diff === "number" && neu.diff < 0))) notes.push(...list); else issues.push(...list);
   }
   // Двойките — само отключените дни: миналите на втория договор не се пишат.
@@ -3468,6 +3487,8 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
         const cs = b.id === undefined || b.id === null ? null : (await repo.getStaff([uuid(b.id, "id")]))[0] || null;
         await checkSector(repo, fields.sector_id, store, cs && typeof cs.sector_id === "string" ? cs.sector_id : null);
       }
+      // „Само първа смяна“ (30.12.2026): който редактира персонала — управител, регионален, admin.
+      if ("first_shift_only" in fields && typeof fields.first_shift_only !== "boolean") throw new HttpError(400, "bad_request", "first_shift_only трябва да е да / не.");
       // Т.6: отметката слага / маха САМО admin (canAdmin). Другите може да я пратят само непроменена
       // (формулярът я носи) — тогава отпада от записа; промяна → 403.
       if ("not_in_store_hours" in fields) {
@@ -3580,7 +3601,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       if (dup) throw new HttpError(409, "duplicate", "„" + short + "“ вече е в графика на обекта — сложи различно име в графика.");
       const pid = crypto.randomUUID(), at = new Date().toISOString();
       const copy: Record<string, unknown> = {};
-      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours", "official_store", "under_norm_ok", "under_norm_reason", "under_norm_set_by", "under_norm_set_at"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
+      for (const k of ["full_name", "hired_on", "sector", "sector_id", "position", "maternity_from", "maternity_to", "not_in_store_hours", "first_shift_only", "official_store", "under_norm_ok", "under_norm_reason", "under_norm_set_by", "under_norm_set_at"]) if (A[k] !== undefined && A[k] !== null) copy[k] = A[k];
       if (typeof f.position === "string" && f.position.trim()) {
         await checkPosition(repo, f.position, store, typeof A.position === "string" ? A.position : null);
         copy.position = f.position.trim();
@@ -4749,7 +4770,7 @@ async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unl
       const byStore: Record<string, MonthRow> = {};
       months.forEach((r) => { byStore[r.store_name] = r; });
       const SF = ["id", "short_name", "full_name", "contract_title", "hours_per_day", "hired_on", "left_on", "maternity_from", "maternity_to",
-        "pair_id", "pair_part", "official_store", "sort_order", "not_in_store_hours", "under_norm_ok", "under_norm_reason"];
+        "pair_id", "pair_part", "official_store", "sort_order", "not_in_store_hours", "under_norm_ok", "under_norm_reason", "first_shift_only"];
       const slim = (x: Staff) => { const o: Record<string, unknown> = {}; SF.forEach((k) => { if (k in x) o[k] = (x as Record<string, unknown>)[k]; }); return o; };
       const stores = await Promise.all(visible.map(async (n) => {
         const mo = byStore[n] || null;

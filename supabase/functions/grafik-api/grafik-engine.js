@@ -217,6 +217,12 @@ var module = { exports: {} };
       if (cur.ih === undefined && r.internal_hours !== null && r.internal_hours !== undefined) cur.ih = +r.internal_hours;
       if (cur.code === undefined && r.code) cur.code = r.code;
     });
+    // 30.12.2026 (Б): неделята при 8 ч. — един код за „П“ / „В“ / „М“ / 8 — до затваряне (E.sundayRule).
+    var filedR = setup.filed_rules || null, sun = filedR && !filedR.on ? null : E.sundayRule(map, codes);
+    if (sun) {
+      ['П|Н', 'В|Н', 'М|Н'].forEach(function (k) { if (map[k] === sun.open || map[k] === sun.close) map[k] = sun.close; });
+      hoursCodes.forEach(function (r) { if (r.code === sun.open || r.code === sun.close) r.code = sun.close; });
+    }
     var dayCodes = {};                                  // само кодове, които настройката има (иначе — по сезона)
     (setup.day_codes || []).forEach(function (d) { if (d && d.day && d.code && codes[d.code]) dayCodes[d.day] = d.code; });
     var season = setup.season;
@@ -238,6 +244,7 @@ var module = { exports: {} };
       season: season, map: map, byHpd: byHpd, codes: codes, full: full, first: first, fullHours: fullH,
       mid: mid, extra: extra, fullFlex: flexOf['ЛД|' + season] !== false,
       sunFull: map['ЛД|Н'] || null, sunFirst: map['П|Н'] || null,
+      sun: sun, filed: filedR,                                       // 30.12.2026
       dayCodes: dayCodes, ih: ih, extraWork: extraWork, hint: hint, hoursCodes: hoursCodes, anySeason: anySeason
     };
   };
@@ -626,8 +633,8 @@ var module = { exports: {} };
      (−1) или Д6/2 / Д6/3 → Д6/1 (+1), от последната неделя назад. От всички съчетания (първите k дълги дни + неделите) —
      сборът, НАЙ-БЛИЗКО до нормата в [норма − 3, норма]; при равенство — най-малко сменени дни, после повече дълги дни.
      Връща [[ден, код], …] или null (няма такъв сбор) → правило 2, както досега. */
-  E.swapLong = function (P, M, codes, locked, over) {
-    var B = P.map['В|' + P.season], kb = B ? P.codes[B] : null;
+  E.swapLong = function (P, M, codes, locked, over, to8) {
+    var B = to8 || P.map['В|' + P.season], kb = B ? P.codes[B] : null;
     if (!kb || kb.kind !== 'work' || kb.hours !== 8) return null;
     var cs = codes.slice(), out = [], left = over, sums = [over];
     var weekOf = function (j) { return j - (M.dow[j] - 1); };
@@ -801,11 +808,11 @@ var module = { exports: {} };
     };
     var wdP = pairOf(P.season), suP = pairOf('Н'), abAt = function (i) { return M.dow[i] === 7 ? suP : wdP; };
     var elig = function (q, i) {
-      return !fzAt(q, i) && q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && q.x.codes[i] === abAt(i)[0];
+      return !fzAt(q, i) && !q.first && q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && q.x.codes[i] === abAt(i)[0];
     };
     // Замразен ден (E.frozenFor): смяната му е решена — брои се в половината и в ротацията, не се мести.
     var fzAt = function (q, i) { return !!q.x.frozen && q.x.frozen[i + 1] !== undefined; };
-    var eligFz = function (q, i) { return fzAt(q, i) && q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && abAt(i).indexOf(q.x.codes[i]) >= 0; };
+    var eligFz = function (q, i) { return fzAt(q, i) && !q.first && q.hpd === 8 && (q.letters || [])[i] === 'П' && !(q.locked && q.locked[i + 1]) && !M.holiday[i] && !!abAt(i) && abAt(i).indexOf(q.x.codes[i]) >= 0; };
     var restOk = function (c1, c2) { return E.restOk(P, c1, c2); };
     for (var i = 0; i < M.days; i++) {
       var day = list.filter(function (q) { return elig(q, i) || eligFz(q, i); }), second = {}, wk = Math.floor((toUtc(M.dates[i]) / 86400000 + 3) / 7);
@@ -877,14 +884,172 @@ var module = { exports: {} };
         x.codes[i] = B;
         if (add) {
           x.changed.sort(function (a, b) { return a.day - b.day; });
-          x.official += add; x.officialAll = x.official; x.diff = Math.round((x.official - x.target) * 2) / 2;
-          var t = E.officialTotals(P, M, x.codes, w.hpd);
-          x.holidayHours = t.holHours; x.holidayDays = t.holDays;
-          if (x.diff === 0) x.under_norm = '';
-          x.under_tol = x.under_norm ? 0 : E.underTol(x.official, x.target);
-          x.message = x.diff === 0 ? 'OK' : x.under_norm ? E.UNDER_NORM_TXT + ': ' + x.under_norm : 'под нормата с ' + (-x.diff) + ' ч.' + (x.under_tol ? ' — приет (правило 3)' : '');
+          E.resum(P, M, x, w.hpd);
         }
       });
+    }
+  };
+
+  /* ── Правилата от 30.12.2026 (решения на Тенчо по поправките на ТРЗ за 01.2027; сесия grafik-pravila-trz) ──────────────
+     А) Скъсен дълъг ден → винаги втората 8-часова смяна (Д3/З), и когато е махнат цял ден (E.toSecond в computeRow).
+     Б) Неделя, договор 8 ч.: всички работни букви с 8 ч. („П“, „В“, „М“, числото 8, „К“) → до затваряне,
+        Д6/3 (P.sun). Никой не започва с отварянето → един човек на Д6/2 (E.openSunday).
+     Г) staff.first_shift_only: „П“ = първа смяна, без деленето (E.splitShifts); скъсеният му дълъг ден — също първа.
+     Д) До 56 ч. официални часове на седмица пон–нед (E.weekLimit); не става ли — x.weekOver, „Подай“ спира.
+     Подаден месец — само ако снимката му е по тях (trz_week на реда). Тя носи и отметката (first_shift), и часовете
+     от предходния месец (week_prev), за да не зависи таблицата от смени след подаването. */
+  E.weekRules = function (snapRows) { return (snapRows || []).some(function (r) { return !!r && r.trz_week === true; }); };
+  E.filedRules = function (setup, snapRows) {
+    var out = {}, k, f = { on: E.weekRules(snapRows), first: {}, pre: {} };
+    for (k in setup) if (Object.prototype.hasOwnProperty.call(setup, k)) out[k] = setup[k];
+    (snapRows || []).forEach(function (r) {
+      if (!r) return;
+      if (r.first_shift === true) f.first[r.staff_id] = true;
+      if (typeof r.week_prev === 'number') f.pre[r.staff_id] = r.week_prev;
+    });
+    out.filed_rules = f;
+    return out;
+  };
+  // Кодовете на „П“ и „В“ в неделя → един и същ; {open — по-ранният, close — по-късният}.
+  E.sundayRule = function (map, codes) {
+    var a = map['П|Н'], b = map['В|Н'], ka = codes[a], kb = codes[b];
+    if (!ka || !kb || a === b || ka.kind !== 'work' || kb.kind !== 'work' || ka.hours !== kb.hours || ka.end === null || kb.end === null) return null;
+    var late = kb.end >= ka.end;
+    return { open: late ? a : b, close: late ? b : a };
+  };
+  E.firstOnly = function (P, staff) { return !!staff && (P.filed ? P.filed.first[staff.id] === true : staff.first_shift_only === true); };
+
+  // Сборът на реда след смяна на кодове извън computeRow (E.coverSunday, E.weekLimit).
+  E.resum = function (P, M, x, hpd) {
+    var t = E.officialTotals(P, M, x.codes, hpd);
+    x.official = t.hours; x.officialAll = t.hours; x.diff = Math.round((t.hours - x.target) * 2) / 2;
+    x.holidayHours = t.holHours; x.holidayDays = t.holDays;
+    if (x.diff === 0) x.under_norm = '';
+    x.under_tol = x.under_norm ? 0 : E.underTol(x.official, x.target);
+    x.message = x.diff === 0 ? 'OK' : x.under_norm ? E.UNDER_NORM_TXT + ': ' + x.under_norm : 'под нормата с ' + (-x.diff) + ' ч.' + (x.under_tol ? ' — приет (правило 3)' : '');
+  };
+
+  /* Д) Най-много E.WEEK_MAX официални часа на календарна седмица. Ходовете са тези на изравняването (moves): дълъг ↔ къс ден, неделя
+     ±1 ч. — дните на работа и почивка не се пипат. Търси се най-малкият брой смени със същия месечен сбор; няма ли — до 3 ч. под нормата
+     (правило 3), никога над нея. Първата седмица брои и официалните часове от предходния месец, когато го има. Заключен, замразен
+     и ден в командировка не се мести.
+     x.weekOver: [{from, to (индекси), hours, soft}]. soft — само предупреждение: пречат часове, които вече не се менят (от предходния месец или
+     отработени дни при „Корекция“). */
+  E.WEEK_MAX = 56;
+  E.weekLimit = function (P, M, list) {
+    if (P.filed && !P.filed.on) return;
+    var n = M.days, wk = function (i) { return Math.floor((i + M.dow[0] - 1) / 7); };
+    list.forEach(function (it) {
+      var x = it.x, cs = x.codes, pre = 0, i, w, sum = [], froz = [];
+      if (it.hpd < 8) return;
+      if (P.filed) pre = P.filed.pre[it.id] || 0;
+      else if (it.pc) for (i = it.pc.length - (M.dow[0] - 1); i < it.pc.length; i++) pre += E.codeHours(it.PP, it.pc[i], it.hpd);
+      x.weekPrev = pre;
+      var isFz = function (j) { return !!x.frozen && x.frozen[j + 1] !== undefined; };
+      for (i = 0; i < n; i++) {
+        w = wk(i);
+        if (sum[w] === undefined) { sum[w] = w === 0 ? pre : 0; froz[w] = false; }
+        sum[w] += E.codeHours(P, cs[i], it.hpd);
+        if (isFz(i)) froz[w] = true;
+      }
+      var over = function (s) { return s > E.WEEK_MAX + 1e-9; };
+      if (!sum.some(over)) return;
+      // За всяка седмица: промяна в половин часове → [брой смени, [[ден, код], …]] с най-малко смени.
+      var better = function (o, d, v) { if (!o[d] || v[0] < o[d][0]) o[d] = v; };
+      var opts = sum.map(function (s, w1) {
+        var st = { 0: [0, []] };
+        for (var d = 0; d < n; d++) {
+          if (wk(d) !== w1 || isFz(d) || (it.locked && it.locked[d + 1]) || E.isTrip(P, (it.letters || [])[d])) continue;
+          var mv = moves(P, cs[d], M.dow[d], M.dates[d]), nx = {};
+          Object.keys(st).forEach(function (k) {
+            better(nx, k, st[k]);
+            mv.forEach(function (m) { better(nx, +k + Math.round(m[0] * 2), [st[k][0] + 1, st[k][1].concat([[d, m[1]]])]); });
+          });
+          st = nx;
+        }
+        return st;
+      });
+      var solve = function (caps) {
+        var all = { 0: [0, []] };
+        opts.forEach(function (st, w1) {
+          var nx = {};
+          Object.keys(st).forEach(function (b) {
+            if (sum[w1] + b / 2 > caps[w1] + 1e-9) return;
+            Object.keys(all).forEach(function (a) { better(nx, +a + +b, [all[a][0] + st[b][0], all[a][1].concat(st[b][1])]); });
+          });
+          all = nx;
+        });
+        if (all[0]) return all[0][1];
+        for (var q = -1; q >= -2 * E.TOL_UNDER; q--) if (all[q] && (x.under_norm || E.normOk(x.diff + q / 2))) return all[q][1];
+        return null;
+      };
+      var caps = sum.map(function () { return E.WEEK_MAX; }), sol = solve(caps), soft = {};
+      if (!sol && pre > 0 && over(sum[0])) {                          // вече отработеното в предходния месец — колкото може по-ниско
+        for (var c = E.WEEK_MAX + 0.5; !sol && c <= sum[0] + 1e-9; c += 0.5) { caps[0] = c; sol = solve(caps); }
+        soft[0] = !over(sum[0] - pre);
+      }
+      if (!sol && froz.some(Boolean)) {                               // „Корекция“: отработен ден в седмицата
+        froz.forEach(function (f, w1) { if (f && over(sum[w1])) { caps[w1] = sum[w1]; soft[w1] = true; } });
+        sol = solve(caps);
+      }
+      if (sol) {
+        var B = E.firstOnly(P, it.r && it.r.staff) ? P.first : P.map['В|' + P.season] || P.first;
+        sol.forEach(function (m) {
+          var d = m[0], to = m[1], from = cs[d];
+          if (to === P.first && M.dow[d] !== 7 && E.codeHours(P, from) > 8 && E.codeHours(P, B) === 8 &&
+            E.restOk(P, d > 0 ? cs[d - 1] : '', B) && E.restOk(P, B, cs[d + 1] || '')) to = B;
+          cs[d] = to;
+          x.changed = x.changed.filter(function (z) { return z.day !== d + 1; });
+          if (x.before[d] !== to) x.changed.push({ day: d + 1, from: x.before[d], to: to });
+        });
+        x.changed.sort(function (a, b) { return a.day - b.day; });
+        if (sol.length) E.resum(P, M, x, it.hpd);
+      }
+      var now = [pre];
+      for (i = 0; i < n; i++) { w = wk(i); now[w] = (now[w] || 0) + E.codeHours(P, cs[i], it.hpd); }
+      now.forEach(function (s, w1) {
+        if (over(s)) x.weekOver.push({ from: Math.max(0, w1 * 7 - M.dow[0] + 1), to: Math.min(n - 1, w1 * 7 - M.dow[0] + 7), hours: s, soft: !!soft[w1] });
+      });
+    });
+  };
+  E.weekMsg = function (M, o) {
+    return String(o.hours).replace('.', ',') + ' официални ч. в седмицата ' + ddmm(M.dates[o.from]) + '–' + ddmm(M.dates[o.to]) + ' — най-много ' + E.WEEK_MAX + '. Махни или премести смяна от нея.';
+  };
+
+  /* Б) Неделя с хора на работа, в която никой не започва с отварянето (началото на Д6/1) → един на по-ранната смяна (Д6/2). Първо „М“ и „само първа
+     смяна“, после „П“ и числата, накрая „В“; при равенство — който е местен най-малко. Кой не се брои и не се мести — както в E.coverSunday. Подаден месец — по снимката. */
+  E.openSunday = function (P, M, list, snap) {
+    var S = P.sun, F = P.codes[P.sunFull], kO = S && P.codes[S.open], cnt = {};
+    if (!S || !F || F.start === null || !kO || kO.start === null || kO.start > F.start) return;
+    var put = function (x, j) {
+      var was = x.changed.filter(function (c) { return c.day === j + 1; })[0];
+      if (was) was.to = S.open; else x.before[j] = S.open;
+      x.codes[j] = S.open;
+    };
+    for (var i = 0; i < M.days; i++) {
+      if (M.dow[i] !== 7) continue;
+      if (snap) {
+        list.forEach(function (q) { if (q.x.codes[i] === S.close && (snap[q.id] || [])[i] === S.open) put(q.x, i); });
+        continue;
+      }
+      if (P.dayCodes && P.dayCodes[M.dates[i]]) continue;
+      var on = list.filter(function (q) {
+        var k = P.codes[q.x.codes[i]], s = (q.r && q.r.staff) || {};
+        return !!k && k.kind === 'work' && k.hours > 0 && !E.isTrip(P, (q.letters || [])[i]) && s.not_in_store_hours !== true && !(s.official_store && s.official_store !== s.store_name);
+      });
+      if (!on.length || on.some(function (q) { var k = P.codes[q.x.codes[i]]; return k.start === null || k.start <= F.start; })) continue;
+      var cand = on.filter(function (q) {
+        // Затварянето остава покрито (23.12.2026): сам човек или единственият до 18:30 не се мести.
+        return on.some(function (o) { var k = P.codes[o.x.codes[i]]; return o !== q && k.end !== null && k.end >= F.end; }) &&
+          q.x.codes[i] === S.close && !(q.locked && q.locked[i + 1]) && !(q.x.frozen && q.x.frozen[i + 1] !== undefined) &&
+          E.restOk(P, i > 0 ? E.workedCode(q.x, i - 1) : '', S.open) && E.restOk(P, S.open, i + 1 < M.days ? E.workedCode(q.x, i + 1) : '');
+      });
+      var rank = function (q) { var L = (q.letters || [])[i]; return L === 'М' || E.firstOnly(P, q.r && q.r.staff) ? 0 : L === 'В' ? 2 : 1; };
+      var pos = cand.slice();
+      cand.sort(function (a, b) { return rank(a) - rank(b) || (cnt[a.id] || 0) - (cnt[b.id] || 0) || pos.indexOf(a) - pos.indexOf(b); });
+      if (!cand.length) continue;
+      cnt[cand[0].id] = (cnt[cand[0].id] || 0) + 1;
+      put(cand[0].x, i);
     }
   };
 
@@ -1048,13 +1213,13 @@ var module = { exports: {} };
       // −0,5 без махане (проверено върху черновите за 12.2026 — 3 реда; решение на Тенчо 15.12.2026, не „дословно“).
       // 23.12.2026 (ТРЗ): над нормата с по-малко от цял ден — първо дълъг ден → втората 8-часова (E.swapLong), после махане на
       // ден. Точното без махане на ден (с обикновените ходове) остава пред сбор под нормата (решението от 15.12.2026).
-      var over = off - target, found = null;
+      var over = off - target, found = null, firstO = E.firstOnly(P, staff), rules30 = !oldTrz && !(P.filed && !P.filed.on);
       if (!oldTrz && hpd >= 8 && over > 0 && over < hpd && !outWork) {
-        var sw = E.swapLong(P, M, codes, guard, over);
+        var sw = E.swapLong(P, M, codes, guard, over, firstO ? P.first : '');
         if (sw) {
           var swSum = sw.reduce(function (a, x) { return a + E.codeHours(P, codes[x[0] - 1]) - E.codeHours(P, x[1]); }, 0);
           var ex0 = Math.abs(swSum - over) < 1e-9 ? null : exact(codes, -over);
-          if (ex0) ex0 = E.toSecond(P, M, codes, ex0);              // и тук дългият ден става втора смяна (същите 8 ч.)
+          if (ex0 && !firstO) ex0 = E.toSecond(P, M, codes, ex0);              // и тук дългият ден става втора смяна (същите 8 ч.)
           found = { sol: ex0 || sw, rm: [] };
         }
       }
@@ -1062,6 +1227,7 @@ var module = { exports: {} };
       var sol = found ? found.sol : null, rm = found ? found.rm : [];
       if (sol) {
         rm.forEach(function (d) { changed.push({ day: d, from: codes[d - 1], to: '' }); removed.push(d); codes[d - 1] = ''; });
+        if (rules30 && !firstO && !outWork) sol = E.toSecond(P, M, codes, sol);   // 30.12.2026 (А): и след махнат ден скъсеният е втора смяна
         sol.forEach(function (x) { changed.push({ day: x[0], from: codes[x[0] - 1], to: x[1] }); codes[x[0] - 1] = x[1]; });
         changed.sort(function (a, b) { return a.day - b.day; });
         removed.sort(function (a, b) { return a - b; });
@@ -1110,6 +1276,7 @@ var module = { exports: {} };
     var manDays = codes.filter(function (c) { var k = P.codes[c]; return !!(c && k && k.kind !== 'absence'); }).length;
     return {
       codes: codes, before: before, changed: changed, internal: internal, frozen: fz,
+      weekOver: [], weekPrev: 0,                                     // 30.12.2026 (E.weekLimit)
       absOff: absOff,                                                // 23.12.2026: отсъствията в почивен / празничен ден — само в работния
       pairOut: pairOut,                                              // 22.12.2026: дните (индекс) само на другия договор
       removed: removed,                                              // 11.12.2026 (правило 2): махнатите дни — и в changed с to: ''
@@ -1560,19 +1727,23 @@ var module = { exports: {} };
       var mateS = part === 1 ? (secondOf[r.staff.pair_id] || {}).staff || null : part === 2 && mate1 ? mate1.staff : null;
       var x = E.computeRow(P, M, r.staff, r.letters, r.locked, mateS, mate1 ? mate1.letters || [] : null, opts);
       var hpd0 = r.staff && r.staff.hours_per_day ? +r.staff.hours_per_day : 8, sid = r.staff ? r.staff.id : undefined;
-      var it = { id: sid, hpd: hpd0, letters: r.letters, locked: r.locked, x: x, r: r, part: part, mate1: mate1, mateS: mateS };
+      var it = { id: sid, hpd: hpd0, letters: r.letters, locked: r.locked, x: x, r: r, part: part, mate1: mate1, mateS: mateS, first: E.firstOnly(P, r.staff), PP: PP };
       if (PP) {
         it.pr = (prev.rows && r.staff && prev.rows[sid]) || { letters: [], locked: {} };
         it.px = E.computeRow(PP, PM, r.staff, it.pr.letters, it.pr.locked, null, null, { oldTrz: prev.old_trz === true, oldDays: prev.old_days === true, frozen: prev.frozen || null });
-        pList.push({ id: sid, hpd: hpd0, letters: it.pr.letters, locked: it.pr.locked, x: it.px });
+        pList.push({ id: sid, hpd: hpd0, letters: it.pr.letters, locked: it.pr.locked, x: it.px, first: E.firstOnly(PP, r.staff) });
       }
       list.push(it);
     });
+    // 30.12.2026 (Д): преди деленето — местят се само часове. Предходният месец — както е подаден (снимката), черновата — по същото правило.
+    if (PP && prev.old_trz !== true) E.weekLimit(PP, PM, pList);
+    if (PP) list.forEach(function (it) { it.pc = ((prev.snap && prev.snap[it.id]) || it.px.codes).slice(0, PM.days); });
+    if (!(opts && opts.oldTrz)) E.weekLimit(P, M, list);
     // 23.12.2026: „П“ → първа / втора — върху целия обект, преди проверките за почивките (E.splitShifts).
     var shiftSt = PP ? E.splitShifts(PP, PM, pList, { snap: prev.snap }) : {};
     pList.forEach(function (q) { pLast[q.id] = E.workedCode(q.x, PM.days - 1); });
     E.splitShifts(P, M, list, { snap: opts && opts.snap, state: shiftSt, last: pLast });
-    if (!(opts && (opts.oldTrz || opts.oldDays))) E.coverSunday(P, M, list, opts && opts.snap);   // 23.12.2026
+    if (!(opts && (opts.oldTrz || opts.oldDays))) { E.coverSunday(P, M, list, opts && opts.snap); E.openSunday(P, M, list, opts && opts.snap); }   // 23.12.2026; 30.12.2026
     if (prev && prev.shifts_only) PP = null;
     list.forEach(function (it) {
       var r = it.r, x = it.x, part = it.part, mate1 = it.mate1, mateS = it.mateS;
@@ -1596,6 +1767,8 @@ var module = { exports: {} };
       }
       if (part) (pairDays[r.staff.pair_id] = pairDays[r.staff.pair_id] || {})[part] = { x: x, days: days };
       else E.restWarnings(days, M, !!PP).forEach(function (w) { x.warnings.push(w); });
+      // 30.12.2026 (Д): официална седмица над 56 ч. — и меката (вече отработени часове), която не спира „Подай“.
+      x.weekOver.forEach(function (w) { x.warnings.push({ day: w.from + 1, type: 'off_week_over_56', soft: w.soft, text: 'официален: ' + E.weekMsg(M, w) }); });
       x.warnings.sort(function (a, b) { return a.day - b.day; });
       out.push(x);
       // Т.6 (02.12.2026): „Не влиза в човекочасовете на обекта“ — редът остава (нормата, ТРЗ), сборът — не.
@@ -2045,7 +2218,7 @@ var module = { exports: {} };
   };
   E.workFixDiff = function (o) {
     var opts = E.filedOpts(o.snapshot), out = [], fixed = {};
-    var setup = E.regimeShifts((o.snapshot || {}).rows) ? o.setup : E.oldDaySetup(o.setup);
+    var setup = E.setupFor(o.setup, true, (o.snapshot || {}).rows);
     (o.fixes || []).forEach(function (f) { fixed[f.staff_id + '|' + f.day] = true; });
     var calc = function (src) {
       var by = {};
@@ -2142,7 +2315,7 @@ var module = { exports: {} };
   /* ── Отсъствията за „📎 Документи“ (26.12.2026, сесия grafik-dokumenti-3; дотогава — в grafik.js) — ЕДНО правило за отчета по
      хора, панела и броячите в „🏬 Обекти“ (grafik-api doc_summary). ── */
   // „Цял ден“ по режима: подаден — само ако снимката му е строена с него (regime_shifts), иначе картата отпреди.
-  E.setupFor = function (setup, filed, snapRows) { return filed && !E.regimeShifts(snapRows) ? E.oldDaySetup(setup || {}) : setup || {}; };
+  E.setupFor = function (setup, filed, snapRows) { return filed ? E.filedRules(E.regimeShifts(snapRows) ? setup || {} : E.oldDaySetup(setup || {}), snapRows) : setup || {}; };
   // Копие на редовете с поправките на ТРЗ; r.fixed — поправките на реда. Без поправки — същият масив.
   /* Поправка на ТРЗ с отсъствие намалява нормата, а отсъствие, сменено с работа / почивка, я връща — в обикновен делник, както
      при отсъствие по график (решение на Тенчо 30.12.2026; дотогава целта оставаше по буквите → „извън нормата“). Майчинство,

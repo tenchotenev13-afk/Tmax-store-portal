@@ -12,7 +12,7 @@ import {
   type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, type SDocRow, DOC_MAX_BYTES,
   type SalaryRow, salaryAt, salaryNext, salaryCorrections, salaryAmount, salaryDate, STAFF_FIELDS, SALARY_RETRY_SECONDS, type BonusRow, type BonusStatus, bonusDay, bonusDeadline, bonusOpen, bonusTotals,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
-  storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
+  storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, weekIssues, corrIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
   noVtrText, resolveAccess, type Access, corrMarks, type Correction, type CorrectionFinish,
 } from "./handler.ts";
 import GrafikEngine from "./grafik-engine.js";
@@ -6512,3 +6512,36 @@ Deno.test("документи на персонала: списъкът и бр�
   eq([(await call(r, U.trz, { action: "sdoc_orphans" })).body.orphans, (await call(r, U.trz, { action: "sdoc_orphans_clean" })).body.deleted, !!r.files[lost], !!r.files[fresh], !!r.files[p]], [1, 1, false, true, true], "само старият без ред");
   eq((await call(r, U.trz, { action: "doc_list", store: "Кърджали", month: "2026-11" })).body.orphans || 0, 0, "отсъствията не го броят");
 });
+
+// ── Правилата по поправките на ТРЗ (30.12.2026, сесия grafik-pravila-trz) ─────────────────────────────────────────────
+Deno.test("правила ТРЗ: first_shift_only — управител, регионален, admin; ТРЗ — не; само да / не; минава при преместване", async () => {
+  const r = new MemRepo();
+  const [id] = kStaff(r);
+  const save = (u: User, v: unknown) => call(r, u, { action: "staff_save", store: "Кърджали", id, fields: { first_shift_only: v } });
+  const row = () => r.staff.filter((x) => x.id === id)[0].first_shift_only;
+  eq([(await save(U.mgrK, true)).status, row()], [200, true], "управителят слага");
+  eq([(await save(U.admin, false)).status, row()], [200, false], "admin маха");
+  eq((await save(U.mgrK, "да")).status, 400, "не-булева");
+  eq([(await save(U.trz, true)).status, row()], [403, false], "ТРЗ — не");
+  await save(U.mgrK, true);
+  const mv = await call(r, U.admin, { action: "staff_move", id, to_store: "Шумен", date: "2026-12-01" });
+  eq([mv.status, mv.body.staff.first_shift_only], [200, true], "отметката върви с човека");
+});
+
+Deno.test("правила ТРЗ: до 56 ч. на седмица — спира по кодовете; стар екран (без trz_week) — не; корекция — само отключени седмици и променен официален", () => {
+  const setup = { season: "З1", codes: [{ code: "Д5/З", kind: "work", hours: 10.5 }, { code: "Д1/З", kind: "work", hours: 8 }] } as unknown as HoursSetup0;
+  // Януари 2027: 1-ви е петък; седмицата 4–10.
+  const codes = (long: number) => { const c = new Array(31).fill(""); for (let d = 4; d <= 9; d++) c[d - 1] = d - 4 < long ? "Д5/З" : "Д1/З"; return c; };
+  const w = (long: number, x: Record<string, unknown> = {}, from = 1) => weekIssues({ trz_week: true, codes: codes(long), ...x }, 31, "2027-01-01", setup, from);
+  eq(w(3), [], "3 × 10,5 + 3 × 8 = 55,5 — може");
+  eq(w(4).length, 1, "58 — спира");
+  assert(w(4)[0].indexOf("58 официални ч. в седмицата 04.01–10.01") === 0, w(4)[0]);
+  eq(w(4, { trz_week: undefined }), [], "стар екран");
+  eq([w(4, {}, 4).length, w(4, {}, 5).length], [1, 0], "корекция: от 4-ти — спира, от 5-ти — има отработен ден");
+  const s = { id: "s", store_name: "К", full_name: "Тест", hours_per_day: 8 } as unknown as Staff0, row = (c: string[]) => ({ staff_id: "s", codes: c, diff: 0, norm: 160, trz_week: true });
+  const ci = (o: string[], n: string[]) => corrIssues({ staff: [s], rows: [{ month_id: "m", staff_id: "s", letters: new Array(31).fill("П"), locked: {} } as never], old: [row(o)], neu: [row(n)],
+    m: { start: "2027-01-01", end: "2027-01-31", days: 31 }, from: 1, today: "2026-12-30", setup }).issues.filter((t) => t.indexOf("в седмицата") >= 0).length;
+  eq([ci(codes(4), codes(4)), ci(codes(3), codes(4))], [0, 1], "непроменен официален над 56 не спира чужда корекция; нов — спира");
+});
+type HoursSetup0 = Parameters<typeof weekIssues>[3];
+type Staff0 = Parameters<typeof submitIssues>[0][number];

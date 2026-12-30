@@ -28,6 +28,9 @@
 
 ## Чака изпращане
 
+(grafik-pravila-trz-schema.sql — Работен график: „само първа смяна“; миграция grafik_pravila_trz, версия 20261230200651, приложена 30.12.2026; сесия grafik-pravila-trz. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото)
+- 30.12 · grafik_staff.first_shift_only — boolean, NOT NULL, default false
+
 (razliki-izhvarlete-schema.sql — Разлики към доставчици: ново решение „Изхвърлете“; миграция razliki_izhvarlete, версия 20261230131059, приложена 30.12.2026; сесия razliki-izhvarlete. Само функция — без нова колона; масово триене: няма)
 - 30.12 · stock_differences.type — нова стойност 'dispose' (колоната остава text, NULL)
 
