@@ -330,7 +330,7 @@ const OLD = '✅ Получено';
         ok(pair[0] + ' ред ' + (i + 1) + ': нито един бутон на потока',
           !btn(cell, ACCEPT) && !btn(cell, SAP) && !btn(cell, NOSTOCK) && !btn(cell, BACK) && !btn(cell, OLD),
           btnTexts(cell).join(' | '));
-        ok(pair[0] + ' ред ' + (i + 1) + ': вижда "📬 Получено"', cell.textContent.indexOf('📬 Получено') >= 0, cell.textContent);
+        ok(pair[0] + ' ред ' + (i + 1) + ': вижда "✅ Приключено"', cell.textContent.indexOf('✅ Приключено ·') >= 0, cell.textContent);
       });
       ok(pair[0] + ': приключен no_stock НЕ е червен', !/#fef2f2/.test(lineRow(c, 2).getAttribute('style') || ''),
         lineRow(c, 2).getAttribute('style'));

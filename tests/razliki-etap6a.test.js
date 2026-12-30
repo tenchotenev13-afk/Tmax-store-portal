@@ -219,7 +219,7 @@ const toasts = h => h.calls.toast.join(' | ');
     h.close();
   }
   {
-    /* Приключеният от ЦО — за всички роли: кой, кога, коментар; без „📬 Получено“ и без „чака склада“. */
+    /* Приключеният от ЦО — за всички роли: кой, кога, коментар; без „✅ Приключено ·“ и без „чака склада“. */
     const closed = [line('c1', 'undelivered', { status: 'received', completed_by: 'Миглена Павлова', completed_at: '2026-11-17T09:30:00Z', resolution_comment: 'Решено' }),
       line('c2', 'excess', { warehouse_response: 'return', store_response: 'no_stock', status: 'received', completed_by: 'Админ', completed_at: '2026-11-17T09:30:00Z', resolution_comment: 'Оправено' }),
       line('n0', 'undelivered')];
@@ -228,15 +228,15 @@ const toasts = h => h.calls.toast.join(' | ');
       await render(h, closed);
       const c1 = row(h, 'c1'), c2 = row(h, 'c2');
       ok(name + ': c1 „✅ Приключено от Миглена Павлова · 17.11 — Решено“', !!c1 && c1.textContent.indexOf('✅ Приключено от Миглена Павлова · 17.11 — Решено') >= 0, c1 && c1.textContent);
-      ok(name + ': c1 без „чака склада“ и без „📬 Получено“', !!c1 && c1.textContent.indexOf('чака склада') < 0 && c1.textContent.indexOf('📬 Получено') < 0);
+      ok(name + ': c1 без „чака склада“ и без „✅ Приключено ·“', !!c1 && c1.textContent.indexOf('чака склада') < 0 && c1.textContent.indexOf('✅ Приключено ·') < 0);
       ok(name + ': c2 — отговорите + „✅ Приключено от Админ“', !!c2 && c2.textContent.indexOf('📝 Пуснете заявка ZSTR тип 4') >= 0 /* излишък, надпис по 6б */ && c2.textContent.indexOf('✅ Приключено от Админ · 17.11 — Оправено') >= 0, c2 && c2.textContent);
       ok(name + ': без ред „Ход:“ на приключените', !turn(h, 'c1') && !turn(h, 'c2'));
       h.close();
     }
-    /* Обикновен приключен (без resolution_comment) — непроменен: „📬 Получено“. */
+    /* Обикновен приключен (без resolution_comment) — „✅ Приключено · кой · кога“ (30.12.2026). */
     const h = env(U.admin);
     await render(h);
-    ok('n7: „📬 Получено“ както досега', row(h, 'n7').textContent.indexOf('📬 Получено') >= 0 && row(h, 'n7').textContent.indexOf('Приключено от') < 0);
+    ok('n7: „✅ Приключено · Карлово“', row(h, 'n7').textContent.indexOf('✅ Приключено · Карлово') >= 0 && row(h, 'n7').textContent.indexOf('Приключено от') < 0);
     h.close();
   }
 

@@ -299,7 +299,7 @@ async function openAndFill(h, date, doc, note) {
         cell.textContent.indexOf('📦 Получено от магазина · ' + expDate(h) + ' · Управител Петрич') >= 0, cell.textContent);
       ok(u[0] + ': коментарът с док. номера', cell.textContent.indexOf('док. 4600187001') >= 0);
       ok(u[0] + ': НЕ пише "ПРИЕТО"/"Прието"', !/ПРИЕТО|✅ Прието/.test(cell.textContent), cell.textContent);
-      ok(u[0] + ': без дублиран "📬 Получено"', cell.textContent.indexOf('📬 Получено') < 0, cell.textContent);
+      ok(u[0] + ': без дублиран "✅ Приключено"', cell.textContent.indexOf('✅ Приключено') < 0, cell.textContent);
       ok(u[0] + ': нула бутони в клетката', btnTexts(cell).length === 0, btnTexts(cell).join(' | '));
     });
     {

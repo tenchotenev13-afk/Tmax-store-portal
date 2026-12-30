@@ -1239,7 +1239,7 @@ function renderStockDiff() {
             '<div><span style="'+LB+'">За връщ.</span>'+(r.return_order_number&&sdLineDirection(r)!=='interstore'?esc(r.return_order_number):DASH)+'</div>'+
             '<div><span style="'+LB+'">Потвърд.</span>'+(r.confirmed_date?fmtDate(r.confirmed_date):DASH)+'</div>'+
           '</td>'+
-          '<td class="sd-c-status" style="padding:7px 10px;"><div class="sd-st">'+statusBadge+'</div>'+sdReturnSyncedHtml(r)+(creditCell?'<div class="sd-credit" style="margin-top:4px;">'+creditCell+'</div>':'')+'</td>'+
+          '<td class="sd-c-status" style="padding:7px 10px;"><div class="sd-st">'+statusBadge+'</div>'+sdRowClosedByHtml(r)+sdReturnSyncedHtml(r)+(creditCell?'<div class="sd-credit" style="margin-top:4px;">'+creditCell+'</div>':'')+'</td>'+
           /* Снимките са прикачени на ниво БЛАНКА (differences_reports.photos), не
              на реда - затова не се виждаха тук, след като редът бъде решен и
              излезе от секцията "Нови подадени бланки" (напр. при директно
@@ -1817,6 +1817,14 @@ function sdCounterWords(typeFilter){
   if(typeFilter==='not_invoiced') return sdStatusWords('not_invoiced');
   return {pending:'Чакащи', taken:'Приключени', pIcon:'⏳', tIcon:'✅'};
 }
+/* „кой · кога“ под „📬 ПРИЕТА“ в таблицата на Разлики (30.12.2026). Отделно от
+   sdRowStatusBadge: нея я чете и Excel (колона „Статус“), и Минуси. Приключен
+   от ЦО — същото поле като в sdClosedByHtml. „Между обекти“ си го носи в баджа. */
+function sdRowClosedByHtml(r){
+  if(r.status!=='received' || !r.completed_by || sdLineDirection(r)===SD_BS) return '';
+  return '<div class="sd-st-who" style="margin-top:3px;font-size:10.5px;color:#64748b;white-space:normal;word-break:break-word;">'+esc(r.completed_by)+
+    (r.completed_at?' · '+sdFmtDateTime(r.completed_at):'')+'</div>';
+}
 /* Баджът в реда знае типа на самия ред, затова там думата е точна винаги. */
 /* dir (по избор) — посоката, когато diffReports не е зареден (Минуси):
    без нея sdLineDirection пада на 'supplier' и „Изчистена" става „Взета". */
@@ -2116,11 +2124,11 @@ function sdInterstoreConfirmButton(l, rep){
   /* Вече потвърден ред - и двете страни виждат едно и също: кой и кога. */
   if(l.status==='received'){
     /* "Получено междувременно" вече е показано от diffWarehouseResolveButtons
-       със същите кой/кога - втори ред "📬 Получено" би го дублирал. */
+       със същите кой/кога - втори ред "✅ Приключено" би го дублирал. */
     if(sdIsLateReceive(l)) return '';
     /* Приключен от ЦО (етап 6а) — кой, кога и коментарът, не „Получено". */
     if(sdClosedByCO(l)) return sdClosedByHtml(l);
-    return '<div style="margin-top:3px;font-size:10.5px;color:#0d9488;font-weight:600;">📬 Получено'+
+    return '<div style="margin-top:3px;font-size:10.5px;color:#0d9488;font-weight:600;">✅ Приключено'+
       (l.completed_by?' · '+esc(l.completed_by):'')+
       (l.completed_at?' · '+sdFmtDateTime(l.completed_at):'')+'</div>';
   }
@@ -5551,6 +5559,10 @@ function renderDiffReportsSection(){
       ? lines.filter(function(l){return l.status==='received';}).length
       : lines.filter(function(l){return !!l.type;}).length;
     var totalCount = lines.length;
+    /* „✅ Приключена“ (30.12.2026) — и без отворен ред, който складът не вижда
+       (насочен към ЦО / регионалния, sdWhHidesLine): бланката още не е приключена. */
+    var repAllClosed = repIsInterstore && totalCount > 0 && doneCount === totalCount &&
+      !sdData.some(function(x){ return x.report_id === rep.id && x.status !== 'received'; });
     var inProgress = doneCount > 0 && doneCount < totalCount;
     var pct = totalCount ? Math.round(doneCount*100/totalCount) : 0;
     /* id-то е котвата, към която се връщаме след пре-рендиране (виж sdKeepScroll) */
@@ -5558,7 +5570,7 @@ function renderDiffReportsSection(){
     h+='<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:8px;">';
     h+='<div><span style="font-weight:700;">🏪 '+esc(rep.store_name||'')+'</span>'+
        (wasCorrected?' <span style="background:#fffbeb;color:#92400e;padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;">✏️ КОРИГИРАНА</span>':'')+
-       (totalCount?' <span title="'+(repIsInterstore?'Потвърдени редове от тази бланка':'Решени редове от тази бланка')+'" style="background:'+(inProgress?'#ecfdf5':'#f5f3ff')+';color:'+(inProgress?'#047857':'#6d28d9')+';padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;">'+(repIsBs?'📬 '+doneCount+'/'+totalCount+' затворени':repIsInterstore?'📬 '+doneCount+'/'+totalCount+' потвърдени':(doneCount?'⏳ '+doneCount+'/'+totalCount+' решени':'⬜ 0/'+totalCount+' — недокосната'))+'</span>':'')+
+       (totalCount?' <span title="'+(repAllClosed?'Всички редове от бланката са приключени':repIsInterstore?'Потвърдени редове от тази бланка':'Решени редове от тази бланка')+'" style="background:'+(inProgress?'#ecfdf5':'#f5f3ff')+';color:'+(inProgress?'#047857':'#6d28d9')+';padding:2px 8px;border-radius:20px;font-size:10.5px;font-weight:700;">'+(repIsBs?'📬 '+doneCount+'/'+totalCount+' затворени':repAllClosed?'✅ Приключена':repIsInterstore?'📬 '+doneCount+'/'+totalCount+' потвърдени':(doneCount?'⏳ '+doneCount+'/'+totalCount+' решени':'⬜ 0/'+totalCount+' — недокосната'))+'</span>':'')+
        '<span style="color:#94a3b8;font-size:12px;margin-left:8px;">'+diffDirShortLabel(rep.direction)+' — '+(repIsBs?'изпращач ':'')+esc(rep.counterpart||'')+'</span>'+
        sdDocFlagBadgesHtml(rep)+
        '</div>'+
