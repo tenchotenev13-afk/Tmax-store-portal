@@ -3,7 +3,7 @@
 // за да се пуска и от repo.live-test.ts (без Deno.serve при импорт).
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { hashSync, genSaltSync, compareSync } from "https://deno.land/x/bcrypt@v0.4.1/mod.ts";
-import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type BonusRow, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type SalaryRow, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
+import { HttpError, HOURS_RE, parseHoursCodes, type AccessRow, type AdminTable, type BonusRow, type ChangeRow, type DailyRow, type DocRow, type FixRow, type MarkRow, type NotifyExtra, type PinState, type Position, type PositionStore, type RegimeRow, type Repo, type RowRec, type SDocRow, type SalaryRow, type Sector, type SectorStore, type SetupRaw, type Staff, type Vtr } from "./handler.ts";
 import { inChunks } from "./chunk.ts";
 
 // Само безопасни колони — никога password_hash / history_pin_hash.
@@ -23,6 +23,10 @@ const REGIME_COLS = "store_name,month,regime,basis,set_by,set_by_name,set_at";  
 // Документи към отсъствия (25.12.2026, миграция grafik_dokumenti) — частен bucket, без storage политики.
 const DOC_BUCKET = "grafik-docs";
 const DOC_COLS = "id,store_name,month,staff_id,date_from,date_to,doc_type,file_path,file_name,file_size,mime,uploaded_by,uploaded_at,apply_state,applied_days,reviewed_by,reviewed_at,reject_reason,mismatch_note,processed_by,processed_at";   // от apply_state — етап 2 (миграция grafik_dokumenti_2); processed_* — етап 3 (grafik_dokumenti_3)
+
+// Документи на персонала (30.12.2026, миграция grafik_staff_documents) — файловете са в същия bucket.
+const SDOC_COLS = "id,store_name,staff_id,doc_type,doc_date,note,file_path,file_name,file_size,mime,uploaded_by,uploaded_by_email,uploaded_at,processed_by,processed_at";
+const SDOC_PAGE = 1000;   // „Изчисти“ трие файл без ред — отрязан списък би обявил записан файл за такъв
 
 const FIX_PAGE = 1000;   // редове на страница в listFixes
 
@@ -605,6 +609,40 @@ export function makeRepo(client?: any): Repo {
     async docRemove(path) {
       const r = await db.storage.from(DOC_BUCKET).remove([path]);
       if (r.error) throw new Error(r.error.message);
+    },
+    // ── Документи на персонала (grafik_staff_documents).
+    async sdocList(store) {
+      const out: SDocRow[] = [];
+      for (let from = 0; ; from += SDOC_PAGE) {
+        const got = ok<SDocRow[]>(await db.from("grafik_staff_documents").select(SDOC_COLS).eq("store_name", store).order("uploaded_at", { ascending: false }).order("id").range(from, from + SDOC_PAGE - 1));
+        for (const x of got) out.push(x);
+        if (got.length < SDOC_PAGE) return out;
+      }
+    },
+    async sdocInbox(done, limit) {
+      const q = db.from("grafik_staff_documents").select(SDOC_COLS, { count: "exact" });
+      const r = await (done ? q.not("processed_at", "is", null).order("processed_at", { ascending: false }) : q.is("processed_at", null).order("uploaded_at", { ascending: false })).order("id").limit(limit);
+      const rows = ok<SDocRow[]>(r);
+      return { rows, count: typeof r.count === "number" ? r.count : rows.length };
+    },
+    async sdocCount() {
+      const r = await db.from("grafik_staff_documents").select("id", { count: "exact" }).is("processed_at", null).limit(1);
+      ok<unknown[]>(r);
+      return r.count || 0;
+    },
+    async sdocGet(id) {
+      return ok<SDocRow | null>(await db.from("grafik_staff_documents").select(SDOC_COLS).eq("id", id).maybeSingle());
+    },
+    async sdocInsert(fields) {
+      return ok<SDocRow>(await db.from("grafik_staff_documents").insert(fields).select(SDOC_COLS).single());
+    },
+    async sdocUpdate(id, fields, open) {
+      const q = db.from("grafik_staff_documents").update(fields).eq("id", id);
+      return ok<SDocRow | null>(await (open ? q.is("processed_at", null) : q.not("processed_at", "is", null)).select(SDOC_COLS).maybeSingle());
+    },
+    async sdocDelete(id, onlyOpen) {
+      const q = db.from("grafik_staff_documents").delete().eq("id", id);
+      return ok<unknown[]>(await (onlyOpen ? q.is("processed_at", null) : q).select("id")).length > 0;
     },
   };
 }

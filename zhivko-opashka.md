@@ -31,6 +31,9 @@
 (razliki-izhvarlete-schema.sql — Разлики към доставчици: ново решение „Изхвърлете“; миграция razliki_izhvarlete, версия 20261230131059, приложена 30.12.2026; сесия razliki-izhvarlete. Само функция — без нова колона; масово триене: няма)
 - 30.12 · stock_differences.type — нова стойност 'dispose' (колоната остава text, NULL)
 
+(grafik-dokumenti-personal-schema.sql — Работен график: документи на персонала; миграция grafik_staff_documents, версия 20261230143146, приложена 30.12.2026; сесия grafik-dokumenti-personal. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_documents)
+- 30.12 · нова таблица grafik_staff_documents — id uuid NOT NULL default gen_random_uuid(), store_name text NOT NULL, staff_id uuid NOT NULL, doc_type text NOT NULL ('dogovor' / 'sporazumenie' / 'prekratyavane' / 'drugo'), doc_date date NOT NULL, note text NULL, file_path text NOT NULL, file_name text NOT NULL, file_size int NOT NULL, mime text NOT NULL, uploaded_by text NOT NULL, uploaded_by_email text NOT NULL, uploaded_at timestamptz NOT NULL default now(), processed_by text NULL, processed_at timestamptz NULL
+
 (grafik-korekcia-schema.sql — Работен график: „✏️ Корекция“ на одобрен месец; миграция grafik_korekcia, версия 20261229122937, приложена 29.12.2026; сесия grafik-korekcia. САМО ЗА СВЕДЕНИЕ — таблиците на графика не са в огледалото)
 - 29.12 · grafik_months.correction_state — text, NULL, без default; стойности 'draft', 'submitted', 'returned'
 - 29.12 · grafik_months.correction — jsonb, NULL, без default

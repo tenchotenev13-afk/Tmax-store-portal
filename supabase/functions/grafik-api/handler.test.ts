@@ -9,7 +9,7 @@ import {
   letterRows, letterRowError, offSeason, pairLetters, pairLetter, pairIssues, PAIR_SPLIT, PAIR_MIRROR, pairMirrorOf, pairPeople, pairMark, unknownList, LETTER_RE, extraWork, onShift, letterSeasonMsg,
   seasonPin, regimeCell, REGIME_MAX_MONTHS, plannedHours, sameHoursAsPlanned, isRealHours,
   type Repo, type User, type MonthRow, type RowRec, type Staff, type SetupRaw, type AdminTable, type Sector, type SectorStore, type RowStat, type AccessRow, type NotifyExtra, type ChangeRow,
-  type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, DOC_MAX_BYTES,
+  type GAuditEntry, type PinState, type RegimeRow, type FixRow, type DailyRow, type MarkRow, type DailySave, type Position, type PositionStore, type PeriodSave, type DocRow, type SDocRow, DOC_MAX_BYTES,
   type SalaryRow, salaryAt, salaryNext, salaryCorrections, salaryAmount, salaryDate, STAFF_FIELDS, SALARY_RETRY_SECONDS, type BonusRow, type BonusStatus, bonusDay, bonusDeadline, bonusOpen, bonusTotals,
   periodPlan, periodMonthMsg, PERIOD_ACTUALS, REST_ABS_TXT, restNoOf,
   storePositions, parseHoursCodes, hoursCode, ordinaryCode, submitIssues, normOkDiff, type HoursCode, underNormAllows, canUnderNorm,
@@ -418,6 +418,15 @@ class MemRepo implements Repo {
   }
   async updateDoc(id: string, f: Record<string, unknown>, was: string | null, open?: boolean) { const d = this.docs.filter((x) => x.id === id && (x.apply_state || null) === was && (open === undefined || !x.processed_at === open))[0]; return d ? Object.assign(d, f) as DocRow : null; }
   async deleteDoc(id: string, onlyOpen: boolean) { const n = this.docs.length; this.docs = this.docs.filter((d) => d.id !== id || (onlyOpen && !!d.processed_at)); return this.docs.length < n; }
+  // ── Документи на персонала
+  sdocs: SDocRow[] = [];
+  async sdocList(store: string) { return this.sdocs.filter((d) => d.store_name === store); }
+  async sdocInbox(done: boolean, limit: number) { const l = this.sdocs.filter((d) => !!d.processed_at === done); return { rows: l.slice(0, limit), count: l.length }; }
+  async sdocCount() { return this.sdocs.filter((d) => !d.processed_at).length; }
+  async sdocGet(id: string) { return this.sdocs.filter((d) => d.id === id)[0] || null; }
+  async sdocInsert(f: Record<string, unknown>) { const d = { uploaded_at: new Date().toISOString(), processed_by: null, processed_at: null, ...f } as SDocRow; this.sdocs.push(d); return d; }
+  async sdocUpdate(id: string, f: Record<string, unknown>, open: boolean) { const d = this.sdocs.filter((x) => x.id === id && !x.processed_at === open)[0]; return d ? Object.assign(d, f) : null; }
+  async sdocDelete(id: string, onlyOpen: boolean) { const n = this.sdocs.length; this.sdocs = this.sdocs.filter((d) => d.id !== id || (onlyOpen && !!d.processed_at)); return this.sdocs.length < n; }
   async docSignUpload(path: string) { return "https://x/upload/" + path; }
   async docSignUrl(path: string, s: number) { if (!this.files[path]) return null; this.signed.push([path, s]); return "https://x/sign/" + path; }
   async docInfo(path: string) { return this.files[path] || null; }
@@ -6425,4 +6434,81 @@ Deno.test("документ през Нова година: 31.12 – 10.01 → 
   eq([(await list("2026-12")).map((d: { span: unknown }) => d.span), (await list("2027-01")).map((d: { span: unknown }) => d.span)], [[whole], [whole]], "целият период и на двата");
   r.docs = r.docs.filter((d) => d.month !== "2027-01-01");
   eq((await list("2026-12"))[0].span ?? null, null, "изтрита половина → само своят период");
+});
+
+// ── Документи на персонала (30.12.2026, сесия grafik-dokumenti-personal) ─────────────────────────────────
+const sdBody = (r: MemRepo, o: Record<string, unknown> = {}) => ({ store: "Кърджали", staff_id: kStaff(r)[0], doc_type: "dogovor", doc_date: "2026-11-02", note: "ЕГН 123", file_name: "Иван Иванов.jpg", ...JPG, ...o });
+async function sdPut(r: MemRepo, who: User, o: Record<string, unknown> = {}) {
+  const u = await call(r, who, { action: "sdoc_upload_url", ...sdBody(r, o) });
+  if (u.status !== 200) return u;
+  r.files[u.body.path] = { ...JPG };
+  return await call(r, who, { action: "sdoc_register", ...sdBody(r, o), path: u.body.path });
+}
+function sdRepo() {
+  const r = new MemRepo(), reg = { ...U.regSh, id: nid(), email: "r.k@temax.bg", assigned_stores: ["Кърджали"] };
+  r.users.push(reg); r.access.push({ id: nid(), list: "edit", email: reg.email, note: null }, { id: nid(), list: "view", email: "drug@temax.bg", note: null });
+  return { r, reg };
+}
+
+Deno.test("документи на персонала: качват обектът, регионалният (своите), ТРЗ и admin; чужд обект, склад и view — 403", async () => {
+  const { r, reg } = sdRepo();
+  for (const [n, w] of [["обект", U.mgrK], ["регионален", reg], ["ТРЗ", U.trz], ["admin", U.admin], ["admin-регионален", U.admReg]] as [string, User][]) eq((await sdPut(r, w)).status, 200, n);
+  eq(r.sdocs.length, 5, "редовете");
+  assert(/^5a0{6}-0000-4000-8000-0{12}\/staff\/[0-9a-f-]{36}\.jpg$/.test(r.sdocs[0].file_path), r.sdocs[0].file_path);
+  eq(r.sdocs.map((d) => !!d.processed_at), [false, false, true, false, false], "каченото от ТРЗ е обработено");
+  for (const [n, w] of [["регионален чужд", U.regSh], ["склад", U.sklK], ["view", U.outside]] as [string, User][]) {
+    eq([(await sdPut(r, w)).status, (await call(r, w, { action: "sdoc_list", store: "Кърджали" })).status, (await call(r, w, { action: "sdoc_url", document_id: r.sdocs[0].id })).status, r.signed.length], [403, 403, 403, 0], n);
+  }
+  for (const [n, w] of [["обект", U.mgrK], ["регионален", reg], ["ТРЗ", U.trz], ["admin", U.admin]] as [string, User][]) {
+    const l = await call(r, w, { action: "sdoc_list", store: "Кърджали" });
+    eq([l.status, l.body.documents.length, "file_path" in l.body.documents[0], "uploaded_by_email" in l.body.documents[0]], [200, 5, false, false], n + ": списъкът");
+  }
+  eq((await sdPut(r, U.mgrK, { store: "Шумен" })).status, 403, "управител в чужд обект");
+});
+
+Deno.test("документи на персонала: отваря се само с одит; одитът — без име на файл и бележка, само в grafik_audit", async () => {
+  const { r } = sdRepo(); await sdPut(r, U.mgrK);
+  const id = r.sdocs[0].id, o = await call(r, U.trz, { action: "sdoc_url", document_id: id });
+  eq([o.status, o.body.expires_in, docAudit(r, "grafik_sdoc_open").length, docAudit(r, "grafik_sdoc_upload").length], [200, 300, 1, 1], "отворен");
+  assert(!/Иван|ЕГН/.test(JSON.stringify(r.gaudits)), "без лични данни"); assert(!r.audits.some((e) => /sdoc/.test(e.event)), "audit_log — нищо");
+  await call(r, U.regSh, { action: "sdoc_url", document_id: id });
+  eq(docAudit(r, "grafik_sdoc_open").filter((e) => !e.success).length, 1, "отказът — също");
+  const g = r.gAudit.bind(r); r.gAudit = async (e) => { if (/sdoc/.test(e.event)) throw new Error("одит"); return await g(e); };
+  eq([(await call(r, U.trz, { action: "sdoc_url", document_id: id })).status, (await sdPut(r, U.mgrK)).status, (await call(r, U.admin, { action: "sdoc_delete", document_id: id })).status, r.sdocs.length], [500, 500, 500, 1], "без одит — нищо");
+});
+
+Deno.test("документи на персонала: трие качилият до обработване; ТРЗ и admin — винаги", async () => {
+  const { r, reg } = sdRepo();
+  const del = async (w: User, id: string) => { const x = await call(r, w, { action: "sdoc_delete", document_id: id }); return x.status === 200 ? 200 : x.body.reason; };
+  const pr = async (w: User, id: string, done = true) => { const x = await call(r, w, { action: "sdoc_process", document_id: id, done }); return x.status === 200 ? 200 : x.body.reason; };
+  for (const w of [U.mgrK, reg, U.mgrK, reg]) await sdPut(r, w);
+  const [a, b, c, d] = r.sdocs.map((x) => x.id);
+  eq([await del(reg, a), await del(U.mgrK, b), await del(U.regSh, a)], ["not_allowed", "not_allowed", "forbidden_store"], "чужд документ");
+  eq([await del(U.mgrK, a), await del(reg, b), r.sdocs.length, Object.keys(r.files).length], [200, 200, 2, 2], "своите — редът и файлът");
+  eq([await pr(U.mgrK, c), await pr(reg, c), await pr(U.trz, c), await pr(U.trz, c), await pr(U.admin, d)], ["not_allowed", "not_allowed", 200, "stale", 200], "обработва ТРЗ / admin");
+  eq([await del(U.mgrK, c), await del(reg, d)], ["not_allowed", "not_allowed"], "обработен — не");
+  eq([await pr(U.trz, c, false), await del(U.mgrK, c), await del(U.trz, d), r.sdocs.length], [200, 200, 200, 0], "върнат → качилият; обработен → ТРЗ");
+  await sdPut(r, U.mgrK); const e = r.sdocs[0], get = r.sdocGet.bind(r);
+  r.sdocGet = async (id) => { const x = await get(id); const copy = x && { ...x }; if (x) x.processed_at = "2026-11-05T00:00:00Z"; return copy; };
+  eq([await del(U.mgrK, e.id), r.sdocs.length, Object.keys(r.files).length], ["stale", 1, 1], "обработен в същия миг — остава");
+});
+
+Deno.test("документи на персонала: списъкът и броячът за ТРЗ; полетата; файл без ред", async () => {
+  const { r, reg } = sdRepo(); await sdPut(r, U.mgrK); await sdPut(r, U.trz);
+  const box = (w: User, done = false) => call(r, w, { action: "sdoc_inbox", done });
+  for (const w of [U.trz, U.admin, U.admReg]) eq([(await call(r, w, { action: "sdoc_count" })).body.open, (await box(w)).body.documents.length, (await box(w, true)).body.documents.length, !!(await box(w)).body.documents[0].staff_name], [1, 1, 1, true], w.email || "");
+  for (const w of [U.mgrK, reg, U.outside]) eq([(await call(r, w, { action: "sdoc_count" })).status, (await box(w)).status, (await call(r, w, { action: "sdoc_orphans_clean" })).status], [403, 403, 403], w.email || "");
+  const up = async (o: Record<string, unknown>) => { const x = await call(r, U.mgrK, { action: "sdoc_upload_url", ...sdBody(r, o) }); return x.status === 200 ? 200 : x.body.reason; };
+  eq([await up({ size: DOC_MAX_BYTES + 1 }), await up({ mime: "image/heic" }), await up({ doc_type: "bolnichen" }), await up({ doc_date: "" }), await up({ doc_date: "2026-02-30" }), await up({ note: "x".repeat(501) }), await up({ staff_id: nid() }), await up({ note: "" })],
+    ["too_big", "bad_type", "bad_request", "bad_request", "bad_request", "bad_request", "bad_staff", 200], "проверките");
+  const p = (await call(r, U.mgrK, { action: "sdoc_upload_url", ...sdBody(r) })).body.path;
+  const reg_ = async (o: Record<string, unknown> = {}) => { const x = await call(r, U.mgrK, { action: "sdoc_register", ...sdBody(r), path: p, ...o }); return x.status === 200 ? 200 : x.body.reason; };
+  eq([await reg_(), await reg_({ path: p.replace(/^5a/, "5b") }), await reg_({ path: p.replace("staff", "2026-11") })], ["no_file", "bad_path", "bad_path"], "пътят");
+  r.files[p] = { size: 10, mime: "application/pdf" }; eq([await reg_(), !!r.files[p]], ["bad_type", false], "отказан — файлът го няма");
+  r.files[p] = { ...JPG }; eq([await reg_(), await reg_(), !!r.files[p]], [200, "already_registered", true], "веднъж; файлът остава");
+  const lost = p.replace(/[^/]+$/, crypto.randomUUID() + ".pdf"), fresh = p.replace(/[^/]+$/, crypto.randomUUID() + ".pdf");
+  for (const x of [lost, fresh]) r.files[x] = { ...JPG };
+  r.fileAt[lost] = r.fileAt[p] = "2026-11-01T00:00:00Z";
+  eq([(await call(r, U.trz, { action: "sdoc_orphans" })).body.orphans, (await call(r, U.trz, { action: "sdoc_orphans_clean" })).body.deleted, !!r.files[lost], !!r.files[fresh], !!r.files[p]], [1, 1, false, true, true], "само старият без ред");
+  eq((await call(r, U.trz, { action: "doc_list", store: "Кърджали", month: "2026-11" })).body.orphans || 0, 0, "отсъствията не го броят");
 });

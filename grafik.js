@@ -275,7 +275,8 @@ function grPinLock(){
   grUndoReset();
   grAtt = null; grAttEdit = {};
   grStX = null; grEgnEditId = ''; grEgnImp = null; grSalFail = {}; grSalBusy = false; grBonBusy = false;
-  ['gr-sal-modal', 'gr-sal-hist-modal', 'gr-bon-modal', 'gr-bon-list-modal', 'gr-bon-rej-modal'].forEach(function(k){ closeModal(k); var e = document.getElementById(k); if(e) e.innerHTML = ''; });   // сумата не остава под екрана за ПИН
+  grSdForm = null; grSdBox = null; grSdOpen = null;
+  ['gr-sd-modal', 'gr-sd-box-modal', 'gr-sal-modal', 'gr-sal-hist-modal', 'gr-bon-modal', 'gr-bon-list-modal', 'gr-bon-rej-modal'].forEach(function(k){ closeModal(k); var e = document.getElementById(k); if(e) e.innerHTML = ''; });   // сумата не остава под екрана за ПИН
   var sf = document.getElementById('gr-sf-sal'); if(sf) sf.value = '';   // и в отворения „➕ Нов служител“
   grDocs = null; grDocsList = []; grDocBusy = {}; grDocForm = null; grDocFree = {}; grDocRej = null; grOvDocs = null;
   /* Отговорът на текущия запис / зареждане вече няма да дойде (grApi) — без това след отключване не се записва нищо. */
@@ -1123,6 +1124,7 @@ function grLoadOverview(seq){
     grOverview = res.data;
     grRender();
     grOvDocsLoad();                                          // след таблицата — не я бави
+    grSdCount();
   });
 }
 /* Броячите на „📎 Документи“ в „🏬 Обекти“ (решения на Тенчо 25–26.12.2026): grafik-api doc_summary, едно действие за всички обекти;
@@ -1292,6 +1294,7 @@ function grOverviewHtml(){
     (list.length ? '<button class="btn-sm" id="gr-ov-summary" onclick="grExportSummary()" title="Всички обекти за месеца — Excel">📊 Обобщение (Excel)</button>' : '') +
     (list.length && grCanPeopleReport() ? '<button class="btn-sm" id="gr-ov-people" onclick="grExportPeople()" title="Ред на човек (по договор), всички обекти — Excel за ТРЗ">📤 Месечен отчет по хора (Excel)</button>' : '') +
     (canBulk ? '<button class="btn btn-green" id="gr-ov-approve-sel" onclick="grApproveSelected()">✔ Одобри избраните (<span id="gr-ov-sel-n">0</span>)</button>' : '') + '</div>' +
+    (grSdAll() ? '<div style="margin-bottom:8px;"><button class="btn-sm" id="gr-sd-box" onclick="grSdBoxOpen(false)" title="Договори, споразумения и прекратявания от всички обекти">' + grSdBoxTxt() + '</button></div>' : '') +
     '<div id="gr-ov-progress" style="display:none;font-size:12px;color:#475569;margin-bottom:6px;"></div>';
   if(!list.length){
     h += '<div id="gr-ov-empty" style="color:#64748b;padding:8px 0;">' + (trz ? 'Няма подадени графици за ' + escVal(grMonthLabel(grMonth)) : 'Няма обекти за показване.')   /* grMonthLabel завършва на „г.“ */ + '</div>';
@@ -1559,8 +1562,8 @@ function grStaffNeed(){
   if(grView !== 'staff' || !grStore || (!grStaffTrz() && (!grData || grLoading))) return Promise.resolve();
   if(grStX && grStX.store === grStore && grStX.month === grMonth && grStX.data === grData) return Promise.resolve();
   var was = grStX && grStX.store === grStore ? grStX : {}, same = was.month === grMonth;   // сумите са за месеца — на друг месец „⏳“, не старите
-  var x = grStX = { store: grStore, month: grMonth, data: grData, list: was.list || null, sectors: was.sectors || [], egn: was.egn || null, sal: same && was.sal || null, year: same && was.year || '', bon: same && was.bon || null };
-  return Promise.all([grStaffTrz() ? grStaffGet(x, 'staff_list', 'listErr', function(d){ x.list = d.staff || []; x.sectors = d.sectors || []; }) : null, grStaffEgn(x), grStaffSal(x), grStaffBon(x)]).then(function(){ grStaffDraw(x); });
+  var x = grStX = { store: grStore, month: grMonth, data: grData, list: was.list || null, sectors: was.sectors || [], egn: was.egn || null, sal: same && was.sal || null, year: same && was.year || '', bon: same && was.bon || null, sd: was.sd || null };
+  return Promise.all([grStaffTrz() ? grStaffGet(x, 'staff_list', 'listErr', function(d){ x.list = d.staff || []; x.sectors = d.sectors || []; }) : null, grStaffEgn(x), grStaffSal(x), grStaffBon(x), grStaffSd(x)]).then(function(){ grStaffDraw(x); });
 }
 /* Само данните на показания обект и месец: докато новият се зарежда — „⏳“, не хората и сумите на стария. */
 function grStaffX(){ return grStX && grStX.store === grStore && grStX.month === grMonth ? grStX : {}; }
@@ -1570,6 +1573,7 @@ function grStaffDraw(x){
   grRender();
   var n = id && id === grEgnEditId ? document.getElementById('gr-egn-in') : null;
   if(e && n){ n.value = val; try{ n.focus(); }catch(err){} }
+  grSdDraw();                                                    // отвореният „📎“ — със същите данни
 }
 function grStaffGet(x, action, errKey, put, byMonth){
   return grApi(action, byMonth ? { store: x.store, month: x.month } : { store: x.store }).then(function(res){
@@ -1581,6 +1585,7 @@ function grStaffById2(l){ var o = {}; (l || []).forEach(function(s){ o[s.id] = s
 function grStaffEgn(x){ return grCanEgn() ? grStaffGet(x, 'egn_list', 'egnErr', function(d){ x.egn = grStaffById2(d.staff); }) : Promise.resolve(); }
 function grStaffSal(x){ return grCanSalary() ? grStaffGet(x, 'salary_list', 'salErr', function(d){ x.sal = grStaffById2(d.staff); x.year = d.year || ''; }, true) : Promise.resolve(); }
 function grStaffBon(x){ return grCanSalary() ? grStaffGet(x, 'bonus_list', 'bonErr', function(d){ x.bon = d; d.by = grStaffById2(d.staff); }, true) : Promise.resolve(); }
+function grStaffSd(x){ return grCanDocs() ? grStaffGet(x, 'sdoc_list', 'sdErr', function(d){ x.sd = d.documents || []; }) : Promise.resolve(); }
 function grEgnShow(){
   var x = grStX;
   grEgnEditId = '';
@@ -5729,12 +5734,12 @@ function grStaffHtml(){
   /* tbl-compact е на обвивката (както навсякъде в портала): от 1200px тя сваля скрола и
      заглавието залепва под лентата (index.html, .tbl-compact thead th). Върху самата <table>
      вътре в .tbl-wrap заглавието залепваше на --nav-h ВЪТРЕ в кутията — върху първите редове. */
-  h += '<div class="tbl-wrap tbl-compact tbl-auto" id="gr-staff-wrap"><table id="gr-staff"><thead><tr><th>Име в графика</th><th>Три имена</th><th>Длъжност</th><th>Позиция</th><th>Сектор</th><th>Ч./ден</th><th>Назначен</th><th>Напуснал</th>' + (egn ? '<th>ЕГН</th>' : '') + (sal ? '<th>Заплата (нето, €)</th><th>Мин. заплата</th><th>Корекции</th><th title="Нето, € — приети и начислени за избрания месец">' + escVal(grBonHead()) + '</th>' : '') + (edit ? '<th></th>' : '') + '</tr></thead><tbody>';
+  h += '<div class="tbl-wrap tbl-compact tbl-auto" id="gr-staff-wrap"><table id="gr-staff"><thead><tr><th>Име в графика</th><th>Три имена</th><th>Длъжност</th><th>Позиция</th><th>Сектор</th><th>Ч./ден</th><th>Назначен</th><th>Напуснал</th>' + (egn ? '<th>ЕГН</th>' : '') + (sal ? '<th>Заплата (нето, €)</th><th>Мин. заплата</th><th>Корекции</th><th title="Нето, € — приети и начислени за избрания месец">' + escVal(grBonHead()) + '</th>' : '') + (edit ? '<th></th>' : '') + (grCanDocs() ? '<th title="Документи на персонала — договор, споразумение, прекратяване">📎</th>' : '') + '</tr></thead><tbody>';
   list.forEach(function(s){
     h += '<tr id="gr-st-' + escAttrVal(s.id) + '" style="' + (s.left_on ? 'color:#94a3b8;' : '') + '"><td>' + escVal(s.short_name) + grStaffPairTag(s) + (trz && s.official_store ? ' <span class="gr-st-off" style="color:#0f766e;font-size:11px;">📄 официално: ' + escVal(s.official_store) + '</span>' : grOffTag(s)) + '</td><td>' + escVal(s.full_name) + grUnormTag(s) + (!grInStoreHours(s) ? ' <span class="gr-st-out" style="color:#0369a1;font-size:11px;" title="Не влиза в човекочасовете на обекта">🧭 извън човекочасовете</span>' : '') + (s.maternity_from ? ' <span class="gr-st-mat" style="color:#7c3aed;font-size:11px;" title="Майчинство ' + escAttrVal(grMatPeriod(s)) + '">🍼 ' + escVal(grMatPeriod(s)) + '</span>' : '') + '</td><td>' + escVal(s.contract_title || '') + '</td><td>' + escVal(s.position || '') + '</td><td>' + escVal(secName(s)) + '</td><td>' + escVal(String(+s.hours_per_day || 8)) + '</td><td>' + (s.hired_on ? escVal(fmtDate(s.hired_on)) : '') + '</td><td style="white-space:nowrap;">' + (s.left_on ? escVal(fmtDate(s.left_on)) : '') + (trz ? ' <button class="btn-sm gr-st-left" onclick="grLeftOpen(\'' + escAttrVal(s.id) + '\')" title="Напуснал на — датата">✏️</button>' : '') + '</td>' + (egn ? grEgnTdHtml(s.id) : '') + (sal ? grSalTdsHtml(s.id) + grBonTdHtml(s.id) : '') +
-      (edit ? '<td style="white-space:nowrap;"><button class="btn-sm" onclick="grStaffOpen(\'' + escAttrVal(s.id) + '\')">✏️</button>' + (grCanUnorm() && grPairPart(s) !== 2 ? ' ' + grUnormBtn(s.id) : '') + '</td>' : '') + '</tr>';
+      (edit ? '<td style="white-space:nowrap;"><button class="btn-sm" onclick="grStaffOpen(\'' + escAttrVal(s.id) + '\')">✏️</button>' + (grCanUnorm() && grPairPart(s) !== 2 ? ' ' + grUnormBtn(s.id) : '') + '</td>' : '') + (grCanDocs() ? grSdTdHtml(s) : '') + '</tr>';
   });
-  if(!list.length) h += '<tr><td colspan="14" style="color:#64748b;padding:12px;">Няма въведен персонал.</td></tr>';
+  if(!list.length) h += '<tr><td colspan="15" style="color:#64748b;padding:12px;">Няма въведен персонал.</td></tr>';
   return h + '</tbody></table></div></div>';
 }
 /* Секторите на магазина с „следи покритието“ (24.11.2026): отметката сменят admin и регионалният
@@ -7605,6 +7610,8 @@ var GR_AUDIT_LABEL = {
   grafik_view_docs: '👁 документи (списък)', grafik_doc_open: '📎 отвори документ', grafik_doc_upload: '📎 качи документ', grafik_doc_delete: '🗑 изтри документ',
   grafik_doc_apply: '📎 нанесе документ в графика', grafik_doc_propose: '📎 предложи на ТРЗ по документ', grafik_doc_accept: '📎 ТРЗ прие предложение', grafik_doc_reject: '📎 ТРЗ отказа предложение',
   grafik_doc_process: '📎 отбеляза документ „обработен“', grafik_doc_unprocess: '📎 върна документ „не е обработен“', grafik_doc_orphans_clean: '🧹 изчисти файлове без запис',
+  grafik_view_sdocs: '👁 документи на персонала (списък)', grafik_sdoc_open: '📎 отвори документ на служител', grafik_sdoc_upload: '📎 качи документ на служител', grafik_sdoc_delete: '🗑 изтри документ на служител',
+  grafik_sdoc_process: '📎 отбеляза документ на служител „обработен“', grafik_sdoc_unprocess: '📎 върна документ на служител „не е обработен“', grafik_sdoc_orphans_clean: '🧹 изчисти файлове без запис (персонал)',
   grafik_export_zip: '📦 ZIP с одобрените', grafik_export_summary: '📊 обобщение', grafik_report_people: '📤 отчет по хора',
   grafik_submit: '📤 подаде графика', grafik_approve_regional: '✔ одобри работния (стъпка 1)', grafik_approve: '✔✔ одобри официалния и присъствената (стъпка 2)', grafik_return: '↩ върна с коментар', grafik_reopen: '↩ върна в чернова', grafik_return_mail: '📧 писмо при връщане', grafik_submit_notify: '📧 известие до регионалния (подаден)', grafik_approve_regional_notify: '📧 известие до ТРЗ (одобрен от регионалния)', grafik_approve_trz_notify: '📧 известие до обекта (одобрен от ТРЗ)',
   grafik_change_create: '✎ нова промяна', grafik_change_update: '✎ смени промяна', grafik_change_delete: '✎ махна промяна',
@@ -8467,5 +8474,236 @@ function grDocDelete(id){
   return grApi('doc_delete', { document_id: id }).then(function(res){
     if(res.ok) toast(res.data.file_left ? '⚠ Документът е изтрит, но файлът му остана — ТРЗ или admin го чистят от „файлове без запис“ след денонощие.' : '🗑 Документът е изтрит.', res.data.file_left ? '#d97706' : undefined); else toast('Документът НЕ е изтрит: ' + grErrText(res), '#dc2626');
     return grDocsReload();
+  });
+}
+
+/* ─── „📎“ в „👥 Персонал“: документи на персонала (решения на Тенчо 30.12.2026; сесия grafik-dokumenti-personal) ─────
+   Договор, споразумение, прекратяване — към човека, не към отсъствие. Виждат и качват управителят и регионалният (своите
+   обекти), ТРЗ и admin; същият кръг като grCanDocs. Трие качилият до обработване, ТРЗ и admin — винаги; решава grafik-api
+   (sdoc_*). ТРЗ намира новите от „🏬 Обекти“, без избран месец. „Напуснал на“ не се слага само — бутон след „Прекратяване“. */
+var GR_SD_TYPE = { dogovor: 'Трудов договор', sporazumenie: 'Допълнително споразумение', prekratyavane: 'Прекратяване', drugo: 'Друго' };
+var grSdOpen = null;          // { id, store } — човекът в отворения прозорец
+var grSdForm = null;          // { type, date, note, file, path, busy }; path — качен, но незаписан файл
+var grSdBox = null;           // { done, rows, count, err, loading, orphans }
+var grSdNew = null;           // { n, err } — броят на необработените
+function grSdAll(){ return !!grMe && (grMe.kind === 'trz' || grDocsAdmin()); }
+function grSdDocs(s){
+  var m = grSdMate(s), l = grStaffX().sd || [];
+  return l.filter(function(d){ return d.staff_id === s.id || (!!m && d.staff_id === m.id); });
+}
+function grSdStaff(id){ return ((grStaffTrz() ? grStaffX().list : grData && grData.staff) || []).filter(function(x){ return x.id === id; })[0] || null; }
+function grSdMate(s){ return s.pair_id ? ((grStaffTrz() ? grStaffX().list : grData && grData.staff) || []).filter(function(x){ return x.id !== s.id && x.pair_id === s.pair_id; })[0] || null : null; }
+function grSdTdHtml(s){
+  var X = grStaffX(), td = '<td class="gr-st-sd" style="white-space:nowrap;">';
+  if(!X.sd) return td + (X.sdErr ? '<span style="color:#dc2626;" title="' + escAttrVal(X.sdErr) + '">⚠</span>' : '<span style="color:#94a3b8;">⏳</span>') + '</td>';
+  return td + '<button class="btn-sm gr-sd-btn" onclick="grSdShow(\'' + escAttrVal(s.id) + '\')" title="Документи на служителя">📎 ' + grSdDocs(s).length + '</button></td>';
+}
+/* Клик по фона → същото затваряне като бутона (въпрос при незаписан документ); общият слушател (shared.js) само маха „open“.
+   _mouseDownOnBg: влачене от полето навън не е клик по фона. */
+function grSdBg(idx, close){
+  var m = document.getElementById(idx);
+  if(m) m.onclick = function(e){ if(e.target !== m || !_mouseDownOnBg) return; e.stopPropagation(); close(); };
+}
+function grSdShow(id){
+  if(!grCanDocs() || !grSdStaff(id) || (grSdForm && grSdForm.busy)) return;
+  grSdOpen = { id: id, store: grStore }; grSdForm = null;
+  grSalModal('gr-sd-modal', '<div id="gr-sd-body"></div>', 'width:680px;');
+  grSdBg('gr-sd-modal', grSdClose);
+  grSdDraw();
+}
+function grSdClose(){
+  if(grSdForm && grSdForm.busy){ toast('Файлът още се качва — изчакай.', '#d97706'); return; }
+  if(grSdForm && (grSdForm.file || grSdForm.note) && !confirm('Документът не е записан. Да се затвори ли?')) return;
+  grSdForm = null; grSdOpen = null; closeModal('gr-sd-modal');
+}
+function grSdDraw(){
+  var b = document.getElementById('gr-sd-body'), s = grSdOpen && grSdOpen.store === grStore ? grSdStaff(grSdOpen.id) : null, X = grStaffX();
+  if(!b || !s) return;
+  var m = document.getElementById('gr-sd-modal');            // маркерът е на самия прозорец — затворен, отпада (portalHasUnsaved)
+  if(grSdForm) m.setAttribute('data-portal-dirty', '1'); else m.removeAttribute('data-portal-dirty');
+  var docs = X.sd ? grSdDocs(s) : null;
+  var h = '<h3>📎 Документи — ' + escVal(s.full_name || s.short_name || '') + '</h3><div class="modal-sub" style="font-size:12px;">' + escVal(grStore) + ' · всяко отваряне и качване се записва</div>';
+  if(X.sdErr) h += '<div id="gr-sd-err" style="color:#dc2626;margin:6px 0;">Документите не се заредиха: ' + escVal(X.sdErr) + '</div>';
+  if(docs) h += '<div id="gr-sd-list">' + (docs.length ? docs.map(function(d){ return grSdLineHtml(d, s); }).join('') : '<div style="color:#64748b;padding:8px 0;">Няма качени документи.</div>') + '</div>' + grSdLeftHtml(s, docs);
+  else if(!X.sdErr) h += '<div style="color:#94a3b8;">⏳ Зареждане…</div>';
+  b.innerHTML = h + (grSdForm ? grSdFormHtml() : '<div class="modal-actions"><button class="btn" onclick="grSdClose()">Затвори</button><button class="btn btn-green" id="gr-sd-new" onclick="grSdFormNew()">📎 Качи</button></div>');
+}
+function grSdDateTxt(d){ return (d.doc_type === 'prekratyavane' ? 'последен ден ' : 'от ') + fmtDate(d.doc_date); }
+function grSdDoneHtml(d){ return d.processed_at ? '<span class="gr-sd-done" style="color:#16a34a;font-size:12px;" title="' + escAttrVal(d.processed_by || '') + '">✔ обработен · ' + escVal(grFmtAt(d.processed_at).slice(0, 10)) + '</span>' : '<span class="gr-sd-wait" style="color:#1d4ed8;font-size:12px;">⏳ чака ТРЗ</span>'; }
+function grSdBtnsHtml(d){
+  var id = escAttrVal(d.id);
+  return '<button class="btn-sm gr-sd-view" onclick="grSdUrl(\'' + id + '\')">Виж</button> ' +
+    (grSdAll() ? '<button class="btn-sm gr-sd-proc" onclick="grSdProcess(\'' + id + '\', ' + !d.processed_at + ')">' + (d.processed_at ? '↩ Не е обработен' : '✔ Обработен') + '</button> ' : '') +
+    (d.can_delete ? '<button class="btn-sm gr-sd-del" style="color:#dc2626;" onclick="grSdDelete(\'' + id + '\')">Изтрий</button>' : '');
+}
+function grSdLineHtml(d, s){
+  var o = d.staff_id === s.id ? s : grSdMate(s), part = o && s.pair_id ? grPairPart(o) || o.pair_part : 0;
+  return '<div class="gr-sd-doc" data-id="' + escAttrVal(d.id) + '" style="padding:8px 0;border-top:1px solid #e2e8f0;font-size:13px;"><div><b>' + escVal(GR_SD_TYPE[d.doc_type] || d.doc_type) + '</b> · ' + escVal(grSdDateTxt(d)) + (part ? ' <span style="color:#7c3aed;font-size:11px;">⚭ ' + (+part === 1 ? '1-ви' : '2-ри') + ' договор</span>' : '') + ' ' + grSdDoneHtml(d) + '</div>' +
+    '<div style="color:#64748b;font-size:12px;overflow-wrap:anywhere;">📄 ' + escVal(d.file_name || 'документ') + ' · ' + escVal(d.uploaded_by || '') + ' · ' + escVal(grFmtAt(d.uploaded_at)) + '</div>' + (d.note ? '<div style="overflow-wrap:anywhere;">' + escVal(d.note) + '</div>' : '') +
+    '<div style="margin-top:4px;">' + grSdBtnsHtml(d) + '</div></div>';
+}
+/* „Сложи „Напуснал на““ — по последното качено прекратяване; записът е през staff_save, с правата на полето. */
+function grSdLast(docs){ return docs.filter(function(d){ return d.doc_type === 'prekratyavane'; }).sort(function(a, b){ return a.uploaded_at < b.uploaded_at ? 1 : -1; })[0] || null; }
+function grSdLeftHtml(s, docs){
+  var d = grSdLast(docs), box = function(t){ return '<div id="gr-sd-left" style="margin:8px 0;padding:8px;border:1px solid #f59e0b;border-radius:7px;background:#fffbeb;font-size:13px;">' + t + '</div>'; };
+  if(!d || s.left_on === d.doc_date || !(grStaffTrz() || grCanEditStaff())) return '';
+  if(s.pair_id) return box('⚭ Човек с 2 договора — „Напуснал на“ важи и за двата. Ако напуска изцяло, сложи датата от реда му.');
+  if(s.hired_on && d.doc_date < s.hired_on) return box('⚠ Датата в прекратяването (' + escVal(fmtDate(d.doc_date)) + ') е преди „Назначен на“ — провери я.');
+  return box('„Напуснал на“ ' + (s.left_on ? 'сега е ' + escVal(fmtDate(s.left_on)) + '.' : 'не е сложено.') + ' <button class="btn-sm" id="gr-sd-left-btn" onclick="grSdLeft()">Сложи „Напуснал на“ ' + escVal(fmtDate(d.doc_date)) + '</button>' +
+    '<div style="font-size:12px;color:#92400e;margin-top:4px;">В подаден месец дните след датата няма да се броят в официалния и отчета.</div>');
+}
+function grSdLeft(){
+  var s = grSdOpen && grSdOpen.store === grStore ? grSdStaff(grSdOpen.id) : null, d = s && grSdLast(grSdDocs(s)), b = document.getElementById('gr-sd-left-btn');
+  if(!d || !b || b.disabled) return Promise.resolve();
+  if(grSdForm && grSdForm.busy) return Promise.resolve();
+  b.disabled = true;
+  return grApi('staff_save', { store: grStore, id: s.id, fields: { left_on: d.doc_date } }).then(function(res){
+    if(!res.ok){ b.disabled = false; toast('Не е записано: ' + grErrText(res), '#dc2626'); return; }
+    toast('Напуснал на ' + fmtDate(d.doc_date) + ' — записано.');
+    s.left_on = d.doc_date; grSdDraw();
+    if(grStaffTrz()){ grData = null; grStX = null; if(grView === 'staff') grRender(); return; }
+    return grLoadMonth();
+  });
+}
+function grSdFormNew(){ grSdForm = { type: '', date: '', note: '', file: null, path: '', busy: false }; grSdDraw(); }
+function grSdFormOff(){ if(grSdForm && grSdForm.busy) return; grSdForm = null; grSdDraw(); }
+function grSdSet(k, val){
+  if(!grSdForm || grSdForm.busy) return;
+  grSdForm[k] = val;
+  if(k === 'type') grSdDraw(); else grSdMissShow();
+}
+function grSdFile(input){
+  var f = input.files && input.files[0], bad = f && kasaDocCheck(f);
+  if(!f || !grSdForm || grSdForm.busy) return;
+  if(bad){ input.value = ''; toast('❌ „' + f.name + '“ — ' + bad + '. Нищо не е записано.', '#dc2626'); return; }
+  grSdForm.file = f; grSdForm.path = ''; grSdDraw();
+}
+function grSdMiss(f){ return !f.type ? 'Избери вид.' : !/^\d{4}-\d{2}-\d{2}$/.test(f.date) ? 'Сложи датата.' : !f.file ? 'Избери файл.' : ''; }
+function grSdMissShow(){
+  var m = document.getElementById('gr-sd-miss'), b = document.getElementById('gr-sd-save'), t = grSdMiss(grSdForm);
+  if(m) m.textContent = t; if(b) b.disabled = !!t || grSdForm.busy;
+}
+function grSdFormHtml(){
+  var f = grSdForm, dis = f.busy ? ' disabled' : '', t = grSdMiss(f);
+  return '<div id="gr-sd-form" style="border:2px solid #2563eb;border-radius:8px;padding:10px;margin-top:10px;font-size:13px;">' +
+    '<label style="display:block;margin:6px 0;">Вид *<br><select id="gr-sd-type" style="width:100%;" onchange="grSdSet(\'type\', this.value)"' + dis + '><option value="">— избери —</option>' + Object.keys(GR_SD_TYPE).map(function(k){ return '<option value="' + k + '"' + (f.type === k ? ' selected' : '') + '>' + GR_SD_TYPE[k] + (k === 'prekratyavane' ? ' (заповед / споразумение)' : '') + '</option>'; }).join('') + '</select></label>' +
+    '<label style="display:block;margin:6px 0;"><span id="gr-sd-date-lbl">' + (f.type === 'prekratyavane' ? 'Последен ден на работа *' : 'В сила от *') + '</span><br><input id="gr-sd-date" type="date" style="width:100%;" value="' + escAttrVal(f.date) + '" onchange="grSdSet(\'date\', this.value)"' + dis + '></label>' +
+    '<label style="display:block;margin:6px 0;">Бележка<br><input id="gr-sd-note" type="text" maxlength="500" style="width:100%;" value="' + escAttrVal(f.note) + '" oninput="grSdSet(\'note\', this.value)"' + dis + '></label>' +
+    '<label class="btn-sm" style="cursor:pointer;">📎 ' + (f.file ? 'Смени файла' : 'Избери файл') + '<input id="gr-sd-in" type="file" accept="image/jpeg,image/png,application/pdf" style="display:none;" onchange="grSdFile(this)"' + dis + '></label> <span id="gr-sd-fname" style="overflow-wrap:anywhere;">' + (f.file ? escVal(f.file.name) : 'JPG, PNG или PDF, до 15 MB') + '</span>' +
+    (f.path ? '<div id="gr-sd-pend" style="color:#dc2626;margin-top:6px;">❌ Файлът е качен, но НЕ е записан — натисни „🔁 Запиши пак“.</div>' : '') +
+    '<div id="gr-sd-miss" style="color:#b45309;margin-top:6px;">' + t + '</div>' +
+    '<div class="modal-actions"><button class="btn" id="gr-sd-cancel" onclick="grSdFormOff()"' + dis + '>Откажи</button><button class="btn btn-green" id="gr-sd-save" onclick="grSdSend()"' + (t || f.busy ? ' disabled' : '') + '>' + (f.busy ? '⏳ Качва се…' : f.path ? '🔁 Запиши пак' : 'Запиши') + '</button></div></div>';
+}
+/* sdoc_upload_url → PUT на подписан адрес → sdoc_register. Падне ли само последното, пътят остава във формата: повторът не качва втори файл. */
+function grSdSend(){
+  var f = grSdForm, o = grSdOpen;
+  if(!f || !o || f.busy || grSdMiss(f)) return Promise.resolve();
+  var file = f.file, mime = kasaDocMime(file), q = { store: o.store, staff_id: o.id, doc_type: f.type, doc_date: f.date, note: f.note, file_name: file.name };
+  var noPin = function(){ delete grDocBusy.sdoc; toast('🔒 „' + file.name + '“ не е записан. ' + GR_DOC_PIN_TXT, '#dc2626'); };
+  var end = function(){ f.busy = false; delete grDocBusy.sdoc; if(grSdOpen === o) grSdDraw(); };
+  var fail = function(t){ toast('❌ „' + file.name + '“ НЕ е записан: ' + t, '#dc2626'); end(); };
+  var plus = function(x){ var r = {}, k; for(k in q) r[k] = q[k]; for(k in x) r[k] = x[k]; return r; };
+  f.busy = true; grDocBusy.sdoc = 1; grSdDraw();            // grUnsaved: без тихо обновяване, докато се качва
+  var reg = function(){
+    return grApi('sdoc_register', plus({ path: f.path }), noPin).then(function(res){
+      if(!res.ok && !(res.data && res.data.reason === 'already_registered')){
+        if(res.status >= 400 && res.status < 500 && res.status !== 401) f.path = '';   // отказът е окончателен, файла го маха сървърът
+        return fail(grErrText(res));
+      }
+      toast('✅ „' + file.name + '“ е записан.');
+      if(grSdForm === f) grSdForm = null;
+      end();
+      return grSdReload();
+    });
+  };
+  if(f.path) return reg();
+  return grApi('sdoc_upload_url', plus({ size: file.size, mime: mime }), noPin).then(function(res){
+    if(grPinLocked()) return noPin();
+    if(!res.ok) return fail(grErrText(res));
+    return fetch(res.data.upload_url, { method: 'PUT', headers: { 'Content-Type': mime, 'x-upsert': 'false' }, body: file }).then(function(r){ return r.ok ? '' : 'грешка ' + r.status + '.'; }, function(){ return 'няма връзка.'; }).then(function(err){
+      if(grPinLocked()) return noPin();
+      if(err) return fail(err);
+      f.path = res.data.path;
+      return reg();
+    });
+  });
+}
+/* След промяна: списъкът на показания обект, отвореният прозорец и „нови“ за ТРЗ. */
+function grSdReload(){
+  var x = grView === 'staff' ? grStX : null;
+  return Promise.all([x ? grStaffSd(x).then(function(){ grStaffDraw(x); }) : null, grSdBox ? grSdBoxLoad() : null, grView === 'overview' ? grSdCount() : null]);
+}
+function grSdUrl(id){
+  var win = null; try { win = window.open('', '_blank'); } catch(e){}
+  var shut = function(){ if(win && !win.closed) try { win.close(); } catch(e){} };
+  return grApi('sdoc_url', { document_id: id }, function(){ shut(); toast('🔒 Документът не се отвори. ' + GR_DOC_PIN_TXT, '#dc2626'); }).then(function(res){
+    if(!res.ok){ shut(); toast('Документът не се отвори: ' + grErrText(res), '#dc2626'); return; }
+    if(win && !win.closed) win.location.href = res.data.url; else window.open(res.data.url, '_blank');
+  });
+}
+function grSdFind(id){ return (grSdBox && grSdBox.rows || []).concat(grStaffX().sd || []).filter(function(d){ return d.id === id; })[0] || null; }
+function grSdProcess(id, done){
+  return grApi('sdoc_process', { document_id: id, done: !!done }).then(function(res){
+    if(res.ok) toast(done ? '✔ Документът е обработен.' : '↩ Документът пак чака ТРЗ.'); else toast('Не е записано: ' + grErrText(res), '#dc2626');
+    return grSdReload();
+  });
+}
+function grSdDelete(id){
+  var d = grSdFind(id);
+  if(!d || !confirm('Да се изтрие ли „' + (d.file_name || 'документ') + '“? Файлът се маха окончателно.')) return Promise.resolve();
+  return grApi('sdoc_delete', { document_id: id }).then(function(res){
+    if(res.ok) toast(res.data.file_left ? '⚠ Документът е изтрит, но файлът му остана — чисти се от „файлове без запис“ след денонощие.' : '🗑 Документът е изтрит.', res.data.file_left ? '#d97706' : undefined); else toast('Документът НЕ е изтрит: ' + grErrText(res), '#dc2626');
+    return grSdReload();
+  });
+}
+/* ── „🏬 Обекти“: новите от всички обекти — ТРЗ и admin, без избран месец. ── */
+function grSdBoxTxt(){ return '📎 Документи на персонала' + (!grSdNew ? '' : grSdNew.err ? ' (⚠)' : ' (' + (grSdNew.n ? '⏳ ' : '') + grSdNew.n + ' нови)'); }
+function grSdCount(){
+  if(!grSdAll()) return Promise.resolve();
+  return grApi('sdoc_count', { auto: true }).then(function(res){
+    grSdNew = res.ok ? { n: +res.data.open || 0 } : { err: grErrText(res) };
+    var b = document.getElementById('gr-sd-box');
+    if(b){ b.textContent = grSdBoxTxt(); if(grSdNew.err) b.title = 'Броят не се зареди: ' + grSdNew.err; }
+  });
+}
+function grSdBoxOpen(done){
+  if(!grSdAll()) return;
+  if(!grSdBox){ grSalModal('gr-sd-box-modal', '<div id="gr-sd-box-body"></div>', 'width:1100px;'); grSdBg('gr-sd-box-modal', grSdBoxClose); }
+  grSdBox = { done: !!done, rows: null, orphans: grSdBox ? grSdBox.orphans : 0 };
+  return grSdBoxLoad().then(function(){
+    var q = grSdBox;
+    if(!q || q.orphans) return;
+    return grApi('sdoc_orphans', { auto: true }).then(function(res){ if(q === grSdBox && res.ok && res.data.orphans){ q.orphans = res.data.orphans; grSdBoxDraw(); } });
+  });
+}
+function grSdBoxClose(){ grSdBox = null; closeModal('gr-sd-box-modal'); }
+function grSdBoxLoad(){
+  var q = grSdBox;
+  grSdBoxDraw();
+  return grApi('sdoc_inbox', { done: q.done }).then(function(res){
+    if(q !== grSdBox) return;
+    if(res.ok){ q.rows = res.data.documents || []; q.count = +res.data.count || q.rows.length; q.err = ''; } else q.err = grErrText(res);
+    grSdBoxDraw();
+  });
+}
+function grSdBoxDraw(){
+  var b = document.getElementById('gr-sd-box-body'), q = grSdBox;
+  if(!b || !q) return;
+  var f = function(done, t){ return '<button class="filter-btn' + (q.done === done ? ' active' : '') + '" onclick="grSdBoxOpen(' + done + ')">' + t + '</button> '; };
+  var h = '<h3>📎 Документи на персонала — всички обекти</h3><div style="margin-bottom:8px;">' + f(false, '⏳ Нови') + f(true, '✔ Обработени') + '</div>';
+  if(q.orphans) h += '<div id="gr-sd-orphans" style="color:#b45309;font-size:13px;margin-bottom:8px;">⚠ файлове без запис: ' + q.orphans + ' (качени преди повече от денонощие) <button class="btn-sm" id="gr-sd-clean" onclick="grSdClean()">Изчисти</button></div>';
+  if(q.err) h += '<div style="color:#dc2626;">Документите не се заредиха: ' + escVal(q.err) + '</div>';
+  else if(!q.rows) h += '<div style="color:#94a3b8;">⏳ Зареждане…</div>';
+  else if(!q.rows.length) h += '<div style="color:#64748b;padding:8px 0;">' + (q.done ? 'Няма обработени документи.' : 'Няма нови документи.') + '</div>';
+  else h += '<div class="tbl-wrap"><table id="gr-sd-tbl"><thead><tr><th>Обект</th><th>Служител</th><th>Вид</th><th>Дата</th><th>Бележка</th><th>Качен</th><th></th></tr></thead><tbody>' + q.rows.map(function(d){
+    return '<tr data-id="' + escAttrVal(d.id) + '"><td>' + escVal(d.store_name) + '</td><td>' + escVal(d.staff_name || '—') + '</td><td>' + escVal(GR_SD_TYPE[d.doc_type] || d.doc_type) + '</td><td style="white-space:nowrap;">' + escVal(grSdDateTxt(d)) + '</td><td style="overflow-wrap:anywhere;">' + escVal(d.note || '') + '</td><td style="font-size:12px;">' + escVal(d.uploaded_by || '') + ' · ' + escVal(grFmtAt(d.uploaded_at)) + '</td><td>' + grSdBtnsHtml(d) + '</td></tr>';
+  }).join('') + '</tbody></table></div>' + (q.count > q.rows.length ? '<div id="gr-sd-more" style="color:#b45309;font-size:12px;">Показани са последните ' + q.rows.length + ' от ' + q.count + '; останалите — от „👥 Персонал“ на обекта.</div>' : '');
+  b.innerHTML = h + '<div class="modal-actions"><button class="btn" onclick="grSdBoxClose()">Затвори</button></div>';
+}
+function grSdClean(){
+  if(!confirm('Файловете без запис се изтриват окончателно. Да продължа ли?')) return Promise.resolve();
+  return grApi('sdoc_orphans_clean', {}).then(function(res){
+    if(res.ok){ toast('🧹 Изчистени: ' + res.data.deleted); if(grSdBox) grSdBox.orphans = 0; } else toast('Не е изчистено: ' + grErrText(res), '#dc2626');
+    grSdBoxDraw();
   });
 }

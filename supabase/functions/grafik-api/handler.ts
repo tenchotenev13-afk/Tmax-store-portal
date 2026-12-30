@@ -296,7 +296,20 @@ export interface Repo {
   docInfo(path: string): Promise<{ size: number; mime: string } | null>;
   docRemove(path: string): Promise<void>;
   docFiles(folder: string): Promise<{ path: string; created_at: string | null }[]>;
+  // Документи на персонала (30.12.2026, grafik_staff_documents; файловете — в същия bucket).
+  sdocList(store: string): Promise<SDocRow[]>;                     // всички на обекта, на страници
+  sdocInbox(done: boolean, limit: number): Promise<{ rows: SDocRow[]; count: number }>;   // всички обекти, най-новите
+  sdocCount(): Promise<number>;                                    // необработените
+  sdocGet(id: string): Promise<SDocRow | null>;
+  sdocInsert(fields: Record<string, unknown>): Promise<SDocRow>;
+  sdocUpdate(id: string, fields: Record<string, unknown>, open: boolean): Promise<SDocRow | null>;   // open — очакваното състояние; друго → null
+  sdocDelete(id: string, onlyOpen: boolean): Promise<boolean>;
 }
+export type SDocRow = {
+  id: string; store_name: string; staff_id: string; doc_type: string; doc_date: string; note: string | null;
+  file_path: string; file_name: string; file_size: number; mime: string; uploaded_by: string; uploaded_by_email: string; uploaded_at: string;
+  processed_by: string | null; processed_at: string | null;
+};
 export type DocRow = {
   id: string; store_name: string; month: string; staff_id: string; date_from: string; date_to: string; doc_type: string;
   file_path: string; file_name: string | null; file_size: number | null; mime: string | null; uploaded_by: string | null; uploaded_at: string;
@@ -1370,6 +1383,163 @@ async function docOrphans(repo: Repo, store: string, m: MonthSpan): Promise<stri
   if (!cand.length) return [];
   const used = (await repo.listDocs(store, m.start)).map((d) => d.file_path);      // след файловете: записаният междувременно не е без ред
   return cand.filter((p) => used.indexOf(p) < 0);
+}
+
+// ── Документи на персонала (решения на Тенчо 30.12.2026, сесия grafik-dokumenti-personal) — ЕГН и заплата ──────
+// Виждат и качват: управителят (своя обект), регионалният (своите), ТРЗ и admin (всички) — кръгът на canDocRead. Обработват ТРЗ и
+// admin. Трият: качилият — до обработване; ТРЗ и admin — винаги. Действията sdoc_* вървят с docAccess, както doc_*.
+// Одитът (само grafik_audit, без името на файла и бележката) е ПРЕДИ действието и не се преглъща: не се ли запише — нищо не става.
+export const SDOC_TYPES = ["dogovor", "sporazumenie", "prekratyavane", "drugo"];
+export const SDOC_INBOX_MAX = 500;
+const SDOC_PATH = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/staff\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(jpg|png|pdf)$/;
+const canSdoc = canDocRead;
+const canSdocAll = (a: Access) => a.kind === "trz" || a.canAdmin;
+const canSdocDelete = (a: Access, d: SDocRow) => canSdocAll(a) || (canSdoc(a, d.store_name) && !d.processed_at && d.uploaded_by_email.toLowerCase() === a.email);
+const sdocView = (acc: Access, { file_path: _p, uploaded_by_email: _e, ...d }: SDocRow) => ({ ...d, can_delete: canSdocDelete(acc, { ...d, file_path: _p, uploaded_by_email: _e }) });
+const sdocEvt = (repo: Repo, acc: Access, event: string, d: Pick<SDocRow, "id" | "store_name" | "staff_id" | "doc_type" | "doc_date">, success = true, reason?: string) =>
+  repo.gAudit(gEntry(acc, event, d.store_name, null, success, { document_id: d.id, staff_id: d.staff_id, doc_type: d.doc_type, doc_date: d.doc_date, ...(reason ? { reason } : {}) }, null));
+async function sdocTarget(repo: Repo, acc: Access, b: Record<string, unknown>) {
+  const store = await needStore(repo, acc, b.store, "read");
+  if (!canSdoc(acc, store)) throw new HttpError(403, "forbidden_store", "Нямате достъп до документите на персонала на този обект.");
+  const type = String(b.doc_type || "");
+  if (SDOC_TYPES.indexOf(type) < 0) throw new HttpError(400, "bad_request", "Невалиден вид документ.");
+  const date = optDate(b.doc_date, "датата на документа");
+  if (!date) throw new HttpError(400, "bad_request", "Липсва датата на документа.");
+  if (b.note !== undefined && b.note !== null && typeof b.note !== "string") throw new HttpError(400, "bad_request", "Невалидна бележка.");
+  const note = String(b.note || "").trim();
+  if (note.length > 500) throw new HttpError(400, "bad_request", "Бележката е до 500 знака.");
+  const sid = uuid(b.staff_id, "staff_id"), st = (await repo.getStaff([sid]))[0];
+  if (!st || st.store_name !== store) throw new HttpError(400, "bad_staff", "Човекът не е в персонала на този обект.");
+  const fileName = docFileName(b.file_name), storeId = await repo.storeId(store);
+  if (!storeId) throw new HttpError(400, "bad_request", "Няма такъв обект.");
+  return { store, storeId: storeId.toLowerCase(), type, date, note: note || null, sid, fileName };
+}
+async function sdocById(repo: Repo, acc: Access, b: Record<string, unknown>, can: (a: Access, d: SDocRow) => boolean, event: string): Promise<SDocRow> {
+  const d = await repo.sdocGet(uuid(b.document_id, "document_id"));
+  if (!d) throw new HttpError(404, "not_found", "Документът не е намерен — обнови списъка.");
+  if (!canSdoc(acc, d.store_name) || !can(acc, d)) {
+    const own = canSdoc(acc, d.store_name), done = own && !!d.processed_at;
+    await sdocEvt(repo, acc, event, d, false, own ? "not_allowed" : "forbidden_store").catch(() => {});
+    if (!own) throw new HttpError(403, "forbidden_store", "Нямате достъп до този документ.");
+    throw new HttpError(403, "not_allowed", event !== "grafik_sdoc_delete" ? "Документите обработват ТРЗ и admin."
+      : done ? "Документът е обработен — трият го само ТРЗ и admin." : "Документа трие само който го е качил, ТРЗ и admin.");
+  }
+  return d;
+}
+// Отказан запис: файлът няма ред и никой не би го видял — маха се. Само в папката на своя обект и само без ред.
+async function sdocOrphan(repo: Repo, acc: Access, b: Record<string, unknown>, p: RegExpExecArray): Promise<void> {
+  try {
+    const store = typeof b.store === "string" ? b.store : "";
+    if (!store || !canSdoc(acc, store) || String(await repo.storeId(store)).toLowerCase() !== p[1]) return;
+    if ((await repo.sdocList(store)).some((d) => d.file_path === p[0])) return;
+    await repo.docRemove(p[0]);
+  } catch (e) { console.error("grafik_sdoc orphan:", e); }
+}
+// Файлове без ред, по-стари от денонощие (както docOrphans) — във всички обекти.
+async function sdocOrphans(repo: Repo): Promise<{ store: string; path: string }[]> {
+  const old = Date.now() - DOC_ORPHAN_HOURS * 3600000;
+  const per = await Promise.all((await repo.storeNames()).map(async (store) => {
+    const id = await repo.storeId(store);
+    if (!id) return [];
+    const cand = (await repo.docFiles(id.toLowerCase() + "/staff")).filter((f) => SDOC_PATH.test(f.path) && !!f.created_at && Date.parse(f.created_at) < old);
+    if (!cand.length) return [];
+    const used = (await repo.sdocList(store)).map((d) => d.file_path);   // след файловете: записаният междувременно не е без ред
+    return cand.filter((f) => used.indexOf(f.path) < 0).map((f) => ({ store, path: f.path }));
+  }));
+  return ([] as { store: string; path: string }[]).concat(...per);
+}
+async function sdocDispatch(repo: Repo, acc: Access, b: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const needAll = () => { if (!canSdocAll(acc)) throw new HttpError(403, "forbidden", "Само ТРЗ и admin."); };
+  switch (b.action) {
+    case "sdoc_list": {
+      const store = await needStore(repo, acc, b.store, "read");
+      if (!canSdoc(acc, store)) throw new HttpError(403, "forbidden_store", "Нямате достъп до документите на персонала на този обект.");
+      return { store, can_process: canSdocAll(acc), documents: (await repo.sdocList(store)).map((d) => sdocView(acc, d)) };
+    }
+    // Броячът в „🏬 Обекти“ — само числото, без одит на списък.
+    case "sdoc_count": { needAll(); return { open: await repo.sdocCount() }; }
+    case "sdoc_inbox": {
+      needAll();
+      const { rows, count } = await repo.sdocInbox(b.done === true, SDOC_INBOX_MAX), who: Record<string, string> = {};
+      if (rows.length) (await repo.getStaff(Array.from(new Set(rows.map((d) => d.staff_id))))).forEach((s) => { who[s.id] = String(s.full_name || s.short_name || ""); });
+      return { done: b.done === true, count, documents: rows.map((d) => ({ ...sdocView(acc, d), staff_name: who[d.staff_id] || "" })) };
+    }
+    case "sdoc_upload_url": {
+      const t = await sdocTarget(repo, acc, b);
+      if (typeof b.size !== "number" || !Number.isInteger(b.size) || b.size < 1) throw new HttpError(400, "bad_request", "Невалиден размер на файла.");
+      if (b.size > DOC_MAX_BYTES) throw new HttpError(400, "too_big", DOC_TOO_BIG);
+      const ext = typeof b.mime === "string" && Object.prototype.hasOwnProperty.call(DOC_MIMES, b.mime) ? DOC_MIMES[b.mime] : "";
+      if (!ext) throw new HttpError(400, "bad_type", DOC_BAD_TYPE);
+      const path = t.storeId + "/staff/" + crypto.randomUUID() + "." + ext, url = await repo.docSignUpload(path);
+      if (!url) throw new HttpError(500, "upload_url", "Хранилището не даде адрес за качване — опитай пак.");
+      return { path, upload_url: url };
+    }
+    case "sdoc_register": {
+      const p = typeof b.path === "string" ? SDOC_PATH.exec(b.path) : null;
+      if (!p) throw new HttpError(400, "bad_path", "Невалиден път на файла.");
+      try {
+        const t = await sdocTarget(repo, acc, b);
+        if (p[1] !== t.storeId) throw new HttpError(400, "bad_path", "Файлът е качен за друг обект.");
+        const info = await repo.docInfo(p[0]);
+        if (!info) throw new HttpError(404, "no_file", "Файлът не е качен в хранилището — качи го пак.");
+        if (!(info.size > 0) || info.size > DOC_MAX_BYTES) throw new HttpError(400, "too_big", DOC_TOO_BIG);
+        if (DOC_MIMES[info.mime] !== p[2]) throw new HttpError(400, "bad_type", DOC_BAD_TYPE);
+        if ((await repo.sdocList(t.store)).some((x) => x.file_path === p[0])) throw new HttpError(409, "already_registered", "Този файл вече е записан.");
+        const name = acc.name || acc.email, row = { id: crypto.randomUUID() as string, store_name: t.store, staff_id: t.sid, doc_type: t.type, doc_date: t.date };
+        await sdocEvt(repo, acc, "grafik_sdoc_upload", row);
+        try {
+          const d = await repo.sdocInsert({ ...row, note: t.note, file_path: p[0], file_name: t.fileName, file_size: info.size, mime: info.mime, uploaded_by: name, uploaded_by_email: acc.email,
+            // Каченото от ТРЗ не е „ново“ за ТРЗ.
+            ...(acc.kind === "trz" ? { processed_by: name, processed_at: new Date().toISOString() } : {}) });
+          return { document: sdocView(acc, d) };
+        } catch (e) {
+          await sdocEvt(repo, acc, "grafik_sdoc_upload", row, false, e instanceof HttpError ? e.reason : "internal").catch(() => {});
+          throw e;
+        }
+      } catch (e) {
+        if (e instanceof HttpError && e.reason === "db_constraint" && /file_path/.test(e.message)) throw new HttpError(409, "already_registered", "Този файл вече е записан.");
+        if (e instanceof HttpError && e.status < 500 && e.reason !== "already_registered") await sdocOrphan(repo, acc, b, p);
+        throw e;
+      }
+    }
+    case "sdoc_url": {
+      const d = await sdocById(repo, acc, b, () => true, "grafik_sdoc_open");
+      const url = await repo.docSignUrl(d.file_path, DOC_URL_SECONDS);
+      if (!url) throw new HttpError(404, "no_file", "Файлът не е намерен в хранилището.");
+      await sdocEvt(repo, acc, "grafik_sdoc_open", d);
+      return { url, expires_in: DOC_URL_SECONDS };
+    }
+    case "sdoc_process": {
+      if (typeof b.done !== "boolean") throw new HttpError(400, "bad_request", "done трябва да е да / не.");
+      const event = b.done ? "grafik_sdoc_process" : "grafik_sdoc_unprocess", d = await sdocById(repo, acc, b, canSdocAll, event);
+      const stale = () => new HttpError(409, "stale", b.done ? "Документът вече е обработен — обнови списъка." : "Документът вече не е обработен — обнови списъка.");
+      if (!!d.processed_at === b.done) throw stale();
+      await sdocEvt(repo, acc, event, d);
+      const r = await repo.sdocUpdate(d.id, b.done ? { processed_by: acc.name || acc.email, processed_at: new Date().toISOString() } : { processed_by: null, processed_at: null }, !d.processed_at);
+      if (!r) { await sdocEvt(repo, acc, event, d, false, "stale").catch(() => {}); throw stale(); }
+      return { document: sdocView(acc, r) };
+    }
+    // Първо редът (за качилия — с условие „още не е обработен“), после файлът; останал файл излиза във „файлове без запис“.
+    case "sdoc_delete": {
+      const d = await sdocById(repo, acc, b, canSdocDelete, "grafik_sdoc_delete");
+      await sdocEvt(repo, acc, "grafik_sdoc_delete", d);
+      if (!(await repo.sdocDelete(d.id, !canSdocAll(acc)))) {
+        await sdocEvt(repo, acc, "grafik_sdoc_delete", d, false, "stale").catch(() => {});
+        throw new HttpError(409, "stale", "Документът вече е обработен или изтрит — обнови списъка.");
+      }
+      const left = await repo.docRemove(d.file_path).then(() => false, (e) => { console.error("grafik_sdoc_delete file:", e); return true; });
+      return { deleted: 1, ...(left ? { file_left: true } : {}) };
+    }
+    case "sdoc_orphans": { needAll(); return { orphans: (await sdocOrphans(repo)).length }; }
+    case "sdoc_orphans_clean": {
+      needAll();
+      const list = await sdocOrphans(repo);
+      if (list.length) await repo.gAudit(gEntry(acc, "grafik_sdoc_orphans_clean", null, null, true, { files: list.map((x) => x.path) }, null));
+      for (const x of list) await repo.docRemove(x.path);
+      return { deleted: list.length };
+    }
+  }
+  throw new HttpError(400, "bad_request", "Непознато действие.");
 }
 
 // Поправка на ТРЗ в официалния (решение на Тенчо 18.12.2026): ТРЗ и admin; при „одобрен от регионалния“ и „одобрен“.
@@ -2673,6 +2843,7 @@ export const READ_EVENTS: Record<string, string> = {
   salary_list: "grafik_view_salary",
   bonus_list: "grafik_view_bonus",
   doc_list: "grafik_view_docs",
+  sdoc_list: "grafik_view_sdocs", sdoc_inbox: "grafik_view_sdocs",
 };
 // Печат и файлове — браузърът казва какво е направил (log), сървърът пише кой и за кой обект.
 export const LOG_WHAT: Record<string, string> = {
@@ -3008,6 +3179,7 @@ export function letterRowError(r: { day_kind: string; hours_per_day: number | nu
 async function dispatch(repo: Repo, acc: Access, b: Record<string, unknown>, unlocked = true, nowS = Math.floor(Date.now() / 1000)): Promise<Record<string, unknown>> {
   if (b.action === "doc_summary") return await docSummaryAll(repo, acc, b);   // преди docAccess: обхватът е на „Обекти“
   if (typeof b.action === "string" && b.action.indexOf("doc_") === 0) acc = docAccess(acc);
+  if (typeof b.action === "string" && b.action.indexOf("sdoc_") === 0) return await sdocDispatch(repo, docAccess(acc), b);
   switch (b.action) {
     case "me": {
       // Без отключен ПИН: видът и състоянието на ПИН-а (за таба и екрана), но не и обектите.
