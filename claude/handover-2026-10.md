@@ -118,7 +118,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   след датата (при изпращача), проблем — винаги; константи в `today.js`, не `transfer_stale_days`. Не влиза в
   Бюлетина, имейлите и „План за деня“ (30.12). Регионалният вижда там всичките си обекти, независимо от избрания
   в менюто; клик по карта сменя филтъра. За admin филтърът важи и за раздела (30.12).
-- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-live; чат: 16-11-transferi-zachistvane.
+- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay; чат: 16-11-transferi-zachistvane.
 
 ### Пикинг (арх. 1283–1297)
 - Пилот; push + имейл само до акаунтите на обекта в `picking_users` (23.10).
