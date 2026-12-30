@@ -41,10 +41,6 @@
 - 29.12 · grafik_months.correction_state — text, NULL, без default; стойности 'draft', 'submitted', 'returned'
 - 29.12 · grafik_months.correction — jsonb, NULL, без default
 
-(patna-vehicles-temporary-schema.sql — „Пътна книжка“: временна кола; сесия 29-12-patna-druga-kola. миграция patna_vehicles_temporary, версия 20261229130848, приложена 29.12.2026; четене с mirror_reader)
-- 29.12 · patna_vehicles.temporary — boolean, NOT NULL, default false
-- 29.12 · patna_vehicles — махни уникалността по plate, ако я имаш: един номер вече може да е при двама души. Новата уникалност е (lower(user_email), plate).
-
 (grafik-bonusi-schema.sql — Работен график: бонуси на служител по месец; миграция grafik_staff_bonus, версия 20261227181813, приложена 27.12.2026; сесия grafik-bonusi-etap-2. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото, без anon и без mirror_reader, както grafik_staff_salary)
 - 27.12 · нова таблица grafik_staff_bonus — id uuid NOT NULL default gen_random_uuid(), staff_id uuid NOT NULL, month date NOT NULL, amount numeric(10,2) NOT NULL, reason text NOT NULL, status text NOT NULL ('proposed' / 'accepted' / 'rejected' / 'withdrawn' / 'granted'), proposed_by text NULL, proposed_at timestamptz NULL, decided_by text NULL, decided_at timestamptz NULL, decide_note text NULL
 
@@ -66,6 +62,14 @@
 - 25.12 · grafik_documents.reviewed_at — timestamptz, NULL, без default
 - 25.12 · grafik_documents.reject_reason — text, NULL, без default
 - 25.12 · grafik_documents.mismatch_note — text, NULL, без default
+
+## Потвърдено 29.12.2026
+
+Живко, имейл 29.12: patna_vehicles.temporary е в огледалото, 8 коли / 1 временна, колкото в базата; уникалност по plate при Живко няма — ключ само по id; един номер при двама души минава.
+
+(patna-vehicles-temporary-schema.sql — „Пътна книжка“: временна кола; сесия 29-12-patna-druga-kola. миграция patna_vehicles_temporary, версия 20261229130848, приложена 29.12.2026; четене с mirror_reader)
+- 29.12 · patna_vehicles.temporary — boolean, NOT NULL, default false
+- 29.12 · patna_vehicles — махни уникалността по plate, ако я имаш: един номер вече може да е при двама души. Новата уникалност е (lower(user_email), plate).
 
 ## Потвърдено 27.12.2026
 
