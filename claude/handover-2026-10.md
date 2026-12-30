@@ -403,7 +403,7 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   бланката; 4+ артикула на 2 листа — прието (11.11).
 - Банерът брои като баджа; admin, accounting и складовете — без него (09.11).
 - Четене на Транспорт през `orders-api` (27.12): `transport_list`, `transport_day`; обхватът — като `assignedStores()`; ключ `app_settings.orders_api_transport` (`off` / `on` / списък обекти) = `on` за всички (28.12).
-- Календар, История и формата за трансфер през `orders-api` (29.12): `transport_week`, `transport_history`, `transport_link`; отделен ключ `app_settings.orders_api_transport_views` = `Кърджали` (пилот от 29.12); `on` — с отделно „давай“.
+- Календар, История и формата за трансфер през `orders-api` (29.12): `transport_week`, `transport_history`, `transport_link`; отделен ключ `app_settings.orders_api_transport_views` = `on` за всички от 30.12 (пилот Кърджали от 29.12).
 - **Отворени:** 29-12-orders-api-transport-views-vkliuchvane, 28-12-transport-blizak-chas-live, 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 27-12-transport-dvoen-klik, 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
 
 ### Бюлетин (арх. 2268–2272, 2492–2501; 68–71)
