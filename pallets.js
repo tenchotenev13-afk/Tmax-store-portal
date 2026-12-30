@@ -747,7 +747,7 @@ function ppkRecipients(stores){
 function ppkNotify(p,what){
   var lines=(p._lines||[]).filter(function(l){ return what==='cancel'||!l.handed_over; });
   var fail=function(e){ return { ok:false, status:0, data:{ message:String((e&&e.message)||e) } }; };
-  var safe=function(fn){ try { return Promise.resolve(fn()).catch(fail); } catch(e){ return Promise.resolve(fail(e)); } };
+  var safe=function(fn){ try { return Promise.resolve(edgeOwnRetry(fn)).catch(fail); } catch(e){ return Promise.resolve(fail(e)); } };
   var step=!lines.length ? Promise.resolve({ errs:[] }) : ppkRecipients(lines.map(function(l){ return l.store_name; })).then(function(rec){
     if(!rec.ok) return { errs:['получатели: '+rec.error] };
     return Promise.all(lines.map(function(l){

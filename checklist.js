@@ -3052,7 +3052,7 @@ function submitChecklistSend() {
       }
       var html = checklistEmailHtml(checklistYear, checklistWeek, version,
         checklistRows, checklistMetrics, checklistStores, note || null, opt);
-      return sendEmail([r.email], subject, html).then(function (res) {
+      return edgeOwnRetry(function () { return sendEmail([r.email], subject, html); }).then(function (res) {
         return { email: r.email, kind: kind, ok: !!(res && res.ok) };
       }).catch(function () {
         return { email: r.email, kind: kind, ok: false };

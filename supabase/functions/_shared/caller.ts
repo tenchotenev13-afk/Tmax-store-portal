@@ -12,7 +12,7 @@ export type Caller =
   | { kind: "service" }
   | { kind: "cron" }
   | { kind: "session"; session: SessionPayload }
-  | { kind: "none" };
+  | { kind: "none"; why: "без пропуск" | "изтекъл пропуск" | "подправен пропуск" };
 
 // Празен или липсващ секрет никога не съвпада.
 function sameSecret(a: string, b: string): boolean {
@@ -29,7 +29,10 @@ export async function identifyCaller(req: Request, body: unknown, now?: number):
   if (sameSecret(req.headers.get("x-cron-key") || "", Deno.env.get("CRON_KEY") || "")) return { kind: "cron" };
   const token = body && typeof body === "object" ? (body as { session?: unknown }).session : undefined;
   const session = await verifySession(token, now);
-  return session ? { kind: "session", session } : { kind: "none" };
+  if (session) return { kind: "session", session };
+  if (typeof token !== "string" || !token) return { kind: "none", why: "без пропуск" };
+  // Часовник 0: подписът е верен → спрял го е само срокът.
+  return { kind: "none", why: (await verifySession(token, 0)) ? "изтекъл пропуск" : "подправен пропуск" };
 }
 
 // Тялото на отказа (401). reason session_expired → порталът отваря „Сесията
@@ -45,6 +48,6 @@ export const DENIED = {
 export function callerAllowed(fn: string, caller: Caller): boolean {
   if (caller.kind !== "none") return true;
   const observe = Deno.env.get("CALLER_CHECK") === "observe";
-  console.warn("caller-check " + fn + ": без пропуск и без service ключ — " + (observe ? "пуснато (observe)" : "отказано"));
+  console.warn("caller-check " + fn + ": " + caller.why + " — " + (observe ? "пуснато (observe)" : "отказано"));
   return observe;
 }

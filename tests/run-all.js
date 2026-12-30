@@ -613,6 +613,7 @@ const TESTS = [
   'admin-who-gets.test.js',
   'edge-cors.test.js',
   'edge-caller-check.test.js',
+  'notify-lost-retry.test.js',
   'sap-prices-vkp2.test.js',
   'admin-recipient-scope.test.js',
   'admin-role-view.test.js',

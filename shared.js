@@ -975,13 +975,83 @@ function kasaApiCall(action,params){
 /* Заявка към едж функция с пропуск: 401 session_expired → модалът за повторен
    вход и същата заявка още веднъж; отказан вход → първият отговор. `send`
    строи тялото при всяко извикване — повторението носи НОВИЯ пропуск.
-   Ползват я sendEmail (email.js), osSend (push.js) и whoEdgeCall (admin.js). */
+   Ползват я sendEmail (email.js) и osSend (push.js) — през edgeNotify по-долу —
+   и whoEdgeCall (admin.js). */
 function edgeWithReauth(send){
   return send().then(function(res){
     if(res.status===401&&res.data&&res.data.reason==='session_expired'&&currentUser){
       return kasaReauth().then(send,function(){ return res; });
     }
     return res;
+  });
+}
+/* ─── Известие, което не е тръгнало (30.12.2026) ──────────────────────────
+   sendEmail и osSend минават през edgeNotify. „Отказ“ на „Сесията изтече“ →
+   червена лента, която не изчезва сама, с „Изпрати пак“ — същото извикване,
+   след вход. Записът (заявка, сторно, разлика, задача) вече е в базата.
+   Лентата остава и през „Изход“; влезе ли друг човек — маха се (startApp).
+   key = съдържанието: тръгне ли същото известие от обикновения си бутон, то
+   отпада от лентата, за да не иде втори път.
+   edgeOwnRetry(fn): за местата със свое „Прати пак“ и запис на резултата
+   (Палети, Пикинг, бележки към сторно, писмо до доставчик, Чек лист) — без
+   лентата, иначе известието тръгва два пъти. */
+var edgeNotifyLost=[], edgeNotifyBusy=false, edgeNotifyOwn=false;
+function edgeOwnRetry(fn){
+  var was=edgeNotifyOwn; edgeNotifyOwn=true;
+  try{ return fn(); } finally{ edgeNotifyOwn=was; }
+}
+function edgeNotifyExpired(res){ return !!res&&res.status===401&&!!res.data&&res.data.reason==='session_expired'; }
+function edgeNotifyDrop(key){
+  if(!edgeNotifyLost.length) return;
+  edgeNotifyLost=edgeNotifyLost.filter(function(x){ return x.key!==key; });
+  if(!edgeNotifyLost.length) edgeNotifyBarRemove();
+}
+function edgeNotify(send,key){
+  var own=edgeNotifyOwn, who=edgeNotifyWho();
+  return edgeWithReauth(send).then(function(res){
+    if(res.ok) edgeNotifyDrop(key);
+    else if(!own&&edgeNotifyExpired(res)){
+      edgeNotifyDrop(key);
+      edgeNotifyLost.push({send:send,who:who,key:key});
+      edgeNotifyBar('влез отново');
+    }
+    return res;
+  });
+}
+function edgeNotifyWho(){ return String((currentUser&&currentUser.email)||'').toLowerCase(); }
+/* При вход: чуждите известия не се пращат с пропуска на новия човек. */
+function edgeNotifyForUser(){
+  edgeNotifyLost=edgeNotifyLost.filter(function(x){ return x.who===edgeNotifyWho(); });
+  if(!edgeNotifyLost.length) edgeNotifyBarRemove();
+}
+function edgeNotifyBar(why){
+  edgeNotifyBarRemove();
+  var box=document.createElement('div');
+  box.id='edge-notify-lost'; box.className='no-print';
+  box.style.cssText='position:fixed;right:20px;bottom:64px;z-index:99999;background:#dc2626;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:600;max-width:340px;box-shadow:0 6px 20px rgba(0,0,0,.3);';
+  box.innerHTML='<div>Известието НЕ е изпратено — '+esc(why)+'</div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px;">'+
+    (edgeNotifyLost.length?'<button id="edge-notify-retry" onclick="edgeNotifyRetry()" style="border:none;background:#fff;color:#dc2626;border-radius:7px;padding:5px 12px;font-weight:700;cursor:pointer;">Изпрати пак</button>':'')+
+    '<button id="edge-notify-close" title="Затвори" onclick="edgeNotifyClear()" style="border:1px solid #fff;background:none;color:#fff;border-radius:7px;padding:5px 10px;cursor:pointer;">✕</button></div>';
+  document.body.appendChild(box);
+}
+function edgeNotifyBarRemove(){ var b=document.getElementById('edge-notify-lost'); if(b&&b.parentNode) b.parentNode.removeChild(b); }
+function edgeNotifyClear(){ edgeNotifyLost=[]; edgeNotifyBarRemove(); }
+function edgeNotifyRetry(){
+  if(edgeNotifyBusy||!edgeNotifyLost.length) return Promise.resolve(false);
+  if(!currentUser){ toast('Първо влез в портала','#dc2626'); return Promise.resolve(false); }
+  var list=edgeNotifyLost.slice(), btn=document.getElementById('edge-notify-retry');
+  edgeNotifyBusy=true;
+  if(btn){ btn.disabled=true; btn.textContent='⏳ Изпращане...'; }
+  return Promise.all(list.map(function(x){
+    return edgeWithReauth(x.send).catch(function(e){ return {ok:false,status:0,data:{message:String((e&&e.message)||e)}}; });
+  })).then(function(rs){
+    edgeNotifyBusy=false;
+    var bad=rs.filter(function(r){ return !r||!r.ok; });
+    edgeNotifyLost=edgeNotifyLost.filter(function(x){ var i=list.indexOf(x); return i<0||!rs[i]||!rs[i].ok; });
+    if(!bad.length&&!edgeNotifyLost.length){ edgeNotifyBarRemove(); toast('✅ Известието е изпратено'); return true; }
+    var other=bad.filter(function(r){ return !edgeNotifyExpired(r); })[0];
+    edgeNotifyBar(other?String((other.data&&other.data.message)||('грешка '+(other.status||''))).slice(0,150):'влез отново');
+    return false;
   });
 }
 /* ─── orders-api: четенето на Транспорт (Д1, етап 1а, 27.12.2026) ───────────
@@ -2243,6 +2313,7 @@ function portalDirtyMark(e){
 }
 function portalHasUnsaved(){
   if(document.getElementById('kasa-reauth')) return true;
+  if(edgeNotifyLost.length) return true; /* чака „Изпрати пак“ */
   if(typeof grUnsaved==='function'&&grUnsaved()) return true;   // 23.12.2026: График — незаписан ред (вкл. сменен от колега)
   var login=document.getElementById('s-login'), pass=document.getElementById('l-pass');
   if(login&&login.style.display!=='none'&&pass&&pass.value) return true;
@@ -2417,6 +2488,7 @@ function rolesLoadRegional(){
   });
 }
 function startApp(){
+  edgeNotifyForUser();
   if(typeof llResetState==='function') llResetState(); /* вход без изход отпреди (същият раздел) */
   if(typeof initPush==='function') initPush(currentUser);
   document.getElementById('s-login').style.display='none';

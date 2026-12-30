@@ -7352,7 +7352,7 @@ function sdNoteNotify(kind, rec, isRetry){
   var saved = kind === 'reply' ? 'Отговорът е записан' : 'Съобщението е записано';
   if(!n) return Promise.resolve(false);
   var fail = function(e){ return { ok:false, status:0, data:{ message:String((e && e.message) || e) } }; };
-  var safe = function(fn){ try { return Promise.resolve(fn()).catch(fail); } catch(e){ return Promise.resolve(fail(e)); } };
+  var safe = function(fn){ try { return Promise.resolve(edgeOwnRetry(fn)).catch(fail); } catch(e){ return Promise.resolve(fail(e)); } };
   var subject = sdNoteMailSubject(n);
   var text = String(rec.body||'');
   var msg = (rec.created_by||'') + ': ' + (text.length > 140 ? text.slice(0,140)+'…' : text);
@@ -8174,7 +8174,8 @@ function sendDiffEmail(reportId){
     /* „От: Цветелина Тенева · ТеМАХ <portal@temax.bg>" — доставчикът вижда
        кой пише (решение 19.10.2026). Адресът остава portal@ от едж функцията. */
     var fromName=(currentUser&&(currentUser.display_name||currentUser.email))||'';
-    return sendEmail(toArr,subject,bodyHtml,{cc:ccArr.length?ccArr:undefined,reply_to:replyTo||undefined,attachments:attachments,from_name:fromName?fromName+' · ТеМАХ':undefined});
+    /* Формата остава отворена с „Изпрати“ и отбелязва бланката — без общата лента. */
+    return edgeOwnRetry(function(){ return sendEmail(toArr,subject,bodyHtml,{cc:ccArr.length?ccArr:undefined,reply_to:replyTo||undefined,attachments:attachments,from_name:fromName?fromName+' · ТеМАХ':undefined}); });
   }).then(function(res){
     if(res===null) return; /* спряно заради лимита - вече е казано */
     if(!res.ok){

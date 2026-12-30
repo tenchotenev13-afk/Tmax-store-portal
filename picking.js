@@ -1483,7 +1483,7 @@ function pkNotifyShipment(s){
   var msg = 'От ' + s.warehouse + (s.vehicle ? ' · ' + s.vehicle : '') + (s.driver ? ' · ' + s.driver : '');
   var subject = 'Пикинг — ' + s.warehouse + ' → ' + s.store_name + ', ' + n + (n === 1 ? ' единица' : ' единици');
   var fail = function(e){ return { ok: false, status: 0, data: { message: String((e && e.message) || e) } }; };
-  var safe = function(fn){ try { return Promise.resolve(fn()).catch(fail); } catch(e){ return Promise.resolve(fail(e)); } };
+  var safe = function(fn){ try { return Promise.resolve(edgeOwnRetry(fn)).catch(fail); } catch(e){ return Promise.resolve(fail(e)); } };
   return pkPilotRecipients(s.store_name).then(function(rec){
     if(!rec.ok) return { errs: ['получатели: ' + rec.error] };
     if(!rec.rows.length) return { none: true, errs: [] };

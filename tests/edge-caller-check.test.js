@@ -9,7 +9,8 @@
         401 и НИЩО изпратено; service ключ (писмата по разписание) и валиден
         пропуск → праща. Липсващ service ключ в средата не отваря функцията.
      2. CALLER_CHECK=observe: непознатият минава, но се записва в лога — без
-        адреси и без пропуск.
+        адреси и без пропуск. Текстът различава „без“, „изтекъл“ и „подправен“
+        пропуск (30.12.2026).
      3. send-oborot-report: кронът (публичен ключ, празно тяло) в 20:45 София
         праща; извън часа — не; to / date / dry_run / recipients_only с
         публичния ключ — 401 и в 20:45; admin — всичко; accounting — само
@@ -111,9 +112,17 @@ const SVC = { Authorization: 'Bearer ' + SERVICE };
     r = await L.call(b);
     const lg = L.logs.join('\n');
     ok(fn + ': observe → минава и се записва', r.status === 200 && L.sent.length === 1 && lg.indexOf('caller-check ' + fn) >= 0 && /observe/.test(lg), lg);
+    L.logs.length = 0;
+    for (const [n, s] of [['без пропуск', undefined], ['без пропуск', ''], ['без пропуск', null], ['изтекъл пропуск', old], ['подправен пропуск', forged], ['подправен пропуск', 'боклук']]) {
+      for (const [mode, tail, st] of [['observe', 'пуснато (observe)', 200], [undefined, 'отказано', 401]]) {
+        const O = load(fn, { env: { CALLER_CHECK: mode } });
+        r = await O.call(Object.assign({ session: s }, b));
+        ok(fn + ': логът казва „' + n + '“, ' + tail, r.status === st && O.logs.filter(x => /caller-check/.test(x)).join('|') === 'caller-check ' + fn + ': ' + n + ' — ' + tail, r.status + ' ' + O.logs.join('|'));
+      }
+    }
     ok(fn + ': в лога няма адрес', lg.indexOf('chuzhd@') < 0);
     await L.call(b, SVC);
-    ok(fn + ': observe → познатият не се записва', L.logs.length === 1, L.logs.join('\n'));
+    ok(fn + ': observe → познатият не се записва', L.logs.length === 0, L.logs.join('\n'));
   }
   {
     const L = load('resend-email');
