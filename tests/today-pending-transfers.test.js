@@ -69,6 +69,8 @@ const cards = h => Array.from(h.doc.querySelectorAll('.td-pend-card'));
 const card = (h, s) => cards(h).find(c => c.dataset.store === s);
 const badges = h => Array.from(h.doc.querySelectorAll('.td-pend-badge')).map(b => b.textContent);
 const rowOf = (h, s) => Array.from(h.doc.querySelectorAll('#mod-today [onclick="todayToggleStore(this)"]')).find(r => r.dataset.store === s);
+const docs = h => Array.from(h.doc.querySelectorAll('.td-pend-doc'));
+const openDocs = h => { for (let i = 0; i < docs(h).length; i++) realClick(h.w, docs(h)[i]); };
 const items = h => Array.from(h.doc.querySelectorAll('.td-pend-item')).map(r => r.textContent);
 
 (async function run() {
@@ -105,9 +107,11 @@ const items = h => Array.from(h.doc.querySelectorAll('.td-pend-item')).map(r => 
     ok('редът на Кърджали — „чакат 2“', /чакат 2/.test(rowOf(h, 'Кърджали').textContent));
     ok('ред без чакащи (Троян) — нищо', !/чакат/.test(rowOf(h, 'Троян').textContent) && badges(h).length === 3, badges(h).join());
     realClick(h.w, card(h, 'Кърджали')); await ticks();
-    ok('клик по карта разгъва реда на обекта с товарите му', h.w.todayExpandedStore === 'Кърджали' && items(h).length === 2 && rowOf(h, 'Кърджали').parentNode.querySelectorAll('.td-pend-item').length === 2, items(h).join('|'));
+    ok('клик по карта разгъва реда: два транспорта, най-старият отгоре, товарите са скрити', docs(h).length === 2 && /Т-n5.*1 товар не е тръгнал.*3 раб\. дни/.test(docs(h)[0].textContent) && items(h).length === 0, docs(h).map(d => d.textContent).join('|'));
+    openDocs(h);
+    ok('клик по транспортите показва товарите им в реда на обекта', h.w.todayExpandedStore === 'Кърджали' && items(h).length === 2 && rowOf(h, 'Кърджали').parentNode.querySelectorAll('.td-pend-item').length === 2, items(h).join('|'));
     ok('товарът показва № , вид, причина, дни', /Т-n5 #1.*Палет.*не е тръгнал.*3 раб\. дни/.test(items(h)[0]) && /1 раб\. ден$/.test(items(h)[1]), items(h).join('|'));
-    realClick(h.w, card(h, WH)); await ticks();
+    realClick(h.w, card(h, WH)); await ticks(); openDocs(h);
     ok('обект без ред в списъка (склад) се разгъва в самия раздел', items(h).length === 1 && !!sec(h).querySelector('.td-pend-item') && /Насип ×2.*чака прехвърляне.*6 раб\. дни/.test(items(h)[0]), items(h).join('|'));
     const s = h.doc.querySelector('#mod-today select');
     s.value = 'Шумен'; h.w.todayFilterChange(s); await ticks();
@@ -126,12 +130,12 @@ const items = h => Array.from(h.doc.querySelectorAll('.td-pend-item')).map(r => 
     realClick(h.w, card(h, 'Шумен')); await ticks();
     ok('клик по карта на друг свой обект → филтърът минава към него и редът е разгънат', h.w.todayFilterStore === 'Шумен' &&
       h.doc.querySelector('#mod-today select').value === 'Шумен' && !!rowOf(h, 'Шумен') && !rowOf(h, 'Добрич') &&
-      rowOf(h, 'Шумен').parentNode.querySelectorAll('.td-pend-item').length === 1, h.w.todayFilterStore);
+      rowOf(h, 'Шумен').parentNode.querySelectorAll('.td-pend-doc').length === 1, h.w.todayFilterStore);
     ok('картите пак са две', names() === 'Шумен,Добрич', names());
     realClick(h.w, card(h, 'Шумен')); await ticks();
-    ok('втори клик по избрания → само свива', h.w.todayFilterStore === 'Шумен' && h.w.todayExpandedStore === null && items(h).length === 0);
+    ok('втори клик по избрания → само свива', h.w.todayFilterStore === 'Шумен' && h.w.todayExpandedStore === null && docs(h).length === 0);
     guard('клик с чужд обект', () => h.w.todayPendCardClick({ dataset: { store: 'Кърджали' } })); await ticks();
-    ok('чужд обект не става филтър', h.w.todayFilterStore === 'Шумен' && !rowOf(h, 'Кърджали') && items(h).length === 0);
+    ok('чужд обект не става филтър', h.w.todayFilterStore === 'Шумен' && !rowOf(h, 'Кърджали') && docs(h).length === 0);
     ok('групите са вече отрязани до обхвата', h.w.todayPendGroups().map(g => g.store).join() === 'Шумен,Добрич', h.w.todayPendGroups().map(g => g.store).join());
   }
 

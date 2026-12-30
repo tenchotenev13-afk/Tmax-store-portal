@@ -8,7 +8,9 @@
      M3 без !llHandled · M4 arrived се брои · M5 без coWaitingSupplier ·
      M6 без проверката status 'sent' · M7 без llLiveRows · M8 праг „>=“ за лист ·
      M9 „Няма чакащи“ и при провален източник · M10 „Опитай пак“ тегли и трите ·
-     M11 празен изпълнител отпада · M12 scope не се гледа.
+     M11 празен изпълнител отпада · M12 scope не се гледа ·
+     G1 Y = само чакащите · G2 без групиране · G3 обърнат ред на тежестта ·
+     G4 „Отвори“ разгъва и реда · G5 бутон и за контролинг · G6 без сортиране.
 */
 'use strict';
 const H = require('../.claude/skills/tmax-jsdom-test/harness');
@@ -31,7 +33,7 @@ const co = (id, ful, x) => Object.assign({ id, in_num: 'З-' + id, store_name: '
   co_eta: null, created_at: at('2026-10-09'), date: '2026-10-09' }, x || {});
 
 function env(user, data, now) {
-  const h = boot({ modules: ['client-orders.js', 'bulletin.js', 'today.js', 'report.js', 'loading.js'], user, data: {} });
+  const h = boot({ modules: ['client-orders.js', 'bulletin.js', 'today.js', 'report.js', 'loading.js', 'transfers.js'], user, data: {} });
   const w = h.w, Real = w.Date, fixed = new Real((now || MON) + 'T12:00:00').getTime();
   w.Date = class extends Real {
     constructor(...a) { if (a.length === 0) super(fixed); else super(...a); }
@@ -55,6 +57,8 @@ const sec = h => h.doc.getElementById('td-pending');
 const cards = h => Array.from(h.doc.querySelectorAll('.td-pend-card'));
 const card = (h, s) => cards(h).find(c => c.dataset.store === s);
 const rowOf = (h, s) => Array.from(h.doc.querySelectorAll('#mod-today [onclick="todayToggleStore(this)"]')).find(r => r.dataset.store === s);
+const docs = h => Array.from(h.doc.querySelectorAll('.td-pend-doc'));
+const txt = h => docs(h).map(d => d.textContent).join('|');
 const items = h => Array.from(h.doc.querySelectorAll('.td-pend-item')).map(r => r.textContent);
 const errs = h => Array.from(h.doc.querySelectorAll('.td-pend-err')).map(e => e.textContent).join('|');
 /* „обект:номер:причина:дни“ за чистата функция */
@@ -137,10 +141,52 @@ const pure = (h, s, scope) => h.w.todayPendingByStore(s, new Date(h.w.TODAY.getT
     realClick(h.w, card(h, 'Шумен')); await ticks();
     const gr = Array.from(h.doc.querySelectorAll('.td-pend-group')).map(x => x.textContent).join('|');
     ok('три групи', gr === 'Трансфери (1)|Товарни листи (2)|Клиентски заявки (1)', gr);
+    ok('един ред на документ, палетите са скрити; заявката е на ред', docs(h).length === 2 && items(h).length === 1, txt(h));
+    docs(h).forEach((d, i) => realClick(h.w, docs(h)[i]));
     ok('редовете: №, детайл, причина, раб. дни', items(h).length === 4 && /палет 1 от 4.*чака отговор.*3 раб\. дни/.test(items(h)[1]) && /З-1.*за Троян · срок 09\.10\.2026.*изтекла дата.*1 раб\. ден$/.test(items(h)[3]), items(h).join('|'));
     const q = t => h.calls.get.filter(u => u.indexOf('/' + t + '?') >= 0 && /limit=1000&offset=0/.test(u)).join();
     ok('заявката за листове — само sent, с редовете', /status=eq\.sent/.test(q('loading_lists')) && /loading_list_items\([^)]*wrong_store[^)]*approval_status/.test(q('loading_lists')));
     ok('заявките — без приключените', /status=not\.in\.\(done,refused,postponed,arrived\)/.test(q('client_orders')));
+  }
+
+  section('5б. Групиране по документ');
+  {
+    const many = (n, from, x) => Array.from({ length: n }, (_, i) => row(from + i, 'Шумен', Object.assign({ pallet_no: i + 1, pallet_total: n }, x || {})));
+    const c4 = i => Object.assign(cg('q', 'Шумен'), { id: 'q' + i, position: i, qty: 3 });
+    const ev = (id, cid, tid, event, d) => ({ id, cargo_id: cid, transfer_id: tid, store_name: 'Шумен', event, unit: null, resolves_id: null, created_at: at(d) });
+    const t4 = tr('q', '2026-10-07'), mix = Object.assign(tr('m', '2026-10-01'), {});
+    const D = {
+      t: [t4, mix], c: [c4(1), c4(2), c4(3), c4(4), Object.assign(cg('m', 'Шумен'), { id: 'm1' }), Object.assign(cg('m', 'Шумен'), { id: 'm2', position: 2 }), Object.assign(cg('m', 'Шумен'), { id: 'm3', position: 3 })],
+      l: [list('full', '2026-10-06', many(27, 'f')),
+        list('part', '2026-10-01', many(2, 'p').concat(many(13, 'r', { received: true }), [row('x1', 'Шумен', { approval_status: 'rejected' }), row('d1', 'Добрич')]))]
+    };
+    const go = async user => { const h = env(user, D); h.setData('transfer_cargo_events', [ev('e', 'm2', 'm', 'problem', '2026-10-09')]); await dash(h); if (h.w.todayExpandedStore !== 'Шумен') realClick(h.w, card(h, 'Шумен')); await ticks(); return h; };
+    const h = await go(ADMIN), T = docs(h).filter(d => d.dataset.src === 'transfers').map(d => d.textContent), L = docs(h).filter(d => d.dataset.src === 'loading').map(d => d.textContent);
+    ok('лист 2 от 15 — отхвърленият и чуждият обект не влизат в Y; най-старият отгоре', L.length === 2 && L[0].indexOf(WH + ' · 01.10.2026') >= 0 && /2 от 15 палета без отговор.*7 раб\. дни/.test(L[0]), L.join('|'));
+    ok('лист с 27 от 27 → един ред', /06\.10\.2026.*27 от 27 палета без отговор.*4 раб\. дни/.test(L[1]), L[1]);
+    ok('транспорт с 4 товара → един ред', T.length === 2 && /Т-q.*4 товара в път.*3 раб\. дни/.test(T[1]) && !/още/.test(T[1]), T[1]);
+    ok('смесени причини → най-тежката + „(+ още)“, дните са на най-стария', /Т-m.*1 товар проблем \(\+ още\).*7 раб\. дни/.test(T[0]), T[0]);
+    ok('картата и „чакат N“ са в палети / товари, не в документи', card(h, 'Шумен').querySelector('.td-pend-count').textContent === '36' && /Трансфери 7 \(проблем 1\) · Товарни листи 29$/.test(card(h, 'Шумен').textContent) && /чакат 36/.test(rowOf(h, 'Шумен').textContent), card(h, 'Шумен').textContent);
+    const w8 = r => ({ src: 'transfers', doc: 1, docLabel: 'x', reason: r, age: 3 }), top = (...a) => { const d = h.w.todayPendDocs({ items: a.map(w8) }, 'transfers')[0]; return d.reason + d.n + d.more; };
+    ok('тежест: проблем > не е тръгнал > чака прехвърляне > в път', top('transit', 'reship', 'not_departed', 'problem') === 'problem1true' && top('transit', 'reship', 'not_departed') === 'not_departed1true' && top('transit', 'reship', 'transit') === 'reship1true' && top('transit', 'transit') === 'transit2false');
+    const li = () => docs(h).find(d => /27 от 27/.test(d.textContent));
+    realClick(h.w, li()); await ticks();
+    ok('клик разгъва палетите на този лист', items(h).length === 27 && /палет 1 от 27 · 8044f0чака отговор4 раб\. дни/.test(items(h)[0]), items(h)[0]);
+    realClick(h.w, li()); await ticks();
+    ok('втори клик ги свива', items(h).length === 0);
+    const opened = []; h.w.llOpenListById = id => opened.push(id);
+    realClick(h.w, li().querySelector('.td-pend-open')); await ticks();
+    ok('„Отвори →“ вика llOpenListById с id на листа и не разгъва реда', opened.join() === 'full' && items(h).length === 0, opened.join());
+    /* realClick не изплува до реда — спирането на събитието се проверява пряко. */
+    let stopped = 0; h.w.todayPendOpenDoc({ stopPropagation: () => stopped++ }, li().querySelector('.td-pend-open'));
+    ok('„Отвори →“ спира клика към реда', stopped === 1 && opened.length === 2);
+    const tag = []; h.w.showModule = m => tag.push(m);
+    realClick(h.w, docs(h).find(d => /Т-m/.test(d.textContent)).querySelector('.td-pend-open')); await ticks();
+    ok('„Отвори →“ на транспорт → tfDeepLink към него, на най-тежкия товар', tag.join() === 'transfers' && h.w.tfDeepLink && h.w.tfDeepLink.tid === 'm' && h.w.tfDeepLink.cid === 'm2' && h.w.tfDeepLink.unit === 2, JSON.stringify(h.w.tfDeepLink));
+    const reg = await go(REG);
+    ok('регионалният има „Отвори →“ за своя обект', reg.doc.querySelectorAll('.td-pend-open').length === 4);
+    const ctl = await go({ id: 'u-c', email: 'c@temax.bg', display_name: 'К', role: 'controlling', store_name: 'Централен офис' });
+    ok('контролинг — редовете са там, без бутон (модулите не му показват обекта)', docs(ctl).length === 4 && !ctl.doc.querySelector('.td-pend-open'), docs(ctl).length);
   }
 
   section('6. Регионален — само своите, от трите източника');

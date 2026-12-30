@@ -57,6 +57,7 @@ function loadTodayDashboard(){
   todayMnFetched = false;
   todayPendCache = {};
   todayPendFetched = false;
+  todayPendOpenDocs = {};
   /* Deep-link от имейл: ?store=Име%20магазин -> автоматично разгъва точно
      този магазин, за да не се налага търсене след клик от репорта. */
   try {
@@ -717,7 +718,7 @@ function todayPendTransfers(src, refDate, add){
       var age = todayPendAge(s.since, refDate);
       if (s.reason === 'problem' || (age !== null && age > TODAY_PEND_DAYS)) hit = { reason:s.reason, store:s.store, age:age || 0 };
     });
-    if (hit) add(hit.store, { src:'transfers', label:(t.transfer_num || '—') + ' #' + (c.position || '?'),
+    if (hit) add(hit.store, { src:'transfers', doc:t.id, docLabel:t.transfer_num || '—', cargo:c.id, qty:c.qty, label:(t.transfer_num || '—') + ' #' + (c.position || '?'),
       detail:(TODAY_PEND_KIND[c.kind] || c.kind || '') + (c.qty > 1 ? ' ×' + c.qty : ''), reason:hit.reason, age:hit.age });
   });
 }
@@ -728,9 +729,11 @@ function todayPendLoading(lists, refDate, add){
     if (!l || l.status !== 'sent') return;
     var age = todayPendAge(l.sent_at, refDate);
     if (age === null || age <= TODAY_PEND_DAYS) return;
-    llLiveRows(l.loading_list_items).forEach(function(it){
+    var live = llLiveRows(l.loading_list_items), total = {}, label = (l.warehouse || '—') + ' · ' + fmtDate(l.list_date);
+    live.forEach(function(it){ total[it.store_name] = (total[it.store_name] || 0) + 1; });
+    live.forEach(function(it){
       if (llHandled(it)) return;
-      add(it.store_name, { src:'loading', label:(l.warehouse || '—') + ' · ' + fmtDate(l.list_date),
+      add(it.store_name, { src:'loading', doc:l.id, docLabel:label, docTotal:total[it.store_name], label:label,
         detail:llKindLabel(it) + (it.purchase_doc ? ' · ' + it.purchase_doc : ''), reason:'unanswered', age:age });
     });
   });
@@ -755,7 +758,8 @@ function todayPendOrders(orders, refDate, add){
    с loading_list_items], orders:[…]}; незареден източник го няма и в by стои null,
    не 0. scope = списък обекти или null (всички).
    → [{store, count, oldestAge, by, items:[{src,label,detail,reason,age}]}],
-   най-старото отгоре. */
+   най-старото отгоре. Редовете на трансфер и лист носят и документа си
+   (doc, docLabel, docTotal) — за todayPendDocs. */
 function todayPendingByStore(sources, refDate, scope){
   var map = {}, list = [], src = sources || {};
   var add = function(store, item){
@@ -841,21 +845,88 @@ function todayPendGroups(){
   TODAY_PEND_SRC.forEach(function(s){ var c = todayPendCache[s.key]; if (c && c.ok) src[s.key] = c.data; });
   return todayPendingByStore(src, new Date(TODAY.getTime()), todayScope());
 }
-function todayPendItemsHtml(g){
+/* Разгънатият обект е групиран по ДОКУМЕНТ (решение 30.12.2026): ред на
+   транспорт / товарен лист, палетите са под него след клик. Заявките остават
+   една на ред. Числото на картата и „чакат N“ не се променят от групирането. */
+var TODAY_PEND_WEIGHT = ['problem','not_departed','reship','transit'];   /* най-тежката причина е първа */
+var todayPendOpenDocs = {};   /* „обект|източник|документ“ → разгънат */
+
+/* Документите на обекта от един източник → [{id, label, total, items, reason,
+   n, more, age}], най-старият отгоре. reason = най-тежката, n = чакащите с нея,
+   more = има и с друга причина; age = най-старият ред. */
+function todayPendDocs(g, src){
+  var map = {}, list = [];
+  g.items.forEach(function(it){
+    if (it.src !== src) return;
+    var d = map[it.doc];
+    if (!d) { d = map[it.doc] = { id:it.doc, label:it.docLabel, total:it.docTotal, items:[], age:0 }; list.push(d); }
+    d.items.push(it);
+    if (it.age > d.age) d.age = it.age;
+  });
+  list.forEach(function(d){
+    d.items.forEach(function(it){
+      if (!d.reason || TODAY_PEND_WEIGHT.indexOf(it.reason) < TODAY_PEND_WEIGHT.indexOf(d.reason)) d.reason = it.reason;
+    });
+    d.n = d.items.filter(function(it){ return it.reason === d.reason; }).length;
+    d.more = d.n < d.items.length;
+  });
+  return list.sort(function(a,b){ return b.age - a.age || String(a.label).localeCompare(String(b.label), 'bg', { numeric:true }); });
+}
+function todayPendDocText(src, d){
+  if (src === 'loading') return d.items.length + ' от ' + d.total + (d.total === 1 ? ' палет' : ' палета') + ' без отговор';
+  return d.n + (d.n === 1 ? ' товар ' : ' товара ') + TODAY_PEND_WHY[d.reason] + (d.more ? ' (+ още)' : '');
+}
+/* „Отвори →“ ползва готовите връзки. Модулите показват само обектите от
+   assignedStores() — на когото документът няма да се отвори (контролинг), няма бутон. */
+function todayPendCanOpen(src, store){
+  var mine = assignedStores();
+  if (mine && mine.indexOf(store) < 0) return false;
+  return src === 'loading' ? typeof llOpenListById === 'function' : typeof tfDeepLinkBoot === 'function' && typeof tfTagUrl === 'function';
+}
+/* Транспортът се отваря през линка от етикета, на най-тежкия товар. Единицата е
+   qty + 1 нарочно: тя не избира квадратче и не дава „вече е разтоварен“. */
+function todayPendOpenDoc(ev, el){
+  ev.stopPropagation();
+  if (el.dataset.src === 'loading') llOpenListById(el.dataset.doc);
+  else tfDeepLinkBoot(tfTagUrl(el.dataset.doc, el.dataset.cargo, (parseInt(el.dataset.qty, 10) || 1) + 1));
+}
+function todayPendToggleDoc(el){
+  var k = el.dataset.key;
+  todayPendOpenDocs[k] = !todayPendOpenDocs[k];
+  todayPendRerender();
+}
+function todayPendDocHtml(g, src, d){
+  var key = g.store + '|' + src + '|' + d.id, open = !!todayPendOpenDocs[key];
+  var top = d.items.filter(function(it){ return it.reason === d.reason; })[0];
+  var h = '<div class="td-pend-doc" data-src="' + src + '" data-key="' + escAttr(key) + '" onclick="todayPendToggleDoc(this)" style="display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;padding:8px 6px;font-size:12.5px;border-bottom:1px solid #f1f5f9;cursor:pointer;">' +
+    '<span style="font-size:11px;color:#94a3b8;">' + (open ? '▾' : '▸') + '</span>' +
+    '<span style="font-weight:700;">' + esc(d.label) + '</span>' +
+    '<span style="' + (d.reason === 'problem' ? 'color:#b91c1c;font-weight:700;' : 'color:#475569;') + '">' + esc(todayPendDocText(src, d)) + '</span>' +
+    '<span style="margin-left:auto;display:inline-flex;align-items:center;gap:10px;white-space:nowrap;"><b>' + todayPendDays(d.age) + '</b>' +
+    (todayPendCanOpen(src, g.store) ? '<button class="td-pend-open" data-src="' + src + '" data-doc="' + escAttr(d.id) + '"' +
+      (src === 'transfers' ? ' data-cargo="' + escAttr(top.cargo) + '" data-qty="' + escAttr(top.qty || 1) + '"' : '') +
+      ' onclick="todayPendOpenDoc(event,this)" style="border:1px solid #bfdbfe;background:#fff;color:#1d4ed8;border-radius:8px;padding:5px 10px;font-size:12px;font-weight:700;cursor:pointer;">Отвори →</button>' : '') +
+    '</span></div>';
+  return open ? h + '<div style="padding-left:18px;">' + todayPendRowsHtml(d.items) + '</div>' : h;
+}
+/* Един ред на товар / палет / заявка. Складът и датата на листа са в реда на
+   документа отгоре и не се повтарят на всеки палет. */
+function todayPendRowsHtml(items){
   var td = 'padding:5px 6px;font-size:12px;border-bottom:1px solid #f1f5f9;';
+  return '<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">' + items.map(function(it){
+    return '<tr class="td-pend-item" data-src="' + it.src + '">' + (it.src === 'loading' ? '' : '<td style="' + td + 'font-weight:600;">' + esc(it.label) + '</td>') +
+      '<td style="' + td + '">' + esc(it.detail) + '</td>' +
+      '<td style="' + td + (it.reason === 'problem' || it.reason === 'late' ? 'color:#b91c1c;font-weight:700;' : '') + '">' + esc(TODAY_PEND_WHY[it.reason]) + '</td>' +
+      '<td style="' + td + 'text-align:right;font-weight:700;white-space:nowrap;">' + todayPendDays(it.age) + '</td></tr>';
+  }).join('') + '</table>';
+}
+function todayPendItemsHtml(g){
   var h = '<div class="td-pend-items" data-store="' + escAttr(g.store) + '" style="border-top:1px solid #f1f5f9;padding:10px 18px 12px;background:#fffafa;overflow-x:auto;">';
   TODAY_PEND_SRC.forEach(function(s){
     if (!g.by[s.key]) return;
     h += '<div class="td-pend-group" data-src="' + s.key + '" style="font-size:10.5px;font-weight:800;color:#b91c1c;text-transform:uppercase;letter-spacing:.4px;margin:4px 0 6px;">' + s.title + ' (' + g.by[s.key] + ')</div>';
-    h += '<table style="width:100%;border-collapse:collapse;margin-bottom:8px;">';
-    g.items.forEach(function(it){
-      if (it.src !== s.key) return;
-      h += '<tr class="td-pend-item" data-src="' + s.key + '"><td style="' + td + 'font-weight:600;">' + esc(it.label) + '</td>' +
-        '<td style="' + td + '">' + esc(it.detail) + '</td>' +
-        '<td style="' + td + (it.reason === 'problem' || it.reason === 'late' ? 'color:#b91c1c;font-weight:700;' : '') + '">' + esc(TODAY_PEND_WHY[it.reason]) + '</td>' +
-        '<td style="' + td + 'text-align:right;font-weight:700;white-space:nowrap;">' + todayPendDays(it.age) + '</td></tr>';
-    });
-    h += '</table>';
+    if (s.key === 'orders') h += todayPendRowsHtml(g.items.filter(function(it){ return it.src === 'orders'; }));
+    else h += '<div style="margin-bottom:8px;">' + todayPendDocs(g, s.key).map(function(d){ return todayPendDocHtml(g, s.key, d); }).join('') + '</div>';
   });
   return h + '</div>';
 }
