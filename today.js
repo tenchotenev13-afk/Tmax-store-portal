@@ -44,8 +44,12 @@ function todayPickBulletin(list){
 }
 
 function loadTodayDashboard(){
-  var wrap = document.getElementById('mod-today');
-  if (!wrap) return;
+  var root = document.getElementById('mod-today');
+  if (!root) return;
+  root.innerHTML = todayShellHtml();
+  var wrap = todayDayWrap();
+  todayAn = null;
+  todayAnSeq++;
   wrap.innerHTML = '<div style="display:flex;justify-content:center;align-items:center;height:300px;color:#94a3b8;font-size:15px;">⏳ Зареждане...</div>';
   todayCache = null;
   todayFilterStore = 'all';
@@ -332,7 +336,7 @@ function todayFilterChange(sel){
   /* при филтриране към конкретен магазин - разгъваме го автоматично, за да
      не се налага двоен клик (избери от dropdown + после пак кликни картата) */
   todayExpandedStore = sel.value==='all' ? null : sel.value;
-  var wrap = document.getElementById('mod-today');
+  var wrap = todayDayWrap();
   if (!wrap || !todayCache) return;
   renderTodayDashboard(wrap, todayCache.items, todayCache.noDueItems, todayCache.comps, todayCache.stores);
 }
@@ -341,7 +345,7 @@ function todayFilterChange(sel){
 function todayToggleStore(el){
   var storeName = el.dataset.store;
   todayExpandedStore = (todayExpandedStore===storeName) ? null : storeName;
-  var wrap = document.getElementById('mod-today');
+  var wrap = todayDayWrap();
   if (!wrap || !todayCache) return;
   renderTodayDashboard(wrap, todayCache.items, todayCache.noDueItems, todayCache.comps, todayCache.stores);
 }
@@ -438,7 +442,7 @@ function todaySaveSnapshot(overallPct, totalDone, totalAll){
   }).catch(function(){});
 }
 /* ═══ СНИМКА ПО ОБЕКТ (етап 2а, 30.12.2026) — today_store_snapshots ═══
-   НЕ СЕ ПОКАЗВА НИКЪДЕ: само се събира за анализ (изгледът е етап 2б).
+   Показва се само в раздел „Анализ“ (етап 2б-1, долу).
    Ред = ден × обект; UPSERT — последното отваряне печели, но САМО за
    зареденото: колона на незареден източник не се праща, за да не изтрие
    по-ранната стойност за деня (няма ли такава, в базата остава null).
@@ -541,7 +545,7 @@ function todayLoadCross(){
   if (typeof collectCrossModuleWeeklySummary !== 'function') return; /* report.js не е зареден */
   collectCrossModuleWeeklySummary(function(cross){
     todayCrossCache = cross;
-    var wrap = document.getElementById('mod-today');
+    var wrap = todayDayWrap();
     if (wrap && todayCache) renderTodayDashboard(wrap, todayCache.items, todayCache.noDueItems, todayCache.comps, todayCache.stores);
   });
 }
@@ -576,7 +580,7 @@ function todayMinusiHtml(){
     todayMnFetched = true;
     mnLoadSummary(null).then(function(res){
       todayMnCache = res || { ok: false, error: 'няма отговор' };
-      var wrap = document.getElementById('mod-today');
+      var wrap = todayDayWrap();
       if (wrap && todayCache) renderTodayDashboard(wrap, todayCache.items, todayCache.noDueItems, todayCache.comps, todayCache.stores);
     });
   }
@@ -697,7 +701,7 @@ function todayPhotoQueueHtml(entries){
    (todayPhotosCache===null означава "още не е зареждано"). */
 function todayTogglePhotoQueue(){
   todayPhotosExpanded = !todayPhotosExpanded;
-  var wrap = document.getElementById('mod-today');
+  var wrap = todayDayWrap();
   if (todayPhotosExpanded && todayPhotosCache===null) {
     todayLoadPhotoQueue(function(entries){
       var scope = todayScope();
@@ -879,7 +883,7 @@ function todayPendSrcReady(key){
   return true;
 }
 function todayPendRerender(){
-  var wrap = document.getElementById('mod-today');
+  var wrap = todayDayWrap();
   if (wrap && todayCache) renderTodayDashboard(wrap, todayCache.items, todayCache.noDueItems, todayCache.comps, todayCache.stores);
 }
 /* На страници (reportGetAll) — отметките по трансфери са над 1500. */
@@ -1095,7 +1099,8 @@ function renderTodayDashboard(wrap, items, noDueItems, comps, stores){
     todaySaveSnapshot(overallPct, totalDone, totalAll);
     todayFetchYesterdaySnapshot(function(snap){
       todayYesterdaySnapshot = snap;
-      renderTodayDashboard(wrap, items, noDueItems, comps, stores);
+      renderTodayDashboard(todayDayWrap() || wrap,   /* при повторно зареждане контейнерът е нов */
+        items, noDueItems, comps, stores);
     });
   }
 
@@ -1196,4 +1201,343 @@ function renderTodayDashboard(wrap, items, noDueItems, comps, stores){
   h += '</div>';
   wrap.innerHTML = h;
   todaySaveStoreSnapshots(pendGroups);
+}
+
+/* ═══ „АНАЛИЗ“ (етап 2б-1, 31.12.2026) ═════════════════════════════════
+   Изпълнението по дни и таблица по обект за период. Само чете:
+   report_snapshots (daily) — веригата; today_store_snapshots — по обект.
+   Процент на група = Σdone / Σtotal, не средно на процентите. pct null и ден
+   без ред = „няма данни“, никога 0. Чете се едва при отваряне на раздела. */
+var TODAY_AN_MIN = '2026-08-14';         /* първата дневна снимка на веригата */
+var TODAY_AN_STORES_FROM = '2026-12-31'; /* първата снимка по обект */
+var TODAY_AN_LOW = 80;
+var TODAY_AN_COLOR = '#1d4ed8', TODAY_AN_GREY = '#94a3b8';
+var TODAY_AN_PEND = ['pend_transfers', 'pend_loading', 'pend_orders'];
+var TODAY_AN_COLS = [
+  { key:'store',  label:'Обект', asc:true },
+  { key:'pct',    label:'Средно %', asc:true },
+  { key:'days',   label:'Дни с данни' },
+  { key:'low',    label:'Дни под ' + TODAY_AN_LOW + '%' },
+  { key:'pend',   label:'Средно чакащи' },
+  { key:'oldest', label:'Най-старо чакащо (раб. дни)' }
+];
+var todayAn = null;       /* {days, from, to, sel, sortKey, sortAsc, status, chain, rows, regs} */
+var todayAnSeq = 0;       /* закъснял отговор за стар период не презаписва новия */
+var todayAnPts = [];      /* точките на последната графика — за подсказката */
+var todayAnXlsxLoading = false;
+
+/* „Днес“ и „Анализ“ са в отделни контейнери: таблото се рендира наново при
+   всеки отговор и не бива да заличава отворения анализ. */
+function todayDayWrap(){ return document.getElementById('today-day'); }
+function todayShellHtml(){
+  return '<div style="padding:14px 20px 0;max-width:980px;margin:0 auto;display:flex;gap:8px;">' +
+    [['day', 'Днес'], ['an', 'Анализ']].map(function(b){
+      return '<button type="button" class="td-view" data-view="' + b[0] + '" onclick="todayShowView(this)" aria-pressed="' + (b[0] === 'day') + '" style="' + todayAnBtnCss(b[0] === 'day') + '">' + b[1] + '</button>';
+    }).join('') + '</div><div id="today-day"></div><div id="today-an" style="display:none;"></div>';
+}
+function todayAnBtnCss(on){
+  return 'border:1px solid ' + (on ? '#0f172a' : '#e2e8f0') + ';border-radius:8px;padding:8px 14px;font-size:13px;font-weight:600;cursor:pointer;' +
+    (on ? 'background:#0f172a;color:#fff;' : 'background:#fff;color:#0f172a;');
+}
+function todayShowView(el){
+  var an = el.dataset.view === 'an';
+  document.getElementById('today-day').style.display = an ? 'none' : '';
+  document.getElementById('today-an').style.display = an ? '' : 'none';
+  Array.prototype.forEach.call(document.querySelectorAll('#mod-today .td-view'), function(b){
+    b.setAttribute('aria-pressed', String(b === el));
+    b.style.cssText = todayAnBtnCss(b === el);
+  });
+  if (an) todayAnLoad();
+}
+
+function todayAnShift(iso, n){
+  var p = iso.split('-');
+  return toLocalISO(new Date(+p[0], +p[1] - 1, +p[2] + n));
+}
+function todayAnLoad(){
+  var scope = todayScope();
+  var a = todayAn = todayAn || { days:30, sel:scope ? 'mine' : 'chain', sortKey:'pct', sortAsc:true, chain:[], rows:[], regs:[] };
+  if (a.days) { a.to = today(); a.from = todayAnShift(a.to, 1 - a.days); }
+  var seq = ++todayAnSeq;
+  a.status = 'loading';
+  todayAnRender();
+  var mine = scope ? '&store_name=in.(' + scope.map(function(s){ return encodeURIComponent('"' + s + '"'); }).join(',') + ')' : '';
+  Promise.all([
+    reportGetAll('report_snapshots', 'period_type=eq.daily&period_key=gte.' + a.from + '&period_key=lte.' + a.to +
+      '&select=period_key,overall_pct,total_done,total_all&order=period_key.asc'),
+    reportGetAll('today_store_snapshots', 'day=gte.' + a.from + '&day=lte.' + a.to + mine +
+      '&select=day,store_name,pct,done,total,' + TODAY_AN_PEND.join(',') + ',oldest_pending&order=day.asc,store_name.asc'),
+    scope ? [] : reportGetAll('users', 'is_regional=eq.true&active=eq.true&select=id,display_name,assigned_stores&order=display_name.asc,id.asc')
+  ]).then(function(r){
+    if (seq !== todayAnSeq) return;
+    if (r.some(function(x){ return x.partial; })) return todayAnFail();
+    a.chain = r[0]; a.rows = r[1]; a.regs = r[2];
+    a.status = 'ok';
+    todayAnRender();
+  }).catch(function(e){
+    console.error('todayAnLoad: ' + ((e && e.message) || e));
+    if (seq === todayAnSeq) todayAnFail();
+  });
+}
+function todayAnFail(){
+  todayAn.status = 'fail';
+  toast('Анализът не се зареди', '#dc2626');
+  todayAnRender();
+}
+
+function todayAnPeriod(el){ todayAn.days = parseInt(el.dataset.days, 10); todayAnLoad(); }
+function todayAnRange(){
+  var from = document.getElementById('td-an-from').value, to = document.getElementById('td-an-to').value;
+  if (!from || !to) { toast('Избери и двете дати', '#dc2626'); return; }
+  if (from > to) { toast('„От“ е след „до“', '#dc2626'); return; }
+  if (to > today()) to = today();
+  if (from < TODAY_AN_MIN) { from = TODAY_AN_MIN; toast('Данни има от ' + fmtDate(TODAY_AN_MIN), '#b45309'); }
+  if (from > to) from = to;
+  todayAn.days = 0; todayAn.from = from; todayAn.to = to;
+  todayAnLoad();
+}
+function todayAnSelect(sel){ todayAn.sel = sel.value; todayAnRender(); }
+function todayAnSort(el){
+  var a = todayAn, k = el.dataset.key;
+  if (a.sortKey === k) a.sortAsc = !a.sortAsc;
+  else { a.sortKey = k; a.sortAsc = !!TODAY_AN_COLS.filter(function(c){ return c.key === k; })[0].asc; }
+  document.getElementById('td-an-table').innerHTML = todayAnTableHtml(todayAnStats());
+}
+
+/* Изборите: {v, label, group, stores}; stores null = веригата. */
+function todayAnOptions(){
+  var a = todayAn, scope = todayScope(), names;
+  var out = scope ? [{ v:'mine', label:'Моите обекти', stores:scope }] : [{ v:'chain', label:'Веригата', stores:null }];
+  if (scope) names = scope.slice();
+  else {
+    a.regs.forEach(function(u){
+      out.push({ v:'r:' + u.id, label:u.display_name || 'Регионален', group:'Регионални', stores:Array.isArray(u.assigned_stores) ? u.assigned_stores : [] });
+    });
+    names = ((todayCache && todayCache.stores) || []).concat(a.rows.map(function(r){ return r.store_name; }));
+    if (a.sel.indexOf('s:') === 0) names.push(a.sel.slice(2));   /* избраният остава и в период без негови данни */
+  }
+  names.filter(function(s, i){ return names.indexOf(s) === i; }).sort(function(x, y){ return x.localeCompare(y, 'bg'); })
+    .forEach(function(s){ out.push({ v:'s:' + s, label:s, group:'Обекти', stores:[s] }); });
+  return out;
+}
+function todayAnPicked(){
+  var o = todayAnOptions();
+  return o.filter(function(x){ return x.v === todayAn.sel; })[0] || o[0];
+}
+function todayAnRows(){
+  var st = todayAnPicked().stores;
+  return todayAn.rows.filter(function(r){ return !st || st.indexOf(r.store_name) >= 0; });
+}
+function todayAnHasPct(r){ return r.pct !== null && r.pct !== undefined && r.total > 0; }
+/* {ден: %} за графиката; ден без данни липсва. */
+function todayAnChainByDay(){
+  var m = {};
+  todayAn.chain.forEach(function(r){ if (r.total_all > 0) m[r.period_key] = r.overall_pct; });
+  return m;
+}
+function todayAnGroupByDay(rows){
+  var s = {}, m = {};
+  rows.filter(todayAnHasPct).forEach(function(r){
+    var d = s[r.day] = s[r.day] || { done:0, total:0 };
+    d.done += r.done; d.total += r.total;
+  });
+  Object.keys(s).forEach(function(d){ m[d] = s[d].done / s[d].total * 100; });
+  return m;
+}
+/* Редовете на таблицата, подредени. null = „—“ и винаги е най-долу. */
+function todayAnStats(){
+  var by = {}, a = todayAn;
+  todayAnRows().forEach(function(r){
+    var s = by[r.store_name] = by[r.store_name] || { store:r.store_name, done:0, total:0, days:0, low:0, pendSum:0, pendDays:0, oldest:null };
+    if (todayAnHasPct(r)) {
+      s.done += r.done; s.total += r.total; s.days++;
+      if (todayAnRound(r.done / r.total * 100) < TODAY_AN_LOW) s.low++;   /* r.pct е закръглен: 39/49 е 79,6%, не 80 */
+    }
+    /* Незареден източник (null) → сборът за деня е непълен, денят не се брои. */
+    if (TODAY_AN_PEND.every(function(k){ return typeof r[k] === 'number'; })) {
+      s.pendDays++;
+      TODAY_AN_PEND.forEach(function(k){ s.pendSum += r[k]; });
+    }
+    if (typeof r.oldest_pending === 'number') s.oldest = Math.max(s.oldest || 0, r.oldest_pending);
+  });
+  return Object.keys(by).map(function(k){
+    var s = by[k], noTasks = TODAY_SNAP_EXTRA.indexOf(k) >= 0;
+    return { store:k, pct:s.total ? s.done / s.total * 100 : null, days:noTasks ? null : s.days, low:noTasks ? null : s.low,
+             pend:s.pendDays ? s.pendSum / s.pendDays : null, oldest:s.oldest };
+  }).sort(function(x, y){
+    var p = x[a.sortKey], q = y[a.sortKey], tie = x.store.localeCompare(y.store, 'bg');
+    if (p === null || q === null) return (p === null) - (q === null) || tie;
+    var d = a.sortKey === 'store' ? tie : p - q;
+    return (a.sortAsc ? d : -d) || tie;
+  });
+}
+function todayAnRound(n){ return n === null || n === undefined ? null : Math.round(n * 10) / 10; }
+function todayAnNum(n, suffix){ return n === null || n === undefined ? '—' : String(todayAnRound(n)).replace('.', ',') + (suffix || ''); }
+
+function todayAnControlsHtml(){
+  var a = todayAn, group = null, picked = todayAnPicked();
+  var css = 'border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;font-size:13px;background:#fff;color:#0f172a;max-width:100%;';
+  var h = '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0;">';
+  h += [7, 30, 90].map(function(d){
+    return '<button type="button" class="td-an-days" data-days="' + d + '" onclick="todayAnPeriod(this)" aria-pressed="' + (a.days === d) + '" style="' + todayAnBtnCss(a.days === d) + '">' + d + ' дни</button>';
+  }).join('');
+  h += '<label style="font-size:12.5px;color:#64748b;">от <input type="date" id="td-an-from" min="' + TODAY_AN_MIN + '" max="' + today() + '" value="' + a.from + '" style="' + css + '"></label>';
+  h += '<label style="font-size:12.5px;color:#64748b;">до <input type="date" id="td-an-to" min="' + TODAY_AN_MIN + '" max="' + today() + '" value="' + a.to + '" style="' + css + '"></label>';
+  h += '<button type="button" onclick="todayAnRange()" style="' + todayAnBtnCss(false) + '">Покажи</button>';
+  h += '<select id="td-an-sel" aria-label="Избор" onchange="todayAnSelect(this)" style="' + css + 'cursor:pointer;">';
+  todayAnOptions().forEach(function(o){
+    if ((o.group || null) !== group) { h += (group ? '</optgroup>' : '') + '<optgroup label="' + o.group + '">'; group = o.group; }
+    h += '<option value="' + escAttrVal(o.v) + '"' + (o.v === picked.v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+  });
+  h += (group ? '</optgroup>' : '') + '</select>';
+  if (a.status === 'ok') h += '<button type="button" id="td-an-xlsx" onclick="todayAnExcel()" style="' + todayAnBtnCss(false) + 'margin-left:auto;">📥 Excel</button>';
+  return h + '</div>';
+}
+
+function todayAnRender(){
+  var box = document.getElementById('today-an');
+  if (!box) return;
+  var a = todayAn, picked = todayAnPicked();
+  var h = '<div style="padding:0 20px 20px;max-width:980px;margin:0 auto;">' + todayAnControlsHtml();
+  if (a.status === 'loading') h += '<div style="padding:60px 20px;text-align:center;color:#94a3b8;">⏳ Зареждане...</div>';
+  else if (a.status === 'fail') {
+    h += '<div id="td-an-fail" style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:18px;color:#b91c1c;font-size:13.5px;">Анализът не се зареди. ' +
+      '<button type="button" onclick="todayAnLoad()" style="' + todayAnBtnCss(false) + '">Опитай пак</button></div>';
+  } else {
+    var chain = todayAnChainByDay(), own = picked.stores ? todayAnGroupByDay(todayAnRows()) : chain, stats = todayAnStats();
+    if (!Object.keys(own).length && !stats.length) h += todayEmptyHtml('Няма данни за избрания период');
+    else {
+      h += '<div style="background:#fff;border:1px solid #eef1f6;border-radius:12px;padding:14px;">' + todayAnLegendHtml(picked) +
+        '<div id="td-an-chart" style="position:relative;"></div></div>';
+      h += todayAnNoteHtml();
+      h += '<div id="td-an-table" style="background:#fff;border:1px solid #eef1f6;border-radius:12px;margin-top:14px;overflow-x:auto;">' + todayAnTableHtml(stats) + '</div>';
+    }
+  }
+  box.innerHTML = h + '</div>';
+  var ch = document.getElementById('td-an-chart');
+  if (ch) ch.innerHTML = todayAnChartHtml(own, picked.stores ? chain : null, ch.clientWidth || 900);
+}
+function todayAnNoteHtml(){
+  return '<div id="td-an-note" style="font-size:12px;color:#64748b;margin-top:8px;">' +
+    (todayAn.from < TODAY_AN_STORES_FROM ? 'По обект данни има от ' + fmtDate(TODAY_AN_STORES_FROM) + '. ' : '') +
+    'По обект е състоянието при последното отваряне на „Днес“ за деня; за веригата — и след вечерния отчет.</div>';
+}
+function todayAnLegendHtml(picked){
+  var item = function(color, label){
+    return '<span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:16px;height:3px;border-radius:2px;background:' + color + ';"></span>' + esc(label) + '</span>';
+  };
+  return '<div style="display:flex;flex-wrap:wrap;gap:14px;font-size:12.5px;color:#334155;margin-bottom:8px;">' +
+    item(TODAY_AN_COLOR, picked.label) + (picked.stores ? item(TODAY_AN_GREY, 'Веригата') : '') + '</div>';
+}
+
+/* own / chain = {ден: %}; chain null = избрана е веригата, опорна няма. */
+function todayAnChartHtml(own, chain, w){
+  var days = [], d = todayAn.from, H0 = 240, L = 38, R = 12, T = 10, B = 24;
+  while (d <= todayAn.to) { days.push(d); d = todayAnShift(d, 1); }
+  var n = days.length, step = n > 1 ? (w - L - R) / (n - 1) : 0;
+  var X = function(i){ return Math.round((n > 1 ? L + i * step : (L + w - R) / 2) * 10) / 10; };
+  var Y = function(p){ return Math.round((T + (100 - p) / 100 * (H0 - T - B)) * 10) / 10; };
+  var val = function(m, day){ return m && m[day] !== undefined ? m[day] : null; };
+  todayAnPts = days.map(function(day, i){ return { day:day, left:X(i) / w * 100, own:val(own, day), chain:val(chain, day) }; });
+  var h = '<svg viewBox="0 0 ' + w + ' ' + H0 + '" role="img" aria-label="Изпълнение по дни, проценти" style="width:100%;display:block;" onmouseleave="todayAnTipHide()">';
+  [0, 25, 50, 75, 100].forEach(function(p){
+    h += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + Y(p) + '" y2="' + Y(p) + '" stroke="#e5e9f1"/>' +
+      '<text x="' + (L - 6) + '" y="' + (Y(p) + 4) + '" text-anchor="end" font-size="11" fill="#64748b">' + p + '%</text>';
+  });
+  var every = Math.max(1, Math.ceil(n / Math.max(2, Math.floor((w - L - R) / 56))));
+  days.forEach(function(day, i){
+    if ((n - 1 - i) % every) return;
+    h += '<text x="' + X(i) + '" y="' + (H0 - 6) + '" text-anchor="' + (i === n - 1 && n > 1 ? 'end' : 'middle') + '" font-size="11" fill="#64748b">' + day.slice(8) + '.' + day.slice(5, 7) + '</text>';
+  });
+  h += '<line id="td-an-guide" y1="' + T + '" y2="' + (H0 - B) + '" stroke="#cbd5e1" style="display:none;"/>';
+  [['chain', TODAY_AN_GREY, chain], ['own', TODAY_AN_COLOR, own]].forEach(function(s){
+    if (!s[2]) return;
+    var path = '', dots = '', open = false;
+    days.forEach(function(day, i){
+      var p = val(s[2], day);
+      if (p === null) { open = false; return; }   /* прекъсване, не 0 */
+      path += (open ? 'L' : 'M') + X(i) + ' ' + Y(p);
+      open = true;
+      /* Точка без съседи няма линия — без по-голям кръг не се вижда при 90 дни. */
+      var alone = val(s[2], days[i - 1]) === null && val(s[2], days[i + 1]) === null;
+      dots += '<circle class="td-an-pt" data-s="' + s[0] + '" data-day="' + day + '" cx="' + X(i) + '" cy="' + Y(p) + '" r="' + (alone ? 4.5 : n > 31 ? 2 : 3.5) + '" fill="' + s[1] + '"/>';
+    });
+    h += '<path class="td-an-line" data-s="' + s[0] + '" d="' + path + '" fill="none" stroke="' + s[1] + '" stroke-width="2" stroke-linejoin="round"/>' + dots;
+  });
+  days.forEach(function(day, i){
+    var bw = n > 1 ? step : w - L - R;
+    h += '<rect class="td-an-hit" data-i="' + i + '" x="' + (X(i) - bw / 2) + '" y="0" width="' + bw + '" height="' + H0 + '" fill="transparent" onmouseover="todayAnTip(this)" onclick="todayAnTip(this)"/>';
+  });
+  return h + '</svg><div id="td-an-tip" style="display:none;position:absolute;top:6px;background:#0f172a;color:#fff;border-radius:8px;padding:7px 10px;font-size:12px;line-height:1.5;white-space:nowrap;pointer-events:none;"></div>';
+}
+function todayAnTip(el){
+  var i = +el.dataset.i, p = todayAnPts[i], tip = document.getElementById('td-an-tip'), g = document.getElementById('td-an-guide');
+  if (!p || !tip) return;
+  var picked = todayAnPicked(), line = function(label, v){ return '<div>' + esc(label) + ': <b>' + (v === null ? 'няма данни' : todayAnNum(v, '%')) + '</b></div>'; };
+  tip.innerHTML = '<div style="color:#cbd5e1;">' + fmtDate(p.day) + '</div>' + line(picked.label, p.own) + (picked.stores ? line('Веригата', p.chain) : '');
+  tip.style.display = '';
+  tip.style.left = p.left + '%';
+  tip.style.transform = p.left > 50 ? 'translateX(calc(-100% - 10px))' : 'translateX(10px)';
+  var x = +el.getAttribute('x') + el.getAttribute('width') / 2;
+  g.setAttribute('x1', x); g.setAttribute('x2', x); g.style.display = '';
+}
+function todayAnTipHide(){
+  ['td-an-tip', 'td-an-guide'].forEach(function(id){ var e = document.getElementById(id); if (e) e.style.display = 'none'; });
+}
+
+function todayAnTableHtml(stats){
+  var a = todayAn;
+  if (!stats.length) return '<div style="padding:18px;color:#64748b;font-size:13px;">По обект няма данни за периода.</div>';
+  var h = '<table style="width:100%;border-collapse:collapse;font-size:13px;"><thead><tr>';
+  TODAY_AN_COLS.forEach(function(c, i){
+    var on = a.sortKey === c.key;
+    h += '<th' + (on ? ' aria-sort="' + (a.sortAsc ? 'ascending' : 'descending') + '"' : '') + ' style="padding:0;text-align:' + (i ? 'right' : 'left') + ';border-bottom:1px solid #e5e9f1;">' +
+      '<button type="button" class="td-an-sort" data-key="' + c.key + '" onclick="todayAnSort(this)" style="border:0;background:none;padding:10px 12px;font-size:12px;font-weight:700;color:#475569;cursor:pointer;text-align:inherit;">' +
+      c.label + (on ? (a.sortAsc ? ' ▲' : ' ▼') : '') + '</button></th>';
+  });
+  h += '</tr></thead><tbody>';
+  stats.forEach(function(s){
+    h += '<tr class="td-an-row" data-store="' + escAttrVal(s.store) + '">';
+    [esc(s.store), todayAnNum(s.pct, '%'), todayAnNum(s.days), todayAnNum(s.low), todayAnNum(s.pend), todayAnNum(s.oldest)].forEach(function(t, i){
+      h += '<td style="padding:9px 12px;border-bottom:1px solid #f1f5f9;text-align:' + (i ? 'right' : 'left') + ';' + (i ? 'font-variant-numeric:tabular-nums;' : 'font-weight:600;') + '">' + t + '</td>';
+    });
+    h += '</tr>';
+  });
+  return h + '</tbody></table>';
+}
+
+/* Два листа. При „Веригата“ в „По дни“ влизат и нейните редове — иначе дните
+   преди първата снимка по обект ги няма във файла. */
+function todayAnWorkbook(X){
+  var chain = todayAnPicked().stores ? [] : todayAn.chain;
+  var s1 = [TODAY_AN_COLS.map(function(c){ return c.label; })].concat(todayAnStats().map(function(s){
+    return [s.store, todayAnRound(s.pct), s.days, s.low, todayAnRound(s.pend), s.oldest];
+  }));
+  var s2 = [['Дата', 'Обект', '%', 'Изпълнени', 'Дължими', 'Чакащи трансфери', 'Чакащи товарни листи', 'Чакащи заявки', 'Най-старо чакащо (раб. дни)']]
+    .concat(chain.map(function(r){ return [palletsXlsDate(r.period_key), 'Веригата', r.total_all > 0 ? r.overall_pct : null, r.total_done, r.total_all, null, null, null, null]; }))
+    .concat(todayAnRows().map(function(r){
+      return [palletsXlsDate(r.day), r.store_name, r.pct, r.done, r.total, r.pend_transfers, r.pend_loading, r.pend_orders, r.oldest_pending];
+    }));
+  var wb = X.utils.book_new();
+  [['По обект', s1, [26, 10, 12, 12, 14, 28]], ['По дни', s2, [12, 26, 6, 11, 10, 18, 21, 15, 28]]].forEach(function(s){
+    var ws = X.utils.aoa_to_sheet(s[1], PALLETS_XLS_OPTS);
+    ws['!cols'] = s[2].map(function(n){ return { wch:n }; });
+    X.utils.book_append_sheet(wb, ws, s[0]);
+  });
+  return wb;
+}
+function todayAnExcel(){
+  if (!todayAn || todayAn.status !== 'ok') return;
+  if (!window.XLSX) {
+    if (todayAnXlsxLoading) { toast('⏳ Зарежда се SheetJS...'); return; }
+    todayAnXlsxLoading = true;
+    var s = document.createElement('script');
+    s.src = PALLETS_XLSX_SRC;
+    s.onload = function(){ todayAnXlsxLoading = false; todayAnExcel(); };
+    s.onerror = function(){ todayAnXlsxLoading = false; toast('Грешка при зареждане на SheetJS', '#dc2626'); };
+    document.head.appendChild(s);
+    return;
+  }
+  window.XLSX.writeFile(todayAnWorkbook(window.XLSX), 'ТеМАХ_Анализ_' + todayAn.from + '_' + todayAn.to + '.xlsx', { cellDates:true });
+  toast('✅ Excel изтеглен!');
 }

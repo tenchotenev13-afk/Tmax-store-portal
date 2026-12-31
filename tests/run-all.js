@@ -89,6 +89,7 @@ const TESTS = [
   'today-pending-transfers.test.js',
   'today-pending-all.test.js',
   'today-store-snapshots.test.js',
+  'today-analiz.test.js',
   'revaluation-regional.test.js',
   'revaluation-bugs-1910.test.js',
   'revaluation-elica-2910.test.js',
