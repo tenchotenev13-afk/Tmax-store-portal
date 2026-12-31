@@ -696,6 +696,21 @@ function checkNewTransfers(){
   });
 }
 
+/* [транспорт, клиентски] като {id} — формата на двете sbGet в checkNewOrders().
+   Непитана или паднала част → null: absorb() пази старите id-та. Провал и 401
+   → [null,null]: фоновият цикъл не отваря „Сесията изтече“; при изтекъл пропуск
+   излиза постоянната лента (bellExpiredBar). Закъснял 401 от пропуск, който
+   вече е сменен с нов вход, не я връща. */
+function bellApiIds(){
+  var sess=currentSession;
+  return ordersApiCall('bell',null,true).then(function(res){
+    if(edgeNotifyExpired(res)&&currentUser&&currentSession===sess)bellExpiredBar();
+    var d=res.ok?res.data:{};
+    return [d.t,d.c].map(function(ids){
+      return Array.isArray(ids)?ids.map(function(id){return {id:id};}):null;
+    });
+  });
+}
 /* Скрит таб = без пулс (11.12.2026). На 11.12 Supabase (Nano) падна два пъти:
    checkNewOrders() теглеше ~8–10 заявки на 30 сек и от табове, които никой не
    гледа. Пропуснатият цикъл НЕ пипа _seenIds / _llWatermark / _tfWatermark —
@@ -725,10 +740,15 @@ function checkNewOrders(){
   var inList=function(arr){
     return 'in.('+arr.map(function(n){return encodeURIComponent('"'+String(n).replace(/"/g,'')+'"');}).join(',')+')';
   };
-  var cReq=mine.length
-    ? sbGet('client_orders','order=created_at.desc&fulfiller='+inList(mine)+'&store_name=not.'+inList(mine)+'&select=id',true)
-    : Promise.resolve(null);
-  Promise.all([sbGet('transport_orders',tq+'&select=id',true),cReq]).then(function(r){
+  /* Откъде идват id-тата (31.12.2026): orders-api, действие bell — едно
+     извикване — или двете стари заявки (ключ orders_api_bell). */
+  ordersApiOn(ORDERS_API_BELL).then(function(on){
+    if(on)return bellApiIds();
+    var cReq=mine.length
+      ? sbGet('client_orders','order=created_at.desc&fulfiller='+inList(mine)+'&store_name=not.'+inList(mine)+'&select=id',true)
+      : Promise.resolve(null);
+    return Promise.all([sbGet('transport_orders',tq+'&select=id',true),cReq]);
+  }).then(function(r){
     var seen=_seenIds||{};
     var had=function(p){for(var k in seen){if(k.indexOf(p)===0)return true;}return false;};
     var currentSet={};

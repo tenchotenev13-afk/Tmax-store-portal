@@ -1060,12 +1060,31 @@ function edgeNotifyRetry(){
     return false;
   });
 }
+/* ─── Звънецът и изтеклата сесия (31.12.2026) ────────────────────────────
+   Фоновият звънец не отваря „Сесията изтече“ сам. При 401 session_expired
+   (bellApiIds в notifications.js) излиза ЕДНА постоянна лента с „Влез“; маха се
+   само след успешен вход — от нея или от друго място (kasaReauthSubmit) — и при
+   изход. z-index е под модалите, за да не покрива бутоните им. */
+function bellExpiredBar(){
+  if(document.getElementById('bell-expired')) return;
+  var box=document.createElement('div');
+  box.id='bell-expired'; box.className='no-print';
+  box.style.cssText='position:fixed;left:20px;bottom:20px;z-index:250;background:#dc2626;color:#fff;border-radius:10px;padding:10px 14px;font-size:13px;font-weight:600;max-width:340px;box-shadow:0 6px 20px rgba(0,0,0,.3);';
+  box.innerHTML='<div>🔕 Сесията е изтекла — влез отново, за да получаваш известия за нови заявки</div>'+
+    '<div style="text-align:right;margin-top:8px;"><button id="bell-expired-login" onclick="bellExpiredLogin()" style="border:none;background:#fff;color:#dc2626;border-radius:7px;padding:5px 12px;font-weight:700;cursor:pointer;">Влез →</button></div>';
+  document.body.appendChild(box);
+}
+function bellExpiredBarRemove(){ var b=document.getElementById('bell-expired'); if(b&&b.parentNode) b.parentNode.removeChild(b); }
+/* „Отказ“ → лентата остава. */
+function bellExpiredLogin(){ if(currentUser) kasaReauth().catch(function(){}); }
 /* ─── orders-api: четенето на Транспорт (Д1, етап 1а, 27.12.2026) ───────────
    transport_list (loadTransport) и transport_day (checkTransportConflict) през
    едж функцията orders-api с пропуска; обхватът се смята там — огледало на
-   assignedStores(). Връща {ok, status, data}; 401 → повторен вход и пак. */
-function ordersApiCall(action,params){
-  return edgeWithReauth(function(){
+   assignedStores(). Връща {ok, status, data}; 401 → повторен вход и пак.
+   quiet=true → 401 се връща както е, БЕЗ модала — за фоновия звънец
+   (checkNewOrders, 31.12.2026). */
+function ordersApiCall(action,params,quiet){
+  var send=function(){
     var body={action:action,session:currentSession};
     for(var k in (params||{})) if(Object.prototype.hasOwnProperty.call(params,k)) body[k]=params[k];
     return fetch(SB_URL+'/functions/v1/orders-api',{
@@ -1079,7 +1098,8 @@ function ordersApiCall(action,params){
     }).catch(function(){
       return {ok:false,status:0,data:{reason:'network',message:'Няма връзка със сървъра.'}};
     });
-  });
+  };
+  return quiet?send():edgeWithReauth(send);
 }
 /* Редовете от orders-api: масив (.partial при непълно четене). Пълен провал →
    празен масив с .failed = причината; извикващият я показва и НЕ минава тихо
@@ -1095,13 +1115,15 @@ function ordersApiRows(action,params){
   });
 }
 /* Обещание true/false: чете ли този потребител през orders-api. Ключът в
-   app_settings: orders_api_transport (без аргумент — таб Транспорт) или
-   ORDERS_API_VIEWS (Календар, История, формата за трансфер — 29.12.2026).
+   app_settings: orders_api_transport (без аргумент — таб Транспорт),
+   ORDERS_API_VIEWS (Календар, История, формата за трансфер — 29.12.2026) или
+   ORDERS_API_BELL (звънецът — 31.12.2026).
    'on' → всички; имена на обекти със запетая → само неглобалните потребители
    на тези обекти; 'off', липсващ ключ или провалено четене → старият път.
    Стойността се пази до презареждане на страницата (провалът — не), а
    потребителят се гледа при всяко извикване. */
 var ORDERS_API_VIEWS='orders_api_transport_views';
+var ORDERS_API_BELL='orders_api_bell';
 var ordersApiSettings={};
 function ordersApiOn(key){
   key=key||'orders_api_transport';
@@ -1331,6 +1353,7 @@ function kasaReauthSubmit(){
       return;
     }
     currentSession=d.session;
+    bellExpiredBarRemove();
     portalSessionSave();
     logAudit('login_success',{details:{reauth:'kasa-api',portal_version:portalVersionLoaded}});
     kasaReauthFinish(null);
@@ -2397,6 +2420,7 @@ function doLogout(){
   logAudit('logout');
   currentUser=null;
   currentSession=null;
+  bellExpiredBarRemove();
   portalSessionClear();
   transportOrders=[];clientOrders=[];docs=[];
   if(typeof llResetState==='function') llResetState(); /* Товарни листи: склад и КЗ от предишния вход */

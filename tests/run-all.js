@@ -656,6 +656,7 @@ const TESTS = [
   'limit1000-co-transport.test.js',
   'orders-api-transport.test.js',
   'orders-api-transport-views.test.js',
+  'orders-api-bell.test.js',
   'users-no-plain-password.test.js',
   'grafik-engine.test.js',
   'grafik-ui.test.js',

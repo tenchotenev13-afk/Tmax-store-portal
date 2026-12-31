@@ -9,7 +9,7 @@
 // Обхватът е огледало на shared.js (isGlobal / assignedStores / storeQ), НЕ на
 // kasa-api: тук и admin със списък вижда само списъка си.
 //
-// Действия (само четене, само transport_orders):
+// Действия (само четене; transport_orders, а bell — и id от client_orders):
 //   transport_list                    — всички редове в обхвата (loadTransport)
 //   transport_day {store, day, by}    — денят за един обект (checkTransportConflict)
 //   transport_week {from, to}         — седмицата в Календара, без отказаните (loadCalendar)
@@ -18,11 +18,19 @@
 //                                       само LINK_COLS (tfLoadLinkOptions)
 // Последните три (29.12.2026, T7 / T8 / T11) не излизат от обхвата на
 // transport_list: чужд обект → 403.
+//   bell                              — само id-тата за звънеца (checkNewOrders, T9;
+//                                       31.12.2026): t — transport_orders в обхвата на
+//                                       transport_list; c — client_orders, които
+//                                       потребителят изпълнява (fulfillerNames), без
+//                                       подадените от него; без такава роля → c: null.
+//                                       Паднала част → null + partial_t / partial_c,
+//                                       НИКОГА [] или половин списък.
 import { verifySession } from "../_shared/session.ts";
 
 export type User = {
   email: string; role: string; store_name: string | null;
   assigned_stores: string[] | string | null; active: boolean | null;
+  co_fulfiller?: boolean | null;                    // false = Отдел внос, не изпълнява към ЦО
 };
 export type Row = Record<string, unknown>;
 export type Query = {
@@ -39,6 +47,8 @@ export interface Repo {
   getUserByEmail(email: string): Promise<User | null>;
   // Една страница от най-много PAGE (или q.limit) реда. Грешка → хвърля.
   page(q: Query, offset: number): Promise<Row[]>;
+  // client_orders, само id: fulfiller ∈ names И store_name ∉ names. До PAGE реда.
+  clientBellPage(names: string[], offset: number): Promise<Row[]>;
 }
 export type Scope = { global: boolean; stores: string[] | "all" };
 
@@ -48,6 +58,9 @@ export const MAX_RANGE_DAYS = 400;
 export const LINK_COLS = "id,date,customer_name,address";
 export const LINK_LIMIT = 300;
 export const GLOBAL_ROLES = ["admin", "accounting", "logistics"];
+// Копия от shared.js (CENTRAL_OFFICE, LOGISTICS_WAREHOUSES).
+export const CENTRAL_OFFICE = "Централен офис";
+export const LOGISTICS_WAREHOUSES = ["Логистичен склад Добрич", "Логистичен склад Търговище"];
 
 export class HttpError extends Error {
   constructor(public status: number, public reason: string, message: string) { super(message); }
@@ -75,6 +88,15 @@ export function resolveScope(u: User): Scope {
   if (GLOBAL_ROLES.indexOf(u.role) < 0) return { global: false, stores: u.store_name ? [u.store_name] : [] };
   return { global: true, stores: assignedList(u.assigned_stores) || "all" };
 }
+// Огледало на coMyFulfillerNames() в client-orders.js — редът на клоновете е същият.
+export function fulfillerNames(u: User): string[] {
+  const store = u.store_name || "";
+  if (store.trim().toLowerCase() === CENTRAL_OFFICE.toLowerCase()) {
+    return u.role === "supply" && u.co_fulfiller !== false ? [CENTRAL_OFFICE] : [];
+  }
+  if (LOGISTICS_WAREHOUSES.indexOf(store) >= 0) return [store];
+  return GLOBAL_ROLES.indexOf(u.role) < 0 && store ? [store] : [];
+}
 
 function needDay(v: unknown): string {
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) {
@@ -98,12 +120,15 @@ function needStoreInScope(sc: Scope, v: unknown): string {
 }
 
 // Всички страници. Провал по средата → прочетеното + partial, никога тихо рязане.
-async function readAll(repo: Repo, q: Query): Promise<{ rows: Row[]; partial: boolean }> {
+function readAll(repo: Repo, q: Query): Promise<{ rows: Row[]; partial: boolean }> {
+  if (q.stores !== "all" && !q.stores.length) return Promise.resolve({ rows: [], partial: false });
+  return readPages((offset) => repo.page(q, offset));
+}
+async function readPages(get: (offset: number) => Promise<Row[]>): Promise<{ rows: Row[]; partial: boolean }> {
   const rows: Row[] = [];
-  if (q.stores !== "all" && !q.stores.length) return { rows, partial: false };
   for (let n = 0; n < PAGE_MAX; n++) {
     let page: Row[];
-    try { page = await repo.page(q, n * PAGE); }
+    try { page = await get(n * PAGE); }
     catch (e) { console.error("orders-api: страница " + n + " —", e); return { rows, partial: true }; }
     for (const r of page) rows.push(r);
     if (page.length < PAGE) return { rows, partial: false };
@@ -134,6 +159,23 @@ function buildQuery(sc: Scope, body: Row): Query {
   throw new HttpError(400, "bad_request", "Непознато действие.");
 }
 
+async function bell(repo: Repo, user: User): Promise<Response> {
+  const t0 = Date.now(), names = fulfillerNames(user);
+  const [t, c] = await Promise.all([
+    readAll(repo, { stores: resolveScope(user).stores, cols: "id" }),
+    names.length ? readPages((offset) => repo.clientBellPage(names, offset)) : null,
+  ]);
+  const ids = (r: { rows: Row[]; partial: boolean } | null) => r && !r.partial ? r.rows.map((x) => x.id) : null;
+  const out: Row = { ok: true, t: ids(t), c: ids(c) };
+  if (t.partial) out.partial_t = true;
+  if (c && c.partial) out.partial_c = true;
+  const n = (v: unknown) => Array.isArray(v) ? v.length : null;
+  console.log(JSON.stringify({ orders_api: "bell", role: user.role, t: n(out.t), c: n(out.c), partial_t: t.partial, partial_c: !!c && c.partial, ms: Date.now() - t0 }));
+  // Паднало е всичко питано — провал, както при останалите действия.
+  if (t.partial && (!c || c.partial)) return json({ ...out, ok: false, partial: true, reason: "partial", message: "Четенето прекъсна." }, 500);
+  return json(out, 200);
+}
+
 export async function handleOrders(req: Request, getRepo: () => Repo, now?: number): Promise<Response> {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
   if (req.method !== "POST") return json({ ok: false, message: "Method not allowed" }, 405);
@@ -149,6 +191,7 @@ export async function handleOrders(req: Request, getRepo: () => Repo, now?: numb
     const repo = getRepo();
     const user = await repo.getUserByEmail(String(sess.email || ""));
     if (!user || user.active === false) return json({ ok: false, reason: "forbidden", message: "Потребителят не е намерен или е неактивен." }, 403);
+    if (body.action === "bell") return await bell(repo, user);
     const t0 = Date.now();
     const r = await readAll(repo, buildQuery(resolveScope(user), body));
     // За мерене на пилота (function_logs): без лични данни.

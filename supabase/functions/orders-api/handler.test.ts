@@ -7,6 +7,8 @@
 // пренебрегнат assigned_stores; ролята от тялото.
 // Мутации (29.12.2026): store извън обхвата се приема; transport_link с всички
 // колони; transport_week без status≠refused.
+// Мутации (31.12.2026, bell): co_fulfiller=false все пак изпълнител; c без
+// store_name ∉ имената (repo.ts); провал на c → c: [] вместо null.
 import { assignedList, handleOrders, LINK_COLS, PAGE, type Query, type Repo, resolveScope, type Row, type User } from "./handler.ts";
 import { guardQuery, makeRepo } from "./repo.ts";
 import { signSession } from "../_shared/session.ts";
@@ -32,7 +34,24 @@ const ROWS = [
   row("r1", R, "2026-12-20", "2026-12-28"), row("g1", G, "2026-12-20", "2026-12-28"), row("c1", CO, "2026-12-20", "2026-12-28"),
 ];
 const within = (v: unknown, p: { from: string; to: string }) => typeof v === "string" && v >= p.from && v <= p.to;
+const WH = "Логистичен склад Добрич";
+USERS.push(
+  { ...u("supNull@x", "supply", CO), co_fulfiller: null }, { ...u("supTrue@x", "supply", CO), co_fulfiller: true },
+  { ...u("supFalse@x", "supply", CO), co_fulfiller: false }, u("supUndef@x", "supply", " централен ОФИС "),
+  u("wh@x", "logistics", WH, "{}"), u("whMgr@x", "manager", WH), u("supShop@x", "supply", K),
+);
+const co = (id: string, store_name: string | null, fulfiller: string | null): Row => ({ id, store_name, fulfiller, customer_name: "тайно", phone: "0888" });
+const CLIENT = [
+  co("rk", R, K), co("kk", K, K), co("kr", K, R), co("kco", K, CO), co("coco", CO, CO), co("rwh", R, WH), co("whwh", WH, WH), co("cok", CO, K),
+];
 class Mem implements Repo {
+  client: Row[] = CLIENT; cAsked: [string[], number][] = []; cFailAt = -1;
+  clientBellPage(names: string[], off: number) {
+    this.cAsked.push([names, off]);
+    if (off === this.cFailAt) return Promise.reject(new Error("клиентските паднаха"));
+    return Promise.resolve(this.client.filter((r) => names.indexOf(String(r.fulfiller)) >= 0 && names.indexOf(String(r.store_name)) < 0)
+      .slice(off, off + PAGE).map((r) => ({ id: r.id })));
+  }
   offsets: number[] = []; asked: string[] = []; queries: Query[] = []; failAt = -1;
   constructor(public rows: Row[] = ROWS) {}
   getUserByEmail(e: string) { this.asked.push(e); return Promise.resolve(USERS.find((x) => x.email === e) || null); }
@@ -163,6 +182,55 @@ Deno.test("период: невалидни дати → 400", async () => {
     eq((await f("admin@x", { from: W.to })).st, 200, "един ден");
   }
 });
+// ── Стъпка 3: звънецът ──
+const bell = async (e: string, extra: Row = {}, set: Partial<Mem> = {}) => {
+  const r = await call(e, { action: "bell", ...extra }, Object.assign(new Mem(), set));
+  return { ...r, tc: [r.st, r.d.ok, r.d.t, r.d.c] };
+};
+Deno.test("bell: обхват и изпълнител", async () => {
+  const m = await bell("mgr@x");
+  eq(m.d, { ok: true, t: ["k1", "k2", "k3"], c: ["rk", "cok"] }, "обект — само id; t своя, c без подадените от него");
+  eq([m.repo.queries[0], m.repo.cAsked], [{ stores: [K], cols: "id" }, [[[K], 0]]], "заявките");
+  eq((await bell("mgrList@x")).tc, [200, true, ["k1", "k2", "k3"], ["rk", "cok"]], "списъкът не важи за неглобален");
+  eq((await bell("supShop@x")).d.c, ["rk", "cok"], "supply в обект — своят обект");
+  for (const e of ["supNull@x", "supTrue@x"]) eq((await bell(e)).tc, [200, true, ["c1"], ["kco"]], e);
+  eq((await bell("supUndef@x")).repo.cAsked, [[[CO], 0]], "ЦО — без значение регистър и интервали");
+  for (const e of ["wh@x", "whMgr@x"]) eq((await bell(e)).d.c, ["rwh"], e + " — складът си");
+  for (const [e, t] of [["supFalse@x", ["c1"]], ["ctrl@x", ["c1"]], ["admin@x", ALL], ["logi@x", ALL], ["accList@x", ["r1", "g1"]], ["adminList@x", ["r1"]], ["nostore@x", []]] as [string, string[]][]) {
+    const r = await bell(e);
+    eq([r.tc, r.repo.cAsked.length], [[200, true, t, null], 0], e + " — клиентските не се питат");
+  }
+});
+Deno.test("bell: тялото не променя нищо", async () => {
+  const x = { role: "supply", co_fulfiller: true, store_name: CO, assigned_stores: [R], stores: "all", email: "admin@x", names: [CO] };
+  eq((await bell("supFalse@x", x)).tc, [200, true, ["c1"], null], "co_fulfiller от тялото");
+  eq((await bell("mgr@x", x)).tc, [200, true, ["k1", "k2", "k3"], ["rk", "cok"]], "роля и обект от тялото");
+  eq((await call(null, { action: "bell" })).st, 401, "без пропуск");
+  eq((await call("off@x", { action: "bell" })).st, 403, "неактивен");
+});
+Deno.test("bell: страници и провал", async () => {
+  const many = Array.from({ length: 2037 }, (_, i) => row("m" + i, K, "2026-12-01", null));
+  const manyC = Array.from({ length: 1500 }, (_, i) => co("n" + i, R, K));
+  const a = await bell("mgr@x", {}, { rows: many, client: manyC });
+  eq([a.d.t.length, a.d.t[2036], a.d.c.length, a.d.c[1499]], [2037, "m2036", 1500, "n1499"], "всички страници");
+  eq((await bell("mgr@x", {}, { cFailAt: 0 })).d, { ok: true, t: ["k1", "k2", "k3"], c: null, partial_c: true }, "c пада — t е тук");
+  eq((await bell("mgr@x", {}, { client: manyC, cFailAt: 1000 })).d.c, null, "c пада на 2-ра страница — не половин списък");
+  const t = await bell("mgr@x", {}, { failAt: 0 });
+  eq([t.st, t.d], [200, { ok: true, t: null, c: ["rk", "cok"], partial_t: true }], "t пада — c е тук");
+  eq((await bell("mgr@x", {}, { rows: many, failAt: 1000 })).d.t, null, "t пада на 2-ра страница");
+  for (const [e, set] of [["mgr@x", { failAt: 0, cFailAt: 0 }], ["admin@x", { failAt: 0 }]] as [string, Partial<Mem>][]) {
+    const r = await bell(e, {}, set);
+    eq([r.tc, r.d.reason], [[500, false, null, null], "partial"], "паднало е всичко питано — " + e);
+  }
+});
+Deno.test("bell: редът в лога е без лични данни", async () => {
+  const real = console.log; const lines: string[] = [];
+  console.log = (s: string) => { lines.push(s); };
+  try { await bell("mgr@x"); } finally { console.log = real; }
+  const l = JSON.parse(lines[0]);
+  eq([lines.length, l.orders_api, l.role, l.t, l.c, typeof l.ms], [1, "bell", "manager", 3, 2, "number"], "ред");
+  eq(Object.keys(l), ["orders_api", "role", "t", "c", "partial_t", "partial_c", "ms"], "само тези полета");
+});
 Deno.test("непознато действие, метод, тяло", async () => {
   for (const a of ["client_list", "", undefined, "constructor"]) {
     const r = await call("admin@x", { action: a, table: "users" });
@@ -208,16 +276,20 @@ Deno.test("repo: заявките към PostgREST", async () => {
     has(1, "store_name=in.(Раднево,Гоце Делчев)");
     has(2, "store_name=in.(Кърджали)", "or=(delivery.eq.2026-12-28,and(delivery.is.null,date.eq.2026-12-28))");
     has(3, "&date=eq.2026-12-28");
-    has(4, "/users?", "email=eq.mgr@x", "select=email,role,store_name,assigned_stores,active");
+    has(4, "/users?", "email=eq.mgr@x", "select=email,role,store_name,assigned_stores,active,co_fulfiller");
     has(5, "or=(and(delivery.gte.2026-12-28,delivery.lte.2027-01-03),and(delivery.is.null,date.gte.2026-12-28,date.lte.2027-01-03))",
       "status=neq.refused", "order=date.asc,id.asc", "store_name=in.(Кърджали)", "select=*");
     has(6, "date=gte.2026-12-28", "date=lte.2027-01-03", "order=created_at.desc,id.desc", "offset=1000", "limit=1000");
     if (urls[6].indexOf("status") >= 0) throw new Error("историята не крие отказаните: " + urls[6]);
     has(7, "select=id,date,customer_name,address&", "store_name=in.(Кърджали)", "order=created_at.desc,id.desc", "limit=300");
+    await repo.clientBellPage([K, CO], 1000);
+    has(8, "/rest/v1/client_orders?", "select=id&", 'fulfiller=in.("Кърджали","Централен офис")', 'store_name=not.in.("Кърджали","Централен офис")',
+      "order=created_at.desc,id.desc", "offset=1000", "limit=1000");
     status = 500;
     let threw = false; try { await repo.page({ stores: "all" }, 0); } catch { threw = true; }
     eq(threw, true, "грешка от базата хвърля");
     threw = false; try { await repo.page({ stores: [] }, 0); } catch { threw = true; }
     eq(threw, true, "без обхват не тръгва");
+    for (const n of [[K], []]) { threw = false; try { await repo.clientBellPage(n, 0); } catch { threw = true; } eq(threw, true, "клиентските: грешка / без изпълнител"); }
   } finally { globalThis.fetch = real; }
 });

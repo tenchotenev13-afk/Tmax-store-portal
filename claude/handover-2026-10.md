@@ -412,7 +412,8 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
 - Банерът брои като баджа; admin, accounting и складовете — без него (09.11).
 - Четене на Транспорт през `orders-api` (27.12): `transport_list`, `transport_day`; обхватът — като `assignedStores()`; ключ `app_settings.orders_api_transport` (`off` / `on` / списък обекти) = `on` за всички (28.12).
 - Календар, История и формата за трансфер през `orders-api` (29.12): `transport_week`, `transport_history`, `transport_link`; отделен ключ `app_settings.orders_api_transport_views` = `on` за всички от 30.12 (пилот Кърджали от 29.12).
-- **Отворени:** 28-12-transport-blizak-chas-live, 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 27-12-transport-dvoen-klik, 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
+- Id-тата на звънеца през `orders-api` (31.12): действие `bell`; отделен ключ `app_settings.orders_api_bell` = `off`; 401 — без прозорец за вход, с постоянна лента до успешен вход.
+- **Отворени:** 31-12-orders-api-bell-vkliuchvane, 28-12-transport-blizak-chas-live, 02-12-co-fulfiller-ostatak, 12-10-history-summary-sheet, 12-11-co-komentar-izchakva-live, 19-11-co-sap-955-ostatatsi; Code: 27-12-transport-dvoen-klik, 03-12-co-addbgworkdays-invalid-loop, 11-10-dead-css-co-sticky.
 
 ### Бланка по брандбука (31.12)
 - Носят я трите документа, които излизат от фирмата: Клиентски, Транспорт, ППП (`print-blank.js`). НЕ я носят вътрешните: Зареждане, Разлики, Трансфери, Преоценка — те остават с логото от 26.12.
