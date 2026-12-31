@@ -139,6 +139,7 @@ const TESTS = [
   'minusi-zaklyuchvane.test.js',
   'minusi-weekly-samo-sedmicata.test.js',
   'minusi-ime-zametnat.test.js',
+  'minusi-tablica-shirina.test.js',
   'pilot-tabs.test.js',
   'picking.test.js',
   'transport-subnav-calendar.test.js',

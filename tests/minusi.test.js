@@ -41,6 +41,8 @@
    Без фиксирана ширина менюто беше ~378 px и таблицата — 1412 px.
    Самата ширина на таблицата jsdom НЕ я мери (няма лейаут) — тя се
    проверява на живо (claude/open/21-10-minusi-save-visible-live.md).
+   От 31.12.2026 мерките са по-тесни (125 / 80 / 90 px) — числата и
+   мутациите са в tests/minusi-tablica-shirina.test.js.
    Секция 3в (21.10.2026, бутоните да изглеждат като бутони):
      M10 „Запази“ пак с btn-primary → пада „„Запази“: btn + btn-green…“;
      M11 „📤 Качи файл“ пак с btn-primary → пада „„📤 Качи файл“ (admin)…“.
@@ -354,7 +356,7 @@ function noAmountInDom(name, h) {
     h.doc.getElementById('mn-note-' + fillId).value = 'КЗ 123 / 13.10';
     /* 40243 от 14.10 е повторение (предишен 11.10, 3 дни ≤ 10) — без действие не записва. */
     const act = h.doc.getElementById('mn-action-' + fillId);
-    ok('повторение → поле „Действие“ под „Бележка“, в същата клетка', !!act && act.getAttribute('placeholder') === 'Действие срещу повторение' && act.parentNode === h.doc.getElementById('mn-note-' + fillId).parentNode && act.style.width === '110px');
+    ok('повторение → поле „Действие“ под „Бележка“, в същата клетка', !!act && act.getAttribute('placeholder') === 'Действие срещу повторение' && act.parentNode === h.doc.getElementById('mn-note-' + fillId).parentNode && act.style.width === '90px');
     const nP = db.log.filter(x => x.m === 'PATCH').length;
     realClick(h.w, btn(h.doc.getElementById('mn-row-' + fillId), 'Запази')); await ticks(4);
     ok('повторение без действие → червен toast и нула PATCH', db.log.filter(x => x.m === 'PATCH').length === nP && h.calls.toast[h.calls.toast.length - 1] === 'Повторен минус до 10 дни — попълни действие' && h.doc.getElementById('toast').style.background.indexOf('220, 38, 38') >= 0, h.calls.toast.slice(-1)[0]);
@@ -392,14 +394,14 @@ function noAmountInDom(name, h) {
     ok('закрит ред: mnSave отказва, 0 PATCH', res === false && pc.length === 0, pc.map(x => x.q).join(','));
   }
 
-  section('3б. „Причина“ — фиксирана ширина 180px, целият текст в title');
+  section('3б. „Причина“ — фиксирана ширина 125px, целият текст в title');
   {
     const h = env(GD, db); await open(h);
     const sels = Array.from(h.doc.querySelectorAll('select[id^="mn-reason-"]'));
     ok('менютата „Причина“ са 11 (всички редове 955)', sels.length === 11, sels.length);
-    ok('всяко е с width:180px и max-width:180px', sels.every(s => s.style.width === '180px' && s.style.maxWidth === '180px'), sels.map(s => s.getAttribute('style')).join(' | '));
+    ok('всяко е с width:125px и max-width:125px', sels.every(s => s.style.width === '125px' && s.style.maxWidth === '125px'), sels.map(s => s.getAttribute('style')).join(' | '));
     const ins = Array.from(h.doc.querySelectorAll('input[id^="mn-emp-"], input[id^="mn-note-"]'));
-    ok('„Име на служител“ и „Бележка“ — width:110px (22 полета)', ins.length === 22 && ins.every(x => x.style.width === '110px'), ins.map(x => x.style.width).join(','));
+    ok('„Име на служител“ — 80px, „Бележка“ — 90px (22 полета)', ins.length === 22 && ins.every(x => x.style.width === (x.id.indexOf('mn-emp-') === 0 ? '80px' : '90px')), ins.map(x => x.style.width).join(','));
     const done = h.doc.getElementById('mn-reason-' + fillId);
     ok('ред със записана причина → title = текстът ѝ', done && done.title === 'реална продажба, чака вход от ЛСТ', done && done.title);
     const empty = sels.find(s => s.id !== 'mn-reason-' + fillId);

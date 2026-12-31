@@ -227,8 +227,8 @@ function mnRowEditable(r){
   return { ok: false, why: 'filled', on: fd ? fd.slice(8, 10) + '.' + fd.slice(5, 7) : '' };
 }
 function mnLockHtml(ed){
-  if(ed.why === 'filled') return '<span class="mn-lock" style="font-size:11px;color:#64748b;white-space:nowrap;">🔒 попълнено на ' + esc(ed.on) + '</span>';
-  if(ed.why === 'closed') return '<span class="mn-lock" style="font-size:11px;color:#64748b;white-space:nowrap;">🔒 закрит — коригира admin</span>';
+  if(ed.why === 'filled') return '<span class="mn-lock" style="font-size:11px;color:#64748b;">🔒 попълнено на ' + esc(ed.on) + '</span>';
+  if(ed.why === 'closed') return '<span class="mn-lock" style="font-size:11px;color:#64748b;">🔒 закрит — коригира admin</span>';
   return '';
 }
 /* „Само непопълнени" на офиса — без закритите (08.12.2026, решение А на
@@ -909,7 +909,7 @@ function mnCoPickHtml(id, reasonId){
     var lbl = (o.in_num || '—') + ' / ' + fmtDate(o.date);
     return '<button type="button" class="mn-co-use" data-co-txt="' + escAttrVal('КЗ ' + lbl) + '"' +
       ' onclick="mnCoUse(\'' + escAttr(String(id)) + '\',this.getAttribute(\'data-co-txt\'))"' +
-      ' style="display:block;max-width:110px;white-space:normal;text-align:left;margin-top:3px;font-size:11px;padding:1px 5px;border:1px solid #7dd3fc;background:#f0f9ff;color:#0369a1;border-radius:4px;cursor:pointer;">↳ ' + esc(lbl) + '</button>';
+      ' style="display:block;max-width:' + MN_W.note + 'px;white-space:normal;text-align:left;margin-top:3px;font-size:11px;padding:1px 5px;border:1px solid #7dd3fc;background:#f0f9ff;color:#0369a1;border-radius:4px;cursor:pointer;">↳ ' + esc(lbl) + '</button>';
   }).join('');
 }
 function mnCoPickToggle(id, reasonId){
@@ -984,6 +984,7 @@ function mnRender(){
   h += mnHelpHtml();
   h += '<div id="mn-body">' + mnBodyHtml(calc) + '</div>';
   el.innerHTML = h;
+  mnTopScroll();
   mnNamesLoad();
 }
 /* „💡 Какво да проверим" (Миглена, 13.11.2026 — „За тенчо жокер минуси.xlsx"):
@@ -1108,6 +1109,7 @@ function mnRenderBody(){
   if(!b){ mnRender(); return; }
   mnCaptureDrafts();
   b.innerHTML = mnBodyHtml(mnCompute(mnMovs, mnThresholds));
+  mnTopScroll();
   mnNamesLoad();
 }
 function mnUploadHtml(){
@@ -1132,11 +1134,35 @@ function mnReportHtml(r){
   if(r.failed) h += '<div id="mn-rep-failed" style="color:#b91c1c;font-weight:600;">⚠ Незаписани поради грешка: ' + r.failed + ' — качи файла пак</div>';
   return h + '</div>';
 }
+/* Ширина на „Дневен“ (Тенчо, 31.12.2026: „Запази“ и колоните на офиса бяха
+   отрязани вдясно — 1598 px при място ~1190 px в картата на екран 1280).
+   Мерките са px; пълният текст на причината е в title на менюто. */
+var MN_W = { desc: 180, code: 85, name: 95, reason: 125, emp: 80, note: 90 };
+var MN_DAILY_CSS = '<style>#mn-daily th,#mn-daily td{padding-left:4px;padding-right:4px;}#mn-daily th{white-space:normal;}</style>';
+/* Горна лента за превъртане — само при „Всички обекти“ и само ако таблицата не
+   се побира: долната е под всички редове и не се вижда. */
+function mnTopScrollNeed(contentW, viewW){ return contentW > viewW + 1; }
+function mnTopScroll(){
+  var bar = document.getElementById('mn-hscroll'), card = document.getElementById('mn-daily-card');
+  if(!bar || !card) return;
+  var need = mnTopScrollNeed(card.scrollWidth, card.clientWidth);
+  bar.style.display = need ? 'block' : 'none';
+  if(!need) return;
+  bar.firstChild.style.width = card.scrollWidth + 'px';
+  bar.scrollLeft = card.scrollLeft;
+}
+/* Равна стойност не вдига ново събитие — двете ленти не се гонят. */
+function mnScrollSync(from, toId){
+  var to = document.getElementById(toId);
+  if(to && to.scrollLeft !== from.scrollLeft) to.scrollLeft = from.scrollLeft;
+}
+window.addEventListener('resize', mnTopScroll);
 function mnDailyHtml(rows){
   if(!rows.length) return '<div class="card" id="mn-empty" style="color:#64748b;">' + (mnSearch.trim() ? 'Няма редове за „' + esc(mnSearch.trim()) + '“.' : mnOnlyOpen ? 'Няма незакрити минуси.' : 'Няма минуси.') + '</div>';
   var fill = mnCanFill(), all = mnIsAll(), co = mnIsCO();
   var yel = 'background:#fef9c3;';
-  var h = '<div class="card" style="overflow-x:auto;"><table id="mn-daily"><thead><tr>' + (all ? '<th>Обект</th>' : '') + '<th>Материал</th><th>Описание</th><th>Дата</th><th>Количество</th><th style="width:90px;">Състояние</th>';
+  var h = (all ? '<div id="mn-hscroll" style="display:none;overflow-x:auto;margin:0 1px 4px;" onscroll="mnScrollSync(this,\'mn-daily-card\')"><div style="height:1px;"></div></div>' : '') +
+    '<div class="card" id="mn-daily-card" style="overflow-x:auto;"' + (all ? ' onscroll="mnScrollSync(this,\'mn-hscroll\')"' : '') + '>' + MN_DAILY_CSS + '<table id="mn-daily"><thead><tr>' + (all ? '<th>Обект</th>' : '') + '<th>Материал</th><th>Описание</th><th>Дата</th><th>Количество</th><th style="width:90px;">Състояние</th>';
   h += '<th style="' + yel + '">Заметнат код</th><th style="' + yel + '">Причина</th><th style="' + yel + '">Име на служител</th><th style="' + yel + '">Бележка</th><th></th>' +
     (co ? mnValHeadHtml() : '') + '</tr></thead><tbody>';
   var tot = { minus: 0, real: 0, diff: 0, nMinus: 0, nReal: 0, nDiff: 0 };
@@ -1146,9 +1172,9 @@ function mnDailyHtml(rows){
     var val = function(k){ return d[k] != null ? d[k] : (r[k] == null ? '' : r[k]); };
     /* Закритите и под прага — сив текст; жълтите колони си остават жълти. */
     var gray = r._state === 'open' ? '' : ' style="color:#94a3b8;"';
-    h += '<tr data-mn-id="' + escAttr(id) + '" id="mn-row-' + escAttr(id) + '" class="mn-st-' + escAttr(r._state || 'open') + '"' + gray + '>' + (all ? '<td class="mn-store">' + esc(r.store_name) + '</td>' : '') + '<td>' + esc(r.material) + '</td><td>' + esc(r.material_desc) + mnBadgeHtml(r) + mnCoChipsHtml(r) + mnUrChipsHtml(r) + mnOdHtml(r.store_name, r.material) + mnPaHtml(r.material) + '</td><td>' + esc(fmtDate(r.posting_date)) + '</td>';
+    h += '<tr data-mn-id="' + escAttr(id) + '" id="mn-row-' + escAttr(id) + '" class="mn-st-' + escAttr(r._state || 'open') + '"' + gray + '>' + (all ? '<td class="mn-store">' + esc(r.store_name) + '</td>' : '') + '<td>' + esc(r.material) + '</td><td><div class="mn-desc" style="max-width:' + MN_W.desc + 'px;white-space:normal;overflow-wrap:break-word;">' + esc(r.material_desc) + mnBadgeHtml(r) + mnCoChipsHtml(r) + mnUrChipsHtml(r) + mnOdHtml(r.store_name, r.material) + mnPaHtml(r.material) + '</div></td><td>' + esc(fmtDate(r.posting_date)) + '</td>';
     /* Мерната единица е в „Количество", „Състояние" се пренася на два реда,
-       служител / бележка — 110px: с отделна колона „Мерна ед." таблицата беше
+       служител / бележка — тесни (MN_W): с отделна колона „Мерна ед." таблицата беше
        1342 px срещу карта 1246 и „Запази" излизаше навън (Playwright, 22.10). */
     h += '<td class="mn-qty" style="text-align:right;white-space:nowrap;">' + esc(mnFmtQty(Number(r.qty))) + (r.uom ? ' ' + esc(r.uom) : '') + '</td>';
     h += '<td class="mn-state"' + (r._early ? ' style="color:#b91c1c;font-weight:600;"' : '') + '>' + esc(mnStateText(r)) + '</td>';
@@ -1159,30 +1185,30 @@ function mnDailyHtml(rows){
     if(ed.ok || fill){
       /* Името на заметнатия код (09.12.2026) — под полето, при писане (пауза
          400 ms) и при напускане; само показва, записа не спира. */
-      h += '<td style="' + yel + '"><input id="mn-code-' + escAttr(id) + '" value="' + escAttrVal(val('real_code')) + '" style="width:90px;"' + dis +
+      h += '<td style="' + yel + '"><input id="mn-code-' + escAttr(id) + '" value="' + escAttrVal(val('real_code')) + '" style="width:' + MN_W.code + 'px;"' + dis +
         ' oninput="mnNameInput(\'' + escAttr(id) + '\')" onblur="mnNameNow(\'' + escAttr(id) + '\')">' + mnNameBoxHtml(id, val('real_code'), false) + '</td>';
       var cur = String(val('reason_id'));
       /* Фиксирана ширина: най-дългата причина разтягаше менюто до ~378 px и
          „Запази“ излизаше извън картата (21.10.2026). Целият текст — в title. */
-      h += '<td style="' + yel + '"><select id="mn-reason-' + escAttr(id) + '" style="width:180px;max-width:180px;" title="' + escAttrVal(mnReasonLabel(cur)) + '"' + dis +
+      h += '<td style="' + yel + '"><select id="mn-reason-' + escAttr(id) + '" style="width:' + MN_W.reason + 'px;max-width:' + MN_W.reason + 'px;" title="' + escAttrVal(mnReasonLabel(cur)) + '"' + dis +
         ' onchange="this.title=this.value?this.options[this.selectedIndex].text:\'\';mnCoPickToggle(\'' + escAttr(id) + '\',this.value)"><option value="">— избери —</option>';
       mnReasons.forEach(function(x){
         if(x.active === false && String(x.id) !== cur) return;
         h += '<option value="' + escAttr(String(x.id)) + '"' + (String(x.id) === cur ? ' selected' : '') + '>' + esc(x.label) + '</option>';
       });
       h += '</select></td>';
-      h += '<td style="' + yel + '"><input id="mn-emp-' + escAttr(id) + '" value="' + escAttrVal(val('employee_name')) + '" style="width:110px;"' + dis + '></td>';
+      h += '<td style="' + yel + '"><input id="mn-emp-' + escAttr(id) + '" value="' + escAttrVal(val('employee_name')) + '" style="width:' + MN_W.emp + 'px;"' + dis + '></td>';
       /* „Действие" — само на повторенията, под „Бележка" (без нова колона);
          при многократен минус — „Становище" (същата колона action). */
-      h += '<td style="' + yel + '"><input id="mn-note-' + escAttr(id) + '" value="' + escAttrVal(val('note')) + '" style="width:110px;"' + dis + '>' +
+      h += '<td style="' + yel + '"><input id="mn-note-' + escAttr(id) + '" value="' + escAttrVal(val('note')) + '" style="width:' + MN_W.note + 'px;"' + dis + '>' +
         (mnNoteMissing(r) ? MN_NOTE_MISSING : '') +
         (ed.ok ? '<div id="mn-co-pick-' + escAttr(id) + '">' + mnCoPickHtml(id, cur) + '</div>' : '') +
         (r._multi ? '<div class="mn-action-lbl" style="font-size:11px;font-weight:600;color:#c2410c;margin-top:4px;">Становище</div>' : '') +
         (r._repeat || r._multi || r._coMulti ? '<input id="mn-action-' + escAttr(id) + '" value="' + escAttrVal(val('action')) + '" placeholder="' +
           (mnIsCoReason(r) ? (r._coMulti ? 'Становище (по желание)' : 'Действие (по желание)') : r._multi ? 'Становище' : 'Действие срещу повторение') +
-          '" style="width:110px;display:block;margin-top:' + (r._multi ? '1' : '4') + 'px;"' + dis + '>' : '') + '</td>';
-      h += '<td style="white-space:nowrap;">' + (done ? '<span class="mn-done" title="' + escAttr('Попълнено: ' + (r.filled_by || '') + ' ' + mnFmtTs(r.filled_at)) + '">✅</span> ' : '') +
-        (ed.ok ? '<button class="btn btn-green" onclick="mnSave(\'' + escAttr(id) + '\')">Запази</button>' : mnLockHtml(ed)) + '</td>';
+          '" style="width:' + MN_W.note + 'px;display:block;margin-top:' + (r._multi ? '1' : '4') + 'px;"' + dis + '>' : '') + '</td>';
+      h += '<td class="mn-act">' + (done ? '<span class="mn-done" title="' + escAttr('Попълнено: ' + (r.filled_by || '') + ' ' + mnFmtTs(r.filled_at)) + '">✅</span> ' : '') +
+        (ed.ok ? '<button class="btn btn-green" title="Запиши" style="padding:5px 7px;font-size:12px;" onclick="mnSave(\'' + escAttr(id) + '\')">Запази</button>' : mnLockHtml(ed)) + '</td>';
     } else {
       h += '<td>' + esc(r.real_code || '') + mnNameBoxHtml(id, r.real_code, true) + '</td><td>' + esc(mnReasonLabel(r.reason_id)) + '</td><td>' + esc(r.employee_name || '') + '</td><td>' + esc(r.note || '') +
         (mnNoteMissing(r) ? MN_NOTE_MISSING : '') +
@@ -1390,7 +1416,7 @@ function mnNameHtml(raw){
 /* ro — ред само за четене: стойността е в data-raw (няма поле). */
 function mnNameBoxHtml(id, raw, ro){
   return '<div id="mn-name-' + escAttr(id) + '" class="mn-names"' + (ro ? ' data-raw="' + escAttrVal(raw == null ? '' : raw) + '"' : '') +
-    ' style="font-size:11px;line-height:1.3;max-width:170px;white-space:normal;margin-top:2px;">' + mnNameHtml(raw) + '</div>';
+    ' style="font-size:11px;line-height:1.3;max-width:' + MN_W.name + 'px;white-space:normal;overflow-wrap:break-word;margin-top:2px;">' + mnNameHtml(raw) + '</div>';
 }
 function mnNameSrc(box){
   var id = String(box.id || '').replace(/^mn-name-/, '');
@@ -1399,6 +1425,7 @@ function mnNameSrc(box){
 }
 function mnNamesPaint(){
   document.querySelectorAll('#mod-minusi .mn-names').forEach(function(b){ b.innerHTML = mnNameHtml(mnNameSrc(b)); });
+  mnTopScroll();
 }
 /* При рисуване — имената на видимите заметнати кодове, после пребоядисва. */
 function mnNamesLoad(){

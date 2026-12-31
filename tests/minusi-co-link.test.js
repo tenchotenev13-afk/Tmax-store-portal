@@ -161,7 +161,7 @@ const coGets = db => db.log.filter(x => x.m === 'GET' && x.tbl === 'client_order
     ok('без съвпадение → няма „↳“ (само ръчната бележка)', pick('mv-8').length === 0 && !!h.doc.getElementById('mn-note-mv-8'));
     const s7 = h.doc.getElementById('mn-reason-mv-7'); s7.value = '1'; fire(h.w, s7, 'change');
     ok('две съвпадения → два бутона „↳“', pick('mv-7').length === 2, pick('mv-7').map(b => b.textContent).join('|'));
-    ok('бутонът „↳“ се пренася (max-width 110px, white-space:normal)', /max-width:110px/.test(pick('mv-7')[0].getAttribute('style')) && /white-space:normal/.test(pick('mv-7')[0].getAttribute('style')));
+    ok('бутонът „↳“ се пренася (max-width 90px, white-space:normal)', /max-width:90px/.test(pick('mv-7')[0].getAttribute('style')) && /white-space:normal/.test(pick('mv-7')[0].getAttribute('style')));
 
     section('3. Търсене по № на КЗ');
     h.w.mnSetSearch('0006');
