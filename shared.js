@@ -77,7 +77,7 @@ var SB_PAGE_KEYS={
   app_settings:'key', client_order_counters:'store_name', minus_plants:'plant',
   minus_uom_thresholds:'uom', notification_matrix:'topic_key,group_key',
   notification_topics:'key', product_catalog:'sap_code', revaluation_codes:'new_sap_code',
-  revaluation_unit_counters:'store_name', transfer_counters:'store_name',
+  revaluation_unit_counters:'store_name', today_store_snapshots:'day,store_name', transfer_counters:'store_name',
   weekly_checklist_freezes:'year,week_number', weekly_checklist_metrics:'key',
   weekly_checklist_snapshots:'year,week_number,metric_key'
 };

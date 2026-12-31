@@ -54,6 +54,7 @@ function env(user, o) {
   h.reads = [];
   h.setData('report_snapshots', u => { if (/gte/.test(u)) h.reads.push(u); return CHAIN.filter(r => /period_key=eq/.test(u) ? false : between(u, 'period_key', r.period_key)); });
   h.setData('today_store_snapshots', u => {
+    if (/select=store_name,pct_source$/.test(u)) return [];   /* четенето преди снимката, не е на „Анализ“ */
     h.reads.push(u);
     const d = decodeURIComponent(u), m = d.match(/store_name=in\.\(([^)]*)\)/), only = m && m[1].split(',').map(s => s.replace(/"/g, ''));
     return SNAPS.filter(r => between(d, 'day', r.day) && (!only || only.indexOf(r.store_name) >= 0));

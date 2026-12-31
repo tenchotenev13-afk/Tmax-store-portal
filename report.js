@@ -138,7 +138,7 @@ function collectDailyReportData(cb, scope, kasaThreshold){
          кой да е негов ден я затваря, точно както решаваше recWinDates. */
       var items = [];
       regularToday.forEach(function(t){
-        var it = { id:t.id, kind:'regular', title:t.title, target_stores:t.target_stores||null };
+        var it = { id:t.id, kind:'regular', title:t.title, module:t.linked_module||null, target_stores:t.target_stores||null };
         /* Прозорецът дава ДИАПАЗОН вместо дата — reportItemMatchesComp() брои
            отмятане вътре в dateFrom..dateTo, тоест свършена в понеделник е
            свършена и в отчета за деня на срока. Същият механизъм като при
@@ -149,7 +149,7 @@ function collectDailyReportData(cb, scope, kasaThreshold){
         items.push(it);
       });
       recurringToday.forEach(function(t){
-        var it = { id:t.id, kind:'recurring', title:t.title, target_stores:t.target_stores||null, skip_stores:recurringSkipStores(t.id, recSkips) };
+        var it = { id:t.id, kind:'recurring', title:t.title, module:t.linked_module||null, target_stores:t.target_stores||null, skip_stores:recurringSkipStores(t.id, recSkips) };
         var win = (recWinDates[t.id]||[]).slice().sort();
         if (win.length) { it.dateFrom = win[0]; it.dateTo = win[win.length-1]; }
         else it.date = dayISO;
@@ -643,7 +643,7 @@ function reportCarriedItems(carried, items, lookup){
     var from = c.completion_date ? String(c.completion_date).slice(0,10) : null;
     out.push({ id:c.item_id, kind:c.kind,
                title:(t.title||'')+' (⏱ пренесена от '+reportDM(from)+')',
-               baseTitle:t.title||'', target_stores:[c.store_name],
+               baseTitle:t.title||'', module:t.linked_module||null, target_stores:[c.store_name],
                date:to, carried_to:to, carried_from:from });
   });
   return out;

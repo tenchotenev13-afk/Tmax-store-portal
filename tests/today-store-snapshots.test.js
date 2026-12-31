@@ -9,7 +9,10 @@
      M8 missed без todayItemInScope · M9 без merge-duplicates ·
      M10 без обектите извън списъка · M11 складът без нулев ред ·
      M12 pct null вместо изпуснат при незаредени задачи ·
-     M13 oldest_pending и при непълни източници · M14 всичко в един POST.
+     M13 oldest_pending и при непълни източници · M14 всичко в един POST ·
+     M15 (31.12) процент върху pct_source 'report' · M16 процент при провалено
+     четене на pct_source · M17 веригата се пише и при провалени отметки ·
+     M18 веригата се пише и след вечерния отчет · M19 … и при провалено четене на pct_source.
    Оцелява M3b — махнат филтърът по обхват в loadTodayDashboard: тук го покрива
    вторият филтър, в todayStoreSnapshotRows (M3).
 
@@ -60,10 +63,16 @@ function env(user, o) {
   h.setData('client_orders', [{ id: '1', in_num: 'З-1', store_name: 'Троян', fulfiller: 'Шумен', delivery: '2026-10-09', status: 'pending', co_eta: null, created_at: at('2026-10-08'), date: '2026-10-08' }]);
 
   /* „Базата“ */
-  h.db = {}; h.posts = []; h.errors = []; h.sent = {};
+  h.db = {}; h.srcGets = []; h.posts = []; h.errors = []; h.sent = {};
   const real = w.fetch;
   w.fetch = function (url, init) {
     if (!/\/today_store_snapshots/.test(url)) return real(url, init);
+    if (!init.method || init.method === 'GET') {
+      h.srcGets.push(String(url));
+      if (o.srcFail && o.srcFail()) return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({ message: 'boom' }) });
+      const day = (/day=eq\.([\d-]+)/.exec(url) || [])[1];
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(Object.keys(h.db).filter(k => k.indexOf(day + '|') === 0).map(k => ({ store_name: h.db[k].store_name, pct_source: h.db[k].pct_source }))) });
+    }
     h.posts.push({ url: String(url), method: init.method, prefer: init.headers.Prefer, rows: JSON.parse(init.body) });
     if (o.netDown) return Promise.reject(new Error('няма мрежа'));
     const reply = (st, b) => Promise.resolve({ ok: st < 400, status: st, json: () => Promise.resolve(b), text: () => Promise.resolve('') });
@@ -78,7 +87,7 @@ function env(user, o) {
   const ce = w.console.error; w.console.error = (...a) => { h.errors.push(a.join(' ')); if (o.loud) ce.apply(w.console, a); };
   return h;
 }
-const EMPTY = { pct: null, done: null, total: null, pend_transfers: null, pend_loading: null, pend_orders: null, oldest_pending: null, missed: null };
+const EMPTY = { pct_source: null, pct: null, done: null, total: null, pend_transfers: null, pend_loading: null, pend_orders: null, oldest_pending: null, missed: null };
 const WHD = 'Логистичен склад Добрич', WHT = 'Логистичен склад Търговище', SRV = 'Сервиз Троян', OUT = [WHD, WHT, SRV];
 const stores = h => Object.keys(h.db).map(k => k.split('|')[1]).sort().join();
 const names = (...a) => a.slice().sort().join();
@@ -145,7 +154,7 @@ const partial = (h, table) => { const real = h.w.reportGetAll; h.w.reportGetAll 
     const h = await dash(env(REG)), a = await dash(env(ADMIN));
     ok('Шумен и Добрич, без Кърджали и без складовете', stores(h) === names('Добрич', 'Шумен'), Object.keys(h.db).join());
     ok('същите числа като при admin', nums(get(h, 'Шумен')) === nums(get(a, 'Шумен')) && nums(get(h, 'Добрич')) === nums(get(a, 'Добрич')));
-    const rows = h.w.todayStoreSnapshotRows(a.w.todayCache, [], { transfers: true, loading: true, orders: true }, ['Шумен'], 'x');
+    const rows = h.w.todayStoreSnapshotRows(a.w.todayCache, [], { transfers: true, loading: true, orders: true }, ['Шумен'], 'x', {});
     ok('самата функция реже по scope', rows.map(r => r.store_name).join() === 'Шумен', rows.map(r => r.store_name).join());
   }
 
@@ -208,12 +217,54 @@ const partial = (h, table) => { const real = h.w.reportGetAll; h.w.reportGetAll 
 
   section('7. Схемата');
   {
+    const src = fs.readFileSync(path.join(ROOT, 'today-store-snapshots-source-schema.sql'), 'utf8').replace(/--.*$/gm, '');
+    ok('pct_source: text, без NOT NULL и default; rollback маха колоната', /add column pct_source text;/.test(src) && /^alter table public\.today_store_snapshots drop column pct_source;/m.test(fs.readFileSync(path.join(ROOT, 'today-store-snapshots-source-schema-down.sql'), 'utf8')));
     const sql = fs.readFileSync(path.join(ROOT, 'today-store-snapshots-schema.sql'), 'utf8').replace(/--.*$/gm, '').replace(/\s+/g, ' ');
     const h = await dash(env(ADMIN));
-    const cols = Object.keys(get(h, 'Шумен'));
+    const cols = Object.keys(get(h, 'Шумен')).filter(c => c !== 'pct_source');
     ok('всяка пратена колона я има в таблицата', cols.length === 11 && cols.every(c => new RegExp('[(,] ' + c + ' (date|text|numeric|integer|jsonb|timestamptz)').test(sql)), cols.join());
     ok('PK (day, store_name), anon без delete', /primary key \(day, store_name\)/.test(sql) && /grant select, insert, update on public\.today_store_snapshots to anon;/.test(sql) && !/grant[^;]*delete/.test(sql));
     ok('rollback маха таблицата', /^drop table public\.today_store_snapshots;/m.test(fs.readFileSync(path.join(ROOT, 'today-store-snapshots-schema-down.sql'), 'utf8')));
+  }
+
+  section('8. След вечерния отчет — процентът е окончателен');
+  const PCT = ['pct', 'done', 'total', 'missed', 'pct_source'];
+  const final = (h, s) => { h.db[DAY + '|' + s] = Object.assign({}, EMPTY, { day: DAY, store_name: s, pct: 50, done: 2, total: 4, missed: [], pct_source: 'report', pend_orders: 9 }); };
+  {
+    const h = env(ADMIN); final(h, 'Шумен'); await dash(h);
+    const r = get(h, 'Шумен'), s = h.sent['Шумен'];
+    ok('report → в payload-а няма pct / done / total / missed / pct_source', PCT.every(c => !(c in s)), Object.keys(s).join());
+    ok('… чакащите и updated_at се пращат, процентът в базата остава', s.pend_orders === 1 && s.pend_loading === 2 && s.oldest_pending === 4 && !!s.updated_at && r.pct === 50 && r.done === 2 && r.pct_source === 'report', JSON.stringify(r));
+    ok('обектите без ред → пълен payload с dnes', PCT.every(c => c in h.sent['Добрич']) && h.sent['Добрич'].pct_source === 'dnes' && get(h, 'Добрич').pct === 100);
+    ok('складът — без pct_source', !('pct_source' in h.sent[WHD]) && get(h, WHD).pct_source === null);
+    ok('pct_source се чете преди всеки от двата записа, само за деня', h.srcGets.length === 2 && h.srcGets.every(u => u.indexOf('day=eq.' + DAY) > 0), h.srcGets.join());
+    h.setData('client_orders', []); await dash(h);
+    ok('ред dnes → пак се обновява с пълен payload', PCT.every(c => c in h.sent['Добрич']) && !('pct' in h.sent['Шумен']) && get(h, 'Шумен').pend_orders === 0 && snapErr(h) === 0);
+  }
+  {
+    let bad = false; const h = env(ADMIN, { srcFail: () => bad }); await dash(h);
+    bad = true; h.setData('client_orders', []); h.setData('task_completions', []); await dash(h);
+    const all = ['Шумен', 'Добрич', 'Кърджали'];
+    ok('провалено четене на pct_source → без процента за никого', all.every(x => PCT.every(c => !(c in h.sent[x]))), JSON.stringify(h.sent['Шумен']));
+    ok('… чакащите се обновяват, процентът остава, без toast', get(h, 'Шумен').pend_orders === 0 && get(h, 'Шумен').pct === 25 && h.calls.toast.length === 0 && h.errors.some(e => /todayFinalStores/.test(e)));
+  }
+
+  section('9. Веригата (report_snapshots) — само при заредени задачи и отметки, и преди вечерния отчет');
+  {
+    const chain = h => h.calls.post.concat(h.calls.patch).filter(p => p.table === 'report_snapshots').length;
+    ok('всичко заредено → има запис', chain(await dash(env(ADMIN))) === 1);
+    const r = env(ADMIN); final(r, 'Шумен'); await dash(r);
+    ok('един ред report → без запис във веригата', chain(r) === 0, chain(r));
+    const d = env(ADMIN); await dash(d); const was = chain(d); await dash(d);
+    ok('само dnes (второ отваряне) → пак има запис', get(d, 'Шумен').pct_source === 'dnes' && was === 1 && chain(d) === 2, chain(d));
+    const y = env(ADMIN); y.db['2026-10-11|Шумен'] = Object.assign({}, EMPTY, { day: '2026-10-11', store_name: 'Шумен', pct_source: 'report' }); await dash(y);
+    ok('report от вчера не пречи', chain(y) === 1, chain(y));
+    const b = await dash(env(ADMIN, { srcFail: () => true }));
+    ok('провалено четене на pct_source → без запис, без toast', chain(b) === 0 && b.calls.toast.length === 0, chain(b));
+    for (const [name, re] of [['постоянните отметки', /task_completions\?recurring_task_id=in/], ['отметките по бюлетина', /task_completions\?task_id=in/], ['задачите от бюлетина', /bulletin_tasks\?bulletin_id/], ['постоянните задачи', /recurring_tasks\?active/]]) {
+      const h = await dash(env(ADMIN, { fail: { GET: re } }));
+      ok(name + ' паднали → без запис, „Днес“ е на екрана', chain(h) === 0 && h.doc.querySelectorAll('#mod-today [onclick="todayToggleStore(this)"]').length === 3, chain(h));
+    }
   }
 
   report();

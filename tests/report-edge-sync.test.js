@@ -275,7 +275,9 @@ const CLIENT_ONLY = [
 ];
 const EDGE_ONLY = ['sbGet', 'sbGetOk', 'sbPost', 'sbPatch', 'loadRecurringVersions',
   /* входните четения и recipients_only (v68) — service ключ */
-  'loadDailyWeeklyRecipients', 'loadPalletsPlan', 'loadWarehousePlan', 'loadCoOverdueTo', 'reportRecipientsOnly'];  /* loadRecurringVersions: service ключ, не sbGet от shared.js */  /* SERVICE ROLE, не shared.js */
+  'loadDailyWeeklyRecipients', 'loadPalletsPlan', 'loadWarehousePlan', 'loadCoOverdueTo', 'reportRecipientsOnly',
+  /* снимката по обект от вечерния отчет (v88, 31.12.2026) — „Тест до мен“ в браузъра не бива да я пише */
+  'reportTaskReadFails', 'reportStoreSnapshotRows', 'reportSaveStoreSnapshots'];  /* loadRecurringVersions: service ключ, не sbGet от shared.js */  /* SERVICE ROLE, не shared.js */
 
 /* ── send-routed-report ─────────────────────────────────────────────────
    Личният седмичен отчет по задачи. Носи СРЕЗА на report.js около
@@ -395,6 +397,15 @@ const BROWSER_ONLY = ['sendWeeklyReportRouted', 'sendWeeklyReportTest'];
    едж файлът се изравни при първия деплой по същина — преработката на
    отчета, която и без това пренаписва тази функция. */
 const ACCEPTED_DRIFT = [
+  /* Снимката по обект (v88, 31.12.2026): само вечерният отчет пише окончателния
+     процент в today_store_snapshots. Същият колектор тече и в браузъра („Тест до
+     мен“) — оттам записът би заключил процента посред деня. Разликата е САМО два реда. */
+  { fn: 'collectDailyReportData',
+    note: 'today_store_snapshots (v88): окончателната снимка по обект се пише само от едж функцията, не от „Тест до мен“ в браузъра',
+    patch: function (s) {
+      return s.replace('  var readFailsBefore = reportTaskReadFails();\n', '')
+        .replace('        reportSaveStoreSnapshots(summary, readFailsBefore);\n', '');
+    } },
   /* Каса през kasa-api (етап 1б-3, 23.11.2026, решение 4). В браузъра
      касовите четения на двата колектора минават през kq() → report_rows
      (reportKasaReader в report.js; от 3г, 02.12.2026, kq НЕ вика старата

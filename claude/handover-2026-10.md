@@ -124,12 +124,14 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   Разгънатият обект е по документ: ред на лист („X от Y палета“ = редове на обекта в листа) и на транспорт (най-тежката
   причина, „(+ още)“), клик → палетите, „Отвори →“; заявките — една на ред, без връзка. Броят остава в палети / товари.
 - „Днес“ → снимка по обект (30.12, етап 2а): `today_store_snapshots` (миграция 20261231062453), ред = ден × обект, пише се при отваряне на таба, показва се само в „Анализ“.
+  Процентът (31.12): след вечерния дневен отчет е окончателен — `send-scheduled-report` пише pct / done / total / missed с `pct_source` 'report', „Днес“ ('dnes') после праща само чакащите; непрочетен `pct_source` → без процент. `missed` от отчета е без отложените.
+  Веригата (`report_snapshots`) не се пише от „Днес“ при незаредени задачи или отметки, нито щом за деня има ред с `pct_source` 'report' (или той не се прочете).
   Последното отваряне печели, но незареденото (източник или задачи) не се праща — остава по-ранната стойност за деня, а без такава null, не 0.
   Ден без отваряне = няма данни; нищо дължимо → `pct` null. Складовете, Сервиз Троян и всеки с чакащи извън списъка — ред само с чакащите. Проваленият запис е тих (изключение от правилото за toast,
   фонов е): `console.error` + брояч `today_store_snap_fails` в `sessionStorage`. RLS: `anon_all_today_store_snapshots` — for all to anon using (true) with check (true), без DELETE.
 - „Днес“ → „Анализ“ (31.12, етап 2б-1): графика и таблица по обект за период + Excel; чете едва при отваряне. Веригата — `report_snapshots` (daily, от 14.08), обектите — `today_store_snapshots` (от 31.12).
   Процент на група = Σdone / Σtotal; `pct` null, 0 дължими и ден без ред = няма данни (прекъсната линия), не 0. Ден с незареден източник не влиза в „Средно чакащи“. Регионалният — само своите обекти, веригата му е само сива опорна.
-- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay, 30-12-dnes-snimka-izgled-2b; чат: 16-11-transferi-zachistvane; Code: 30-12-tf-deeplink-nad-500, 30-12-dnes-snimka-sverka.
+- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay, 30-12-dnes-snimka-izgled-2b, 31-12-dnes-vecherna-snimka-live; чат: 16-11-transferi-zachistvane; Code: 30-12-tf-deeplink-nad-500, 30-12-dnes-snimka-sverka, 31-12-dnes-prenesena-dvoyno.
 
 ### Пикинг (арх. 1283–1297)
 - Пилот; push + имейл само до акаунтите на обекта в `picking_users` (23.10).

@@ -1,6 +1,15 @@
 /* send-scheduled-report — Edge Function за АВТОМАТИЧНОТО (cron) изпращане
    на общия дневен/седмичен репорт, без нужда от отворен браузър.
 
+   v88 (31.12.2026) — ЕДНО нещо (сесия dnes-vecherna-snimka): дневният за
+      ЦЯЛАТА верига пише и снимката по обект — today_store_snapshots: pct,
+      done, total, missed, pct_source='report' (reportSaveStoreSnapshots).
+      Чакащите (pend_*, oldest_pending) не се пращат — остават от „Днес“.
+      Срязаният отчет не пише. Провалено четене на задачите или отметките →
+      без запис. Провал на записа не спира писмото. Писмото не е променено;
+      явяванията носят и module (копие от report.js).
+      Тест: tests/dnes-vecherna-snimka.test.js, report-edge-sync.
+
    v87 (30.12.2026) — ЕДНО нещо (копие от stock-differences.js, сесия
       razliki-izhvarlete): новият тип 'dispose' („🗑️ Изхвърлете“) не се брои
       като дължим от обекта (sdRowAwaitsMark) и има дума „Изхвърлена“
@@ -1008,10 +1017,17 @@ const CORS = {
   'Access-Control-Allow-Headers': 'content-type, authorization, x-client-info, apikey',
 };
 
+/* Провалените четения по таблица, както sbGetFails в shared.js: при грешка
+   PostgREST връща обект, който колекторите приемат за празен списък. Точно
+   1000 реда без limit= = отрязан отговор, също непълно. Само расте. */
+var sbGetFails: any = {};
 function sbGet(t: string, q?: string) {
   return fetch(REST + t + (q ? '?' + q : ''), {
     headers: { 'apikey': SERVICE_KEY, 'Authorization': 'Bearer ' + SERVICE_KEY }
-  }).then(function(r){ return r.json(); });
+  }).then(function(r){ return r.json(); }).then(function(d: any){
+    if (!Array.isArray(d) || (d.length === 1000 && !/(^|&)limit=/.test(q || ''))) sbGetFails[t] = (sbGetFails[t] || 0) + 1;
+    return d;
+  });
 }
 /* Като sbGet, но КАЗВА дали е паднало: {ok,rows} или {ok:false,error}. Копие по смисъл на
    sbGetOk от shared.js, със service ключ — нужно на reportGetAll. */
@@ -1342,6 +1358,7 @@ function reportWeekdayIdx(d){
    отвън, защото един отчетен ден се строи по няколко пъти — веднъж за
    report_recipients и по веднъж за всеки регионален. */
 function collectDailyReportData(cb, scope, kasaThreshold){
+  var readFailsBefore = reportTaskReadFails();
   var reportDay = reportDailyTargetDate(new Date());
   var dayISO = toLocalISO(reportDay);
   var dayIdx = reportWeekdayIdx(reportDay);
@@ -1434,7 +1451,7 @@ function collectDailyReportData(cb, scope, kasaThreshold){
          кой да е негов ден я затваря, точно както решаваше recWinDates. */
       var items = [];
       regularToday.forEach(function(t){
-        var it = { id:t.id, kind:'regular', title:t.title, target_stores:t.target_stores||null };
+        var it = { id:t.id, kind:'regular', title:t.title, module:t.linked_module||null, target_stores:t.target_stores||null };
         /* Прозорецът дава ДИАПАЗОН вместо дата — reportItemMatchesComp() брои
            отмятане вътре в dateFrom..dateTo, тоест свършена в понеделник е
            свършена и в отчета за деня на срока. Същият механизъм като при
@@ -1445,7 +1462,7 @@ function collectDailyReportData(cb, scope, kasaThreshold){
         items.push(it);
       });
       recurringToday.forEach(function(t){
-        var it = { id:t.id, kind:'recurring', title:t.title, target_stores:t.target_stores||null, skip_stores:recurringSkipStores(t.id, recSkips) };
+        var it = { id:t.id, kind:'recurring', title:t.title, module:t.linked_module||null, target_stores:t.target_stores||null, skip_stores:recurringSkipStores(t.id, recSkips) };
         var win = (recWinDates[t.id]||[]).slice().sort();
         if (win.length) { it.dateFrom = win[0]; it.dateTo = win[win.length-1]; }
         else it.date = dayISO;
@@ -1623,6 +1640,7 @@ function collectDailyReportData(cb, scope, kasaThreshold){
            reportDailyTargetDate(reportDay) вече връща същия ден. */
         var prevISO = toLocalISO(new Date(reportDay.getFullYear(), reportDay.getMonth(), reportDay.getDate() - 1));
         reportSaveSnapshot('daily', dayISO, summary.overallPct, summary.totalDone, summary.totalAll);
+        reportSaveStoreSnapshots(summary, readFailsBefore);
         reportFetchSnapshot('daily', prevISO, function(snap){
           summary.trendYesterday = snap;
           finish();
@@ -1877,6 +1895,47 @@ function reportSaveSnapshot(periodType, periodKey, overallPct, totalDone, totalA
     }
   }).catch(function(){});
 }
+/* ═══ СНИМКА ПО ОБЕКТ (v88, 31.12.2026) — today_store_snapshots ═══
+   Само тук, не в report.js: колекторът тече и в браузъра („Тест до мен“), а
+   окончателният процент за деня е този на вечерния отчет. „Днес“ не го
+   презаписва (pct_source, todayStoreSnapshotRows в today.js).
+   Провалените четения на таблиците, от които се смята процентът — като
+   todayTaskReadFails() в today.js, плюс периодите, които чете само отчетът. */
+function reportTaskReadFails(){
+  return ['bulletins','bulletin_tasks','recurring_tasks','recurring_task_skips','recurring_task_periods','recurring_task_versions','task_completions']
+    .reduce(function(n, t){ return n + (sbGetFails[t] || 0); }, 0);
+}
+/* Чиста функция: по един ред на обект. pend_* и oldest_pending НЕ се пращат —
+   merge-duplicates пази записаното от „Днес“. */
+function reportStoreSnapshotRows(summary, nowISO){
+  return summary.rows.map(function(r){
+    return {
+      day: summary.reportDate, store_name: r.name,
+      pct: r.total ? r.pct : null,   /* нищо дължимо → null, както в „Днес“ */
+      done: r.done, total: r.total,
+      missed: summary.items.filter(function(it, i){ return r.cells[i] === 'missing'; }).map(function(it){
+        return { id: it.id, kind: it.kind === 'recurring' ? 'recurring' : 'bulletin', title: it.baseTitle || it.title, module: it.module || null };
+      }),
+      pct_source: 'report', updated_at: nowISO
+    };
+  });
+}
+/* Никога не хвърля и не спира писмото — провалът е само в лога. */
+function reportSaveStoreSnapshots(summary, readFailsBefore){
+  var fail = function(why){ console.error('reportSaveStoreSnapshots ' + summary.reportDate + ': ' + why); };
+  try {
+    if (reportTaskReadFails() !== readFailsBefore) { fail('непълно четене на задачите или отметките — без запис'); return; }
+    var rows = reportStoreSnapshotRows(summary, new Date().toISOString());
+    if (!rows.length) return;
+    fetch(REST + 'today_store_snapshots?on_conflict=day,store_name', {
+      method: 'POST',
+      headers: { 'apikey': SERVICE_KEY, 'Authorization': 'Bearer ' + SERVICE_KEY, 'Content-Type':'application/json', 'Prefer':'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify(rows)
+    }).then(function(r){
+      if (!r.ok) return r.text().then(function(t){ fail('HTTP ' + r.status + ' ' + t); });
+    }).catch(function(e){ fail(String((e && e.message) || e)); });
+  } catch(e) { fail(String((e && e.message) || e)); }
+}
 function reportFetchSnapshot(periodType, periodKey, cb){
   sbGet('report_snapshots','period_type=eq.'+periodType+'&period_key=eq.'+periodKey).then(function(rows){
     cb(Array.isArray(rows) && rows.length ? rows[0] : null);
@@ -1940,7 +1999,7 @@ function reportCarriedItems(carried, items, lookup){
     var from = c.completion_date ? String(c.completion_date).slice(0,10) : null;
     out.push({ id:c.item_id, kind:c.kind,
                title:(t.title||'')+' (⏱ пренесена от '+reportDM(from)+')',
-               baseTitle:t.title||'', target_stores:[c.store_name],
+               baseTitle:t.title||'', module:t.linked_module||null, target_stores:[c.store_name],
                date:to, carried_to:to, carried_from:from });
   });
   return out;

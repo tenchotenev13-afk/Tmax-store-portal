@@ -428,10 +428,16 @@ function todayTrendHtml(currentPct, snapshot){
 
 /* Записва тих snapshot на днешните числа (upsert по period_type+period_key) -
    захранва утрешната тенденция. Не блокира и не показва грешки на потребителя
-   - ако не мине, просто няма да има тенденция утре, не е критично. */
+   - ако не мине, просто няма да има тенденция утре, не е критично.
+   Записал ли е вечерният отчет вече (или не се разбере дали е) → не пише:
+   неговото число е окончателното, както при снимката по обект. */
 function todaySaveSnapshot(overallPct, totalDone, totalAll){
   var todayKey = toLocalISO(new Date());
-  sbGet('report_snapshots','period_type=eq.daily&period_key=eq.'+todayKey).then(function(rows){
+  todayFinalStores(todayKey).then(function(finals){
+    if (!finals || Object.keys(finals).length) return null;
+    return sbGet('report_snapshots','period_type=eq.daily&period_key=eq.'+todayKey);
+  }).then(function(rows){
+    if (!rows) return;
     var existing = Array.isArray(rows) && rows.length ? rows[0] : null;
     var payload = { overall_pct: overallPct, total_done: totalDone, total_all: totalAll };
     if (existing) sbPatch('report_snapshots','id=eq.'+existing.id, payload);
@@ -446,7 +452,10 @@ function todaySaveSnapshot(overallPct, totalDone, totalAll){
    Ред = ден × обект; UPSERT — последното отваряне печели, но САМО за
    зареденото: колона на незареден източник не се праща, за да не изтрие
    по-ранната стойност за деня (няма ли такава, в базата остава null).
-   Регионалният пише само своите обекти, със същите числа. */
+   Регионалният пише само своите обекти, със същите числа.
+   pct_source (31.12.2026): 'dnes' оттук, 'report' от вечерния отчет
+   (send-scheduled-report). След него процентът е окончателен — оттук се
+   пращат само чакащите. */
 var TODAY_SNAP_EXTRA = LOGISTICS_WAREHOUSES.concat(['Сервиз Троян']);   /* без ред в списъка, но задържат товари */
 
 /* Провалените четения на таблиците, от които се смята процентът. */
@@ -457,9 +466,11 @@ function todayTaskReadFails(){
 /* Чиста функция. cache = todayCache; groups = todayPendGroups() (null = разделът
    го няма); pendOk = {transfers, loading, orders} → зареден ли е докрай.
    Обектите извън списъка имат само чакащи, без pct / done / total / missed.
+   finals = {обект: true} за редовете с pct_source 'report'; null = не се е
+   прочело → процент не се праща за никого.
    TODAY_SNAP_EXTRA влизат и с 0 чакащи — иначе сутрешното число на склад,
    отметнал всичко до вечерта, би останало за деня. */
-function todayStoreSnapshotRows(cache, groups, pendOk, scope, nowISO){
+function todayStoreSnapshotRows(cache, groups, pendOk, scope, nowISO, finals){
   var extra = TODAY_SNAP_EXTRA.concat((groups || []).map(function(g){ return g.store; }))
     .filter(function(s, i, a){ return cache.stores.indexOf(s) < 0 && a.indexOf(s) === i; });
   var allOk = !!groups && TODAY_PEND_SRC.every(function(s){ return pendOk[s.key]; });
@@ -471,11 +482,12 @@ function todayStoreSnapshotRows(cache, groups, pendOk, scope, nowISO){
     });
     /* Най-старото е от трите заедно — само когато и трите са заредени. */
     if (allOk) row.oldest_pending = g ? g.oldestAge : null;
-    if (cache.tasksOk && extra.indexOf(store) < 0) {
+    if (cache.tasksOk && finals && !finals[store] && extra.indexOf(store) < 0) {
       var st = todayStoreStats(store, cache.items, cache.comps);
       row.pct = st.total ? st.pct : null;   /* нищо дължимо днес — „0%“ би изглеждало като провал */
       row.done = st.done;
       row.total = st.total;
+      row.pct_source = 'dnes';
       row.missed = cache.items.filter(function(it){
         return todayItemInScope(it, store) && !cache.comps.some(function(c){ return c.item_id===it.id && c.kind===it.kind && c.store_name===store; });
       }).map(function(it){
@@ -483,6 +495,16 @@ function todayStoreSnapshotRows(cache, groups, pendOk, scope, nowISO){
       });
     }
     return row;
+  });
+}
+/* Обектите с окончателен процент за деня (pct_source 'report') → {обект: true};
+   null = не се е прочело. */
+function todayFinalStores(day){
+  return sbGetOk('today_store_snapshots', 'day=eq.' + day + '&select=store_name,pct_source').then(function(res){
+    if (!res.ok) { console.error('todayFinalStores: pct_source не се прочете, без запис на процент — ' + res.error); return null; }
+    var finals = {};
+    res.rows.forEach(function(r){ if (r.pct_source === 'report') finals[r.store_name] = true; });
+    return finals;
   });
 }
 /* Вика се след всеки рендер, пише веднъж на зареждане — когато и трите
@@ -493,10 +515,14 @@ function todaySaveStoreSnapshots(groups){
   if (todayStoreSnapDone || !todayCache || !todayCache.day) return;
   if (todayPendAvailable() && TODAY_PEND_SRC.some(function(s){ return !todayPendCache[s.key]; })) return;
   todayStoreSnapDone = true;
+  var cache = todayCache, pend = todayPendCache;   /* табът може да се презареди, докато се чете */
+  todayFinalStores(cache.day).then(function(finals){ todaySendStoreSnapshots(cache, pend, groups, finals); });
+}
+function todaySendStoreSnapshots(cache, pend, groups, finals){
   try {
     var ok = {}, sets = {};
-    TODAY_PEND_SRC.forEach(function(s){ ok[s.key] = !!(todayPendCache[s.key] && todayPendCache[s.key].ok); });
-    todayStoreSnapshotRows(todayCache, groups, ok, todayScope(), new Date().toISOString()).forEach(function(r){
+    TODAY_PEND_SRC.forEach(function(s){ ok[s.key] = !!(pend[s.key] && pend[s.key].ok); });
+    todayStoreSnapshotRows(cache, groups, ok, todayScope(), new Date().toISOString(), finals).forEach(function(r){
       var k = Object.keys(r).join();
       (sets[k] = sets[k] || []).push(r);
     });
@@ -1096,7 +1122,8 @@ function renderTodayDashboard(wrap, items, noDueItems, comps, stores){
      компанията) и тенденция спрямо общия вчерашен няма. */
   if (!todayTrendFetched && !todayScope()) {
     todayTrendFetched = true;
-    todaySaveSnapshot(overallPct, totalDone, totalAll);
+    /* Незаредени задачи или отметки → фалшиво нисък процент; не се пише. */
+    if (todayCache && todayCache.tasksOk) todaySaveSnapshot(overallPct, totalDone, totalAll);
     todayFetchYesterdaySnapshot(function(snap){
       todayYesterdaySnapshot = snap;
       renderTodayDashboard(todayDayWrap() || wrap,   /* при повторно зареждане контейнерът е нов */
@@ -1420,7 +1447,7 @@ function todayAnRender(){
 function todayAnNoteHtml(){
   return '<div id="td-an-note" style="font-size:12px;color:#64748b;margin-top:8px;">' +
     (todayAn.from < TODAY_AN_STORES_FROM ? 'По обект данни има от ' + fmtDate(TODAY_AN_STORES_FROM) + '. ' : '') +
-    'По обект е състоянието при последното отваряне на „Днес“ за деня; за веригата — и след вечерния отчет.</div>';
+    'Процентът е от последното отваряне на „Днес“ за деня, а след вечерния отчет — от него.</div>';
 }
 function todayAnLegendHtml(picked){
   var item = function(color, label){
