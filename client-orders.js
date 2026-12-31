@@ -1722,15 +1722,11 @@ function renderPrint(o){
   };
   var si=stInfo[st]||stInfo.pending;
 
-  /* Печатен CSS — 1 лист А4, 2 компактни копия едно под друго (по модел на transport.js) */
-  var PRINT_CSS=
+  /* Печатен CSS — 1 лист А4, 2 копия едно под друго; рамката и полетата са от print-blank.js */
+  var PRINT_CSS=pbCss('half')+
     '@media print{'+
-      '@page{size:A4 portrait;margin:8mm;}'+
       '.no-print{display:none!important;}'+
-      'body{margin:0;padding:0;}'+
       '.cp-wrap{max-width:none!important;padding:0!important;}'+
-      '.cp-card{page-break-inside:avoid;}'+
-      '.cp-cut{page-break-after:avoid;page-break-before:avoid;}'+
     '}';
 
   /* Срок за доставка (решение 11.11.2026): „до дд.мм.гггг г.“; без дата —
@@ -1755,10 +1751,8 @@ function renderPrint(o){
     }).join('')+'</div>';
   };
   var blank=function(copy,signs){
-    return '<div class="cp-card" style="background:#fff;border:1px solid #ccc;border-radius:8px;overflow:hidden;margin-bottom:10px;font-family:Arial,sans-serif;font-size:11.5px;color:#1a1a1a;">'+
+    return '<div class="cp-card" style="background:#fff;border:1px solid #ccc;border-radius:8px;overflow:hidden;margin:0 8mm;font-family:Arial,sans-serif;font-size:11.5px;color:#1a1a1a;">'+
       '<div style="background:#2b2b2b;display:flex;align-items:stretch;min-height:48px;">'+
-        '<div style="padding:6px 10px;display:flex;align-items:center;border-right:1px solid rgba(255,255,255,.1);">'+
-          '<img src="data:image/png;base64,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" style="height:32px;width:auto;" alt="TeMAX"></div>'+
         '<div style="flex:1;padding:6px 10px;display:flex;flex-direction:column;justify-content:center;">'+
           '<div style="font-size:10px;color:rgba(255,255,255,.55);">TeMAX — Клиентска заявка за доставка</div>'+
           '<div style="font-size:9px;color:rgba(255,255,255,.38);margin-top:1px;">'+esc(o.store_name||'')+'</div></div>'+
@@ -1802,23 +1796,25 @@ function renderPrint(o){
       signs.join('')+
     '</div>';
   };
-  var dot='<div class="cp-cut" style="text-align:center;color:#94a3b8;font-size:10px;margin:2px 0;letter-spacing:.15em;">— — — — — — — — — — ОТКЪСВАТЕ ТУК — — — — — — — — — —</div>';
+  var dot='<div class="cp-cut" style="text-align:center;color:#94a3b8;font-size:10px;line-height:4mm;letter-spacing:.15em;">— — — — — — — — — — ОТКЪСВАТЕ ТУК — — — — — — — — — —</div>';
   wrap.innerHTML=
     '<style>'+PRINT_CSS+'</style>'+
-    '<div class="cp-wrap" style="max-width:600px;margin:0 auto;padding:20px 16px 24px;">'+
+    '<div class="cp-wrap" style="max-width:860px;margin:0 auto;padding:20px 16px 24px;">'+
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px;" class="no-print">'+
         '<div style="font-size:18px;font-weight:600;">🖨 Бланка за печат</div>'+
         '<div style="display:flex;gap:8px;">'+
-          '<button onclick="window.print()" style="border:none;border-radius:8px;padding:8px 16px;background:#2563eb;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">🖨 Принтирай / PDF</button>'+
+          '<button onclick="'+pbPrintJs()+'" style="border:none;border-radius:8px;padding:8px 16px;background:#2563eb;color:#fff;font-size:13px;font-weight:600;cursor:pointer;">🖨 Принтирай / PDF</button>'+
           '<button onclick="showModule(\'client\')" style="border:1px solid #e2e8f0;border-radius:8px;padding:8px 14px;background:#fff;font-size:13px;cursor:pointer;">← Обратно</button>'+
         '</div></div>'+
       '<div style="font-size:12px;color:#64748b;background:#f8fafc;border-radius:8px;padding:9px 13px;margin-bottom:14px;" class="no-print">'+
-        '📄 И двете копия се събират на 1 лист А4. Горна половина — остава при магазина с подпис на клиента. Долна — за клиента. '+
+        '📄 Обикновено двете копия се събират на 1 лист А4. При дълга заявка всяко копие излиза на отделен лист. Горна половина — остава при магазина с подпис на клиента. Долна — за клиента. '+
         'За PDF: при печат избери "Запази като PDF" вместо принтер.</div>'+
-      blank('КОПИЕ НА МАГАЗИНА',[signRow([
+      '<div class="pb-sheet">'+
+      pbHalf(blank('КОПИЕ НА МАГАЗИНА',[signRow([
         signBox('Подпис на клиента при поръчката','Запознат/а съм, че срокът за доставка е '+dlvLine+(o.delivery?'':'.')+' Ако стоката пристигне по-рано, ще бъда уведомен/а по телефона.',true),
-        signBox('Подпис на клиента при получаването','Получих стоката без забележка.',true)])])+
+        signBox('Подпис на клиента при получаването','Получих стоката без забележка.',true)])]))+
       dot+
-      blank('КОПИЕ НА КЛИЕНТА',[signBox('Подпис на клиента','Получих стоката без забележка.')])+
+      pbHalf(blank('КОПИЕ НА КЛИЕНТА',[signBox('Подпис на клиента','Получих стоката без забележка.')]))+
+      '</div>'+
     '</div>';
 }

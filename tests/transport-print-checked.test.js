@@ -131,8 +131,8 @@ function sheetIsGood(r) {
     });
     ok('линията „ОТКЪСВАТЕ ТУК" е една, между двата екземпляра',
       !!mp && mp.querySelectorAll('.p-cut').length === 1 &&
-      mp.querySelector('.p-cut').previousElementSibling.className === 'p-half' &&
-      mp.querySelector('.p-cut').nextElementSibling.className === 'p-half');
+      !!mp.querySelector('.p-cut').previousElementSibling.querySelector('.p-half') &&
+      !!mp.querySelector('.p-cut').nextElementSibling.querySelector('.p-half'));  /* обвити в рамката .pb-half (31.12.2026) */
   }
 
   section('5. Мутации — проверките ги хващат');

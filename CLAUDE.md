@@ -23,13 +23,14 @@ Supabase (PostgREST + Storage + Edge Functions), GitHub Pages; Netlify — са�
 
 ## Модули и файлове
 
-34 локални скрипта + OneSignal CDN. **Script load order в `index.html` е
+35 локални скрипта + OneSignal CDN. **Script load order в `index.html` е
 фиксиран — не се пренарежда** (напр. `kasa.js` е преди `history.js`, който ползва
 storno функциите му; `online-oborot.js` е последен).
 
 - `shared.js` — конфиг, auth, utils (`esc`, `v`, `toast`, `fmtDate`, `today`,
   `closeModal`, `sbGet`/`sbPost`/`sbPostReturn`/`sbPatch`/`sbDelete`,
   `showModule`, `assignedStores`, `calcStatus`)
+- `print-blank.js` — рамката по брандбука за Клиентски, Транспорт и ППП
 - `transport.js`, `client-orders.js` — Транспорт, Клиентски заявки
 - `pallets.js`, `transfers.js`, `picking.js` — под-табове на Транспорт
 - `grafik.js` + `grafik-engine.js` — Работен график

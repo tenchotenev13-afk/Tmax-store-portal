@@ -667,19 +667,18 @@ function srRowActions(r,isTaken,canEdit,isAdmin,withPpp){
 /* ── ППП: приемо-предавателен протокол за връщане към доставчик (само „По разлики“) ──
    escAttrVal, а не esc(): празното поле остава празно (esc дава „—“).
    Без юридическо име на фирма - не е потвърдено кой обект към коя фирма е.
-   logoUrl: АБСОЛЮТЕН адрес - прозорецът е about:blank, относителен път там не се зарежда. */
-function srPppHtml(r, logoUrl) {
+   Рамката (горна и долна част по брандбука) е от print-blank.js. */
+function srPppHtml(r) {
   var line = '____________________________';
   var sign = function(who) {
     return '<div class="sign"><div>'+who+': ____________________</div><div class="hint">(име, подпис)</div></div>';
   };
   return '<!DOCTYPE html><html lang="bg"><head><meta charset="UTF-8">'+
     '<title>ППП — '+escAttrVal(r.store_name)+'</title><style>'+
-    '@page{size:A4;margin:18mm 15mm;}'+
     '*{box-sizing:border-box;}'+
-    'body{font-family:Arial,sans-serif;font-size:12pt;color:#000;background:#fff;max-width:180mm;margin:0 auto;padding:8mm 0;}'+
-    '.head{position:relative;min-height:14mm;margin-bottom:8mm;}'+
-    '.logo{position:absolute;left:0;top:0;height:14mm;}'+
+    'body{font-family:Arial,sans-serif;font-size:12pt;color:#000;background:#fff;margin:0;}'+
+    pbCss('full')+
+    '.head{margin-bottom:8mm;}'+
     'h1{font-size:16pt;text-align:center;margin:0 0 2mm;}'+
     '.sub{text-align:center;}'+
     '.row{margin-bottom:4mm;}'+
@@ -690,9 +689,10 @@ function srPppHtml(r, logoUrl) {
     '.hint{font-size:11pt;text-align:center;margin-top:1mm;}'+
     '.noprint{text-align:center;margin-top:12mm;}'+
     '.noprint button{border:none;background:#2563eb;color:#fff;padding:8pt 20pt;border-radius:5mm;font-size:12pt;cursor:pointer;}'+
-    '@media print{.noprint{display:none;}body{max-width:none;padding:0 1mm;}}'+
+    '@media print{.noprint{display:none;}}'+
     '</style></head><body>'+
-    '<div class="head"><img class="logo" src="'+escAttrVal(logoUrl)+'" alt="ТеМАХ">'+
+    pbPage(
+    '<div class="head">'+
     '<h1>ПРИЕМО-ПРЕДАВАТЕЛЕН ПРОТОКОЛ</h1>'+
     '<div class="sub">за връщане на стока към доставчик</div></div>'+
     '<div class="row">Дата: ____________</div>'+
@@ -702,7 +702,7 @@ function srPppHtml(r, logoUrl) {
     '<tbody><tr><td>1</td><td>'+escAttrVal(r.sap_code)+'</td><td>'+escAttrVal(r.product_name)+'</td><td>'+escAttrVal(r.quantity)+'</td><td>бр.</td><td>'+escAttrVal(r.order_number)+'</td></tr></tbody></table>'+
     (r.reason ? '<div class="row">Причина: '+escAttrVal(r.reason)+'</div>' : '')+
     '<div class="signs">'+sign('Предал')+sign('Приел')+'</div>'+
-    '<div class="noprint"><button onclick="window.print()">🖨 Принтирай / Запази PDF</button></div>'+
+    '<div class="noprint"><button onclick="'+pbPrintJs()+'">🖨 Принтирай / Запази PDF</button></div>')+
     '</body></html>';
 }
 
@@ -711,7 +711,7 @@ function srPrintPpp(id) {
   if (!r) { toast('⚠️ Записът не е намерен — опресни списъка','#dc2626'); return; }
   var win = window.open('','_blank','width=900,height=700');
   if (!win) { toast('Браузърът блокира прозореца — разреши изскачащите прозорци за портала','#dc2626'); return; }
-  win.document.write(srPppHtml(r, new URL('temax-logo.png', location.href).href));
+  win.document.write(srPppHtml(r));
   win.document.close();
   setTimeout(function(){win.focus();},300);
 }

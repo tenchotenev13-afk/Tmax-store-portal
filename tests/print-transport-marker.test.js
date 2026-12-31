@@ -81,8 +81,8 @@ section('1. Транспортна бланка: визуален маркер')
     ok('CSS-ът дефинира .p-van', /\.p-van\{[^}]*width:14mm/.test(html));
     ok('CSS-ът дефинира .p-title', /\.p-title\{[^}]*font-size:16pt/.test(html));
 
-    /* Главата е ДВЕ деца: ляв блок (бус + текст) и логото. При три деца
-       space-between разпъваше текста в средата вместо да го държи вляво. */
+    /* Главата е с едно дете: ляв блок (бус + текст). От 31.12.2026 логото е в
+       рамката по брандбука (print-blank.js), горе на всяко копие. */
     const root  = doc.getElementById('mod-print');
     const heads = root.querySelectorAll('.p-head');
     const lefts = root.querySelectorAll('.p-head-left');
@@ -97,10 +97,10 @@ section('1. Транспортна бланка: визуален маркер')
     const cls = function (el) { return el.getAttribute('class'); };
 
     ok('има две глави (по една на половина)', heads.length === 2);
-    ok('.p-head има точно 2 деца', heads.length === 2 && all(heads, function (h) { return h.children.length === 2; }),
+    ok('.p-head има точно 1 дете', heads.length === 2 && all(heads, function (h) { return h.children.length === 1; }),
       Array.prototype.map.call(heads, function (h) { return h.children.length; }).join(','));
     ok('първото дете е .p-head-left', heads.length === 2 && all(heads, function (h) { return cls(h.children[0]) === 'p-head-left'; }));
-    ok('второто дете е логото', heads.length === 2 && all(heads, function (h) { return cls(h.children[1]) === 'p-logo'; }));
+    ok('логото е в рамката на същото копие', heads.length === 2 && all(heads, function (h) { return !!h.closest('.pb-half').querySelector('.pb-top img.pb-logo'); }));
 
     ok('.p-head-left е в двете половини', lefts.length === 2);
     ok('бусът е ВЪТРЕ в .p-head-left', lefts.length === 2 && all(lefts, function (l) { return !!l.querySelector('svg.p-van'); }));
@@ -119,11 +119,12 @@ section('1. Транспортна бланка: визуален маркер')
     ok('.p-head е още flex ред', /\.p-head\{[^}]*display:flex/.test(html));
     ok('.p-van не се свива', /\.p-van\{[^}]*flex-shrink:0/.test(html));
 
-    /* А4 бюджетът: 190mm ширина / 10mm поле. CLAUDE.md т.12 — не се пипа. */
-    ok('ширината 190mm е непроменена', /\.p-wrap\{[^}]*width:190mm/.test(html));
-    ok('полето 10mm е непроменено', html.indexOf('@page{size:A4 portrait;margin:10mm;}') >= 0);
+    /* А4 бюджетът на съдържанието е пак 190mm: листът е 210mm с @page margin 0
+       (рамката стига до ръба), а полето от 10mm е на .p-half. */
+    ok('съдържанието е 190mm: лист 210mm, поле 10mm от двете страни', /\.p-wrap\{[^}]*width:210mm/.test(html) && html.indexOf('.p-half{padding:0 10mm;}') >= 0);
+    ok('@page е без поле, само веднъж', html.indexOf('@page{size:A4 portrait;margin:0;}') >= 0 && html.split('@page').length === 2);
 
-    /* Обвивката около .p-wrap е max-width:680px + padding:16px и НЕ е
+    /* Обвивката около .p-wrap беше max-width:680px (от 31.12.2026 — 860px) + padding:16px и НЕ е
        .no-print, тоест в печата свиваше съдържанието до 171.46mm, а
        .p-wrap е твърдо 190mm — листът тръгваше от 9.27mm и свършваше на
        199.27mm, значи логото вдясно падаше ИЗЦЯЛО извън печатната площ.
@@ -131,18 +132,18 @@ section('1. Транспортна бланка: визуален маркер')
        .cp-wrap в client-orders.js. */
     const wrapper = root.querySelector('div.tp-wrap');
     if (ok('обвивката има клас tp-wrap', !!wrapper)) {
-      ok('inline стилът за екрана е запазен', /max-width:680px/.test(wrapper.getAttribute('style')));
+      ok('inline стилът за екрана е запазен', /max-width:860px/.test(wrapper.getAttribute('style')));
       ok('.p-wrap е вътре в обвивката', !!wrapper.querySelector('.p-wrap'));
     }
 
     /* Правилото ТРЯБВА да е вътре в @media print — вън от него би разпънало
        и екранния преглед. Срезът свършва на .p-wrap{, първото правило
        СЛЕД затварянето на медия блока. */
-    const printBlock = html.slice(html.indexOf('@media print{'), html.indexOf('.p-wrap{'));
+    const printBlock = html.slice(html.lastIndexOf('@media print{', html.indexOf('.p-wrap{')), html.indexOf('.p-wrap{'));
     ok('.tp-wrap правилото е ВЪТРЕ в @media print',
       printBlock.indexOf('.tp-wrap{max-width:none!important;padding:0!important;}') >= 0, printBlock);
 
-    ok('логото TeMAX е останало', /class="p-logo"/.test(html));
+    ok('логото е по едно на копие', (html.match(/class="pb-logo"/g) || []).length === 2);
     ok('името на магазина е останало', html.indexOf('Враца') >= 0);
   }
 }

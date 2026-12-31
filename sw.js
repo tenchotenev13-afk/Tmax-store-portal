@@ -4,6 +4,7 @@ var ASSETS = [
   '/Tmax-store-portal/',
   '/Tmax-store-portal/index.html',
   '/Tmax-store-portal/shared.js',
+  '/Tmax-store-portal/print-blank.js',
   '/Tmax-store-portal/transport.js',
   '/Tmax-store-portal/client-orders.js',
   '/Tmax-store-portal/bulletin.js',
@@ -23,7 +24,9 @@ var ASSETS = [
   '/Tmax-store-portal/email.js',
   '/Tmax-store-portal/icon-192.png',
   '/Tmax-store-portal/icon-512.png',
-  '/Tmax-store-portal/temax-logo.png'
+  '/Tmax-store-portal/temax-logo.png',
+  '/Tmax-store-portal/temax-logo-slogan.svg',
+  '/Tmax-store-portal/fonts/Montserrat-brand.woff2'
 ];
 
 /* Инсталация — кешираме всичко */

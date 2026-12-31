@@ -784,6 +784,7 @@ const TESTS = [
   'history-patna-buton.test.js',
   'logo-assets.test.js',
   'print-logo.test.js',
+  'print-blank.test.js',
   'kasa-bez-magazini.test.js'
 ];
 

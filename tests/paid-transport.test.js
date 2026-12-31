@@ -129,7 +129,7 @@ function boot(opts) {
 
   const load = f => w.eval(fs.readFileSync(DIR + f, 'utf8'));
   /* реалният ред от index.html (само модулите, засегнати от промяната) */
-  load('shared.js');
+  load('shared.js'); load('print-blank.js');
   load('transport.js');
   load('client-orders.js');
   load('history.js');

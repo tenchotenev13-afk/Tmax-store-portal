@@ -100,7 +100,7 @@ function boot(opts) {
     return Promise.resolve({ ok: !failThis, json: () => Promise.resolve(created ? [created] : {}), text: () => Promise.resolve('') });
   };
   const load = f => w.eval(fs.readFileSync(DIR + f, 'utf8'));
-  load('shared.js'); load('transport.js'); load('client-orders.js');
+  load('shared.js'); load('print-blank.js'); load('transport.js'); load('client-orders.js');
   load('history.js'); load('notifications.js');
   ['loadDocs', 'loadBulletin', 'loadKasa', 'loadAdmin', 'loadContacts', 'loadTransit', 'loadCalendar',
    'loadStockReturns', 'loadStockDiff', 'loadPallets', 'loadReference', 'loadTodayDashboard', 'loadHandbook']

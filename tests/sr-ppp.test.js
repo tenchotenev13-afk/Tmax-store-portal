@@ -5,13 +5,14 @@
        и за роля без право на редакция;
      · srPppHtml: полетата от реда; празно поле → празно, не „—" / null;
      · блокиран изскачащ прозорец → червен toast, не мълчание;
-     · логото: абсолютен адрес (прозорецът е about:blank), alt, видимо и при печат.
+     · логото и рамката са от print-blank.js (пази ги print-blank.test.js); тук — че
+       логото е едно, с alt и се вижда и при печат.
 
    Мутации (27.12.2026), 6, всички убити, оцелели няма: бутон и в „По
    рекламации"; скрит при !canEdit; без escape на product_name; скрит при
    взета; мълчание при блокиран прозорец; винаги първият ред.
-   Логото (28.12.2026), 5, всички убити, оцелели няма: относителен src; без <img>;
-   .logo с display:none и .head с visibility:hidden в @media print; без alt.
+   От 31.12.2026 PNG логото е заменено с рамката по брандбука; мутациите за нея са в
+   print-blank.test.js.
 
    Пускане:  node tests/sr-ppp.test.js .
 */
@@ -47,8 +48,7 @@ const mod = h => h.doc.getElementById('mod-stock-returns');
 const trs = h => Array.from(mod(h).querySelectorAll('tbody tr'));
 const ppp = el => Array.from(el.querySelectorAll('button')).filter(b => b.textContent.indexOf('ППП') >= 0);
 /* Протоколът като документ: проверките са по клетка, не по подниз в целия HTML. */
-const LOGO = 'https://portal.test/x/temax-logo.png';
-const parse = (h, r) => new h.w.DOMParser().parseFromString(h.w.srPppHtml(r, LOGO), 'text/html');
+const parse = (h, r) => new h.w.DOMParser().parseFromString(h.w.srPppHtml(r), 'text/html');
 /* Вижда ли се елементът при печат: страницата със правилата от @media print, извадени навън. */
 function printShown(html) {
   const { JSDOM } = require('jsdom');
@@ -102,12 +102,11 @@ const tds = d => Array.from(d.querySelectorAll('tbody td')).map(x => x.textConte
     ok('бутонът за печат е скрит при печат; A4', /window\.print\(\)/.test(d.querySelector('.noprint button').getAttribute('onclick')) &&
       /@media print\{\.noprint\{display:none;\}/.test(css) && /@page\{size:A4/.test(css));
 
-    const img = d.querySelectorAll('.head img');
-    ok('логото: едно, в заглавния блок, с подадения адрес и alt', img.length === 1 && img[0].getAttribute('src') === LOGO &&
-      img[0].getAttribute('alt') === 'ТеМАХ' && !!d.querySelector('.head h1'));
-    ok('логото е 14 мм, горе вляво', /\.logo\{position:absolute;left:0;top:0;height:14mm;\}/.test(css));
+    const img = d.querySelectorAll('img');
+    ok('логото: едно, в рамката горе, вградено, с alt', img.length === 1 && !!img[0].closest('.pb-top') &&
+      img[0].getAttribute('src').indexOf('data:image/svg+xml;base64,') === 0 && img[0].getAttribute('alt') === 'ТеМАХ' && !!d.querySelector('.head h1'));
     /* Печатните правила се прилагат наистина: @media print се разгръща и се гледа изчисленият стил. */
-    const shown = printShown(h.w.srPppHtml(row(), LOGO));
+    const shown = printShown(h.w.srPppHtml(row()));
     ok('при печат логото се вижда, бутонът — не', shown.logo && !shown.button, JSON.stringify(shown));
 
     const e = parse(h, row({ supplier: null, reason: null, sap_code: null, product_name: null, quantity: null, order_number: undefined }));
@@ -133,8 +132,7 @@ const tds = d => Array.from(d.querySelectorAll('tbody td')).map(x => x.textConte
     realClick(h.w, ppp(trs(h)[1])[0]);
     ok('в прозореца е протоколът на СЪЩИЯ ред', tds(new h.w.DOMParser().parseFromString(out.html, 'text/html'))[2] === 'ВЗЕТ' && out.html.indexOf('ВЗЕТ') >= 0 && out.closed === 1);
     const src = (new h.w.DOMParser().parseFromString(out.html, 'text/html').querySelector('img') || { getAttribute: () => '' }).getAttribute('src');
-    ok('логото в прозореца е с абсолютен адрес до портала', /^https?:\/\//.test(src) && /\/temax-logo\.png$/.test(src) &&
-      src === new URL('temax-logo.png', h.w.location.href).href, src);
+    ok('логото в прозореца е вградено (няма какво да се дозарежда)', src.indexOf('data:image/svg+xml;base64,') === 0, src.slice(0, 60));
     ok('без toast', h.calls.toast.length === 0, h.calls.toast.join(' | '));
     ok('нищо не се записва', h.calls.post.length === 0 && h.calls.patch.length === 0);
 

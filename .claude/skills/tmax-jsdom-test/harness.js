@@ -21,7 +21,7 @@ const { JSDOM } = require('jsdom');
 /* Реалният ред на <script> таговете в index.html.
    Не се пренарежда — history.js разчита на storno helper-и от kasa.js и т.н. */
 const MODULE_ORDER = [
-  'shared.js', 'transport.js', 'pallets.js', 'supply.js', 'client-orders.js', 'docs.js',
+  'shared.js', 'print-blank.js', 'transport.js', 'pallets.js', 'supply.js', 'client-orders.js', 'docs.js',
   'bulletin.js', 'today.js', 'checklist.js', 'kasa.js', 'kasa-docs.js', 'daily-turnover.js',
   'admin.js', 'history.js',
   'contacts.js', 'transit.js', 'calendar.js', 'stock-returns.js',
@@ -1460,7 +1460,8 @@ function boot(opts) {
   };
 
   /* ── Зареждане на файловете в реалния ред ── */
-  const wanted = ['shared.js'].concat(opts.modules || []);
+  /* print-blank.js е общ помощник (рамката на бланките) — винаги, като shared.js. */
+  const wanted = ['shared.js', 'print-blank.js'].concat(opts.modules || []);
   const unknown = wanted.filter(f => MODULE_ORDER.indexOf(f) < 0);
   if (unknown.length) {
     throw new Error('Непознат файл (не е в реда от index.html): ' + unknown.join(', ') +
