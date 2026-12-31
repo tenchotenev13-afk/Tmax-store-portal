@@ -4,7 +4,8 @@
    задачи (recurring_tasks), които важат за днешния ден от седмицата.
    Постоянните задачи БЕЗ ден/час (напр. "ВАЖНО сесии САП!") се показват
    отделно в раздел "Текущи/без срок" и НЕ участват в дневния %.
-   Само за преглед (read-only) — НЕ пише в task_completions; отбелязването
+   Само за преглед — НЕ пише в task_completions (само тихите снимки:
+   report_snapshots и today_store_snapshots); отбелязването
    на задачи си остава през таб Бюлетин, както досега.
 
    Зависимости: DEPTS, toLocalISO, recurringIsDueToday са дефинирани в
@@ -21,6 +22,7 @@ var todayCrossCache = null;        /* кросмодулно обобщение 
 var todayCrossFetched = false;
 var todayMnCache = null;           /* „➖ Минуси" по обект (mnLoadSummary от minusi.js) - lazy */
 var todayMnFetched = false;
+var todayStoreSnapDone = false;    /* снимката по обект — един запис на зареждане на таба */
 
 /* Бюлетинът на ТЕКУЩАТА седмица, не последният създаден: следващата седмица се
    публикува в петък, а до неделя „Днес“ трябва да показва още текущата. Изборът
@@ -58,6 +60,8 @@ function loadTodayDashboard(){
   todayPendCache = {};
   todayPendFetched = false;
   todayPendOpenDocs = {};
+  todayStoreSnapDone = false;
+  var failsBefore = todayTaskReadFails();
   /* Deep-link от имейл: ?store=Име%20магазин -> автоматично разгъва точно
      този магазин, за да не се налага търсене след клик от репорта. */
   try {
@@ -135,8 +139,8 @@ function loadTodayDashboard(){
          target_stores, за да не броим задача в знаменателя на магазин, за
          който изобщо не важи (recurring нямат target_stores - важат за всички) */
       var items = [];
-      regularToday.forEach(function(t){ items.push({ id:t.id, title:t.title, department:t.department, kind:'regular', target_stores:t.target_stores||null }); });
-      recurringToday.forEach(function(t){ items.push({ id:t.id, title:t.title, department:t.department, kind:'recurring', target_stores:t.target_stores||null, skip_stores:recurringSkipStores(t.id, todaySkips) }); });
+      regularToday.forEach(function(t){ items.push({ id:t.id, title:t.title, department:t.department, kind:'regular', module:t.linked_module||null, target_stores:t.target_stores||null }); });
+      recurringToday.forEach(function(t){ items.push({ id:t.id, title:t.title, department:t.department, kind:'recurring', module:t.linked_module||null, target_stores:t.target_stores||null, skip_stores:recurringSkipStores(t.id, todaySkips) }); });
 
       var noDueItems = recurringNoDue.map(function(t){ return { id:t.id, title:t.title, department:t.department, kind:'recurring', skip_stores:recurringSkipStores(t.id, todaySkips) }; });
 
@@ -300,11 +304,12 @@ function loadTodayDashboard(){
           /* Пренесен ред на постоянна задача, изключена за седмицата за този
              обект (или глобално) — обектът не я дължи (15.10.2026). */
           if (kind === 'recurring' && recurringIsSkipped(id, c.store_name, todaySkips)) return;
-          items.push({ id:id, title:t.title, department:t.department, kind:kind,
+          items.push({ id:id, title:t.title, department:t.department, kind:kind, module:t.linked_module||null,
                        target_stores:[c.store_name], carried_from:(c.completion_date||null) });
           if (c.status === 'done') comps.push({ item_id:id, kind:kind, store_name:c.store_name, comment:c.comment, photos:c.photos, files:c.files });
         });
-        todayCache = { items:items, noDueItems:noDueItems, comps:comps, stores:stores };
+        todayCache = { items:items, noDueItems:noDueItems, comps:comps, stores:stores,
+                       day:todayISO, tasksOk:todayTaskReadFails() === failsBefore };
         renderTodayDashboard(wrap, items, noDueItems, comps, stores);
       }).catch(function(){
         wrap.innerHTML = '<div style="color:#dc2626;padding:40px;text-align:center;">Грешка при зареждане на статистиката.</div>';
@@ -431,6 +436,82 @@ function todaySaveSnapshot(overallPct, totalDone, totalAll){
       sbPost('report_snapshots', payload);
     }
   }).catch(function(){});
+}
+/* ═══ СНИМКА ПО ОБЕКТ (етап 2а, 30.12.2026) — today_store_snapshots ═══
+   НЕ СЕ ПОКАЗВА НИКЪДЕ: само се събира за анализ (изгледът е етап 2б).
+   Ред = ден × обект; UPSERT — последното отваряне печели, но САМО за
+   зареденото: колона на незареден източник не се праща, за да не изтрие
+   по-ранната стойност за деня (няма ли такава, в базата остава null).
+   Регионалният пише само своите обекти, със същите числа. */
+var TODAY_SNAP_EXTRA = LOGISTICS_WAREHOUSES.concat(['Сервиз Троян']);   /* без ред в списъка, но задържат товари */
+
+/* Провалените четения на таблиците, от които се смята процентът. */
+function todayTaskReadFails(){
+  return ['bulletins','bulletin_tasks','recurring_tasks','recurring_task_skips','recurring_task_versions','task_completions']
+    .reduce(function(n, t){ return n + (sbGetFails[t] || 0); }, 0);
+}
+/* Чиста функция. cache = todayCache; groups = todayPendGroups() (null = разделът
+   го няма); pendOk = {transfers, loading, orders} → зареден ли е докрай.
+   Обектите извън списъка имат само чакащи, без pct / done / total / missed.
+   TODAY_SNAP_EXTRA влизат и с 0 чакащи — иначе сутрешното число на склад,
+   отметнал всичко до вечерта, би останало за деня. */
+function todayStoreSnapshotRows(cache, groups, pendOk, scope, nowISO){
+  var extra = TODAY_SNAP_EXTRA.concat((groups || []).map(function(g){ return g.store; }))
+    .filter(function(s, i, a){ return cache.stores.indexOf(s) < 0 && a.indexOf(s) === i; });
+  var allOk = !!groups && TODAY_PEND_SRC.every(function(s){ return pendOk[s.key]; });
+  return cache.stores.concat(extra).filter(function(s){ return !scope || scope.indexOf(s) >= 0; }).map(function(store){
+    var row = { day:cache.day, store_name:store, updated_at:nowISO };
+    var g = (groups || []).filter(function(x){ return x.store === store; })[0];
+    TODAY_PEND_SRC.forEach(function(s){
+      if (groups && pendOk[s.key]) row['pend_' + s.key] = g ? g.by[s.key] : 0;
+    });
+    /* Най-старото е от трите заедно — само когато и трите са заредени. */
+    if (allOk) row.oldest_pending = g ? g.oldestAge : null;
+    if (cache.tasksOk && extra.indexOf(store) < 0) {
+      var st = todayStoreStats(store, cache.items, cache.comps);
+      row.pct = st.total ? st.pct : null;   /* нищо дължимо днес — „0%“ би изглеждало като провал */
+      row.done = st.done;
+      row.total = st.total;
+      row.missed = cache.items.filter(function(it){
+        return todayItemInScope(it, store) && !cache.comps.some(function(c){ return c.item_id===it.id && c.kind===it.kind && c.store_name===store; });
+      }).map(function(it){
+        return { id:it.id, kind:it.kind==='recurring' ? 'recurring' : 'bulletin', title:it.title, module:it.module || null };
+      });
+    }
+    return row;
+  });
+}
+/* Вика се след всеки рендер, пише веднъж на зареждане — когато и трите
+   източника са отговорили (или са паднали). Провалът е тих за потребителя
+   (решение 30.12.2026: фонов запис, без toast), но се брои и се логва.
+   Един POST на набор колони: PostgREST иска еднакви ключове (PGRST102). */
+function todaySaveStoreSnapshots(groups){
+  if (todayStoreSnapDone || !todayCache || !todayCache.day) return;
+  if (todayPendAvailable() && TODAY_PEND_SRC.some(function(s){ return !todayPendCache[s.key]; })) return;
+  todayStoreSnapDone = true;
+  try {
+    var ok = {}, sets = {};
+    TODAY_PEND_SRC.forEach(function(s){ ok[s.key] = !!(todayPendCache[s.key] && todayPendCache[s.key].ok); });
+    todayStoreSnapshotRows(todayCache, groups, ok, todayScope(), new Date().toISOString()).forEach(function(r){
+      var k = Object.keys(r).join();
+      (sets[k] = sets[k] || []).push(r);
+    });
+    var url = API + '/today_store_snapshots?on_conflict=day,store_name';
+    Promise.all(Object.keys(sets).map(function(k){
+      return fetch(url, {
+        method:'POST',
+        headers:Object.assign({}, H, { 'Prefer':'resolution=merge-duplicates,return=minimal' }),
+        body:JSON.stringify(sets[k])
+      }).then(function(r){ return sbWriteResult('todaySaveStoreSnapshots', url, r); }) /* console.error е вътре */
+        .catch(sbNetFail('todaySaveStoreSnapshots', url));
+    })).then(function(res){ if (res.some(function(x){ return !x.ok; })) todayStoreSnapFailed(); });
+  } catch(e) {
+    console.error('todaySaveStoreSnapshots: ' + ((e && e.message) || e));
+    todayStoreSnapFailed();
+  }
+}
+function todayStoreSnapFailed(){
+  try { sessionStorage.setItem('today_store_snap_fails', String((parseInt(sessionStorage.getItem('today_store_snap_fails'), 10) || 0) + 1)); } catch(e) {}
 }
 /* Взима вчерашния snapshot, за да изчислим тенденцията днес. */
 function todayFetchYesterdaySnapshot(cb){
@@ -1114,4 +1195,5 @@ function renderTodayDashboard(wrap, items, noDueItems, comps, stores){
 
   h += '</div>';
   wrap.innerHTML = h;
+  todaySaveStoreSnapshots(pendGroups);
 }

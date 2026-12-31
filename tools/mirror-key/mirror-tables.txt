@@ -81,6 +81,7 @@ supply_template_items
 supply_templates
 task_completions
 task_subtasks
+today_store_snapshots
 transfer_cargo
 transfer_cargo_events
 transfer_counters

@@ -12,9 +12,14 @@ var H={'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'applicat
    празен екран без съобщение.
    Сега всяка грешка е видима (toast) и проследима (console.error с URL-а),
    а извикващите получават това, което вече очакват — масив. */
+/* Провалените (и непълните) четения по таблица. sbGet връща [] и при грешка —
+   който трябва да различи „няма редове“ от „не се зареди“, сравнява броя преди
+   и след (todayTaskReadFails в today.js). Само расте, нищо не показва. */
+var sbGetFails={};
 function sbGet(t,q,silent){
   var url=API+'/'+t+(q?'?'+q:'');
   function fail(status,d){
+    sbGetFails[t]=(sbGetFails[t]||0)+1;
     var msg=(d&&(d.message||d.hint))||('HTTP '+(status||'—'));
     try{console.error('sbGet '+url+' → '+(status||'мрежов срив')+': '+msg);}catch(e){}
     /* toast пипа DOM — ако #toast липсва, това не бива да върне грешката
@@ -33,6 +38,7 @@ function sbGet(t,q,silent){
         /* Точно 1000 реда без limit= → PostgREST е отрязал. Виж sbFetchRest. */
         return sbFetchRest(t,q,d).then(function(res){
           if(res.ok)return res.rows;
+          sbGetFails[t]=(sbGetFails[t]||0)+1;
           try{console.error('sbGet '+res.url+' → '+(res.status||'мрежов срив')+': '+res.error+' (заредени '+res.rows.length+' реда, непълно)');}catch(e){}
           if(!silent){ try{toast('Заредени са само първите '+res.rows.length+' реда: '+res.error,'#dc2626');}catch(e){} }
           return res.rows;

@@ -123,7 +123,11 @@ trz@temax.bg. Складове Добрич / Търговище — роля `l
   филтърът важи и за раздела. Седмичният отчет остава в календарни дни.
   Разгънатият обект е по документ: ред на лист („X от Y палета“ = редове на обекта в листа) и на транспорт (най-тежката
   причина, „(+ още)“), клик → палетите, „Отвори →“; заявките — една на ред, без връзка. Броят остава в палети / товари.
-- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay; чат: 16-11-transferi-zachistvane; Code: 30-12-tf-deeplink-nad-500.
+- „Днес“ → снимка по обект (30.12, етап 2а): `today_store_snapshots`, ред = ден × обект, пише се при отваряне на таба, не се показва никъде.
+  Последното отваряне печели, но незареденото (източник или задачи) не се праща — остава по-ранната стойност за деня, а без такава null, не 0.
+  Ден без отваряне = няма данни; нищо дължимо → `pct` null. Складовете, Сервиз Троян и всеки с чакащи извън списъка — ред само с чакащите. Проваленият запис е тих (изключение от правилото за toast,
+  фонов е): `console.error` + брояч `today_store_snap_fails` в `sessionStorage`. RLS: `anon_all_today_store_snapshots` — for all to anon using (true) with check (true), без DELETE.
+- **Отворени:** 02-12-transfers-recipient-close-idea, 05-11-tf-co-auto-sent-live, 05-11-tf-co-stage2-live, 14-10-transfers-stale-days, 19-10-transfers-login-card-bell, 22-12-transfers-1000-live, 30-12-dnes-chakashti-bez-sluchay, 30-12-dnes-snimka-izgled-2b; чат: 16-11-transferi-zachistvane; Code: 30-12-tf-deeplink-nad-500, 30-12-dnes-snimka-sverka.
 
 ### Пикинг (арх. 1283–1297)
 - Пилот; push + имейл само до акаунтите на обекта в `picking_users` (23.10).
