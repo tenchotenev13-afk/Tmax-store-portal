@@ -8,3 +8,4 @@
 - „Печат“ в трите чака шрифта (`document.fonts.ready`).
 - Тест: нов `tests/print-blank.test.js`, 9 мутации, оцелели няма; обновени `print-logo`, `sr-ppp`, `transport-print-checked`, `print-transport-marker` (очакваха старата бланка); `client-groups`, `order-numbering`, `paid-transport` зареждат и `print-blank.js`. Видът — PDF от headless Edge с реални заявки.
 - Без миграция, без едж функция, без ред за Живко. Масово триене: няма.
+- На живо: `c2689aed` push-нат в 11:42:54; осемте файла на Pages съвпадат с комита по SHA-256, с и без `?cb=` (11:44:46 и пак 12:14:51); `portal_version` = `2026-12-31T10:15:07Z` (12:15:07 българско време); Actions „test“ и Pages — success.
