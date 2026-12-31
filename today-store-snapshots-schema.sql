@@ -1,6 +1,8 @@
 -- today-store-snapshots-schema.sql — „Днес“: дневна снимка ПО ОБЕКТ, етап 2а (30.12.2026, сесия dnes-snimka-obekti).
 -- Rollback: today-store-snapshots-schema-down.sql.
--- Прилага се с apply_migration (today_store_snapshots) ПРЕДИ push на today.js — таблицата се пише при отваряне на таба.
+-- Миграция today_store_snapshots, версия 20261231062453, приложена 31.12.2026 (apply_migration) — ПРЕДИ push на today.js.
+-- Проверено след нея: 11 колони, PK (day, store_name), двете политики; anon — select / insert / update, без delete и
+-- truncate; authenticated — без права; mirror_reader — само select; 0 реда.
 --
 -- Един ред = ден × обект. Пише го браузърът (todaySaveStoreSnapshots в today.js) с UPSERT по (day, store_name);
 -- последното отваряне за деня печели, но колона на незареден

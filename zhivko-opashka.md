@@ -28,8 +28,8 @@
 
 ## Чака изпращане
 
-(today-store-snapshots-schema.sql — „Днес“: дневна снимка по обект; миграция today_store_snapshots, ОЩЕ НЕ Е ПРИЛОЖЕНА — не се праща, докато тук няма версия; сесия dnes-snimka-obekti. Четене с mirror_reader; PK за UPSERT: (day, store_name))
-- 30.12 · нова таблица today_store_snapshots — day date NOT NULL, store_name text NOT NULL, pct numeric NULL, done integer NULL, total integer NULL, pend_transfers integer NULL, pend_loading integer NULL, pend_orders integer NULL, oldest_pending integer NULL, missed jsonb NULL, updated_at timestamptz NOT NULL default now()
+(today-store-snapshots-schema.sql — „Днес“: дневна снимка по обект; миграция today_store_snapshots, версия 20261231062453, приложена 31.12.2026; масово триене: няма; сесия dnes-snimka-obekti. Четене с mirror_reader; PK за UPSERT: (day, store_name))
+- 31.12 · нова таблица today_store_snapshots — day date NOT NULL, store_name text NOT NULL, pct numeric NULL, done integer NULL, total integer NULL, pend_transfers integer NULL, pend_loading integer NULL, pend_orders integer NULL, oldest_pending integer NULL, missed jsonb NULL, updated_at timestamptz NOT NULL default now()
 
 (grafik-pravila-trz-schema.sql — Работен график: „само първа смяна“; миграция grafik_pravila_trz, версия 20261230200651, приложена 30.12.2026; сесия grafik-pravila-trz. САМО ЗА СВЕДЕНИЕ — таблицата не е в огледалото)
 - 30.12 · grafik_staff.first_shift_only — boolean, NOT NULL, default false
