@@ -28,7 +28,7 @@
 
 ## Чака изпращане
 
-(today-store-snapshots-source-schema.sql — „Днес“: кой е записал процента в снимката по обект; миграция today_store_snapshots_source — ОЩЕ НЕ Е ПРИЛОЖЕНА, не се праща преди версията; масово триене: няма; сесия dnes-vecherna-snimka)
+(today-store-snapshots-source-schema.sql — „Днес“: кой е записал процента в снимката по обект; миграция today_store_snapshots_source, версия 20261231162836, приложена 31.12.2026; масово триене: няма; сесия dnes-vecherna-snimka)
 - 31.12 · today_store_snapshots.pct_source — text, NULL, без default (стойности 'dnes' и 'report'; null за заварените редове и складовете)
 
 (today-store-snapshots-schema.sql — „Днес“: дневна снимка по обект; миграция today_store_snapshots, версия 20261231062453, приложена 31.12.2026; масово триене: няма; сесия dnes-snimka-obekti. Четене с mirror_reader; PK за UPSERT: (day, store_name))
